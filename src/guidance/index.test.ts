@@ -72,7 +72,9 @@ describe('createGuidance 阶段路由', () => {
     expect(cmd.throttle).toBeLessThanOrEqual(1)
   })
 
-  const idlePhases: Phase[] = ['PRELAUNCH', 'MECO', 'SEPARATION', 'FLIP', 'COAST', 'TOUCHDOWN', 'FAILED']
+  // FLIP 不在此列：它已改为单台机低节流点火，借 TVC 出翻转力矩（纯 RCS 转
+  // 180° 会耗尽氮气，见 docs/02 §5 的 FLIP 阈值说明），单独在下面验证。
+  const idlePhases: Phase[] = ['PRELAUNCH', 'MECO', 'SEPARATION', 'COAST', 'TOUCHDOWN', 'FAILED']
 
   it.each(idlePhases)('%s 阶段输出零推力、姿态有限的占位指令', (phase) => {
     const guidance = createGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames })
@@ -80,6 +82,20 @@ describe('createGuidance 阶段路由', () => {
     expect(cmd.phase).toBe(phase)
     expect(cmd.throttle).toBe(0)
     expect(cmd.engineCount).toBe(0)
+    expect(Q.isFinite(cmd.qCmd)).toBe(true)
+    expect(cmd.debug.reason.length).toBeGreaterThan(0)
+  })
+
+  it('FLIP 阶段以节流下限点火，借 TVC 提供翻转力矩', () => {
+    const cfg = config()
+    const guidance = createGuidance({ env: idealEnvironment(), config: cfg, targetSite: SITE, frames: approximateFrames })
+    const cmd = guidance.compute(buildState('FLIP'), buildDerived())
+    expect(cmd.phase).toBe('FLIP')
+    // 点火是为了拿力矩而非推力：台数取最少的 1 台、节流压到下限
+    expect(cmd.engineCount).toBe(1)
+    expect(cmd.throttle).toBe(cfg.throttleMin)
+    // aCmd 留零，节流走 computeThrottle 的 fallback 通道
+    expect(V.length(cmd.aCmd)).toBe(0)
     expect(Q.isFinite(cmd.qCmd)).toBe(true)
     expect(cmd.debug.reason.length).toBeGreaterThan(0)
   })

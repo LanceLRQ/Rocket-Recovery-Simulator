@@ -78,6 +78,13 @@ export function speedAt40km(position: Vec3, velocity: Vec3, mass: number, burnDu
  * 燃烧后继续无动力下坠，扫描一段时间内的动压峰值——再入点火真正关心的
  * 是"减速够不够快，能不能在稠密大气层前把速度压下来"，需要看燃烧结束后
  * 继续下坠一段的动压走势，而不只是燃烧瞬间的值。
+ *
+ * 扫描下限是 TARGET_ALTITUDE（40km，交接给 AERO_DESCENT 的高度），不是地面：
+ * 40km 以下的减速与姿态整形是气动下降段（栅格翼主动控气动力）的职责，不归
+ * 再入点火管。之前这里一直扫到地面（或 60s 超时），任何弹道式（无升力）下坠
+ * 到低空都必然穿过 70kPa——那是海平面附近稠密大气的物理必然结果，不是再入
+ * 点火没烧够——于是这个保护逻辑会误判"需要延长燃烧"，一路烧到几乎耗尽推进
+ * 剂也压不住那个本就不归它管的低空动压峰值，把后续着陆段的燃料预算吃光。
  */
 function predictPeakDynamicPressureAfterBurn(afterBurn: BallisticState, ctx: GuidanceContext): number {
   let s = afterBurn
@@ -87,6 +94,11 @@ function predictPeakDynamicPressureAfterBurn(afterBurn: BallisticState, ctx: Gui
   for (let i = 0; i < steps; i++) {
     s = rk2BallisticStep(s, ctx.env, PEAK_Q_SCAN_DT)
     if (s.position.z <= 0) break
+    // 高度判定必须先于动压采样：粗步长（0.5s×数百 m/s）可能一步就跨过
+    // TARGET_ALTITUDE，若先采样再判定，会把"已经越过交接高度之后"那个点
+    // 的大气密度也算进峰值——越界样本天然更稠密，会把峰值污染成本不属于
+    // 再入点火职责范围的数字。
+    if (s.position.z <= TARGET_ALTITUDE) break
     const density = ctx.env.atmosphere(s.position.z).density
     const q = 0.5 * density * V.lengthSq(s.velocity)
     if (q > peak) peak = q

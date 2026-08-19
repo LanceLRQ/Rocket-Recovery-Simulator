@@ -117,6 +117,34 @@ describe('solveEntryBurnDuration', () => {
     expect(extreme.peakDynamicPressure).toBeLessThan(200_000)
   })
 
+  it('峰值动压扫描不越过 40km 交接高度：40km 以下大气再稠密也不会误触发延长燃烧', () => {
+    // 40km 以上是正常稀薄大气（再入点火自己的职责范围），40km 以下拉到
+    // 液态量级的密度，模拟"气动下降段职责范围内必然会遇到的低空高动压"。
+    // 若峰值动压扫描越界到 40km 以下，这里必定测出远超 70kPa 的峰值，
+    // 从而在速度已达标（tBurn 本该为 0）时仍被误判为"需要延长燃烧"，
+    // 一路烧到几乎耗光推进剂去压一个根本不归它管的低空动压峰值。
+    const denseFloorEnv: EnvironmentModel = {
+      gravityMagnitude: () => 9.7,
+      dragAcceleration: (altitude, speed, mass) => {
+        const density = altitude < 40_000 ? 5.0 : 1.225 * Math.exp(-altitude / 8000)
+        return (0.5 * density * speed * speed * 1.0 * 10.52) / mass
+      },
+      atmosphere: (altitude) => ({
+        density: altitude < 40_000 ? 5.0 : 1.225 * Math.exp(-altitude / 8000),
+        pressure: 0,
+        temperature: 220,
+        speedOfSound: 300,
+      }),
+    }
+    const ctx = makeCtx({ env: denseFloorEnv })
+    // 当前速度已低于目标值：不点火本就是正确解，本测试只验证这个正确解
+    // 不会被 40km 以下的稠密大气污染。
+    const derived = buildDerived({ enuVelocity: V.create(100, 0, -500) })
+    const result = solveEntryBurnDuration(derived.enuPosition, derived.enuVelocity, derived.mass, ctx)
+    expect(result.tBurn).toBe(0)
+    expect(result.converged).toBe(true)
+  })
+
   it('纯速度目标反解（大气稀薄、峰值动压保护不生效时）精确收敛到各自目标', () => {
     // 用稀薄大气隔离出"只按速度目标反解"这一步骤本身的精度，不被峰值动压
     // 保护的燃烧延长机制（它会刻意让残差偏离速度目标）掺进来干扰验证。

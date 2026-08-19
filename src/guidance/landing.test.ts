@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { DerivedState, EnvironmentModel, SimConfig, VehicleState } from '@/types'
+import type { DerivedState, EnvironmentModel, SimConfig, Vec3, VehicleState } from '@/types'
 import { V, Q, solveQuarticReal } from '@/core/math'
-import { FALCON9, defaultSimConfig } from '@/vehicle/falcon9'
+import { FALCON9, defaultSimConfig, engineIsp, engineThrust, massFlowRate } from '@/vehicle/falcon9'
 import {
   applyThrustConstraints,
   createLandingGuidance,
@@ -366,5 +366,255 @@ describe('createLandingGuidance.compute', () => {
     const cmd = guidance.compute(dummyState(), derived)
     const margin = guidance.ignitionMargin(derived)
     expect(margin).toBe(cmd.debug.ignitionMargin)
+  })
+
+  it('默认 landingEngineCount=1：1 台机物理上不够时自动升到 3 台，而不是像旧实现那样锁死 1 台', () => {
+    const guidance = createLandingGuidance({
+      env: idealEnvironment(9.81),
+      config: makeConfig({ landingEngineCount: 1 }),
+      targetSite: LANDING_SITE,
+      frames: approximateFrames,
+    })
+    // 900 m/s、6.5km 入口——docs/06 链 3 记录的实测崩溃工况：1 台机边界约 31.5km，
+    // 远够不到这个高度，物理上必须升到 3 台
+    const fast = guidance.compute(
+      dummyState(),
+      buildDerived({ altitude: 6500, enuVelocity: V.create(0, 0, -900), verticalSpeed: -900, mass: 36_200 }),
+    )
+    expect(fast.engineCount).toBe(3)
+
+    // 50 m/s、500m——1 台机足够（远低于 1 台边界），保留纯单台策略，不该被无谓升台数
+    const slow = guidance.compute(
+      dummyState(),
+      buildDerived({ altitude: 500, enuVelocity: V.create(0, 0, -50), verticalSpeed: -50, mass: 30_000 }),
+    )
+    expect(slow.engineCount).toBe(1)
+  })
+
+  it('ignitionMargin 与 compute 内部台数决策一致（landingEngineCount=1 时同样成立）', () => {
+    const guidance = createLandingGuidance({
+      env: idealEnvironment(9.81),
+      config: makeConfig({ landingEngineCount: 1 }),
+      targetSite: LANDING_SITE,
+      frames: approximateFrames,
+    })
+    const derived = buildDerived({ altitude: 6500, enuVelocity: V.create(0, 0, -900), verticalSpeed: -900, mass: 36_200 })
+    const cmd = guidance.compute(dummyState(), derived)
+    const margin = guidance.ignitionMargin(derived)
+    expect(margin).toBe(cmd.debug.ignitionMargin)
+  })
+
+  it('t_go 不会被远超本次燃烧时间预算的落点误差拖到通用上限 60s，竖直推力不会因此被稀释', () => {
+    const guidance = createLandingGuidance({
+      env: idealEnvironment(9.81),
+      config: makeConfig({ landingEngineCount: 3 }),
+      targetSite: LANDING_SITE,
+      frames: approximateFrames,
+    })
+    // 横向落点误差 60km——本次燃烧的时间预算内不可能纠正，是 docs/06 链 1
+    // （boostback 留下的落点偏差）在着陆段的下游症状。旧实现里 solveTGo 会被
+    // 这个不可达的横向目标拖到 T_GO_MAX=60s 并"收敛"在那，稀释竖直方向的
+    // ZEM/ZEV 指令幅值（实测触地前推力只打到可用值的 ~65%~70%）。
+    const derived = buildDerived({
+      altitude: 6500,
+      enuPosition: V.create(60_000, 0, 6500),
+      enuVelocity: V.create(400, 0, -900),
+      verticalSpeed: -900,
+      mass: 36_200,
+    })
+    const cmd = guidance.compute(dummyState(), derived)
+    expect(cmd.debug.tGo).toBeLessThan(20)
+    // 竖直分量应接近可用最大加速度（3 台满推 / 质量），而不是被拖长的 t_go
+    // 稀释成一个远低于可用推力的小指令
+    const maxAccel = (3 * FALCON9.stage1.thrustSeaLevel) / derived.mass
+    expect(cmd.aCmd.z).toBeGreaterThan(maxAccel * 0.85)
+  })
+})
+
+// ============================================================
+// 闭环可行域：createLandingGuidance 在自由落体 + 点火判据 + 动力下降的
+// 完整闭环下，对不同入口速度能否收住触地速度
+// ============================================================
+
+describe('着陆燃烧闭环仿真：不同入口速度下的可行域', () => {
+  interface ClosedLoopEntry {
+    /** 起始高度 (m)，取一个对所有测试速度都足够宽裕的统一值，让点火判据
+     * 自己决定何时点火，而不是人为截断可用高度。 */
+    altitude: number
+    /** 起始竖直速度 (m/s，向下为正) */
+    verticalSpeed: number
+    /** 起始水平速度 (m/s) */
+    horizontalSpeed: number
+    /** 起始横向落点误差 (m)——取一个气动下降段收敛后应有的合理量级
+     * （百米级，docs/02 §9 "栅格翼能把落点误差收敛到百米级"），不是
+     * docs/06 链 1 记录的那种数十公里级 boostback 遗留误差——那是
+     * 另一条链的缺陷，本测试只验证着陆段自身的物理可行性。 */
+    lateralMiss: number
+    mass: number
+  }
+
+  interface ClosedLoopResult {
+    ignited: boolean
+    finalVerticalSpeed: number
+    finalHorizontalSpeed: number
+    finalLateralMiss: number
+    timeToGround: number
+    propellantUsed: number
+    hitStepLimit: boolean
+  }
+
+  /**
+   * 自包含的闭环仿真：不复用 sim/** 的完整六自由度管线（那是另外两个 Agent
+   * 的地盘），只做一维竖直 + 简化水平动力学，验证 landing.ts 自身这一套
+   * 点火判据 + ZEM/ZEV + 台数选择在孤立、干净的入口条件下是否物理自洽。
+   * 无阻力（idealEnvironment），与本文件其余 suicide burn 测试同口径，是
+   * 偏保守的验证（真实大气阻力只会帮忙减速，不会让结论变差）。
+   */
+  function simulateClosedLoopLanding(entry: ClosedLoopEntry, landingEngineCount: 1 | 3): ClosedLoopResult {
+    const env = idealEnvironment(9.81)
+    const config: SimConfig = { ...defaultSimConfig(), landingEngineCount }
+    const guidance = createLandingGuidance({ env, config, targetSite: LANDING_SITE, frames: approximateFrames })
+
+    const gVec: Vec3 = V.create(0, 0, -9.81)
+    const dt = 0.02
+    const maxTime = 90
+
+    let pos: Vec3 = V.create(entry.lateralMiss, 0, entry.altitude)
+    let vel: Vec3 = V.create(-entry.horizontalSpeed, 0, -entry.verticalSpeed)
+    let mass = entry.mass
+    let t = 0
+    let ignited = false
+    let prevMargin = NaN
+
+    while (pos.z > 0 && t < maxTime) {
+      const derived = buildDerived({
+        altitude: pos.z,
+        enuPosition: pos,
+        enuVelocity: vel,
+        verticalSpeed: vel.z,
+        mass,
+      })
+
+      if (!ignited) {
+        const margin = guidance.ignitionMargin(derived)
+        if (Number.isFinite(prevMargin) && Number.isFinite(margin) && prevMargin < 0 && margin >= 0) {
+          ignited = true
+        }
+        prevMargin = margin
+      }
+
+      let totalA: Vec3
+      if (ignited) {
+        const cmd = guidance.compute({ ...dummyState(), t, phase: 'LANDING_BURN' }, derived)
+        totalA = V.add(cmd.aCmd, gVec)
+        const pressure = 101_325
+        const thrust = cmd.throttle * cmd.engineCount * engineThrust(pressure, config.thrustScale)
+        const isp = engineIsp(pressure)
+        mass = Math.max(config.dryMass, mass - massFlowRate(thrust, isp) * dt)
+      } else {
+        totalA = gVec
+      }
+
+      vel = V.add(vel, V.scale(totalA, dt))
+      pos = V.add(pos, V.scale(vel, dt))
+      t += dt
+    }
+
+    return {
+      ignited,
+      finalVerticalSpeed: vel.z,
+      finalHorizontalSpeed: Math.hypot(vel.x, vel.y),
+      finalLateralMiss: Math.hypot(pos.x, pos.y),
+      timeToGround: t,
+      propellantUsed: entry.mass - mass,
+      hitStepLimit: t >= maxTime,
+    }
+  }
+
+  // 起始高度按入口速度换算，而不是所有速度共用同一个固定值——原因是这里用的
+  // idealEnvironment 无阻力（与本文件其余 suicide burn 测试同口径），若统一
+  // 用一个对高速也够用的高空高度，低速入口会在到达点火窗口前的漫长自由落体
+  // 段里把速度也加速上去，污染"入口速度"这个自变量；若统一用低空高度，高速
+  // 入口又会因可用高度不够而必然撞地——这不是在测点火判据，只是测起点选错了。
+  //
+  // 换算依据：3 台机（不打折）参考净加速度 a_ref = 3·845kN/40t − 9.81 ≈ 53.6 m/s²，
+  // 取其自杀燃烧边界的 1.8 倍作为起始高度，留出"先自由落体到点火窗口"的余量，
+  // 同时不会远到把可用推进剂耗尽在等待点火上（IGNITION_DECISION_THRUST_DERATE
+  // 打折后仍需要这部分余量，见 predictTouchdownVelocity 对"m<=dryMass"的处理）。
+  const A_NET_REF = 53.6
+  function altitudeForEntrySpeed(verticalSpeed: number): number {
+    return Math.max(3000, (1.8 * (verticalSpeed * verticalSpeed)) / (2 * A_NET_REF))
+  }
+
+  // 推进剂给足（干重 25.6t 之上再留 20t），本测试要验证的是点火判据与 ZEM/ZEV
+  // 执行是否自洽，不是 MECO 留料预算够不够——那是 docs/06 链 1，另一条链的缺陷。
+  const ENTRY_MASS = FALCON9.stage1.dryMass + 20_000
+
+  it.each([
+    { label: '200 m/s（修复后 RTLS 名义入口量级）', speed: 200 },
+    { label: '350 m/s（docs/02 RTLS 名义着陆燃烧入口）', speed: 350 },
+    { label: '500 m/s', speed: 500 },
+  ])('入口速度 $label：landingEngineCount=1 也能收住（自动升台数兜底）', ({ speed }) => {
+    const verticalSpeed = speed * 0.85
+    const result = simulateClosedLoopLanding(
+      {
+        altitude: altitudeForEntrySpeed(verticalSpeed),
+        verticalSpeed,
+        horizontalSpeed: speed * 0.5,
+        lateralMiss: 200,
+        mass: ENTRY_MASS,
+      },
+      1,
+    )
+    expect(result.ignited, '全程未点火').toBe(true)
+    expect(result.hitStepLimit, '仿真超时未触地').toBe(false)
+    expect(
+      Math.abs(result.finalVerticalSpeed),
+      `触地竖直速度 ${result.finalVerticalSpeed.toFixed(1)} m/s（用时 ${result.timeToGround.toFixed(1)}s，耗料 ${(result.propellantUsed / 1000).toFixed(2)}t）`,
+    ).toBeLessThan(2)
+  })
+
+  it.each([
+    { label: '700 m/s', speed: 700 },
+    { label: '900 m/s（docs/06 链 3 记录的实测崩溃速度量级）', speed: 900 },
+  ])('入口速度 $label：landingEngineCount=1 配置下（自动升 3 台）仍能收住', ({ speed }) => {
+    const verticalSpeed = speed * 0.85
+    const result = simulateClosedLoopLanding(
+      {
+        altitude: altitudeForEntrySpeed(verticalSpeed),
+        verticalSpeed,
+        horizontalSpeed: speed * 0.5,
+        lateralMiss: 200,
+        mass: ENTRY_MASS,
+      },
+      1,
+    )
+    expect(result.ignited, '全程未点火').toBe(true)
+    expect(
+      Math.abs(result.finalVerticalSpeed),
+      `触地竖直速度 ${result.finalVerticalSpeed.toFixed(1)} m/s（用时 ${result.timeToGround.toFixed(1)}s，耗料 ${(result.propellantUsed / 1000).toFixed(2)}t）`,
+    ).toBeLessThan(2)
+  })
+
+  it('入口速度 1000 m/s：记录实际收敛表现（不强行断言，作为可行域上界的定量证据）', () => {
+    const verticalSpeed = 1000 * 0.85
+    const result = simulateClosedLoopLanding(
+      {
+        altitude: altitudeForEntrySpeed(verticalSpeed),
+        verticalSpeed,
+        horizontalSpeed: 1000 * 0.5,
+        lateralMiss: 200,
+        mass: ENTRY_MASS,
+      },
+      1,
+    )
+    // 这里故意用 console 把可行域边界的实测数据打印进测试报告，供人工核对——
+    // 1000 m/s 已经接近本项目参数表（docs/01）能支撑的上限，不希望用一条会
+    // 随实现细节抖动的硬断言掩盖这个边界本身。
+    console.log(
+      `[可行域边界] 1000 m/s 入口：ignited=${result.ignited} 触地竖直速度=${result.finalVerticalSpeed.toFixed(1)}m/s ` +
+      `用时=${result.timeToGround.toFixed(1)}s 耗料=${(result.propellantUsed / 1000).toFixed(2)}t`,
+    )
+    expect(result.ignited).toBe(true)
   })
 })

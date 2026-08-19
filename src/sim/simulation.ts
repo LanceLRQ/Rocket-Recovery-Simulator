@@ -107,11 +107,8 @@ const TELEMETRY_STEP_INTERVAL = Math.round(1 / (TIMING.telemetryHz * TIMING.phys
 const ACCUMULATOR_EPSILON = 1e-9
 
 // ============================================================
-// 预测轨迹参数
+// 注入判据与预测轨迹参数
 // ============================================================
-
-/** 返场燃烧收敛阈值 (m)。docs/02 第 5 节：落点预报误差小于此值即停火。 */
-const BOOSTBACK_CONVERGENCE_METERS = 500
 
 /** 排气速度 (m/s)，齐奥尔科夫斯基公式用。 */
 const EXHAUST_VELOCITY = FALCON9.stage1.ispVacuum * G0
@@ -169,15 +166,46 @@ export function createSimulation(config: SimConfig): Simulation {
   let failureNote: string | null = null
   let outcome: FlightOutcome | null = null
 
-  // 着陆点火判据（注入点 1）：闭包记住上一制导周期的 ignitionMargin，
-  // 检测"由负穿零"沿。NaN 视为无有效判据，退回 false。
-  let prevIgnitionMargin = NaN
-  let ignitionCrossed = false
+  /**
+   * 着陆点火判据（注入点 1）。
+   *
+   * `ignitionMargin` 的物理含义是"此刻全推力点火的预测触地速度"（向下为正）：
+   * 负值表示会在触地前把速度打成向上、即点早了；跨过零就是最后的可行时刻。
+   *
+   * 因此判据是**电平**（`margin >= 0`）而不是穿零**沿**。早先用沿检测
+   * （`prev < 0 && margin >= 0`）是错的：箭体若在进入 AERO_DESCENT 时就已经
+   * 越过点火边界——上游任何一段留料不足或减速不够都会导致这种情况——margin
+   * 从第一个采样起就是正的，永远等不到"由负变正"，点火判据**永不触发**，
+   * 箭体一路自由落体撞地。沿检测的本意是防止上升段误触发，但状态机只在
+   * AERO_DESCENT 分支查询这个判据（stateMachine.ts 的 case 'AERO_DESCENT'），
+   * 那层防御本就多余。
+   *
+   * 锁存是因为箭体持续下坠、margin 单调变正，一旦成立就不该再撤销；显式锁存
+   * 也让判据不依赖制导周期与状态机步进的相对时序。
+   *
+   * 阈值取负而非零：`margin = 0` 是**零余量**的理论极限点——那一刻全推力才刚好
+   * 够把速度归零，闭环没有任何回旋空间，任何模型误差（预报器用零攻角轴向阻力、
+   * 真实是箭尾迎风的大阻力构型）、姿态建立延迟、节流响应滞后都会直接变成撞地
+   * 速度。实测卡在零余量时触地仍有 100 m/s。真实火箭的做法相反：在**还有富余
+   * 能力**时点火，再靠节流回调把多余的推力收掉。
+   *
+   * 取 −20 m/s 意味着"此刻全推力点火会把箭体打成离地时仍以 20 m/s 上升"，即
+   * 预留了这么多可被节流吃掉的裕度。这个量级大致对应发动机点火斜坡
+   * （`FALCON9.stage1.ignitionDelay` 0.5 s 内推力从零爬到节流下限）期间白白损失
+   * 的速度，而预报器把点火当成瞬时满推、算不到这一段。
+   *
+   * ⚠️ 不能取太大。`minLandingTWR > 1` 意味着即使打到节流下限、净加速度仍向上：
+   * 一旦提前把垂直速度打到零，箭体只会被推着爬升直到燃料耗尽再自由落体砸毁，
+   * 这是**不可逆**的。实测 −120 时 RTLS 正是这个模式（触地 166.9 m/s，恰好等于
+   * 从弹起高度自由落体的速度）。宁可略晚也不能略早。
+   */
+  const IGNITION_MARGIN_RESERVE = -20
+  let ignitionLatched = false
 
   const telemetry = createTelemetryStore()
 
   function shouldIgniteLanding(): boolean {
-    return ignitionCrossed
+    return ignitionLatched
   }
 
   /** 注入点 2：MECO 回收燃料预算，直接转发制导层的反向规划结果。 */
@@ -196,16 +224,29 @@ export function createSimulation(config: SimConfig): Simulation {
   }
 
   /**
-   * 注入点 4：返场燃烧收敛判据。取制导层每周期算出的落点预报误差，
-   * 收敛到 docs/02 规定的 500 m 以内即停火。
+   * 注入点 4：返场燃烧结束判据。
+   *
+   * **直接取制导层的关机动作（`throttle === 0`），不在这里重新推导判据。**
+   *
+   * 早先这里写的是"落点预报误差 < 500 m 即认为完成"。那是错的——残差小只说明
+   * **存在**一个能命中目标的解，不说明**这个解已经执行完了**。求解器给出的是
+   * "再烧 t_burn 秒即可命中"，`t_burn` 还没烧掉时残差就已经是小的。`boostback.ts`
+   * 自己的 `burnComplete` 同时要求 `residual < 阈值` **且** `tBurn <= T_BURN_MIN`，
+   * 两个条件缺一不可；装配层只抄了前一半。
+   *
+   * 这个缺口长期没暴露，是因为补上横程权能之前残差恒定卡在十几万米、这条分支
+   * 从未被触发过。权能补齐后求解器不到一秒就能算出合法解，残差立刻跌破阈值，
+   * 于是规划好的三十几秒燃烧还没开始执行就被状态机切去 COAST，落点反而更差。
+   *
+   * 教训是通用的：**同一个判据不要在两层各写一遍**。制导层已经用"把节流打到 0"
+   * 表达了"我烧完了"，装配层照着这个动作走即可，不必也不该复述它的推理。
    */
   function boostbackConverged(): boolean {
-    const error = command.debug.impactPointError
-    if (Number.isFinite(error) && Math.abs(error) < BOOSTBACK_CONVERGENCE_METERS) return true
+    if (command.phase === 'BOOSTBACK' && command.throttle === 0) return true
 
-    // 燃料闸：返场燃烧不得吃掉再入与着陆的预算。没有这道闸，落点一旦收敛不了
-    // （boostback 制导目前就存在这个问题），它会一路烧到推进剂见底，把下游两段
-    // 彻底饿死——那样看到的失败原因是"没油了"，真正的病灶反而被掩盖。
+    // 燃料闸：返场燃烧不得吃掉再入与着陆的预算。这是独立于制导判据的兜底——
+    // 万一落点收敛不了，没有这道闸它会一路烧到推进剂见底、把下游两段彻底饿死，
+    // 那样看到的失败原因是"没油了"，真正的病灶反而被掩盖。
     const reserve = FALCON9.stage1.dryMass * (Math.exp(DOWNSTREAM_RESERVE_DELTA_V / EXHAUST_VELOCITY) - 1)
     return state.mProp <= reserve
   }
@@ -252,8 +293,7 @@ export function createSimulation(config: SimConfig): Simulation {
     stopReason = null
     failureNote = null
     outcome = null
-    prevIgnitionMargin = NaN
-    ignitionCrossed = false
+    ignitionLatched = false
 
     telemetry.reset()
 
@@ -275,9 +315,8 @@ export function createSimulation(config: SimConfig): Simulation {
       command = guidance.compute(state, derived)
 
       const margin = command.debug.ignitionMargin
-      ignitionCrossed =
-        Number.isFinite(prevIgnitionMargin) && Number.isFinite(margin) && prevIgnitionMargin < 0 && margin >= 0
-      prevIgnitionMargin = margin
+      // NaN 表示制导层还没给出有效裕度（点火窗口未开启），不作判据。
+      if (!ignitionLatched && Number.isFinite(margin) && margin >= IGNITION_MARGIN_RESERVE) ignitionLatched = true
 
       telemetry.pushDecision(
         formatDecision(state.t, state.phase, command.debug, command.throttle, command.engineCount),

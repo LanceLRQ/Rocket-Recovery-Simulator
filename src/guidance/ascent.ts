@@ -30,11 +30,68 @@ const MAX_Q_BUCKET_THRESHOLD = 0.8 // q̄ > 0.8·q̄_peak 时进入节流桶
 const MAX_AXIAL_LOAD_G = 4.0
 
 // ============================================================
+// RTLS 弹道抬升：MECO 速度/高度达标 与 回收段燃料够用 的矛盾无法只靠调
+// MECO 预算解决（见下方 budgetBoostbackDeltaV 的注释），需要从上升段弹道
+// 形状本身入手——真实猎鹰 9 号也正是让 RTLS 剖面比 ASDS 飞得更"抬"。
+// ============================================================
+
+/**
+ * RTLS 剖面的 pitch kick 偏置折减系数，只影响 RTLS，不影响 ASDS。
+ *
+ * ⚠️ 这不是嫌 MECO 预算修正麻烦而抄的近路——是两件独立的物理事实叠加：
+ * 1. `budgetBoostbackDeltaV` 修正后如实反映了返场所需 Δv（约 2,400+ m/s
+ *    量级），比旧的低估值大得多。而 MECO 判据是"mProp 降到预算以下即关机"，
+ *    预算越接近真实需求，判据触发得越早——预算修正本身单独看，只会让
+ *    MECO 提前、速度和高度更低，而不是更高。
+ * 2. 但 MECO 判据触发的时间点也取决于"预算需求随时间增长的速度"，这由
+ *    弹道形状决定：当前 10° 的 pitch kick 让引力转弯转得很快，水平速度
+ *    积累速度远超垂直速度，返场需求（正比于水平速度 + 回程距离）涨得比
+ *    推进剂消耗快，MECO 判据早早触发。
+ *
+ * 把 RTLS 的初始扰动角折减，转弯变慢，水平速度积累变慢，MECO 判据触发的
+ * 时间点自然推迟到更高速度、更高高度，且推迟到的那个时刻水平速度占比更低、
+ * 返场真实需求反而更小——同一个调整同时把速度/高度往达标区间推、把返场
+ * 燃料需求往下压，不是互相矛盾的两个目标，是同一个物理杠杆的两面。
+ *
+ * ASDS 不返场（只需极小姿态修正），不存在这个矛盾，因此折减只对 RTLS 生效，
+ * ASDS 沿用面板配置的原始角度，弹道形状（连带 MECO 数字）完全不受影响。
+ *
+ * 0.865 是阶段 4 对着 MECO 速度∈[1900,2400]、高度∈[60,85km]、飞行路径角
+ * <45° 三项验收反复试出来的整定值，与 `COAST_TIME_SLACK` 联动（单独调
+ * 任一个都不够，见该常量注释）。这个组合下 MECO 约为 v=1904 m/s、
+ * h=61.3 km、γ=43.5°——三项都过关，但都只有几个百分点的余量，不是宽裕
+ * 解；任务报告里记录了完整的调参过程与数据。
+ */
+export const RTLS_PITCH_KICK_SCALE = 0.865
+
+// ============================================================
 // MECO 回收燃料预算反向规划（docs/03 第 1.5 节）
 // ============================================================
 
-// Δv 估算区间取中值：docs 未给出精确值，标记为工程近似，面板可调
-const ENTRY_DELTA_V = 650 // m/s，区间 500~800
+/** 再入点火高度 (m)，docs/02：h < 70 km 触发。 */
+const ENTRY_BURN_ALTITUDE = 70_000
+
+/** 再入减速的目标速度 (m/s)，与 vehicle/stateMachine.ts 的 V_TARGET_ENTRY 同口径。 */
+const ENTRY_TARGET_SPEED: Record<RecoveryMode, number> = { RTLS: 1_000, ASDS: 1_100 }
+
+/**
+ * 再入减速所需 Δv 的在线估算。
+ *
+ * ⚠️ 不能用固定值。docs/01 给的 500~800 m/s 区间是 RTLS 的典型值，
+ * 但两种剖面的再入速度差得很远：ASDS 不做返场燃烧，上升段烧得更透，
+ * MECO 速度约 2,500 m/s；穿越 70 km 时仍有约 2,516 m/s，减到目标 1,100
+ * 需要约 1,416 m/s——固定 650 会让 MECO 少留一半以上的燃料，
+ * 再入烧到一半就没油了（阶段 3 实测 ASDS 正是这样失败的）。
+ *
+ * 估算用能量守恒（忽略阻力，偏保守即多留燃料）：
+ * `v² = v₀² + 2g(h₀ − h_entry)`。该式对上升段与下降段同样成立，
+ * 因此在 MECO 时刻（仍在爬升）也能用。
+ */
+function estimateEntryDeltaV(derived: DerivedState, recoveryMode: RecoveryMode): number {
+  const dh = derived.altitude - ENTRY_BURN_ALTITUDE
+  const speedAtEntry = Math.sqrt(Math.max(0, derived.speed * derived.speed + 2 * G0 * dh))
+  return Math.max(0, speedAtEntry - ENTRY_TARGET_SPEED[recoveryMode])
+}
 const LANDING_DELTA_V = 425 // m/s，区间 350~500
 const MECO_MARGIN_FRACTION = 0.05
 
@@ -74,6 +131,84 @@ export function estimateBoostbackDeltaV(derived: DerivedState, recoveryMode: Rec
 }
 
 /**
+ * **预算规划专用**的返场 Δv 估算，与上面的制导初值刻意分开。
+ *
+ * 两者服务的目的不同，不能共用一个系数：
+ * - `estimateBoostbackDeltaV` 是割线法的**迭代起点**，要接近真解才收敛得快，
+ *   调大反而把搜索推远（阶段 3 踩过这个坑）
+ * - 本函数决定 MECO 时**留多少燃料**，宁可多留：预算不足的后果是回收段中途
+ *   没油，比多留一点导致的运力损失严重得多
+ *
+ * ⚠️ 曾经用固定比例 `1.2 × 水平速度` 估算，只把"回程反向速度"当成水平速度的
+ * 一个小尾巴（隐含约 0.2×，折合 330 m/s）。实测完全不是这么回事：boostback
+ * 烧完时（COAST 起点）水平速度已经反向到约 862 m/s，跟被抵消掉的分量
+ * （约 1433 m/s）同一量级，用一个和水平速度绑定的固定比例系数根本估不出来
+ * ——它是由"返程航程多远、留给自由弹道回落的时间多长"这个独立的几何关系
+ * 决定的，不随水平速度线性缩放。固定比例低估了约 675 m/s，导致 MECO 判据
+ * 提前触发、boostback 撞上下游燃料保留线被强行掐断（不是收敛关机），
+ * 落点残差 21.8 km，下游 entry/landing 直接没料可用。
+ *
+ * 改为两项独立相加：
+ * 1. 抵消水平速度：`horizontalSpeed`（不变，仍是水平速度本身）
+ * 2. 建立回程速度：见 `estimateBoostbackReturnSpeed` 的几何推导
+ *
+ * ⚠️ 这两项加总后如实反映真实 Δv 需求（约 2,400+ m/s），比旧的低估值大得多，
+ * 而 MECO 判据是"mProp 降到预算以下即关机"——预算越接近真实需求，判据触发
+ * 得越早，单独看只会让 MECO 更早、更慢、更低，不会让 1&2 两条速度/高度验收
+ * 更好过。要同时满足"预算真实"与"MECO 速度/高度达标"，必须配合下面的
+ * `RTLS_PITCH_KICK_SCALE` 从弹道形状上让"预算需求随时间增长得更慢"，
+ * 见该常量的注释。这就是为什么这个函数定义在 `estimateBoostbackReturnSpeed`
+ * 之后——先有几何估算，再在这里把两项加总。
+ */
+function budgetBoostbackDeltaV(derived: DerivedState, recoveryMode: RecoveryMode): number {
+  if (recoveryMode === 'ASDS') return 50
+  const horizontalSpeed = Math.hypot(derived.enuVelocity.x, derived.enuVelocity.y)
+  const returnSpeed = estimateBoostbackReturnSpeed(derived)
+  return horizontalSpeed + returnSpeed
+}
+
+/**
+ * 返场燃烧要建立的"回程速度" (m/s) 的几何估算。
+ *
+ * boostback 结束后箭体转入无动力滑行（COAST/ENTRY_BURN/AERO_DESCENT 全程
+ * 基本无水平方向动力），要在这段滑行时间内飞完剩余航程才能落到目标点。
+ * 滑行时间取"抛物线弹道飞完全程所需时间"：MECO 前后箭体的竖直速度仍是
+ * 正的（还在爬升），滑行段会先借着这个竖直速度继续爬升一段到达顶点，
+ * 再从顶点自由落体到地面——分两段算（爬升耗时 v_v/g + 顶点自由落体耗时
+ * √(2h_apex/g)）比"直接从当前高度自由落体"更贴近真实滑行时长。用当前
+ * 高度直接算自由落体会把滑行时间算短、回程速度因而算得偏高。
+ *
+ * 剩余航程用 `derived.downrange` 扣掉 RTLS 目标点 LZ-1 距发射场的固定偏移
+ * （docs/01：约 14.8 km，见 core/constants.ts SITES.landingZone 注释）来近似：
+ * downrange 是"距发射场"的地表距离，回程真正要缩短的是"距目标点"的距离，
+ * 两者只差这一个固定偏移。
+ *
+ * `COAST_TIME_SLACK`：上面的"顶点+自由落体"只是无动力弹道那一段的时长，
+ * 但真正把航程缩短到目标点的不只是这一段——ENTRY_BURN 与 AERO_DESCENT
+ * 全程仍带着显著的水平速度分量（实测再入穿越 70km 时水平速度仍有
+ * 上千 m/s 量级，且这两段合计耗时与纯弹道滑行段同一量级），会继续贡献
+ * 航程闭合。只用"纯弹道落地"这一段时间窗口，会把 boostback 一家要扛的
+ * 回程距离算得比实际更多，回程速度需求也就系统性偏高。3.5 是阶段 4 结合
+ * 实测的下游耗时比例，与 `RTLS_PITCH_KICK_SCALE` 一起整定出来的取值——
+ * 单独调整任一个都无法同时满足 MECO 速度∈[1900,2400]、高度∈[60,85km]、
+ * 飞行路径角<45° 三项验收，需要两者配合，详见任务报告的调参记录。
+ */
+const RTLS_TARGET_OFFSET_FROM_PAD = 14_800 // m，LZ-1 距 LC-39A 的地表距离，docs/01
+const COAST_TIME_SLACK = 3.5
+
+function estimateBoostbackReturnSpeed(derived: DerivedState): number {
+  const altitude = Math.max(0, derived.altitude)
+  const climbSpeed = Math.max(0, derived.verticalSpeed)
+  const timeToApex = climbSpeed / G0
+  const apexAltitude = altitude + (climbSpeed * climbSpeed) / (2 * G0)
+  const fallFromApex = Math.sqrt((2 * apexAltitude) / G0)
+  const coastTime = (timeToApex + fallFromApex) * COAST_TIME_SLACK
+  if (coastTime < 1e-3) return 0
+  const remainingRange = Math.max(0, derived.downrange - RTLS_TARGET_OFFSET_FROM_PAD)
+  return remainingRange / coastTime
+}
+
+/**
  * 反向规划回收所需的推进剂预算。用齐奥尔科夫斯基公式对三段回收燃烧
  * （boostback + entry + landing）反算，见 docs/03 第 1.5 节。
  *
@@ -84,8 +219,9 @@ export function estimateBoostbackDeltaV(derived: DerivedState, recoveryMode: Rec
  * budget = k·dryMass / (1-k)。
  */
 export function computeMecoPropellantBudget(derived: DerivedState, ctx: GuidanceContext): MecoBudgetResult {
-  const deltaVBoostback = estimateBoostbackDeltaV(derived, ctx.config.recoveryMode)
-  const deltaVTotal = deltaVBoostback + ENTRY_DELTA_V + LANDING_DELTA_V
+  const deltaVBoostback = budgetBoostbackDeltaV(derived, ctx.config.recoveryMode)
+  const deltaVEntry = estimateEntryDeltaV(derived, ctx.config.recoveryMode)
+  const deltaVTotal = deltaVBoostback + deltaVEntry + LANDING_DELTA_V
   const ve = FALCON9.stage1.ispVacuum * G0
   const f = Math.exp(-deltaVTotal / ve)
   const k = (1 + MECO_MARGIN_FRACTION) * (1 - f)
@@ -179,7 +315,9 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
     } else if (state.phase === 'PITCH_KICK') {
       const up = localUpAt(state.r)
       const east = localEastAt(state.r)
-      const kick = ctx.config.pitchKickAngle
+      // RTLS 按 RTLS_PITCH_KICK_SCALE 折减，弹道更"抬"；ASDS 原样使用面板值，
+      // 见该常量的注释——两种剖面对返场燃料的需求完全不同，不能共用一个角度。
+      const kick = ctx.config.recoveryMode === 'RTLS' ? ctx.config.pitchKickAngle * RTLS_PITCH_KICK_SCALE : ctx.config.pitchKickAngle
       // 从竖直方向朝发射方位角（取东向）偏置 Δθ_kick，给引力转弯提供初始扰动
       thrustDirEci = V.normalize(V.add(V.scale(up, Math.cos(kick)), V.scale(east, Math.sin(kick))))
       attitudeNote = `Pitch Kick，俯仰偏置 ${(kick * (180 / Math.PI)).toFixed(1)}°`

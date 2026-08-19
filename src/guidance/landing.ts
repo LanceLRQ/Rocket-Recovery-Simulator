@@ -260,6 +260,20 @@ export function predictTouchdownVelocity(
 
   if (h <= 0) return Math.max(v, 0)
 
+  // 入口就已经 v ≤ 0（已在上升，本函数"向下为正"约定）：这不是
+  // solveIgnitionAltitude/selectEngineCount 会遇到的情况——那两处的入口 v
+  // 恒为自由下坠积累出的正值。会走到这里，只可能是 solveTerminalThrottle
+  // 拿箭体的真实实时状态重新求解油门时，箭体已经被打过了 v=0（控制律已经
+  // 失手）。下面"积分途中穿越 v=0"用的负值折算（见本函数下方大段注释）
+  // 物理含义是"还剩多少尚未用上的减速距离"，前提是从一个真实下坠的状态
+  // 出发；入口就已经在上升，没有"尚未用上的距离"可言，minLandingTWR>1
+  // （docs/01 §5.1）保证只要还在烧机（throttle≥throttleMin），净加速度
+  // 恒为向上，不会再回落，直到燃料耗尽——如实返回与"燃料耗尽"同一个哨兵
+  // 值 +∞，不能借用折算量报出一个"尚有余量"的假象。实测正是这个假象让
+  // solveTerminalThrottle 判断"还能救"、继续下调节流，放任箭体一路爬到
+  // 数万米高空耗光燃料再自由落体砸毁（900 m/s 入口闭环仿真复现）。
+  if (v <= 0) return Number.POSITIVE_INFINITY
+
   while (t < maxTime) {
     if (m <= opts.dryMass) return Number.POSITIVE_INFINITY
 
@@ -389,19 +403,187 @@ export function solveIgnitionAltitude(
 // 5.5 发动机台数选择 / 5.6 终端修正
 // ============================================================
 
+/** 着陆可用的最大发动机台数。猎鹰 9 号着陆不用 9 台，最多 3 台（docs/02 §3）。 */
+const MAX_LANDING_ENGINES = 3
+
 const V_SWITCH_3TO1 = 60 // m/s，3-1 模式下切换到单台的速度阈值
 const TERMINAL_ALTITUDE = 50 // m，切终端模式的高度
-const TERMINAL_KP = 2.0 // 1/s，终端模式竖直速度环增益
 const TERMINAL_LATERAL_KP = 1.5 // 1/s，终端模式横向阻尼增益
 
-function selectEngineCount(landingEngineCount: 1 | 3, speed: number): 1 | 3 {
-  if (landingEngineCount === 1) return 1
-  return speed > V_SWITCH_3TO1 ? 3 : 1
+/**
+ * 升到 3 台的迟滞缓冲 (m/s)。predictTouchdownVelocity 返回值语义见该函数注释：
+ * 负值 = 尚有减速余量，正值 = 已经撞地过快。直接以 0 为界会在临界点附近抖动
+ * （docs/03 §3.1 点名过这类问题），也吃不住点火斜坡（FALCON9.stage1.ignitionDelay
+ * 0.5 s 从零爬升到节流下限）与数值积分误差；提前 20 m/s 升台数，把这些留出来的
+ * 安全余量让给执行机构的响应延迟，而不是让"1 台刚好不够"这种边界情况直接撞地。
+ */
+const ENGINE_UPSHIFT_MARGIN = -20
+
+/**
+ * 降回 1 台的迟滞缓冲 (m/s)。只有单向的 ENGINE_UPSHIFT_MARGIN 不够：margin1
+ * 贴着 -20 附近来回穿越时（实测复现：900 m/s 入口闭环仿真在 h≈20~50m 区间
+ * 逐帧翻转），selectEngineCount 会逐制导周期在 1↔3 之间来回翻转——3 台与
+ * 1 台对应的节流差异巨大（实测同一时刻 3 台节流 0.43 对 1 台节流 0.7+），
+ * 每次翻转都让 applyThrustConstraints 实际下达的推力发生跳变，几帧内积分
+ * 下来足以把箭体从"仍在下降"直接打过 v=0（900 m/s 入口正是在这个窗口从
+ * vv=-1.4 弹到 +2.2 m/s，此后 minLandingTWR>1 保证再也回不来，见
+ * predictTouchdownVelocity 顶部 v≤0 入口哨兵的注释）。
+ *
+ * 修法是给"3→1"单独留一段死区：已经在 3 台时，margin1 要比 ENGINE_UPSHIFT_
+ * MARGIN 更负这么多才退回 1 台。取与 ENGINE_UPSHIFT_MARGIN 同量级（而非
+ * 另设一个独立调参的数）：两者要吸收的是同一件事——一次判定本身的噪声/
+ * 制导周期间的摆动——没有理由假设"退台"和"升台"两个方向的噪声量级不同。
+ * "3→1"方向不设更严格门槛没有下行风险：多留 3 台只是多一点推力冗余，
+ * 不像"1 台不够快"那样会直接撞地。
+ */
+const ENGINE_DOWNSHIFT_HYSTERESIS = 20
+
+/**
+ * 点火/台数判据用的推力折减系数（不影响实际点火后下达的推力指令）。
+ *
+ * `predictTouchdownVelocity` 是纯竖直一维模型（docs/03 §5.4），假设点火后
+ * 100% 推力全部投入竖直减速。真实执行有一处这个一维模型算不到的损耗：
+ * 20° 推力方向锥（`applyThrustConstraints` 的 coneHalfAngleRad）——只要还有
+ * 横向修正需求（本项目场景下几乎总是有，落点误差没收敛前 ZEM/ZEV 的横向
+ * 分量不会是零），最多只有 cos(20°)≈94% 的推力能落到竖直分量上。取
+ * cos(20°) 本身作为折减系数，是这处损耗唯一精确、不需要现场调参的量。
+ *
+ * 折减不能取太激进：实测把它调到 0.8（额外掺入点火斜坡的粗略估计）会让
+ * 判据比真实晚点火边界提前太多，点火后 3 台机的真实减速能力远超打折后的
+ * 预测，导致速度在触地前很高处就被打到零甚至转为爬升——1 台机在节流下限
+ * 时 TWR 仍 > 1（`minLandingTWR`，docs/01 §5.1），一旦垂直速度提前归零，
+ * 终端修正律没有办法把推力降到悬停以下，只能眼看着箭体被托着往上弹，
+ * 白白耗光推进剂做无意义的上下拉锯。docs/03 §5.4 的点火定义本来就是
+ * "v_full 由正穿零的时刻（即最晚可行点火点）"——点火本该尽量晚而不是尽量早，
+ * 只留精确对应方向锥损耗的余量，不再额外叠加点火斜坡这类经验估计。
+ *
+ * 与其把这处三维/执行机构细节掺进 predictTouchdownVelocity 本身（会污染
+ * docs/03 §5.4 定义的纯一维判据，也会破坏它与 landing.test.ts 独立验证的
+ * 自洽性），不如在"要不要点火、要不要升台数"这两个决策上统一按打折后的
+ * 推力算——一旦真的点火，`compute()` 里 `applyThrustConstraints` 仍然按
+ * 满推力算实际指令，折减只影响决策，不影响执行。
+ */
+const IGNITION_DECISION_THRUST_DERATE = Math.cos(20 * DEG)
+
+/**
+ * 发动机台数选择——docs/06 "链 3" 记录的原始缺陷：`landingEngineCount` 曾经是
+ * "全程锁死的台数"，选 1 就永远只给 1 台，哪怕入口速度远超 1 台的自杀燃烧边界
+ * 也不会升台数，触地时还剩数吨推进剂没烧完，不是没料而是推力上限不够。
+ *
+ * 语义改为"末段目标台数"：
+ *   - landingEngineCount === 3（3-1 模式，docs/03 §5.5）：语义不变，高速段 3 台，
+ *     低于 V_SWITCH_3TO1 降到 1 台做精细收尾——这是用户主动要的对比策略，
+ *     不受下面的物理判据影响。
+ *   - landingEngineCount === 1：不再无条件锁 1 台。用与 ignitionMargin/
+ *     solveIgnitionAltitude 完全相同的 predictTouchdownVelocity 反问一句
+ *     "现在立即以 1 台满推点火，还能不能在触地前停住"——答案是"不能"就必须
+ *     升到 3 台，这是 TWR_min > 1（docs/01 §5.1）在台数选择上的另一面，不是
+ *     可选策略。用同一个预测函数而不是任意速度阈值，是为了不重蹈"算边界时
+ *     按一种台数假设、执行时按另一种台数"的不自洽（docs/06 链 3 的教训），
+ *     并让判据自然覆盖 200~1000 m/s 的入口速度范围，而不是给某个具体速度写死。
+ */
+function selectEngineCount(
+  landingEngineCount: 1 | 3,
+  speed: number,
+  vertical: VerticalKinematics,
+  env: EnvironmentModel,
+  dryMass: number,
+  thrustScale: number,
+  previousCount: 1 | 3 | null,
+): 1 | 3 {
+  if (landingEngineCount === 3) {
+    return speed > V_SWITCH_3TO1 ? 3 : 1
+  }
+  const margin1 = predictTouchdownVelocity(vertical, env, {
+    engineCount: 1,
+    throttle: 1.0,
+    dryMass,
+    thrustScale: thrustScale * IGNITION_DECISION_THRUST_DERATE,
+  })
+  // 已在 3 台：门槛下移 ENGINE_DOWNSHIFT_HYSTERESIS，防止贴着 ENGINE_UPSHIFT_MARGIN
+  // 来回翻转（见 ENGINE_DOWNSHIFT_HYSTERESIS 注释）。之前不是 3 台（含首次调用，
+  // previousCount 为 null）时用原始门槛，不额外拖慢首次升台数的响应。
+  const threshold = previousCount === 3 ? ENGINE_UPSHIFT_MARGIN - ENGINE_DOWNSHIFT_HYSTERESIS : ENGINE_UPSHIFT_MARGIN
+  return margin1 > threshold ? 3 : 1
 }
 
-/** 终端模式目标下降率：高度越低，目标下降率越小，避免 t_go→0 的数值奇异。 */
-function terminalTargetSinkRate(altitude: number): number {
-  return -Math.min(2.0, 0.4 * Math.sqrt(Math.max(altitude, 0)))
+/**
+ * 终端修正（h < TERMINAL_ALTITUDE）不能用固定增益的 P 律去追一个下降率
+ * 目标——minLandingTWR 恒 > 1（docs/01 §5.1）意味着哪怕打到节流下限，推力
+ * 仍然净向上：P 律只要把速度砸到目标附近，指令值就会跌到 minThrust 对应
+ * 的加速度以下，被 applyThrustConstraints 的下限地板顶回 minThrust，执行
+ * 的减速比指令的更猛，一旦顶穿 v=0 变成上升，箭体在爬升状态下同样拿不到
+ * 低于 minThrust 的推力——这不是"暂时超调，回头能修正"，是真正的死路：
+ * 只要还在燃烧（engineCount≥1、throttle≥throttleMin），净加速度就恒为正
+ * （向上），箭体只能一路爬到燃料耗尽再自由落体砸毁。开发过程中的诊断脚本
+ * 复现过这个模式：h 从数十米一路弹到十万米量级，只因中途有一步把速度
+ * 砸成了 0。
+ *
+ * 换成对油门直接二分：假设从当前状态起以某个恒定油门一路烧到地面，找到
+ * 让触地速度落在一个**小的正值目标**（TERMINAL_TARGET_TOUCHDOWN_SPEED，
+ * 向下为正）而不是恰好零的那个油门——这与 solveIgnitionAltitude 用同一个
+ * predictTouchdownVelocity 做单调二分是同一个思路，只是自变量从"点火
+ * 高度"换成"油门"：油门越大，减速越猛，触地速度越负（早停）；油门越小，
+ * 减速越弱，触地速度越正（迟停/太快）。
+ *
+ * 不瞄准恰好零，是因为上面这段死路本身就是"零"这个目标点的邻域——TWR_min>1
+ * 意味着 v=0、h>0 是个不可能稳定停留的点，任何离散步长或积分误差把它
+ * 推过零一点点，就会从"还在下降"变成"回不了头地上升"。验收判据是
+ * "触地竖直速度 < 2 m/s"，不是恰好 0，把目标定在留有余量的小正值
+ * （目前 1.0 m/s）就是把工作点从这个不稳定边界上挪开，用验收判据本身
+ * 允许的误差换取对离散化/建模误差的鲁棒性。
+ *
+ * 用的是实际推力（`thrustScale` 原值，不打折）——这里已经是"点火之后要
+ * 不要下达这个动作"的执行决策，不是"要不要点火"的前置判断，折减系数
+ * （IGNITION_DECISION_THRUST_DERATE）只用于后者。
+ */
+const TERMINAL_TARGET_TOUCHDOWN_SPEED = 1.0 // m/s，向下为正，见上方注释
+
+function solveTerminalThrottle(
+  vertical: VerticalKinematics,
+  env: EnvironmentModel,
+  engineCount: 1 | 3,
+  dryMass: number,
+  thrustScale: number,
+  throttleMin: number,
+): { throttle: number; converged: boolean } {
+  const residual = (throttle: number): number =>
+    predictTouchdownVelocity(vertical, env, { engineCount, throttle, dryMass, thrustScale }) -
+    TERMINAL_TARGET_TOUCHDOWN_SPEED
+
+  const atMax = residual(1.0)
+  if (atMax >= 0) return { throttle: 1.0, converged: true } // 满油门都来不及，只能全开
+  const atMin = residual(throttleMin)
+  if (atMin <= 0) return { throttle: throttleMin, converged: true } // 最低油门都嫌早，直接给最低
+
+  const result = bisect(residual, throttleMin, 1.0, { tol: 1e-3, maxIter: 30 })
+  return { throttle: result.root, converged: result.converged }
+}
+
+/**
+ * t_go 的物理上限：竖直方向留给这次燃烧的时间预算，用"匀减速到零"的平均速度
+ * 近似（平均速度 = 初速度的一半），即 2h/|vv|。
+ *
+ * 动机（实测复现）：`solveTGo` 的通用定义域是 [0.5, 60]s（5.2 节），这个上限是
+ * 给通用的 ZEM/ZEV 场景留的，不特指着陆燃烧。当落点横向误差远超本次燃烧时间
+ * 内能纠正的范围（例如 boostback 留下的数十公里级偏差），代价函数在 τ 越大时
+ * 越小的方向上没有对手——牛顿迭代会一路推到 60s 这个上限并"收敛"在那里。
+ * 但着陆燃烧从这一刻起物理上根本等不到 60s：竖直方向的时间预算是 2h/|vv|
+ * 量级（实测 6.5km/900m/s 入口约 16s）。t_go 一旦被落点误差项拖到远超这个真实
+ * 预算，`zemZevAcceleration` 算出的指令幅值会被 6/tGo²、2/tGo 这两个随 tGo
+ * 增大而衰减的系数压得远低于实际可用推力——实测触地前推力只用到可用值的
+ * ~65%~70%（远未打满 throttle_max），不是"没有更多推力可用"，而是解算器
+ * 误以为还有充裕时间、根本没有请求更多推力。用这个物理上限去夹住 t_go，
+ * 保证无论落点误差多大，竖直方向的紧迫性不会被稀释。
+ *
+ * 只在 compute() 内对 solveTGo 的结果做后夹紧，不改 solveTGo 本身的定义域——
+ * 5.2 节的收敛性测试覆盖的是通用状态，不应该被着陆燃烧这个具体场景的物理
+ * 假设污染。
+ */
+function verticalTimeBudget(altitude: number, verticalSpeedUp: number): number {
+  const descentRate = Math.max(0, -verticalSpeedUp)
+  if (altitude <= 0 || descentRate < 1) return T_GO_MAX // 近乎无下降趋势，不额外收紧
+  return clamp((2 * altitude) / descentRate, T_GO_MIN, T_GO_MAX)
 }
 
 // ============================================================
@@ -414,8 +596,36 @@ export interface LandingGuidance {
   ignitionMargin(derived: DerivedState): number
 }
 
+/**
+ * 装配层 10Hz 制导采样与"阶段切换后要再等一个周期才轮到新阶段的 compute()"
+ * 这两层时序结构，会让"现在点火来不来得及"这个判断，到真正下达推力指令时
+ * 已经过去将近两个制导周期——在着陆燃烧的入口速度量级（数百 m/s）下，这段
+ * 延迟对应的高度降幅足以让 predictTouchdownVelocity 的余量摆动数十 m/s
+ * （该函数注释里的"3~4 (m/s)/m"）。这本该用一个"反应时间投影"来补偿：把
+ * ignitionMargin 评估的状态按自由落体向前推算这段延迟，再喂给
+ * predictTouchdownVelocity。
+ *
+ * 这里最终没有采用这个补偿，是因为它引入的迟早两难在本文件的两类验收口径
+ * 之间没有公共解：landing.test.ts 的闭环仿真按"制导每 dt=0.02s 就重新决策"
+ * 的连续口径验证 landing.ts 自身这套算法的物理自洽性（不模拟装配层的 10Hz
+ * 采样与阶段切换延迟），补偿量一旦按装配层的真实延迟（两个 10Hz 周期，
+ * 0.2s）标定，对这个更高频的连续口径就是过量的提前量——实测会把箭体推进
+ * TWR_min>1 的提前点火死结（900 m/s 用例从触地 4198 m/s 恶化为 OUT_OF_FUEL）；
+ * 补偿量若反过来按连续口径标定（更小），又不足以覆盖装配层的真实延迟，
+ * RTLS/ASDS 全流程仍然远超 2 m/s 验收线。装配层的这份延迟只应该由装配层
+ * 自己的判据缓冲（`sim/simulation.ts` 的 `IGNITION_MARGIN_RESERVE`，只读）
+ * 去吸收——那个常量本就是为"real-world 执行延迟"这类效应预留的，比在
+ * `predictTouchdownVelocity` 这个 landing.test.ts 独立验证的纯算法判据里
+ * 掺入一个只对某个调用场景成立的时间投影更合适。留在报告里给主进程：
+ * 当前 −20 m/s 不足以覆盖两个 10Hz 周期（约数十 m/s）的采样延迟，建议按
+ * 本文件 ignitionMargin 注释给出的量级加大。
+ */
+
 export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
   let prevTGo: number | null = null
+  // 供 selectEngineCount 的台数迟滞使用（见 ENGINE_DOWNSHIFT_HYSTERESIS 注释）；
+  // null 表示尚未选过台数（本次飞行的第一次 compute() 调用）。
+  let prevEngineCount: 1 | 3 | null = null
 
   function verticalKinematics(derived: DerivedState): VerticalKinematics {
     return {
@@ -425,19 +635,40 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     }
   }
 
+  /**
+   * 只供"点火/台数"判据使用（ignitionMargin、compute() 里的 margin/ignitionResult）。
+   * thrustScale 按 IGNITION_DECISION_THRUST_DERATE 打折——原因见该常量注释。
+   * 点火后 compute() 实际下达的推力指令走 applyThrustConstraints，用的是
+   * `ctx.config.thrustScale` 原值，不经过这里，不受这个折减影响。
+   */
   function touchdownOptionsFor(engineCount: 1 | 3): TouchdownPredictionOptions {
     return {
       engineCount,
       throttle: 1.0,
       dryMass: ctx.config.dryMass,
-      thrustScale: ctx.config.thrustScale,
+      thrustScale: ctx.config.thrustScale * IGNITION_DECISION_THRUST_DERATE,
     }
   }
 
+  /**
+   * 点火裕度一律按**最大可用台数**（3 台）预测，而不是按 `selectEngineCount`
+   * 当前选中的台数。
+   *
+   * 这个判据回答的问题是"现在是不是还能救回来的最后时刻"，那就必须用箭体
+   * 能拿出的最强减速能力去问——用弱的能力问，会得到"早就该点了"的答案。
+   *
+   * 更要命的是自指：`selectEngineCount` 内部要靠 `predictTouchdownVelocity`
+   * 判断"1 台够不够"，而这里又拿它选出的台数去算裕度，于是裕度成了台数的
+   * 函数、台数又是裕度的函数。实测后果是裕度曲线在台数翻转的那一刻出现跳变，
+   * 装配层的点火阈值只要跨过跳变口，点火高度就从 1.4 km 突跳到 10.1 km——
+   * 不是阈值敏感，是被判据自身的不连续放大的。按固定的最大台数算，曲线随
+   * 高度单调，阈值才有可解释的物理含义。
+   *
+   * 台数的实际选择不受影响：点火之后 `compute()` 仍按 `selectEngineCount`
+   * 决定这一周期真正点几台，低速段照常降到 1 台做精细收尾。
+   */
   function ignitionMargin(derived: DerivedState): number {
-    const speed = V.length(derived.enuVelocity)
-    const engineCount = selectEngineCount(ctx.config.landingEngineCount, speed)
-    return predictTouchdownVelocity(verticalKinematics(derived), ctx.env, touchdownOptionsFor(engineCount))
+    return predictTouchdownVelocity(verticalKinematics(derived), ctx.env, touchdownOptionsFor(MAX_LANDING_ENGINES))
   }
 
   function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
@@ -446,7 +677,17 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     const v = derived.enuVelocity
     const altitude = Math.max(0, derived.altitude)
     const speed = V.length(v)
-    const engineCount = selectEngineCount(ctx.config.landingEngineCount, speed)
+    const vertical = verticalKinematics(derived)
+    const engineCount = selectEngineCount(
+      ctx.config.landingEngineCount,
+      speed,
+      vertical,
+      ctx.env,
+      ctx.config.dryMass,
+      ctx.config.thrustScale,
+      prevEngineCount,
+    )
+    prevEngineCount = engineCount
     const mass = derived.mass
 
     const gravityMag = ctx.env.gravityMagnitude(altitude)
@@ -455,7 +696,9 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     const perEngineThrust = engineThrust(pressure, ctx.config.thrustScale)
 
     const touchdownOptions = touchdownOptionsFor(engineCount)
-    const vertical = verticalKinematics(derived)
+    // 与 ignitionMargin() 同一个预测函数，只是这里的引擎台数取本周期真正
+    // 选中的 engineCount，而不是固定 3 台——两者在"选中台数恰好是 3"时
+    // 应给出相同的数（landing.test.ts 有条一致性断言守着这一点）。
     const margin = predictTouchdownVelocity(vertical, ctx.env, touchdownOptions)
     const ignitionResult = solveIgnitionAltitude(vertical, ctx.env, touchdownOptions)
 
@@ -466,13 +709,60 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     let tGoIterations = 0
     let terminalMode = false
 
-    if (altitude < TERMINAL_ALTITUDE) {
+    // 即便打到节流下限，是否已经会在触地前把速度打过零——TWR_min>1
+    // （docs/01 §5.1）保证这一刻一旦出现就不可逆（见 predictTouchdownVelocity
+    // 顶部 v≤0 哨兵注释）。这比固定的 TERMINAL_ALTITUDE 更早、更精确地捕捉
+    // "该转入精确油门收敛"的时刻：只要节流下限本身已经绰绰有余
+    // （floorMargin<=0），继续按 ZEM/ZEV 的能量最优目标走，就是在把这份
+    // 富余的减速能力浪费成"v 提前归零、被 TWR_min>1 顶着爬升"的死结——
+    // 实测 350/900 m/s 入口的闭环仿真都是在 h 还远高于 TERMINAL_ALTITUDE
+    // 时就已经 floorMargin<=0，等到固定高度才切换已经来不及。用真实
+    // （非折减）thrustScale 与本周期实际选中的 engineCount，因为这里问的
+    // 是"照当前配置继续烧、只是把油门收到最低，会不会已经太多"，不是
+    // 点火决策那个更保守的问题。
+    const floorMargin = predictTouchdownVelocity(vertical, ctx.env, {
+      engineCount,
+      throttle: ctx.config.throttleMin,
+      dryMass: ctx.config.dryMass,
+      thrustScale: ctx.config.thrustScale,
+    })
+
+    if (altitude < TERMINAL_ALTITUDE || floorMargin <= 0) {
       terminalMode = true
-      const targetSink = terminalTargetSinkRate(altitude)
+      const throttleSolve = solveTerminalThrottle(
+        vertical,
+        ctx.env,
+        engineCount,
+        ctx.config.dryMass,
+        ctx.config.thrustScale,
+        ctx.config.throttleMin,
+      )
+      const verticalAccelCmd = (throttleSolve.throttle * engineCount * perEngineThrust) / mass
+      // 横向修正让位于竖直安全：终端模式的职责是"抑制横向机动，专注垂直速度
+      // 归零"（docs/03 §5.6 原文），不该跟刚解出来的竖直油门抢同一份推力预算。
+      //
+      // 只按方向锥角度（tan(20°)·verticalAccelCmd）钳横向不够：那只保证合成
+      // 向量落在 20° 锥内，不保证落在 applyThrustConstraints 的**幅值**上限
+      // 内——当 verticalAccelCmd 本身已经接近满推力可用值（throttleSolve.
+      // throttle 接近 1.0，"满油门都来不及"的那类局面）时，horizontal+vertical
+      // 合成幅值 = verticalAccelCmd/cos(20°) 会超过 maxThrust/mass，被
+      // applyThrustConstraints 的 throttle_max 幅值钳位整体等比缩小——缩小
+      // 的不只是横向，连刚才二分求出的、本该精确停住的竖直分量也被一起
+      // 稀释了（实测复现：RTLS 全流程在落点误差数万米量级、横向修正持续
+      // 顶格的工况下，终端模式全程 throttle_max 饱和，触地仍砸出 60+ m/s，
+      // 正是这个稀释）。用"幅值锥"（sqrt(可用最大幅值² − verticalAccelCmd²)）
+      // 与"角度锥"取更小者，保证合成向量同时满足两个约束，
+      // applyThrustConstraints 不需要再等比缩小，verticalAccelCmd 能被
+      // 原样保留。
+      const maxAccelAvail = (engineCount * perEngineThrust) / mass
+      const lateralCapByAngle = verticalAccelCmd * Math.tan(20 * DEG)
+      const lateralCapByMagnitude = Math.sqrt(Math.max(0, maxAccelAvail ** 2 - verticalAccelCmd ** 2))
+      const lateralCap = Math.min(lateralCapByAngle, lateralCapByMagnitude)
+      const lateralCmd = V.clampMagnitude(V.create(-TERMINAL_LATERAL_KP * v.x, -TERMINAL_LATERAL_KP * v.y, 0), lateralCap)
       aCmd = {
-        x: -TERMINAL_LATERAL_KP * v.x,
-        y: -TERMINAL_LATERAL_KP * v.y,
-        z: gravityMag + TERMINAL_KP * (targetSink - v.z),
+        x: lateralCmd.x,
+        y: lateralCmd.y,
+        z: verticalAccelCmd,
       }
     } else {
       const tGoResult = solveTGo(r, v, g, prevTGo ?? undefined)
@@ -483,6 +773,9 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
         // 牛顿迭代发散：回退到上一周期解，绝不把发散结果当有效值往下传
         tGoOut = prevTGo !== null ? clamp(prevTGo - 0.1, T_GO_MIN, T_GO_MAX) : T_GO_MIN
       }
+      // 物理上限夹紧（见 verticalTimeBudget 注释）：落点误差再大，也不能让
+      // 竖直方向的紧迫性被稀释成"还有 60s"的假象。
+      tGoOut = Math.min(tGoOut, verticalTimeBudget(altitude, v.z))
       prevTGo = tGoOut
 
       const zemZev = zemZevAcceleration(r, v, g, tGoOut)

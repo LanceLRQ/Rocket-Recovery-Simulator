@@ -21,10 +21,18 @@ export function computeLateralAccelCommand(e: Vec3, vLateral: Vec3, tGo: number,
   return V.sub(V.scale(e, kp / (tGoSafe * tGoSafe)), V.scale(vLateral, kd / tGoSafe))
 }
 
-/** 由横向加速度幅值反解所需攻角（docs/03 4.1 节，由 CN 反解）。 */
+/**
+ * 由横向加速度幅值反解所需攻角，由 CN(α)=2·sin(α)cos(α)=sin(2α) 反解。
+ *
+ * 分母不带多余的 ×2：CN_MAX = normalForceCoefficient(AOA_MAX) 本身已经是
+ * "2·sin·cos"，aLatMax = q̄·S·CN_MAX/m 与这里的反解必须严格互逆——把
+ * aLatMax 代回本函数必须精确解出 AOA_MAX，饱和时的攻角指令才不会失真。
+ * 之前的实现在分母里多乘了一次 2，导致饱和时反解出的攻角只有 AOA_MAX 的
+ * 一半左右（约 9.4° 而非 20°），横向操纵权能被腰斩。
+ */
 export function angleOfAttackForLateralAccel(aLatMag: number, mass: number, dynamicPressure: number, refArea: number): number {
   if (dynamicPressure * refArea < 1e-6) return 0
-  const ratio = clamp((aLatMag * mass) / (dynamicPressure * refArea * 2.0), -1, 1)
+  const ratio = clamp((aLatMag * mass) / (dynamicPressure * refArea), -1, 1)
   return Math.asin(ratio) / 2
 }
 

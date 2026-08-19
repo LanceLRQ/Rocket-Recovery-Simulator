@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DerivedState, EnvironmentModel, GeodeticSite, SimConfig, VehicleState } from '@/types'
 import { V, Q, DEG } from '@/core/math'
-import { defaultSimConfig } from '@/vehicle/falcon9'
+import { defaultSimConfig, normalForceCoefficient } from '@/vehicle/falcon9'
 import {
   allocateGridfins,
   angleOfAttackForLateralAccel,
@@ -94,6 +94,21 @@ describe('angleOfAttackForLateralAccel', () => {
     const a1 = angleOfAttackForLateralAccel(2, 30_000, 30_000, 7.2)
     const a2 = angleOfAttackForLateralAccel(5, 30_000, 30_000, 7.2)
     expect(a2).toBeGreaterThan(a1)
+  })
+
+  it('与 CN_MAX 严格互逆：把按 CN_MAX 算出的 aLatMax 代回本函数应精确解出 AOA_MAX', () => {
+    // CN(α)=2·sin(α)cos(α)=sin(2α)，aLatMax = q̄·S·CN_MAX/m 是正向公式；
+    // 本函数是它的反函数，两者必须严格互逆——回归用例：分母曾经多乘了一次 2，
+    // 导致这里只能解出约 AOA_MAX 的一半（9.4° 而非 20°），气动下降段的横向
+    // 操纵权能被腰斩，进而牵连全程姿态难以收敛到目标攻角。
+    const AOA_MAX = 20 * DEG
+    const CN_MAX = normalForceCoefficient(AOA_MAX)
+    const mass = 30_000
+    const dynamicPressure = 30_000
+    const refArea = 7.2
+    const aLatMax = (dynamicPressure * refArea * CN_MAX) / mass
+    const recovered = angleOfAttackForLateralAccel(aLatMax, mass, dynamicPressure, refArea)
+    expect(recovered).toBeCloseTo(AOA_MAX, 6)
   })
 })
 

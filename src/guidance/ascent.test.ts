@@ -8,6 +8,7 @@ import {
   computeMecoPropellantBudget,
   predictPeakDynamicPressure,
   estimateBoostbackDeltaV,
+  RTLS_PITCH_KICK_SCALE,
 } from './ascent'
 import { approximateFrames } from './predictor'
 
@@ -76,17 +77,34 @@ describe('姿态指令', () => {
     expect(V.angleBetween(dir, up)).toBeLessThan(1e-6)
   })
 
-  it('PITCH_KICK：俯仰偏置角度等于配置值，朝东向偏', () => {
+  it('PITCH_KICK（ASDS）：俯仰偏置角度等于配置值，朝东向偏', () => {
     // 断言对照 config().pitchKickAngle 而非硬编码角度——该值是阶段 3 的整定
     // 对象（从 docs 标称的 1.5° 调到 10°），测试要验证的是"实现遵循配置"，
     // 把某个具体数值焊进断言只会让每次整定都要改测试。
-    const cfg = config()
+    // ASDS 不经 RTLS_PITCH_KICK_SCALE 折减，姿态应严格等于面板配置值。
+    const cfg = config({ recoveryMode: 'ASDS' })
     const guidance = createAscentGuidance({ env: idealEnvironment(), config: cfg, targetSite: SITE, frames: approximateFrames })
     const cmd = guidance.compute(buildState({ phase: 'PITCH_KICK' }), buildDerived())
     const dir = Q.rotate(cmd.qCmd, V.create(1, 0, 0))
     const up = V.normalize(R_ECI)
     const angle = V.angleBetween(dir, up)
     expect(angle).toBeCloseTo(cfg.pitchKickAngle, 3)
+    // 偏置方向应带正的东向（+Y）分量
+    expect(dir.y).toBeGreaterThan(0)
+  })
+
+  it('PITCH_KICK（RTLS）：俯仰偏置角度按 RTLS_PITCH_KICK_SCALE 折减', () => {
+    // RTLS 剖面弹道需要更"抬"，折减系数见 ascent.ts 里 RTLS_PITCH_KICK_SCALE
+    // 的注释——MECO 预算修正后如实反映了返场 Δv 需求，若不同时改弹道形状，
+    // MECO 会提前触发到速度/高度都低于验收下限。断言对照导出的常量而非
+    // 硬编码比例，避免整定值调整后测试跟着失真。
+    const cfg = config({ recoveryMode: 'RTLS' })
+    const guidance = createAscentGuidance({ env: idealEnvironment(), config: cfg, targetSite: SITE, frames: approximateFrames })
+    const cmd = guidance.compute(buildState({ phase: 'PITCH_KICK' }), buildDerived())
+    const dir = Q.rotate(cmd.qCmd, V.create(1, 0, 0))
+    const up = V.normalize(R_ECI)
+    const angle = V.angleBetween(dir, up)
+    expect(angle).toBeCloseTo(cfg.pitchKickAngle * RTLS_PITCH_KICK_SCALE, 3)
     // 偏置方向应带正的东向（+Y）分量
     expect(dir.y).toBeGreaterThan(0)
   })

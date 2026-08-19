@@ -59,7 +59,7 @@ describe('aerodynamics：零攻角与 dragAcceleration 交叉验证', () => {
 })
 
 describe('aerodynamics：非零攻角产生法向力', () => {
-  it('法向力方向与气流侧向分量同向——细长体理论的直接结果', () => {
+  it('法向力方向与气流侧向分量反向——气动力反抗相对运动', () => {
     const aoaAngle = 5 * DEG
     const speed = 200
     const vAir = { x: speed * Math.cos(aoaAngle), y: 0, z: speed * Math.sin(aoaAngle) }
@@ -67,8 +67,12 @@ describe('aerodynamics：非零攻角产生法向力', () => {
     const result = aerodynamics(input)
 
     expect(result.aoa).toBeCloseTo(aoaAngle, 6)
-    // 轴向阻力沿 -X，侧向分量只能来自法向力，其符号应与来流的侧向分量一致
-    expect(result.force.z).toBeGreaterThan(0)
+    // 轴向阻力沿 -X，侧向分量只能来自法向力。这条断言原先写作"符号应与来流侧向
+    // 分量一致"并附注"细长体理论的直接结果"——那是错的，细长体理论给的是法向力
+    // **系数**的大小 CN≈2sinαcosα，并不规定方向；方向由"气动力阻碍相对运动"这条
+    // 更基本的性质决定。写反的后果不只是力的方向，还会把气动力矩整体翻号、使静
+    // 稳定性反向，箭尾朝前再入时从自稳变成发散（见下面的静稳定性用例组）。
+    expect(result.force.z).toBeLessThan(0)
   })
 
   it('姿态旋转 90° 后，法向力方向随箭体轴一起转动', () => {
@@ -80,6 +84,55 @@ describe('aerodynamics：非零攻角产生法向力', () => {
     const vAir = Q.rotate(q, vAirBody)
     const result = aerodynamics(baseInput({ vAir, q }))
     expect(result.aoa).toBeCloseTo(aoaAngle, 6)
+  })
+})
+
+describe('aerodynamics：法向力方向与静稳定性', () => {
+  // 这一组断言的是**绝对方向**，不是相对变化。原先整个测试文件只验了"力矩符号随
+  // 马赫数反转"这类相对关系，以及零攻角/零速度的退化情形——法向力整体反向也能
+  // 全部通过，缺陷因此潜伏到再入段才暴露（箭体翻滚、触地倾角 161°）。
+  it('法向力与横流速度反向——气动力必须反抗相对运动，不能对侧滑做正功', () => {
+    // 箭体纵轴 +X，速度带 +Y 侧滑分量。q=identity 时 BODY 系与 ECI 系重合。
+    const input = baseInput({ vAir: { x: 300, y: 40, z: 0 } })
+    const result = aerodynamics(input)
+
+    // 把合力里的法向分量摘出来（轴向分量沿 X，法向在 YZ 平面内）。
+    const lateralForce = { x: 0, y: result.force.y, z: result.force.z }
+    const crossflow = { x: 0, y: input.vAir.y, z: input.vAir.z }
+
+    expect(V.length(lateralForce)).toBeGreaterThan(0)
+    // 判据与任何构型假设无关：同向即做正功、凭空注入能量。
+    expect(V.dot(lateralForce, crossflow)).toBeLessThan(0)
+  })
+
+  it('箭尾朝前、压心在质心之后时产生恢复力矩——这是箭体再入能自稳的物理基础', () => {
+    // 再入姿态：箭体 +X（箭头）朝上，速度主要沿 −X（箭尾迎风），带 +Y 侧滑。
+    // 空箭质心靠近箭底（发动机重、贮箱空），压心在箭体中段，故 cp − com > 0。
+    const comOffset = 10
+    const input = baseInput({
+      vAir: { x: -800, y: 60, z: 0 },
+      atmosphere: atmosphereAt(20_000),
+      massProps: baseMassProps(comOffset),
+    })
+    const result = aerodynamics(input)
+
+    // 速度的 +Y 分量要被压回零，需要绕 −Z 转（把箭体 −X 端摆向来流）。
+    expect(result.moment.z).toBeLessThan(0)
+    expect(result.moment.y).toBeCloseTo(0, 8)
+  })
+
+  it('同一力矩在箭头朝前时是发散的——上升段静不稳定靠 TVC 稳定，这正是必须箭尾朝前再入的原因', () => {
+    // 与上一条同构，只把气流换成从箭头来。力矩方向只取决于横流方向与力臂符号，
+    // 与轴向流向无关，因此两种姿态下都是 −Z；但"哪个方向算恢复"是反的：
+    //   箭尾朝前 → 要把箭体 −X 端摆向来流 → 绕 −Z 转是恢复
+    //   箭头朝前 → 要把箭体 +X 端摆向来流 → 绕 +Z 转才是恢复，−Z 即发散
+    const input = baseInput({
+      vAir: { x: 800, y: 60, z: 0 },
+      atmosphere: atmosphereAt(20_000),
+      massProps: baseMassProps(10),
+    })
+    const result = aerodynamics(input)
+    expect(result.moment.z).toBeLessThan(0)
   })
 })
 

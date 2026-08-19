@@ -78,12 +78,17 @@ export function aerodynamics(input: AeroInput): AeroResult {
   const axialSign = vAirBody.x >= 0 ? 1 : -1
   const axialForceBody = V.scale(X_AXIS, -axialSign * cdTotal * dynamicPressure * refArea)
 
-  // 法向力方向取气流垂直于箭体轴分量（crossflow）的方向——细长体理论下，
-  // 法向力随气流被箭体轴偏转的方向而生，其相对质心的力矩是否为恢复力矩，
-  // 完全由质心-压心相对位置的力臂符号决定，不需要在这里额外判断稳定性。
+  // 法向力**反抗**横流（气流垂直于箭体轴的速度分量），与上面的轴向力同理——
+  // 气动力恒为阻碍相对运动的力，绝不能与横流同向：同向意味着对侧滑做正功、
+  // 凭空注入能量，且会把力矩符号整体翻转，使静稳定性反号。
+  //
+  // 力矩方向只取决于横流方向与力臂符号，与气流从箭头还是箭尾来无关；但"哪个
+  // 方向算恢复"随姿态而反：压心在质心之后（cp − com > 0）时，箭尾朝前是恢复
+  // 力矩、箭头朝前是发散力矩。这正是猎鹰 9 号必须箭尾朝前再入、而上升段只能
+  // 靠 TVC 稳定的物理原因，见 aerodynamics.test.ts 的静稳定性用例组。
   const crossflowBody: Vec3 = { x: 0, y: vAirBody.y, z: vAirBody.z }
   const crossflowDir = V.normalize(crossflowBody)
-  const normalForceBody = V.scale(crossflowDir, cn * dynamicPressure * refArea)
+  const normalForceBody = V.scale(crossflowDir, -cn * dynamicPressure * refArea)
 
   const forceBody = V.add(axialForceBody, normalForceBody)
   const force = Q.rotate(q, forceBody)

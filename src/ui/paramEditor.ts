@@ -9,6 +9,7 @@
 import type { RecoveryMode, SimConfig } from '@/types'
 import type { CameraMode } from '@/render'
 import type { UiCallbacks } from './index'
+import { DEG } from '@/core/math'
 
 export interface ParamEditorPanel {
   element: HTMLElement
@@ -218,6 +219,26 @@ export function createParamEditorPanel(
     '仿真倍速',
     { min: 0.25, max: 4, step: 0.25, initial: config.timeScale, format: (v) => `${v.toFixed(2)}x` },
     (value) => emit({ timeScale: value }),
+  )
+
+  // ---- 上升段弹道整定 ----
+  // 这两个门限决定 MECO 时的飞行路径角、高度与余料，是上升段弹道形状的主控参数。
+  // 改动只在下次飞行生效（本次飞行的 PITCH_KICK 阶段可能已经过去），点重跑即可。
+  const ascentHeader = el('div', 'ui-paramEditor__subheading', '上升段弹道（重跑后生效）')
+  body.appendChild(ascentHeader)
+
+  addRange(
+    body,
+    'Pitch Kick 偏置',
+    { min: 1, max: 15, step: 0.5, initial: config.pitchKickAngle / DEG, format: (v) => `${v.toFixed(1)}°` },
+    (value) => emit({ pitchKickAngle: value * DEG }),
+  )
+
+  addRange(
+    body,
+    '引力转弯触发',
+    { min: 1, max: 25, step: 0.5, initial: config.gravityTurnTrigger / DEG, format: (v) => `${v.toFixed(1)}°` },
+    (value) => emit({ gravityTurnTrigger: value * DEG }),
   )
 
   const gainsHeader = el('div', 'ui-paramEditor__subheading', '姿态控制增益（default，实时生效）')
