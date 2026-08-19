@@ -1,0 +1,123 @@
+/**
+ * 渲染层统一出口。
+ *
+ * 组装 scene / rocket / plume / world / trajectory / cameras，实现
+ * docs/04 第 6 节要求的 Renderer 接口。签名锁定，装配点在 src/main.ts（阶段 2）。
+ */
+
+import * as THREE from 'three'
+import type { ActuatorState, DerivedState, SimConfig, Vec3, VehicleState } from '@/types'
+import { createSceneContext } from './scene'
+import { RocketModel } from './rocket'
+import { PlumeSystem } from './plume'
+import { WorldScenery } from './world'
+import { TrajectoryTrail, toThreePoints } from './trajectory'
+import { CameraRig } from './cameras'
+import type { CameraMode } from './cameras'
+import { enuToThreeVector3 } from './adapters'
+
+export type { CameraMode } from './cameras'
+
+export interface Renderer {
+  update(state: VehicleState, derived: DerivedState, actuator: ActuatorState): void
+  setCameraMode(mode: CameraMode): void
+  resize(): void
+  dispose(): void
+  /**
+   * 以下为契约最小接口之外的扩展方法（结构化类型允许扩展，不破坏 Renderer 形状）。
+   * update() 的锁定签名不含制导层数据（predictor 输出、落点误差），渲染层又不得
+   * 依赖 guidance/*（docs/04 §8 依赖矩阵），因此预测轨迹与落点误差圈由外部
+   * （阶段 2 main.ts）在拿到 guidance 输出后主动调用注入。见交付报告「契约问题」。
+   */
+  setPredictedPath(pointsEnu: readonly Vec3[]): void
+  setImpactError(radiusM: number | null): void
+  resetTrajectory(): void
+}
+
+export function createRenderer(container: HTMLElement, config: SimConfig): Renderer {
+  const sceneContext = createSceneContext(container)
+  const rocket = new RocketModel()
+  const plume = new PlumeSystem(rocket)
+  const world = new WorldScenery(config.recoveryMode)
+  const trail = new TrajectoryTrail()
+
+  sceneContext.scene.add(world.object)
+  sceneContext.scene.add(rocket.object)
+  sceneContext.scene.add(trail.object)
+
+  const cameraRig = new CameraRig(sceneContext.renderer.domElement, new THREE.Vector3(0, 0, 0))
+
+  let lastT: number | null = null
+
+  function resize(): void {
+    const width = Math.max(1, container.clientWidth)
+    const height = Math.max(1, container.clientHeight)
+    sceneContext.resize(width, height)
+    cameraRig.resize(width, height)
+  }
+  resize()
+
+  function render(): void {
+    const active = cameraRig.getActiveCameras()
+    const renderer = sceneContext.renderer
+    const useScissor = active.length > 1
+    renderer.setScissorTest(useScissor)
+    for (const { camera, viewport } of active) {
+      renderer.setViewport(viewport.x, viewport.y, viewport.width, viewport.height)
+      if (useScissor) renderer.setScissor(viewport.x, viewport.y, viewport.width, viewport.height)
+      renderer.render(sceneContext.scene, camera)
+    }
+  }
+
+  function update(state: VehicleState, derived: DerivedState, actuator: ActuatorState): void {
+    const dt = lastT === null ? 0 : Math.max(0, state.t - lastT)
+    lastT = state.t
+
+    rocket.update(state, derived, actuator, dt)
+    plume.update(derived, actuator)
+
+    const position = enuToThreeVector3(derived.enuPosition)
+    trail.recordSample(position, state.phase)
+
+    cameraRig.update(dt, {
+      position: rocket.getBodyPosition(),
+      quaternion: rocket.getBodyQuaternion(),
+      onboardLocalOffset: rocket.getOnboardCameraOffset(),
+    })
+
+    render()
+  }
+
+  function setCameraMode(mode: CameraMode): void {
+    cameraRig.setMode(mode)
+    cameraRig.resize(
+      Math.max(1, container.clientWidth),
+      Math.max(1, container.clientHeight),
+    )
+  }
+
+  function setPredictedPath(pointsEnu: readonly Vec3[]): void {
+    trail.setPredictedPath(toThreePoints(pointsEnu))
+  }
+
+  function setImpactError(radiusM: number | null): void {
+    trail.setImpactError(radiusM)
+  }
+
+  function resetTrajectory(): void {
+    trail.reset()
+    rocket.reset()
+    lastT = null
+  }
+
+  function dispose(): void {
+    rocket.dispose()
+    plume.dispose()
+    world.dispose()
+    trail.dispose()
+    cameraRig.dispose()
+    sceneContext.dispose()
+  }
+
+  return { update, setCameraMode, resize, dispose, setPredictedPath, setImpactError, resetTrajectory }
+}

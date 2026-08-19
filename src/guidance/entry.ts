@@ -1,0 +1,212 @@
+/**
+ * 再入段制导（docs/03 第 3 节）：再入点火的目标是热防护而非落点精度。
+ * 一维反解燃烧时长，使 40km 高度处的速度落到目标值，同时对峰值动压做保护。
+ */
+
+import type { DerivedState, GuidanceCommand, GuidanceDebug, RecoveryMode, Vec3, VehicleState } from '@/types'
+import { V, bisect } from '@/core/math'
+import { engineIsp, engineThrust, massFlowRate } from '@/vehicle/falcon9'
+import {
+  attitudeFromEnuThrustDirection,
+  predictStateAtAltitude,
+  rk2BallisticStep,
+  type BallisticState,
+  type GuidanceContext,
+} from './predictor'
+
+const ENGINE_COUNT = 3
+const BURN_STEP_DT = 0.2
+const TARGET_ALTITUDE = 40_000 // m，docs/03 第 3 节
+export const ENTRY_TRIGGER_ALTITUDE = 70_000 // m
+export const ENTRY_VELOCITY_LIMIT = 1_100 // m/s，docs：v_limit ≈ 1,100 m/s
+const MAX_BURN_DURATION = 40 // s，docs 典型值 ~20~30s，留余量
+const PEAK_Q_LIMIT = 70_000 // Pa，docs/03 第 3 节
+const PEAK_Q_SCAN_HORIZON = 60 // s
+const PEAK_Q_SCAN_DT = 0.5
+const BURN_EXTENSION_STEP = 2 // s，超过峰值动压保护限值时的延长步长
+const MAX_EXTENSION_ATTEMPTS = 5
+
+function targetVelocity(recoveryMode: RecoveryMode): number {
+  return recoveryMode === 'RTLS' ? 1_000 : 1_100
+}
+
+/** 3 台机沿反向速度矢量（retrograde）减速燃烧 burnDuration 秒，返回燃烧结束时的弹道状态。 */
+function simulateEntryBurn(
+  position: Vec3,
+  velocity: Vec3,
+  mass: number,
+  burnDuration: number,
+  ctx: GuidanceContext,
+): BallisticState {
+  let pos = V.clone(position)
+  let vel = V.clone(velocity)
+  let m = mass
+  let remaining = Math.max(0, burnDuration)
+
+  while (remaining > 0) {
+    if (m <= ctx.config.dryMass) break
+
+    const dt = Math.min(BURN_STEP_DT, remaining)
+    const altitude = Math.max(0, pos.z)
+    const pressure = ctx.env.atmosphere(altitude).pressure
+    const thrust = ENGINE_COUNT * engineThrust(pressure, ctx.config.thrustScale)
+    const isp = engineIsp(pressure)
+    const g = ctx.env.gravityMagnitude(altitude)
+    const speed = V.length(vel)
+    const dragMag = ctx.env.dragAcceleration(altitude, speed, m)
+    const dragAccel = speed > 1e-6 ? V.scale(V.normalize(vel), -dragMag) : V.zero()
+    const thrustDir = speed > 1e-6 ? V.normalize(V.negate(vel)) : V.create(0, 0, 1)
+    const accel = V.add(V.add(V.scale(thrustDir, thrust / m), V.create(0, 0, -g)), dragAccel)
+
+    vel = V.add(vel, V.scale(accel, dt))
+    pos = V.add(pos, V.scale(vel, dt))
+    m = Math.max(m - massFlowRate(thrust, isp) * dt, ctx.config.dryMass)
+    remaining -= dt
+  }
+
+  return { t: 0, position: pos, velocity: vel, mass: m }
+}
+
+/** 燃烧 burnDuration 秒后继续无动力下坠，返回到达 40km 高度时的速度大小 (m/s)。 */
+export function speedAt40km(position: Vec3, velocity: Vec3, mass: number, burnDuration: number, ctx: GuidanceContext): number {
+  const afterBurn = simulateEntryBurn(position, velocity, mass, burnDuration, ctx)
+  const crossing = predictStateAtAltitude(afterBurn, TARGET_ALTITUDE, ctx.env)
+  return V.length(crossing.state.velocity)
+}
+
+/**
+ * 燃烧后继续无动力下坠，扫描一段时间内的动压峰值——再入点火真正关心的
+ * 是"减速够不够快，能不能在稠密大气层前把速度压下来"，需要看燃烧结束后
+ * 继续下坠一段的动压走势，而不只是燃烧瞬间的值。
+ */
+function predictPeakDynamicPressureAfterBurn(afterBurn: BallisticState, ctx: GuidanceContext): number {
+  let s = afterBurn
+  const density0 = ctx.env.atmosphere(Math.max(s.position.z, 0)).density
+  let peak = 0.5 * density0 * V.lengthSq(s.velocity)
+  const steps = PEAK_Q_SCAN_HORIZON / PEAK_Q_SCAN_DT
+  for (let i = 0; i < steps; i++) {
+    s = rk2BallisticStep(s, ctx.env, PEAK_Q_SCAN_DT)
+    if (s.position.z <= 0) break
+    const density = ctx.env.atmosphere(s.position.z).density
+    const q = 0.5 * density * V.lengthSq(s.velocity)
+    if (q > peak) peak = q
+  }
+  return peak
+}
+
+export interface EntryBurnSolveResult {
+  tBurn: number
+  converged: boolean
+  iterations: number
+  peakDynamicPressure: number
+}
+
+/**
+ * 一维二分法反解燃烧时长（docs/03 第 3 节），随后检查峰值动压：超限时按
+ * 固定步长延长燃烧时间——延长燃烧等价于把 40km 处的目标速度压得更低，
+ * 直接在"燃烧时长"这一个变量上做扩展，避免再引入第二个求解维度。
+ */
+export function solveEntryBurnDuration(
+  position: Vec3,
+  velocity: Vec3,
+  mass: number,
+  ctx: GuidanceContext,
+): EntryBurnSolveResult {
+  const vTarget = targetVelocity(ctx.config.recoveryMode)
+  const residual = (tBurn: number) => speedAt40km(position, velocity, mass, tBurn, ctx) - vTarget
+
+  const f0 = residual(0)
+  let tBurn: number
+  let converged: boolean
+  let iterations = 0
+  if (f0 <= 0) {
+    // 当前速度已经不超过目标值，不需要点火
+    tBurn = 0
+    converged = true
+  } else {
+    const fMax = residual(MAX_BURN_DURATION)
+    if (fMax >= 0) {
+      // 即使烧满上限也降不到目标速度：取上限作为尽力而为的解
+      tBurn = MAX_BURN_DURATION
+      converged = false
+    } else {
+      const result = bisect(residual, 0, MAX_BURN_DURATION, { tol: 0.5, maxIter: 30 })
+      tBurn = result.root
+      converged = result.converged
+      iterations = result.iterations
+    }
+  }
+
+  let afterBurn = simulateEntryBurn(position, velocity, mass, tBurn, ctx)
+  let peakQ = predictPeakDynamicPressureAfterBurn(afterBurn, ctx)
+  let extensions = 0
+  while (peakQ > PEAK_Q_LIMIT && tBurn < MAX_BURN_DURATION && extensions < MAX_EXTENSION_ATTEMPTS) {
+    tBurn = Math.min(MAX_BURN_DURATION, tBurn + BURN_EXTENSION_STEP)
+    afterBurn = simulateEntryBurn(position, velocity, mass, tBurn, ctx)
+    peakQ = predictPeakDynamicPressureAfterBurn(afterBurn, ctx)
+    extensions++
+  }
+
+  return { tBurn, converged, iterations: iterations + extensions, peakDynamicPressure: peakQ }
+}
+
+/** 供状态机判断 COAST → ENTRY_BURN 转换：h < 70km 且预测 40km 处速度超限。 */
+export function shouldTriggerEntryBurn(derived: DerivedState, ctx: GuidanceContext): boolean {
+  if (derived.altitude >= ENTRY_TRIGGER_ALTITUDE) return false
+  const crossing = predictStateAtAltitude(
+    { t: 0, position: derived.enuPosition, velocity: derived.enuVelocity, mass: derived.mass },
+    TARGET_ALTITUDE,
+    ctx.env,
+  )
+  return V.length(crossing.state.velocity) > ENTRY_VELOCITY_LIMIT
+}
+
+export interface EntryGuidance {
+  compute(state: VehicleState, derived: DerivedState): GuidanceCommand
+}
+
+export function createEntryGuidance(ctx: GuidanceContext): EntryGuidance {
+  function compute(_state: VehicleState, derived: DerivedState): GuidanceCommand {
+    const position = derived.enuPosition
+    const velocity = derived.enuVelocity
+    const mass = derived.mass
+
+    const solved = solveEntryBurnDuration(position, velocity, mass, ctx)
+    const burning = solved.tBurn > 0.05
+    const thrustDir = V.length(velocity) > 1e-6 ? V.normalize(V.negate(velocity)) : V.create(0, 0, 1)
+    const qCmd = attitudeFromEnuThrustDirection(thrustDir, ctx.targetSite)
+
+    const saturated: string[] = []
+    if (!solved.converged) saturated.push('burn_duration_max')
+    if (solved.peakDynamicPressure > PEAK_Q_LIMIT) saturated.push('dynamic_pressure_limit')
+
+    const vTarget = targetVelocity(ctx.config.recoveryMode)
+    const reason = burning
+      ? `再入减速燃烧 ${solved.tBurn.toFixed(1)}s（目标 40km 处速度 ${vTarget}m/s），预测峰值动压 ${(
+          solved.peakDynamicPressure / 1000
+        ).toFixed(1)}kPa${saturated.length > 0 ? `（${saturated.join('/')}）` : ''}`
+      : `当前速度已满足 40km 处限速要求，无需点火`
+
+    const debug: GuidanceDebug = {
+      tGo: NaN,
+      zem: NaN,
+      zev: NaN,
+      ignitionMargin: NaN,
+      impactPointError: NaN,
+      saturated,
+      iterations: solved.iterations,
+      reason,
+    }
+
+    return {
+      phase: 'ENTRY_BURN',
+      aCmd: V.zero(),
+      qCmd,
+      engineCount: burning ? 3 : 0,
+      throttle: burning ? 1.0 : 0,
+      debug,
+    }
+  }
+
+  return { compute }
+}

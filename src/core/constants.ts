@@ -28,7 +28,7 @@ export const SITES = {
     longitude: -80.604_333,
     elevation: 3,
   },
-  /** 着陆区 LZ-1，RTLS 目标点，距发射工位约 9 km */
+  /** 着陆区 LZ-1（CCSFS SLC-13），RTLS 目标点，距 LC-39A 约 14.8 km */
   landingZone: {
     name: 'LZ-1',
     latitude: 28.485_833,
@@ -58,11 +58,21 @@ export const ATMOSPHERE = {
   gasConstant: 287.052_87,
   /** 比热比 */
   gamma: 1.4,
-  /** 模型有效上界 (m)。超出后密度按指数衰减外推 */
+  /** 模型有效上界 (m，几何高度)。超出后密度按指数衰减外推 */
   ceiling: 86_000,
   /**
-   * 分层基准表：几何高度下界 (m)、温度递减率 (K/m)、层底温度 (K)、层底压强 (Pa)。
+   * 位势高度换算用的有效地球半径 (m)，US1976 定义值。
+   * H = r₀·Z / (r₀ + Z)，其中 Z 为几何高度、H 为位势高度。
+   */
+  geopotentialRadius: 6_356_766,
+  /**
+   * 分层基准表：位势高度下界 (m)、温度递减率 (K/m)、层底温度 (K)、层底压强 (Pa)。
    * 数据取自 US Standard Atmosphere 1976 标准表。
+   *
+   * ⚠️ baseAltitude 是**位势高度**（geopotential altitude），不是几何高度。
+   *    US1976 的分层与气压公式都以位势高度为自变量，这样才能把 g 当常数处理。
+   *    查表前必须先用 geopotentialRadius 把几何高度转为位势高度，否则高层偏差显著：
+   *    位势 71 km 对应几何 71.802 km，忽略转换等于把剖面整体错位约 800 m。
    */
   layers: [
     { baseAltitude: 0, lapseRate: -0.0065, baseTemperature: 288.15, basePressure: 101_325 },

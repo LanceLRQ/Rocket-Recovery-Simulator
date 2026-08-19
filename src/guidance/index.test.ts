@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest'
+import type { DerivedState, EnvironmentModel, GeodeticSite, Phase, SimConfig, VehicleState } from '@/types'
+import { V, Q } from '@/core/math'
+import { defaultSimConfig } from '@/vehicle/falcon9'
+import { createGuidance } from './index'
+
+function idealEnvironment(): EnvironmentModel {
+  return {
+    gravityMagnitude: () => 9.81,
+    dragAcceleration: () => 0,
+    atmosphere: () => ({ density: 1.0, pressure: 50_000, temperature: 250, speedOfSound: 300 }),
+  }
+}
+
+const SITE: GeodeticSite = { name: 'lz1', latitude: 28.5, longitude: -80.5, elevation: 0 }
+
+function config(overrides: Partial<SimConfig> = {}): SimConfig {
+  return { ...defaultSimConfig(), ...overrides }
+}
+
+function buildState(phase: Phase, overrides: Partial<VehicleState> = {}): VehicleState {
+  return {
+    t: 100,
+    r: V.create(6_378_137, 0, 5),
+    v: V.create(100, 200, 50),
+    q: Q.identity(),
+    w: V.zero(),
+    mProp: 50_000,
+    mRcs: 100,
+    phase,
+    ...overrides,
+  }
+}
+
+function buildDerived(overrides: Partial<DerivedState> = {}): DerivedState {
+  return {
+    altitude: 20_000,
+    downrange: 0,
+    speed: 400,
+    groundSpeed: 400,
+    verticalSpeed: -100,
+    mach: 1.0,
+    dynamicPressure: 10_000,
+    axialAccel: 1,
+    aoa: 0,
+    mass: 40_000,
+    airDensity: 1.0,
+    pitch: 0,
+    yaw: 0,
+    roll: 0,
+    enuPosition: V.create(1000, 500, 20_000),
+    enuVelocity: V.create(-50, -20, -100),
+    ...overrides,
+  }
+}
+
+describe('createGuidance 阶段路由', () => {
+  const activePhases: Phase[] = ['LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'BOOSTBACK', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'LEG_DEPLOY']
+
+  it.each(activePhases)('%s 阶段返回同名 phase、有限的 aCmd 与 qCmd', (phase) => {
+    const guidance = createGuidance({ env: idealEnvironment(), config: config({ recoveryMode: 'RTLS' }), targetSite: SITE })
+    const cmd = guidance.compute(buildState(phase), buildDerived())
+    expect(cmd.phase).toBe(phase)
+    expect(V.isFinite(cmd.aCmd)).toBe(true)
+    expect(Q.isFinite(cmd.qCmd)).toBe(true)
+    expect(cmd.throttle).toBeGreaterThanOrEqual(0)
+    expect(cmd.throttle).toBeLessThanOrEqual(1)
+  })
+
+  const idlePhases: Phase[] = ['PRELAUNCH', 'MECO', 'SEPARATION', 'FLIP', 'COAST', 'TOUCHDOWN', 'FAILED']
+
+  it.each(idlePhases)('%s 阶段输出零推力、姿态有限的占位指令', (phase) => {
+    const guidance = createGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE })
+    const cmd = guidance.compute(buildState(phase), buildDerived())
+    expect(cmd.phase).toBe(phase)
+    expect(cmd.throttle).toBe(0)
+    expect(cmd.engineCount).toBe(0)
+    expect(Q.isFinite(cmd.qCmd)).toBe(true)
+    expect(cmd.debug.reason.length).toBeGreaterThan(0)
+  })
+
+  it('ASDS 模式下 BOOSTBACK 阶段跳过返场燃烧，输出零推力', () => {
+    const guidance = createGuidance({ env: idealEnvironment(), config: config({ recoveryMode: 'ASDS' }), targetSite: SITE })
+    const cmd = guidance.compute(buildState('BOOSTBACK'), buildDerived())
+    expect(cmd.throttle).toBe(0)
+    expect(cmd.engineCount).toBe(0)
+    expect(cmd.debug.reason).toContain('ASDS')
+  })
+
+  it('RTLS 模式下 BOOSTBACK 阶段正常执行返场燃烧（非零推力或已收敛关机）', () => {
+    const guidance = createGuidance({ env: idealEnvironment(), config: config({ recoveryMode: 'RTLS' }), targetSite: SITE })
+    const cmd = guidance.compute(buildState('BOOSTBACK'), buildDerived({ altitude: 80_000, enuPosition: V.create(-9000, 0, 80_000), enuVelocity: V.create(-1800, 0, 50) }))
+    expect(cmd.engineCount === 3 || cmd.engineCount === 0).toBe(true)
+    expect(cmd.debug.reason).not.toContain('ASDS')
+  })
+
+  it('LIFTOFF 与静止状态（v=0）下不因除零产生 NaN', () => {
+    const guidance = createGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE })
+    const cmd = guidance.compute(buildState('LIFTOFF', { v: V.zero() }), buildDerived({ speed: 0, verticalSpeed: 0, enuVelocity: V.zero() }))
+    expect(V.isFinite(cmd.aCmd)).toBe(true)
+    expect(Q.isFinite(cmd.qCmd)).toBe(true)
+  })
+})

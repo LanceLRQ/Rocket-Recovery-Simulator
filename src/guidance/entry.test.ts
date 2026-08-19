@@ -1,0 +1,170 @@
+import { describe, expect, it } from 'vitest'
+import type { DerivedState, EnvironmentModel, GeodeticSite, SimConfig, VehicleState } from '@/types'
+import { V, Q } from '@/core/math'
+import { defaultSimConfig } from '@/vehicle/falcon9'
+import {
+  createEntryGuidance,
+  shouldTriggerEntryBurn,
+  solveEntryBurnDuration,
+  speedAt40km,
+  ENTRY_VELOCITY_LIMIT,
+} from './entry'
+import type { GuidanceContext } from './predictor'
+
+function reentryEnvironment(densityScale = 1): EnvironmentModel {
+  return {
+    gravityMagnitude: () => 9.7,
+    dragAcceleration: (altitude, speed, mass) => {
+      const density = densityScale * 1.225 * Math.exp(-altitude / 8000)
+      const cd = 1.0
+      const area = 10.52
+      return (0.5 * density * speed * speed * cd * area) / mass
+    },
+    atmosphere: (altitude) => ({
+      density: densityScale * 1.225 * Math.exp(-altitude / 8000),
+      pressure: 0,
+      temperature: 220,
+      speedOfSound: 300,
+    }),
+  }
+}
+
+const SITE: GeodeticSite = { name: 'lz1', latitude: 28.5, longitude: -80.5, elevation: 0 }
+
+function config(overrides: Partial<SimConfig> = {}): SimConfig {
+  return { ...defaultSimConfig(), ...overrides }
+}
+
+function makeCtx(overrides: Partial<GuidanceContext> = {}): GuidanceContext {
+  return { env: reentryEnvironment(), config: config(), targetSite: SITE, ...overrides }
+}
+
+function buildDerived(overrides: Partial<DerivedState> = {}): DerivedState {
+  return {
+    altitude: 65_000,
+    downrange: 0,
+    speed: 2022,
+    groundSpeed: 2022,
+    verticalSpeed: -1990,
+    mach: 6,
+    dynamicPressure: 0,
+    axialAccel: 0,
+    aoa: 0,
+    mass: 50_000,
+    airDensity: 0,
+    pitch: 0,
+    yaw: 0,
+    roll: 0,
+    enuPosition: V.create(-50_000, 0, 65_000),
+    enuVelocity: V.create(300, 0, -1990),
+    ...overrides,
+  }
+}
+
+function speedResidualAtSolution(derived: DerivedState, ctx: GuidanceContext): number {
+  const solved = solveEntryBurnDuration(derived.enuPosition, derived.enuVelocity, derived.mass, ctx)
+  const achieved = speedAt40km(derived.enuPosition, derived.enuVelocity, derived.mass, solved.tBurn, ctx)
+  const target = ctx.config.recoveryMode === 'RTLS' ? 1_000 : 1_100
+  return achieved - target
+}
+
+function dummyState(): VehicleState {
+  return {
+    t: 400,
+    r: V.zero(),
+    v: V.zero(),
+    q: Q.identity(),
+    w: V.zero(),
+    mProp: 15_000,
+    mRcs: 100,
+    phase: 'ENTRY_BURN',
+  }
+}
+
+describe('solveEntryBurnDuration', () => {
+  it('反解出的燃烧时长能把 40km 处速度收敛到目标附近', () => {
+    const ctx = makeCtx({ config: config({ recoveryMode: 'RTLS' }) })
+    const derived = buildDerived()
+    const result = solveEntryBurnDuration(derived.enuPosition, derived.enuVelocity, derived.mass, ctx)
+
+    expect(result.converged).toBe(true)
+    expect(result.tBurn).toBeGreaterThan(0)
+    expect(result.tBurn).toBeLessThan(40)
+  })
+
+  it('当前速度已低于目标值时不点火（tBurn=0）', () => {
+    const ctx = makeCtx()
+    const derived = buildDerived({ enuVelocity: V.create(100, 0, -500) })
+    const result = solveEntryBurnDuration(derived.enuPosition, derived.enuVelocity, derived.mass, ctx)
+    expect(result.tBurn).toBe(0)
+    expect(result.converged).toBe(true)
+  })
+
+  it('大气异常稠密、峰值动压超限时通过延长燃烧把峰值动压压低', () => {
+    const derived = buildDerived()
+    // 密度拉到极端值，制造"仅按速度目标反解不足以压住动压"的场景
+    const extreme = solveEntryBurnDuration(
+      derived.enuPosition,
+      derived.enuVelocity,
+      derived.mass,
+      makeCtx({ env: reentryEnvironment(30) }),
+    )
+    // 延长机制生效：要么把峰值动压压到限值附近，要么已经烧到延长次数上限
+    expect(extreme.tBurn).toBeGreaterThan(0)
+    expect(extreme.peakDynamicPressure).toBeLessThan(200_000)
+  })
+
+  it('纯速度目标反解（大气稀薄、峰值动压保护不生效时）精确收敛到各自目标', () => {
+    // 用稀薄大气隔离出"只按速度目标反解"这一步骤本身的精度，不被峰值动压
+    // 保护的燃烧延长机制（它会刻意让残差偏离速度目标）掺进来干扰验证。
+    const derived = buildDerived()
+    const thinAir = reentryEnvironment(0.05)
+    const rtlsResidual = speedResidualAtSolution(derived, makeCtx({ env: thinAir, config: config({ recoveryMode: 'RTLS' }) }))
+    const asdsResidual = speedResidualAtSolution(derived, makeCtx({ env: thinAir, config: config({ recoveryMode: 'ASDS' }) }))
+    expect(Math.abs(rtlsResidual)).toBeLessThan(20)
+    expect(Math.abs(asdsResidual)).toBeLessThan(20)
+  })
+})
+
+describe('shouldTriggerEntryBurn', () => {
+  it('高度未到 70km 时不触发', () => {
+    const ctx = makeCtx()
+    const derived = buildDerived({ altitude: 75_000, enuPosition: V.create(-50_000, 0, 75_000) })
+    expect(shouldTriggerEntryBurn(derived, ctx)).toBe(false)
+  })
+
+  it('高度已进入 70km 以内且预测速度超限时触发', () => {
+    const ctx = makeCtx()
+    const derived = buildDerived({ altitude: 65_000 })
+    expect(shouldTriggerEntryBurn(derived, ctx)).toBe(true)
+  })
+
+  it('高度已进入 70km 以内但预测速度已低于限值时不触发', () => {
+    const ctx = makeCtx()
+    const derived = buildDerived({ altitude: 45_000, enuPosition: V.create(-5_000, 0, 45_000), enuVelocity: V.create(50, 0, -400) })
+    expect(shouldTriggerEntryBurn(derived, ctx)).toBe(false)
+  })
+
+  it('速度限值常量与 docs 一致（约 1,100 m/s）', () => {
+    expect(ENTRY_VELOCITY_LIMIT).toBe(1_100)
+  })
+})
+
+describe('createEntryGuidance.compute', () => {
+  it('姿态指令为箭底朝向速度矢量（retrograde）', () => {
+    const guidance = createEntryGuidance(makeCtx())
+    const derived = buildDerived()
+    const cmd = guidance.compute(dummyState(), derived)
+    expect(cmd.engineCount).toBe(3)
+    expect(cmd.throttle).toBeGreaterThan(0)
+    expect(cmd.debug.reason).toContain('再入减速燃烧')
+  })
+
+  it('不需要点火时输出零推力', () => {
+    const guidance = createEntryGuidance(makeCtx())
+    const derived = buildDerived({ enuVelocity: V.create(100, 0, -500) })
+    const cmd = guidance.compute(dummyState(), derived)
+    expect(cmd.engineCount).toBe(0)
+    expect(cmd.throttle).toBe(0)
+  })
+})

@@ -140,15 +140,25 @@ export interface DerivedState {
   mass: number
   /** 大气密度 (kg/m³) */
   airDensity: number
-  /** 俯仰角 (rad)，相对当地水平面 */
+  /**
+   * 俯仰角 (rad)：箭体纵轴（指向箭头一端）相对当地水平面的**仰角**。
+   * 0 = 水平，+π/2 = 垂直向上，−π/2 = 垂直向下。
+   */
   pitch: number
-  /** 偏航角 (rad) */
+  /**
+   * 偏航角 (rad)：箭体纵轴在当地水平面内的**罗盘方位角**。
+   * 0 = 指向正北，+π/2 = 指向正东（自北顺时针为正）。
+   */
   yaw: number
-  /** 滚转角 (rad) */
+  /** 滚转角 (rad)：绕箭体纵轴的转角，自箭尾朝箭头看去顺时针为正。 */
   roll: number
-  /** 相对目标着陆点的 ENU 位置 (m) */
+  /**
+   * 相对目标着陆点的 ENU 位置 (m)。
+   * **分量语义固定为 x = East（东）、y = North（北）、z = Up（上）**，
+   * 全项目一致，渲染层与制导层都依赖这个约定。
+   */
   enuPosition: Vec3
-  /** 相对目标着陆点的 ENU 速度 (m/s) */
+  /** 相对目标着陆点的 ENU 速度 (m/s)，分量语义同 enuPosition。 */
   enuVelocity: Vec3
 }
 
@@ -263,6 +273,36 @@ export interface MassProperties {
   comOffset: number
   /** 主惯量 (kg·m²)：x 为绕箭体轴的滚转惯量，y/z 为横向惯量 */
   inertia: Vec3
+}
+
+/** 地面站点的大地坐标。发射场、着陆区、驳船都用它描述。 */
+export interface GeodeticSite {
+  readonly name: string
+  /** 纬度 (deg)，北为正 */
+  readonly latitude: number
+  /** 经度 (deg)，东为正 */
+  readonly longitude: number
+  /** 海拔 (m) */
+  readonly elevation: number
+}
+
+/**
+ * 环境模型的最小接口。
+ *
+ * 制导层的弹道预报器通过它访问重力与阻力，而不直接依赖 physics 的具体实现。
+ * 这样做有两个好处：制导算法可以在理想环境（无阻力、常重力）下用解析解验证；
+ * 制导与物理两层能够独立开发与替换。
+ */
+export interface EnvironmentModel {
+  /** 给定海拔的重力加速度大小 (m/s²)，恒为正 */
+  gravityMagnitude(altitude: number): number
+  /**
+   * 给定海拔、速率与质量下的阻力加速度大小 (m/s²)，恒为正，方向与速度相反。
+   * 供一维快速预报使用，不考虑姿态与攻角。
+   */
+  dragAcceleration(altitude: number, speed: number, mass: number): number
+  /** 给定海拔的大气状态 */
+  atmosphere(altitude: number): AtmosphereState
 }
 
 /** 大气状态。 */
