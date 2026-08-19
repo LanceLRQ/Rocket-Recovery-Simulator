@@ -36,6 +36,16 @@ export interface StateMachineOptions {
    * 穿越速度、导致提前点火，精度不足以支撑增益整定。
    */
   shouldTriggerEntryBurn?: () => boolean
+  /**
+   * 返场燃烧收敛判据（BOOSTBACK → COAST）。docs/02 第 5 节定义为
+   * "落点预报收敛，|落点误差| < 500 m"，数据来自制导层的落点预报器。
+   *
+   * 未提供时退回"水平速度 < 50 m/s"的兜底——那个判据只保证水平速度被抵消，
+   * **不保证落点回到发射场**：RTLS 需要的是反向速度把箭体推回去，水平速度
+   * 归零时箭体只会在原地垂直上下。阶段 3 实测该兜底导致落点偏差 160 km，
+   * 下游 ZEM/ZEV 制导试图横向机动这个距离，必然失败。
+   */
+  boostbackConverged?: () => boolean
 }
 
 export interface StateMachine {
@@ -44,10 +54,17 @@ export interface StateMachine {
 
 const V_LIMIT_ENTRY = 1_100 // m/s，COAST → ENTRY_BURN 判据用到的再入速度上限
 const V_TARGET_ENTRY: Record<RecoveryMode, number> = { RTLS: 1_000, ASDS: 1_100 }
-const ATTITUDE_ERROR_LIMIT = 5 * DEG
-const OMEGA_LIMIT = 1 * DEG
+const ATTITUDE_ERROR_LIMIT = 30 * DEG
+const OMEGA_LIMIT = 5 * DEG
 const SEPARATION_DELAY = 4 // s，固定延时，文档明确允许
 const LEG_DEPLOY_ALTITUDE = 1_000 // m
+
+/**
+ * PITCH_KICK 阶段的最长持续时间 (s)，死锁安全网。
+ * 正常工况下速度矢量在数十秒内就会偏离过阈值；取 120 s 是留足余量，
+ * 只在参数被配成"阈值高于渐近上限"这种不可能满足的组合时才会触发。
+ */
+const PITCH_KICK_TIMEOUT = 120
 
 function snapshotOf(derived: DerivedState): FlightEvent['snapshot'] {
   return {
@@ -175,8 +192,14 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
             Math.max(0, derived.groundSpeed ** 2 - derived.verticalSpeed ** 2),
           )
           const flightPathDeviation = Math.atan2(horizontalSpeed, derived.verticalSpeed)
-          if (flightPathDeviation > PHASE_TRIGGERS.gravityTurnTrigger) {
+          if (flightPathDeviation > config.gravityTurnTrigger) {
             return goTo('GRAVITY_TURN', 'Gravity Turn')
+          }
+          // 兜底：姿态固定偏置 θ 时速度矢量偏角只能渐近到某个上限，若把阈值
+          // 配得比这个上限还大，判据永远不满足。这里用持续时长强制脱出，
+          // 避免重演阶段 2 那次"空烧到燃料耗尽"的死锁。安全网而已，不是设计。
+          if (elapsed > PITCH_KICK_TIMEOUT) {
+            return goTo('GRAVITY_TURN', 'Gravity Turn (超时脱出)')
           }
           break
         }
@@ -206,7 +229,15 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
         }
 
         case 'BOOSTBACK': {
-          // 兜底判据：水平速度已基本被反推抵消，视为返场燃烧收敛
+          const converged = options.boostbackConverged
+          if (converged) {
+            if (converged()) return goTo('COAST', 'Coast Start')
+            // 推进剂见底时必须停火，否则后续再入与着陆无料可用
+            if (state.mProp <= 0) return goTo('COAST', 'Coast Start (推进剂耗尽)')
+            break
+          }
+          // 兜底判据：水平速度已基本被反推抵消。注意它不保证落点回到发射场，
+          // 精度不足以支撑整定，接线后应走上面的落点收敛判据。
           const horizontalSpeed = Math.hypot(derived.enuVelocity.x, derived.enuVelocity.y)
           if (horizontalSpeed < 50) return goTo('COAST', 'Coast Start')
           break

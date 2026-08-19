@@ -8,7 +8,7 @@
  */
 
 import type { DerivedState, GuidanceCommand, GuidanceDebug, RecoveryMode, Vec3, VehicleState } from '@/types'
-import { DEG, Q, V, clamp } from '@/core/math'
+import { Q, V, clamp } from '@/core/math'
 import { EARTH, G0, PHASE_TRIGGERS } from '@/core/constants'
 import { FALCON9, engineThrust } from '@/vehicle/falcon9'
 import type { GuidanceContext } from './predictor'
@@ -23,7 +23,8 @@ import type { GuidanceContext } from './predictor'
 export const PITCH_KICK_ALTITUDE = PHASE_TRIGGERS.pitchKickAltitude
 export const GRAVITY_TURN_TRIGGER = PHASE_TRIGGERS.gravityTurnTrigger
 
-const PITCH_KICK_ANGLE = 1.5 * DEG // docs/03 1.1 节
+// Pitch kick 偏置改由 SimConfig.pitchKickAngle 提供——它是上升段弹道形状的
+// 主控参数，需要在参数面板上整定，不能再写死在模块里。
 const MAX_Q_BUCKET_THROTTLE = 0.7
 const MAX_Q_BUCKET_THRESHOLD = 0.8 // q̄ > 0.8·q̄_peak 时进入节流桶
 const MAX_AXIAL_LOAD_G = 4.0
@@ -44,10 +45,21 @@ export interface MecoBudgetResult {
   deltaVTotal: number
 }
 
-/** RTLS 返场 Δv 与分离时水平速度的经验比例——docs/01 第 2.1 节给出 RTLS 典型
- *  Δv_boostback ≈ 1,200~1,600 m/s，对应 MECO 水平速度 ~1,800~2,100 m/s，
- *  比例约 0.7~0.8。booster 靠抛物线弹道自然飞回，不需要真的把水平速度
- *  完全反向到同等量级。 */
+/**
+ * RTLS 返场 Δv 与分离时水平速度的经验比例——docs/01 第 2.1 节给出 RTLS 典型
+ * Δv_boostback ≈ 1,200~1,600 m/s，对应 MECO 水平速度 ~1,800~2,100 m/s，
+ * 比例约 0.7~0.8。booster 靠抛物线弹道自然飞回，不需要真的把水平速度
+ * 完全反向到同等量级。
+ *
+ * ⚠️ **这个系数有两个消费者，改它会同时影响两边**：
+ *   1. `computeMecoPropellantBudget` —— MECO 判据的燃料预算
+ *   2. `guidance/boostback.ts` —— 割线法反解落点时的**迭代初值**
+ *
+ * 阶段 3 曾因"boostback 实测消耗 1717 m/s 超出预算 1383"而把它调到 1.0，
+ * 结果把割线法的搜索起点推远，25 次迭代收敛不到 500 m 阈值，boostback
+ * 反而一路烧到燃料耗尽——因果被搞反了：不是预算不够导致烧太多，而是
+ * 不收敛导致烧太多。要调预算请另立系数，不要动这个。
+ */
 const BOOSTBACK_DELTA_V_RATIO = 0.8
 
 /**
@@ -167,9 +179,10 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
     } else if (state.phase === 'PITCH_KICK') {
       const up = localUpAt(state.r)
       const east = localEastAt(state.r)
+      const kick = ctx.config.pitchKickAngle
       // 从竖直方向朝发射方位角（取东向）偏置 Δθ_kick，给引力转弯提供初始扰动
-      thrustDirEci = V.normalize(V.add(V.scale(up, Math.cos(PITCH_KICK_ANGLE)), V.scale(east, Math.sin(PITCH_KICK_ANGLE))))
-      attitudeNote = `Pitch Kick，俯仰偏置 ${(PITCH_KICK_ANGLE * (180 / Math.PI)).toFixed(1)}°`
+      thrustDirEci = V.normalize(V.add(V.scale(up, Math.cos(kick)), V.scale(east, Math.sin(kick))))
+      attitudeNote = `Pitch Kick，俯仰偏置 ${(kick * (180 / Math.PI)).toFixed(1)}°`
     } else {
       const vAir = velocityRelativeToAir(state)
       thrustDirEci = V.length(vAir) > 1e-6 ? V.normalize(vAir) : localUpAt(state.r)

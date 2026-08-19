@@ -376,6 +376,23 @@ export interface SimConfig {
   windSpeed: number
   /** 是否启用 J2 摄动 */
   j2Enabled: boolean
+  /**
+   * Pitch kick 姿态偏置 (rad)。docs/03 1.1 节标称 1.5°。
+   *
+   * **这是上升段弹道形状的主控参数**：引力转弯的转弯速率是 `−(g/v)·cos γ`，
+   * γ 越接近 90°（弹道越竖直）转得越慢。偏置越大，速度矢量越早离开竖直，
+   * 转弯越快、弹道越平、MECO 时水平速度占比越高。
+   */
+  pitchKickAngle: number
+  /**
+   * PITCH_KICK → GRAVITY_TURN 的退出阈值 (rad)：对地速度矢量偏离当地竖直的角度。
+   *
+   * ⚠️ **必须小于 pitchKickAngle 对应的渐近偏角**，否则该阶段永不退出。
+   * 姿态固定偏置 θ 时，速度矢量偏角渐近于 `atan(a_T·sinθ / (a_T·cosθ − g))`——
+   * θ=1.5° 时仅 5.46°，θ=10° 时约 33.8°。状态机另有超时兜底防止配错时死锁，
+   * 但那只是安全网，不是让你依赖的东西。
+   */
+  gravityTurnTrigger: number
   /** 姿态控制增益表 */
   gains: ControlGains
   /** 仿真倍速 [0.25, 4] */

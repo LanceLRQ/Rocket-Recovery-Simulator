@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DerivedState, EnvironmentModel, GeodeticSite, SimConfig, VehicleState } from '@/types'
-import { V, Q, DEG } from '@/core/math'
+import { V, Q } from '@/core/math'
 import { EARTH } from '@/core/constants'
 import { defaultSimConfig } from '@/vehicle/falcon9'
 import {
@@ -76,13 +76,17 @@ describe('姿态指令', () => {
     expect(V.angleBetween(dir, up)).toBeLessThan(1e-6)
   })
 
-  it('PITCH_KICK：俯仰偏置角度约 1.5°，朝东向偏', () => {
-    const guidance = createAscentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames })
+  it('PITCH_KICK：俯仰偏置角度等于配置值，朝东向偏', () => {
+    // 断言对照 config().pitchKickAngle 而非硬编码角度——该值是阶段 3 的整定
+    // 对象（从 docs 标称的 1.5° 调到 10°），测试要验证的是"实现遵循配置"，
+    // 把某个具体数值焊进断言只会让每次整定都要改测试。
+    const cfg = config()
+    const guidance = createAscentGuidance({ env: idealEnvironment(), config: cfg, targetSite: SITE, frames: approximateFrames })
     const cmd = guidance.compute(buildState({ phase: 'PITCH_KICK' }), buildDerived())
     const dir = Q.rotate(cmd.qCmd, V.create(1, 0, 0))
     const up = V.normalize(R_ECI)
     const angle = V.angleBetween(dir, up)
-    expect(angle).toBeCloseTo(1.5 * DEG, 3)
+    expect(angle).toBeCloseTo(cfg.pitchKickAngle, 3)
     // 偏置方向应带正的东向（+Y）分量
     expect(dir.y).toBeGreaterThan(0)
   })

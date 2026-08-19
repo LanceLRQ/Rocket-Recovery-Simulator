@@ -23,6 +23,16 @@ export interface AttitudeControlInput {
   gains: ControlGains
   /** 动压 (Pa)，仅气动下降段用于增益缩放 */
   dynamicPressure: number
+  /**
+   * 当前**实际可用**的最大角加速度 (rad/s²)，由调用方按可用执行机构的力矩
+   * 能力除以当前横向惯量算出。
+   *
+   * FLIP 的梯形剖面靠它反算减速点，这个值必须反映真实能力：若填得比实际大，
+   * 控制器会一直全速转到很小的误差角才开始刹车，而真实执行机构根本刹不住，
+   * 结果是冲过目标、来回打转的极限环——阶段 3 实测到过 43 倍的高估，
+   * 姿态误差在 10°~175° 之间反复振荡，翻转机动永远收敛不了。
+   */
+  maxAngularAccel: number
 }
 
 export interface AttitudeControlResult {
@@ -43,10 +53,17 @@ const AERO_GAIN_REFERENCE_Q = 20_000 // Pa
 /** 动压下限保护，避免 q̄ → 0 时缩放因子发散。 */
 const AERO_GAIN_MIN_Q = 500 // Pa
 
-/** 翻转机动梯形剖面参数（docs/03 6.3 节：ω_max=10°/s，减速点由 ω²/(2·α_max) 反算）。 */
+/** 翻转机动的角速度绝对上限（docs/03 6.3 节）。实际限速通常由减速曲线给出，更小。 */
 const FLIP_OMEGA_MAX = 10 * DEG
-/** 角加速度上限 [近似]：docs 未给出具体值，按"10°/s 在 2s 内爬升"这一合理响应速度反推。 */
-const FLIP_ANGULAR_ACCEL_MAX = 5 * DEG
+
+/**
+ * 减速能力折扣系数。
+ *
+ * `maxAngularAccel` 是单轴满力矩下的理想值，实际机动中三轴共享同一组推力器、
+ * 还要扣掉死区与作动延迟，可用于减速的份额达不到满值。留 40% 余量，宁可
+ * 提前刹车也不要刹不住——刹不住的代价是极限环，提前刹车只是慢一点。
+ */
+const FLIP_DECEL_MARGIN = 0.6
 
 /**
  * 一次姿态控制解算。
@@ -75,7 +92,10 @@ export function computeAttitudeTorque(input: AttitudeControlInput): AttitudeCont
     // qe.xyz = sin(angle/2)·axis，归一化后直接就是误差旋转轴；取负号与标准
     // PD 的 -Kp·qe.xyz 同号，即"转向目标"的方向
     const axis = errorAngle > 1e-6 ? V.normalize(V.negate(errorAxisRaw)) : V.zero()
-    const omegaAllowed = Math.min(FLIP_OMEGA_MAX, Math.sqrt(2 * FLIP_ANGULAR_ACCEL_MAX * errorAngle))
+    // 减速曲线 ω = √(2·α·θ)：以可用减速度 α 从当前角速度刹到零，恰好走完剩余
+    // 误差角 θ。α 取真实能力打折后的值，保证"能刹住"这个前提真的成立。
+    const decel = Math.max(input.maxAngularAccel * FLIP_DECEL_MARGIN, 1e-6)
+    const omegaAllowed = Math.min(FLIP_OMEGA_MAX, Math.sqrt(2 * decel * errorAngle))
     const omegaDesired = V.scale(axis, omegaAllowed)
     const angularAccelCmd = V.scale(V.sub(omegaDesired, input.omega), kd)
     const rateLimited = V.length(input.omega) >= FLIP_OMEGA_MAX - 1e-6

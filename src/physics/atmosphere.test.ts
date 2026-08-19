@@ -2,24 +2,15 @@ import { describe, it, expect } from 'vitest'
 import { atmosphereAt, windAt } from './atmosphere'
 import { ATMOSPHERE } from '@/core/constants'
 import type { SimConfig } from '@/types'
+import { defaultSimConfig } from '@/vehicle/falcon9'
 
+// 从 defaultSimConfig() 展开而非手写完整字面量——SimConfig 每次扩展字段，
+// 手写的字面量都要跟着改一遍，且漏改只会在类型检查时才发现。
 function baseConfig(overrides: Partial<SimConfig> = {}): SimConfig {
   return {
-    recoveryMode: 'RTLS',
-    landingEngineCount: 1,
-    throttleMin: 0.4,
-    dryMass: 25_600,
-    thrustScale: 1,
+    ...defaultSimConfig(),
     windEnabled: true,
     windSpeed: 15,
-    j2Enabled: false,
-    gains: {
-      attitudeKp: { default: 1 },
-      attitudeKd: { default: 1 },
-      aeroKp: 1,
-      aeroKd: 1,
-    },
-    timeScale: 1,
     ...overrides,
   }
 }

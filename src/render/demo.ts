@@ -11,6 +11,7 @@
 
 import type { ActuatorState, DerivedState, Phase, SimConfig, VehicleState } from '@/types'
 import { PHASES } from '@/types'
+import { defaultSimConfig } from '@/vehicle/falcon9'
 import { createRenderer } from './index'
 import type { CameraMode } from './index'
 
@@ -295,23 +296,7 @@ const modeRow = document.createElement('div')
 modeRow.style.cssText = 'display:flex;gap:4px;flex-wrap:wrap;'
 overlay.appendChild(modeRow)
 
-const config: SimConfig = {
-  recoveryMode: 'RTLS',
-  landingEngineCount: 1,
-  throttleMin: 0.4,
-  dryMass: 25_600,
-  thrustScale: 1.0,
-  windEnabled: false,
-  windSpeed: 0,
-  j2Enabled: false,
-  gains: {
-    attitudeKp: { default: 3 },
-    attitudeKd: { default: 4 },
-    aeroKp: 1.2,
-    aeroKd: 0.8,
-  },
-  timeScale: 1.0,
-}
+const config: SimConfig = { ...defaultSimConfig(), recoveryMode: 'RTLS' }
 
 const renderer = createRenderer(viewport, config)
 

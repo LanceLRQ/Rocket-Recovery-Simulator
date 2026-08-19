@@ -105,9 +105,10 @@ describe('状态机 RTLS 全流程', () => {
     ).phase
     expect(phase).toBe('PITCH_KICK')
 
-    // 速度矢量偏离 3° > 2° 阈值，转入引力转弯
+    // 速度矢量偏离超过配置阈值，转入引力转弯。取阈值的 1.5 倍而非某个固定
+    // 角度——gravityTurnTrigger 是阶段 3 的整定对象，会随弹道调整而变。
     const vVertical = 100
-    const vHorizontal = vVertical * Math.tan(3 * DEG)
+    const vHorizontal = vVertical * Math.tan(config.gravityTurnTrigger * 1.5)
     phase = sm.update(
       makeState({ phase, t: 15 }),
       makeDerived({
@@ -198,15 +199,18 @@ describe('PITCH_KICK 退出判据（防回归）', () => {
     expect(sm.update(makeState({ phase: 'PITCH_KICK', t: 12 }), derived).phase).toBe('PITCH_KICK')
   })
 
-  it('姿态钉死在 1.5° 偏置时，仍能凭速度矢量偏离退出 PITCH_KICK', () => {
-    const sm = createStateMachine(defaultSimConfig())
+  it('姿态钉死在 pitch kick 偏置时，仍能凭速度矢量偏离退出 PITCH_KICK', () => {
+    const cfg = defaultSimConfig()
+    const sm = createStateMachine(cfg)
     const vVertical = 100
-    const vHorizontal = vVertical * Math.tan(2.5 * DEG)
+    const vHorizontal = vVertical * Math.tan(cfg.gravityTurnTrigger * 1.2)
     const derived = makeDerived({
       altitude: 900,
-      pitch: Math.PI / 2 - 1.5 * DEG, // 真实工况：姿态恒为 pitch kick 偏置，< 2°
+      // 真实工况：姿态恒等于 pitch kick 偏置——若判据看的是姿态角，
+      // 这个值永远跨不过阈值（两者由同一套参数决定，姿态被制导钉死）
+      pitch: Math.PI / 2 - cfg.pitchKickAngle,
       verticalSpeed: vVertical,
-      groundSpeed: Math.hypot(vVertical, vHorizontal), // 速度矢量偏离 2.5° > 2°
+      groundSpeed: Math.hypot(vVertical, vHorizontal),
     })
     expect(sm.update(makeState({ phase: 'PITCH_KICK', t: 15 }), derived).phase).toBe('GRAVITY_TURN')
   })

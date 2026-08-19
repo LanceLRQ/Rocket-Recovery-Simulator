@@ -25,11 +25,16 @@ export function createActuatorState(): ActuatorState {
   }
 }
 
+/**
+ * @param mRcs 剩余 RCS 氮气 (kg)。耗尽后推力器不再产生力矩——少了这道闸，
+ *   姿态控制会在氮气烧光后继续凭空造出力矩，仿真结果彻底失真。
+ */
 export function updateActuator(
   current: ActuatorState,
   cmd: ActuatorCommand,
   dt: number,
   config: SimConfig,
+  mRcs: number,
 ): ActuatorState {
   const engine = updateEngine(
     {
@@ -50,7 +55,9 @@ export function updateActuator(
     dt,
   )
 
-  const rcs = updateRcs(cmd.rcsTorque)
+  // 氮气耗尽即失去姿态控制能力。这是真实的失效模式，不是要绕开的边界情况：
+  // RCS 装载量只有 200 kg，长时间大角度机动完全可能烧光。
+  const rcs = mRcs > 0 ? updateRcs(cmd.rcsTorque) : { torque: { x: 0, y: 0, z: 0 }, firing: false }
 
   const legRate = 1 / FALCON9.landingLegs.deployDuration
   const legTarget = cmd.deployLegs ? 1 : current.legDeployRatio

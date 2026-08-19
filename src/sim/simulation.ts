@@ -30,13 +30,14 @@ import type { TelemetryView } from './telemetry'
 import { createTelemetryStore, formatDecision } from './telemetry'
 import { createEnvironmentModel, createGuidanceFrames, createInitialState, deriveState, makeDerivativeFn } from '@/physics'
 import { rk4Step, isStateFinite } from '@/core/integrator'
-import { SITES, TIMING } from '@/core/constants'
+import { G0, SITES, TIMING } from '@/core/constants'
 import { V, Q } from '@/core/math'
 import { createGuidance, type Guidance, type GuidanceContext } from '@/guidance'
 import { computeMecoPropellantBudget } from '@/guidance/ascent'
 import { shouldTriggerEntryBurn as triggerEntryBurn } from '@/guidance/entry'
 import { rk2BallisticStep, type BallisticState } from '@/guidance/predictor'
 import { createController, type Controller } from '@/control'
+import { FALCON9 } from '@/vehicle/falcon9'
 import { createActuatorState, updateActuator } from '@/vehicle/actuators'
 import { createStateMachine, evaluateTouchdown, type StateMachine } from '@/vehicle/stateMachine'
 
@@ -108,6 +109,15 @@ const ACCUMULATOR_EPSILON = 1e-9
 // ============================================================
 // 预测轨迹参数
 // ============================================================
+
+/** 返场燃烧收敛阈值 (m)。docs/02 第 5 节：落点预报误差小于此值即停火。 */
+const BOOSTBACK_CONVERGENCE_METERS = 500
+
+/** 排气速度 (m/s)，齐奥尔科夫斯基公式用。 */
+const EXHAUST_VELOCITY = FALCON9.stage1.ispVacuum * G0
+
+/** 必须留给再入与着陆两段的 Δv (m/s)，与 guidance/ascent.ts 的预算口径一致。 */
+const DOWNSTREAM_RESERVE_DELTA_V = 650 + 425
 
 /** 预测弹道前向积分总时长 (s)，供渲染层虚线显示。 */
 const PREDICT_HORIZON_SEC = 30
@@ -185,6 +195,21 @@ export function createSimulation(config: SimConfig): Simulation {
     return triggerEntryBurn(derived, ctx)
   }
 
+  /**
+   * 注入点 4：返场燃烧收敛判据。取制导层每周期算出的落点预报误差，
+   * 收敛到 docs/02 规定的 500 m 以内即停火。
+   */
+  function boostbackConverged(): boolean {
+    const error = command.debug.impactPointError
+    if (Number.isFinite(error) && Math.abs(error) < BOOSTBACK_CONVERGENCE_METERS) return true
+
+    // 燃料闸：返场燃烧不得吃掉再入与着陆的预算。没有这道闸，落点一旦收敛不了
+    // （boostback 制导目前就存在这个问题），它会一路烧到推进剂见底，把下游两段
+    // 彻底饿死——那样看到的失败原因是"没油了"，真正的病灶反而被掩盖。
+    const reserve = FALCON9.stage1.dryMass * (Math.exp(DOWNSTREAM_RESERVE_DELTA_V / EXHAUST_VELOCITY) - 1)
+    return state.mProp <= reserve
+  }
+
   function buildOutcome(): FlightOutcome {
     const verdict = evaluateTouchdown(state, derived)
     const horizontalSpeed = Math.hypot(derived.enuVelocity.x, derived.enuVelocity.y)
@@ -215,6 +240,7 @@ export function createSimulation(config: SimConfig): Simulation {
       shouldIgniteLanding,
       mecoPropellantBudget,
       shouldTriggerEntryBurn,
+      boostbackConverged,
     })
 
     state = createInitialState(cfg)
@@ -262,7 +288,7 @@ export function createSimulation(config: SimConfig): Simulation {
       actuatorCmd = controller.compute(state, derived, command)
     }
 
-    actuator = updateActuator(actuator, actuatorCmd, TIMING.physicsDt, cfg)
+    actuator = updateActuator(actuator, actuatorCmd, TIMING.physicsDt, cfg, state.mRcs)
 
     const nextState = rk4Step(state, TIMING.physicsDt, makeDerivativeFn(actuator, cfg))
 

@@ -7,7 +7,7 @@
  */
 
 import type { SimConfig, ControlGains } from '@/types'
-import { G0, ATMOSPHERE } from '@/core/constants'
+import { G0, ATMOSPHERE, PHASE_TRIGGERS } from '@/core/constants'
 import { DEG, interpolateTable } from '@/core/math'
 
 export const FALCON9 = {
@@ -243,6 +243,8 @@ export function defaultSimConfig(): SimConfig {
     windEnabled: false,
     windSpeed: 0,
     j2Enabled: false,
+    pitchKickAngle: PHASE_TRIGGERS.pitchKickAngle,
+    gravityTurnTrigger: PHASE_TRIGGERS.gravityTurnTrigger,
     gains: defaultGains(),
     timeScale: 1.0,
   }

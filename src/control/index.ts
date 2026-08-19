@@ -7,6 +7,7 @@ import type { ActuatorCommand, DerivedState, GuidanceCommand, Phase, SimConfig, 
 import { computeAttitudeTorque } from './attitude'
 import { allocateControl } from './allocation'
 import { computeThrottle } from './throttle'
+import { FALCON9 } from '@/vehicle/falcon9'
 
 export interface Controller {
   compute(state: VehicleState, derived: DerivedState, cmd: GuidanceCommand): ActuatorCommand
@@ -27,6 +28,32 @@ const GRIDFIN_DEPLOYED_PHASES = new Set<Phase>([
 
 const LEG_DEPLOY_PHASES = new Set<Phase>(['LEG_DEPLOY', 'TOUCHDOWN'])
 
+/**
+ * 当前可用的最大横向角加速度 (rad/s²) = 可用力矩 / 当前横向惯量。
+ *
+ * 发动机点火时 TVC 是主力矩源（力臂为质心到箭底的距离），关机时只剩 RCS。
+ * 姿态环的减速曲线靠这个值反算刹车点，必须反映真实能力而不是标称常量——
+ * RCS 单轴 16 kN·m 配上分离后约 8e6 kg·m² 的惯量，实际只有 0.12°/s²，
+ * 与曾经写死的 5°/s² 差 40 倍，直接导致翻转机动刹不住。
+ */
+function availableAngularAccel(derived: DerivedState, cmd: GuidanceCommand, config: SimConfig): number {
+  const rcsTorque = FALCON9.rcs.thrustPerCluster * FALCON9.rcs.armFromCoM
+
+  const engineOn = cmd.engineCount > 0 && cmd.throttle > 0
+  const tvcTorque = engineOn
+    ? cmd.engineCount *
+      FALCON9.stage1.thrustSeaLevel *
+      cmd.throttle *
+      config.thrustScale *
+      Math.sin(FALCON9.stage1.gimbalMax) *
+      derived.comOffset
+    : 0
+
+  // 横向惯量（y/z 同值），滚转轴惯量小得多但 TVC 对滚转无贡献，不参与此处估算
+  const inertia = Math.max(derived.inertia.y, 1)
+  return (rcsTorque + tvcTorque) / inertia
+}
+
 export function createController(config: SimConfig): Controller {
   function compute(state: VehicleState, derived: DerivedState, cmd: GuidanceCommand): ActuatorCommand {
     const attitude = computeAttitudeTorque({
@@ -36,6 +63,7 @@ export function createController(config: SimConfig): Controller {
       phase: cmd.phase,
       gains: config.gains,
       dynamicPressure: derived.dynamicPressure,
+      maxAngularAccel: availableAngularAccel(derived, cmd, config),
     })
 
     const gridfinDeployed = GRIDFIN_DEPLOYED_PHASES.has(cmd.phase)

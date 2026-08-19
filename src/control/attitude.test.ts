@@ -23,6 +23,7 @@ describe('computeAttitudeTorque', () => {
       phase: 'GRAVITY_TURN',
       gains: gains(),
       dynamicPressure: 0,
+      maxAngularAccel: 5 * DEG,
     })
     expect(V.length(result.angularAccelCmd)).toBeCloseTo(0, 9)
     expect(result.errorAngle).toBeCloseTo(0, 9)
@@ -32,7 +33,7 @@ describe('computeAttitudeTorque', () => {
     const qCmd = Q.fromAxisAngle(V.create(1, 0, 0), 45 * DEG)
     const qCurrent = Q.fromAxisAngle(V.create(0, 1, 0), 10 * DEG)
     const negatedCmd = { w: -qCmd.w, x: -qCmd.x, y: -qCmd.y, z: -qCmd.z }
-    const a = computeAttitudeTorque({ qCurrent, qCmd, omega: V.zero(), phase: 'GRAVITY_TURN', gains: gains(), dynamicPressure: 0 })
+    const a = computeAttitudeTorque({ qCurrent, qCmd, omega: V.zero(), phase: 'GRAVITY_TURN', gains: gains(), dynamicPressure: 0, maxAngularAccel: 5 * DEG })
     const b = computeAttitudeTorque({
       qCurrent,
       qCmd: negatedCmd,
@@ -40,6 +41,7 @@ describe('computeAttitudeTorque', () => {
       phase: 'GRAVITY_TURN',
       gains: gains(),
       dynamicPressure: 0,
+      maxAngularAccel: 5 * DEG,
     })
     expect(a.angularAccelCmd.x).toBeCloseTo(b.angularAccelCmd.x, 9)
     expect(a.angularAccelCmd.y).toBeCloseTo(b.angularAccelCmd.y, 9)
@@ -49,8 +51,8 @@ describe('computeAttitudeTorque', () => {
   it('气动下降段增益与动压成反比', () => {
     const qCmd = Q.fromAxisAngle(V.create(0, 0, 1), 20 * DEG)
     const qCurrent = Q.identity()
-    const low = computeAttitudeTorque({ qCurrent, qCmd, omega: V.zero(), phase: 'AERO_DESCENT', gains: gains(), dynamicPressure: 2000 })
-    const high = computeAttitudeTorque({ qCurrent, qCmd, omega: V.zero(), phase: 'AERO_DESCENT', gains: gains(), dynamicPressure: 40000 })
+    const low = computeAttitudeTorque({ qCurrent, qCmd, omega: V.zero(), phase: 'AERO_DESCENT', gains: gains(), dynamicPressure: 2000, maxAngularAccel: 5 * DEG })
+    const high = computeAttitudeTorque({ qCurrent, qCmd, omega: V.zero(), phase: 'AERO_DESCENT', gains: gains(), dynamicPressure: 40000, maxAngularAccel: 5 * DEG })
     // 动压越高，缩放因子越小，力矩幅值应越小
     expect(V.length(low.angularAccelCmd)).toBeGreaterThan(V.length(high.angularAccelCmd))
   })
@@ -64,6 +66,7 @@ describe('computeAttitudeTorque', () => {
       phase: 'FLIP',
       gains: gains(),
       dynamicPressure: 0,
+      maxAngularAccel: 5 * DEG,
     })
     expect(result.rateLimited).toBe(true)
     // 超限时力矩应指向减速方向（与当前角速度符号相反）
@@ -79,7 +82,7 @@ describe('180° 翻转闭环仿真：无过冲，稳态误差 < 0.5°', () => {
     let omega = V.zero()
     const errors: number[] = []
     for (let i = 0; i < steps; i++) {
-      const result = computeAttitudeTorque({ qCurrent: q, qCmd, omega, phase, gains: gains(), dynamicPressure: 0 })
+      const result = computeAttitudeTorque({ qCurrent: q, qCmd, omega, phase, gains: gains(), dynamicPressure: 0, maxAngularAccel: 5 * DEG })
       errors.push(result.errorAngle)
       omega = V.add(omega, V.scale(result.angularAccelCmd, dt))
       const qDot = Q.derivative(q, omega)
