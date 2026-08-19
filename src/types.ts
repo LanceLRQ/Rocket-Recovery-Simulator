@@ -1,0 +1,361 @@
+/**
+ * 全局接口契约。
+ *
+ * 这是 physics / vehicle / guidance / control / render / ui 各层之间的唯一协议。
+ * 对应 docs/04-architecture.md 第 4 节。
+ *
+ * ⚠️ 各模块实现时严格遵守本文件的定义，不得擅自扩展或修改。
+ *    如发现契约缺陷，报告给上层统一变更，避免并行开发的产出无法拼装。
+ */
+
+// ============================================================
+// 基础数学类型
+// ============================================================
+
+/** 三维矢量。语义随使用场景而定（ECI / ENU / BODY），由调用方保证坐标系一致。 */
+export interface Vec3 {
+  x: number
+  y: number
+  z: number
+}
+
+/** 单位四元数，标量在前。约定表示 BODY → 参考系 的旋转。 */
+export interface Quat {
+  w: number
+  x: number
+  y: number
+  z: number
+}
+
+/** 3×3 矩阵，行主序。用于惯量张量与坐标变换。 */
+export interface Mat3 {
+  /** 长度固定为 9，行主序：[m00,m01,m02, m10,m11,m12, m20,m21,m22] */
+  e: number[]
+}
+
+// ============================================================
+// 飞行阶段与模式
+// ============================================================
+
+/** 飞行阶段。状态机定义见 docs/02-flight-profile.md 第 4 节。 */
+export type Phase =
+  | 'PRELAUNCH'
+  | 'LIFTOFF'
+  | 'PITCH_KICK'
+  | 'GRAVITY_TURN'
+  | 'MECO'
+  | 'SEPARATION'
+  | 'FLIP'
+  | 'BOOSTBACK'
+  | 'COAST'
+  | 'ENTRY_BURN'
+  | 'AERO_DESCENT'
+  | 'LANDING_BURN'
+  | 'LEG_DEPLOY'
+  | 'TOUCHDOWN'
+  | 'FAILED'
+
+/** 全部阶段的有序列表，供 UI 时间线与增益表遍历使用。 */
+export const PHASES: readonly Phase[] = [
+  'PRELAUNCH',
+  'LIFTOFF',
+  'PITCH_KICK',
+  'GRAVITY_TURN',
+  'MECO',
+  'SEPARATION',
+  'FLIP',
+  'BOOSTBACK',
+  'COAST',
+  'ENTRY_BURN',
+  'AERO_DESCENT',
+  'LANDING_BURN',
+  'LEG_DEPLOY',
+  'TOUCHDOWN',
+  'FAILED',
+] as const
+
+/** 回收剖面：返回发射场 / 海上驳船。 */
+export type RecoveryMode = 'RTLS' | 'ASDS'
+
+/** 触地判定结果。判定标准见 docs/02-flight-profile.md 第 6 节。 */
+export type TouchdownVerdict =
+  | 'SUCCESS'
+  | 'HARD_LANDING'
+  | 'CRASH'
+  | 'MISSED_TARGET'
+  | 'TIPPED_OVER'
+  | 'OUT_OF_FUEL'
+
+// ============================================================
+// 载具状态
+// ============================================================
+
+/**
+ * 积分状态向量。这是动力学唯一的真值来源，其余量全部由它派生。
+ * 位置与速度在 ECI 系，姿态四元数表示 BODY → ECI。
+ */
+export interface VehicleState {
+  /** 任务时间 T+ (s) */
+  t: number
+  /** ECI 位置 (m) */
+  r: Vec3
+  /** ECI 速度 (m/s) */
+  v: Vec3
+  /** 姿态四元数 BODY → ECI */
+  q: Quat
+  /** 体系角速度 (rad/s) */
+  w: Vec3
+  /** 主推进剂余量 (kg) */
+  mProp: number
+  /** RCS 氮气余量 (kg) */
+  mRcs: number
+  /** 当前飞行阶段 */
+  phase: Phase
+}
+
+/**
+ * 由 VehicleState 派生的量，每个物理步重算。
+ * 制导与 UI 都消费这里的数据，避免各自重复推导。
+ */
+export interface DerivedState {
+  /** 海拔高度 (m) */
+  altitude: number
+  /** 地面航程，距发射场的地表距离 (m) */
+  downrange: number
+  /** ECI 惯性速度大小 (m/s) */
+  speed: number
+  /** 相对地面（含自转牵连）的速度大小 (m/s) */
+  groundSpeed: number
+  /** 垂直速度，向上为正 (m/s) */
+  verticalSpeed: number
+  /** 马赫数 */
+  mach: number
+  /** 动压 q̄ (Pa) */
+  dynamicPressure: number
+  /** 轴向过载 (g) */
+  axialAccel: number
+  /** 攻角 (rad) */
+  aoa: number
+  /** 当前总质量 (kg) */
+  mass: number
+  /** 大气密度 (kg/m³) */
+  airDensity: number
+  /** 俯仰角 (rad)，相对当地水平面 */
+  pitch: number
+  /** 偏航角 (rad) */
+  yaw: number
+  /** 滚转角 (rad) */
+  roll: number
+  /** 相对目标着陆点的 ENU 位置 (m) */
+  enuPosition: Vec3
+  /** 相对目标着陆点的 ENU 速度 (m/s) */
+  enuVelocity: Vec3
+}
+
+// ============================================================
+// 制导输出
+// ============================================================
+
+/** 制导器每周期的输出。控制层消费此结构。 */
+export interface GuidanceCommand {
+  phase: Phase
+  /** 期望加速度矢量（ENU 系，m/s²） */
+  aCmd: Vec3
+  /** 期望姿态四元数 BODY → ECI */
+  qCmd: Quat
+  /** 期望点火台数。0 表示关机 */
+  engineCount: 0 | 1 | 3 | 9
+  /** 期望节流 [throttleMin, 1]，关机时为 0 */
+  throttle: number
+  /** 4 片栅格翼期望偏角 (rad)，仅气动段有效 */
+  gridfinCmd?: [number, number, number, number]
+  /** 算法内部状态，供决策日志面板展示 */
+  debug: GuidanceDebug
+}
+
+/**
+ * 制导算法的内部状态快照。
+ * 这是"算法决策可视化"的数据源，字段含义见 docs/03 第 9 节。
+ */
+export interface GuidanceDebug {
+  /** 剩余飞行时间估计 (s)，仅动力下降段有效，其余阶段为 NaN */
+  tGo: number
+  /** 零控脱靶量幅值 (m) */
+  zem: number
+  /** 零控速度差幅值 (m/s) */
+  zev: number
+  /**
+   * ★ 当前若立即全推力点火，预测的触地残余速度 (m/s)。
+   * 由正穿零的时刻即 suicide burn 点火时机。
+   */
+  ignitionMargin: number
+  /** 落点预报误差 (m)，boostback 与气动下降段有效 */
+  impactPointError: number
+  /** 本周期饱和的约束名，如 ['throttle_max', 'gimbal_limit'] */
+  saturated: string[]
+  /** 本周期数值求解的迭代次数，用于监控实时性 */
+  iterations: number
+  /** 人类可读的决策理由，直接显示在决策日志面板 */
+  reason: string
+}
+
+// ============================================================
+// 控制与执行机构
+// ============================================================
+
+/** 控制器输出的执行机构指令（尚未经过作动器动力学）。 */
+export interface ActuatorCommand {
+  /** 期望节流 [0, 1] */
+  throttle: number
+  /** 期望点火台数 */
+  engineCount: 0 | 1 | 3 | 9
+  /** TVC 俯仰摆角指令 (rad) */
+  gimbalPitch: number
+  /** TVC 偏航摆角指令 (rad) */
+  gimbalYaw: number
+  /** 4 片栅格翼偏角指令 (rad) */
+  gridfin: [number, number, number, number]
+  /** RCS 期望力矩（体系，N·m） */
+  rcsTorque: Vec3
+  /** 着陆腿展开指令 */
+  deployLegs: boolean
+}
+
+/** 执行机构的实际状态（经一阶滞后与速率限幅后），直接参与力/力矩计算。 */
+export interface ActuatorState {
+  /** 实际节流 [0, 1] */
+  throttleActual: number
+  /** 实际点火台数 */
+  enginesFiring: number
+  /** TVC 实际俯仰摆角 (rad)，限 ±5° */
+  gimbalPitch: number
+  /** TVC 实际偏航摆角 (rad) */
+  gimbalYaw: number
+  /** 4 片栅格翼实际偏角 (rad) */
+  gridfinActual: [number, number, number, number]
+  /** 本步 RCS 实际产生的力矩（体系，N·m） */
+  rcsTorque: Vec3
+  /** RCS 是否正在喷气（供渲染与氮气消耗使用） */
+  rcsFiring: boolean
+  /** 着陆腿展开比例 [0, 1] */
+  legDeployRatio: number
+  /** 栅格翼是否已展开 */
+  gridfinDeployed: boolean
+}
+
+// ============================================================
+// 物理量
+// ============================================================
+
+/** 合力与合力矩。力在 ECI 系，力矩在 BODY 系。 */
+export interface ForceMoment {
+  /** ECI 系合力 (N) */
+  force: Vec3
+  /** BODY 系合力矩 (N·m) */
+  moment: Vec3
+}
+
+/** 质量特性。随推进剂消耗实时更新。 */
+export interface MassProperties {
+  /** 总质量 (kg) */
+  mass: number
+  /** 质心距箭底的距离 (m) */
+  comOffset: number
+  /** 主惯量 (kg·m²)：x 为绕箭体轴的滚转惯量，y/z 为横向惯量 */
+  inertia: Vec3
+}
+
+/** 大气状态。 */
+export interface AtmosphereState {
+  /** 密度 (kg/m³) */
+  density: number
+  /** 压强 (Pa) */
+  pressure: number
+  /** 温度 (K) */
+  temperature: number
+  /** 声速 (m/s) */
+  speedOfSound: number
+}
+
+// ============================================================
+// 仿真配置
+// ============================================================
+
+/** 姿态控制增益。按阶段调度，缺省项回退到 default。 */
+export interface ControlGains {
+  /** 姿态比例增益，按阶段查表 */
+  attitudeKp: Partial<Record<Phase, number>> & { default: number }
+  /** 姿态微分增益，按阶段查表 */
+  attitudeKd: Partial<Record<Phase, number>> & { default: number }
+  /** 气动下降段落点误差比例增益 */
+  aeroKp: number
+  /** 气动下降段横向速度阻尼增益 */
+  aeroKd: number
+}
+
+/** 仿真配置，全部由参数面板开放调节。 */
+export interface SimConfig {
+  /** 回收剖面 */
+  recoveryMode: RecoveryMode
+  /** 着陆点火使用的发动机台数（1 或 3-1 模式） */
+  landingEngineCount: 1 | 3
+  /** 节流下限，0.40 或 0.57，见 docs/01 第 2.1 节的两种说法 */
+  throttleMin: number
+  /** 一级干质量 (kg)，公开数据有争议，开放调节 */
+  dryMass: number
+  /** 推力偏差系数，用于鲁棒性测试，标称 1.0 */
+  thrustScale: number
+  /** 是否启用风场扰动 */
+  windEnabled: boolean
+  /** 地面风速 (m/s) */
+  windSpeed: number
+  /** 是否启用 J2 摄动 */
+  j2Enabled: boolean
+  /** 姿态控制增益表 */
+  gains: ControlGains
+  /** 仿真倍速 [0.25, 4] */
+  timeScale: number
+}
+
+// ============================================================
+// 遥测
+// ============================================================
+
+/** 单次遥测采样。20 Hz 记录，供图表与轨迹使用。 */
+export interface TelemetrySample {
+  t: number
+  state: VehicleState
+  derived: DerivedState
+  actuator: ActuatorState
+  debug: GuidanceDebug
+}
+
+/** 阶段切换等关键事件的快照，用于与标称时间线做验收比对。 */
+export interface FlightEvent {
+  t: number
+  phase: Phase
+  /** 事件标签，如 'Max-Q' / 'MECO' / 'Landing Burn Ignition' */
+  label: string
+  snapshot: {
+    altitude: number
+    speed: number
+    mach: number
+    dynamicPressure: number
+    mass: number
+  }
+}
+
+/** 仿真终局结果。 */
+export interface FlightOutcome {
+  verdict: TouchdownVerdict
+  /** 触地垂直速度 (m/s) */
+  verticalSpeed: number
+  /** 触地水平速度 (m/s) */
+  horizontalSpeed: number
+  /** 距目标点的水平偏差 (m) */
+  targetMiss: number
+  /** 触地时箭体倾斜角 (rad) */
+  tiltAngle: number
+  /** 剩余推进剂 (kg) */
+  propellantRemaining: number
+}

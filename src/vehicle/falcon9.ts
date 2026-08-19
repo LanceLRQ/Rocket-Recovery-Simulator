@@ -1,0 +1,246 @@
+/**
+ * 猎鹰 9 号 Block 5 参数表。
+ *
+ * 唯一数据来源是 docs/01-falcon9-parameters.md，本文件不得出现该文档未记录的数值。
+ * 每项的可信度分级（官方 / 遥测 / 估算 / 近似）见文档，实现时不要把工程重建值
+ * 当作实测数据来解读。
+ */
+
+import type { SimConfig, ControlGains } from '@/types'
+import { G0, ATMOSPHERE } from '@/core/constants'
+import { DEG, interpolateTable } from '@/core/math'
+
+export const FALCON9 = {
+  stage1: {
+    engineCount: 9,
+    /** 单台海平面推力 (N) [官方] */
+    thrustSeaLevel: 845_000,
+    /** 单台真空推力 (N) [官方] */
+    thrustVacuum: 981_000,
+    /** 海平面比冲 (s) [官方] */
+    ispSeaLevel: 282,
+    /** 真空比冲 (s) [官方] */
+    ispVacuum: 311,
+    /** 节流下限 [估算]。另一说法 0.57 对应 Merlin 1C 与早期 1D */
+    throttleMin: 0.4,
+    throttleMax: 1.0,
+    /** 一级推进剂质量 (kg) [估算] */
+    propellantMass: 411_000,
+    /** 一级干质量 (kg) [估算]，含栅格翼与着陆腿 */
+    dryMass: 25_600,
+    /** 一级长度 (m) [估算] */
+    length: 42.6,
+    /** 箭体直径 (m) [官方] */
+    diameter: 3.66,
+    /** 气动参考面积 (m²)，由直径计算 */
+    refArea: 10.52,
+    /** TVC 万向节最大摆角 (rad) [近似] */
+    gimbalMax: 5 * DEG,
+    /** TVC 摆动速率上限 (rad/s) [近似] */
+    gimbalRate: 5 * DEG,
+    /** 节流一阶滞后时间常数 (s) [近似] */
+    throttleTau: 0.15,
+    /** 节流变化率上限 (1/s) [近似] */
+    throttleRate: 1.0,
+    /** TVC 一阶滞后时间常数 (s) [近似] */
+    gimbalTau: 0.05,
+    /** 点火到达到节流下限推力的时间 (s) [近似]。这是 hoverslam 必须留余量的直接原因 */
+    ignitionDelay: 0.5,
+    /** 关机后推力衰减到零的时间 (s) [近似] */
+    shutdownDelay: 0.3,
+  },
+
+  gridFin: {
+    count: 4,
+    /** 单片参考面积 (m²) [近似]，1.2 × 1.5 */
+    area: 1.8,
+    /** 最大偏转角 (rad) [近似] */
+    maxDeflect: 20 * DEG,
+    /** 作动速率上限 (rad/s) [近似] */
+    rate: 30 * DEG,
+    /** 到质心的力臂 (m) [近似]，级间段顶部至质心 */
+    armFromCoM: 18.0,
+    /** 展开耗时 (s) [近似] */
+    deployDuration: 2.0,
+    /** 升力线斜率 (1/rad) [近似]，栅格翼在跨音速有效性下降，此处取平均值 */
+    liftSlope: 2.5,
+  },
+
+  rcs: {
+    /** 单组推力 (N) [近似] */
+    thrustPerCluster: 1_000,
+    /** 氮气装载量 (kg) [近似] */
+    propellantMass: 200,
+    /** 冷气比冲 (s) [近似] */
+    isp: 65,
+    /** 姿态死区 (rad) [近似] */
+    deadband: 0.5 * DEG,
+    /** 到质心的力臂 (m) [近似] */
+    armFromCoM: 16.0,
+  },
+
+  landingLegs: {
+    count: 4,
+    /** 展开跨度 (m) [官方] */
+    span: 18.0,
+    /** 展开耗时 (s) [近似] */
+    deployDuration: 5.0,
+    /** 展开后附加阻力系数增量 [近似] */
+    extraDragCoefficient: 0.15,
+  },
+
+  stage2: {
+    /** 真空推力 (N) [官方] */
+    thrustVacuum: 981_000,
+    /** 真空比冲 (s) [官方] */
+    ispVacuum: 348,
+    /** 推进剂质量 (kg) [估算] */
+    propellantMass: 107_500,
+    /** 干质量 (kg) [估算] */
+    dryMass: 4_000,
+  },
+
+  /** 整流罩与载荷的合计质量 (kg) [估算]，分离时一并抛掉 */
+  payloadMass: 15_000,
+} as const
+
+// ============================================================
+// 气动系数表
+// ============================================================
+
+/**
+ * 轴向阻力系数随马赫数变化 [近似]。
+ * 无公开的猎鹰 9 号气动数据库，采用细长圆柱体经验曲线，跨音速峰值出现在 M≈1。
+ */
+const CD_MACH = [0.0, 0.6, 0.8, 1.0, 1.5, 2.0, 4.0, 6.0] as const
+const CD_VALUE = [0.85, 0.85, 1.05, 1.35, 1.2, 1.0, 0.8, 0.72] as const
+
+export function dragCoefficient(mach: number): number {
+  return interpolateTable(CD_MACH, CD_VALUE, mach)
+}
+
+/**
+ * 压心位置随马赫数变化 [近似]，以距箭底的距离占箭长的比例表示。
+ *
+ * 跨音速时压心前移约 8% 箭长，静稳定裕度剧变——这是姿态环增益必须按动压
+ * 分段调度的物理原因（docs/03 第 6.2 节）。
+ */
+const XCP_MACH = [0.0, 0.8, 1.0, 1.2, 2.0, 6.0] as const
+const XCP_RATIO = [0.55, 0.55, 0.63, 0.62, 0.58, 0.55] as const
+
+export function centerOfPressureRatio(mach: number): number {
+  return interpolateTable(XCP_MACH, XCP_RATIO, mach)
+}
+
+/** 法向力系数，细长体理论近似：CN ≈ 2·sin(α)·cos(α)。 */
+export function normalForceCoefficient(aoa: number): number {
+  return 2.0 * Math.sin(aoa) * Math.cos(aoa)
+}
+
+// ============================================================
+// 推进性能
+// ============================================================
+
+/** 大气压强比，用于海平面与真空性能之间插值。 */
+export function pressureRatio(ambientPressure: number): number {
+  return Math.max(0, Math.min(1, ambientPressure / ATMOSPHERE.seaLevelPressure))
+}
+
+/**
+ * 单台发动机在给定环境压强下的推力 (N)。
+ * 喷管在低压环境效率更高，推力从海平面值线性插值到真空值。
+ */
+export function engineThrust(ambientPressure: number, thrustScale = 1.0): number {
+  const ratio = pressureRatio(ambientPressure)
+  const { thrustVacuum, thrustSeaLevel } = FALCON9.stage1
+  return (thrustVacuum - (thrustVacuum - thrustSeaLevel) * ratio) * thrustScale
+}
+
+/** 单台发动机在给定环境压强下的比冲 (s)。 */
+export function engineIsp(ambientPressure: number): number {
+  const ratio = pressureRatio(ambientPressure)
+  const { ispVacuum, ispSeaLevel } = FALCON9.stage1
+  return ispVacuum - (ispVacuum - ispSeaLevel) * ratio
+}
+
+/** 推进剂质量流率 (kg/s)。 */
+export function massFlowRate(thrust: number, isp: number): number {
+  if (isp <= 0) return 0
+  return thrust / (isp * G0)
+}
+
+/**
+ * 着陆时刻的最小推重比。
+ *
+ * 这是整个项目算法设计的出发点：结果恒大于 1，意味着一级物理上无法悬停，
+ * 减速必须一路减到触地瞬间速度恰好归零，着陆点火时刻因而存在唯一解。
+ * 详见 docs/01 第 5.1 节。
+ */
+export function minLandingTWR(options?: {
+  dryMass?: number
+  residualPropellant?: number
+  throttleMin?: number
+  engineCount?: number
+}): number {
+  const dryMass = options?.dryMass ?? FALCON9.stage1.dryMass
+  const residual = options?.residualPropellant ?? 2_000
+  const throttleMin = options?.throttleMin ?? FALCON9.stage1.throttleMin
+  const engineCount = options?.engineCount ?? 1
+
+  const thrust = FALCON9.stage1.thrustSeaLevel * throttleMin * engineCount
+  const weight = (dryMass + residual) * G0
+  return thrust / weight
+}
+
+// ============================================================
+// 默认配置
+// ============================================================
+
+/**
+ * 姿态控制增益初值。
+ *
+ * 这些只是调参起点，不是整定结果——6-DOF 姿态环的实际增益需要在集成阶段
+ * 结合面板滑块逐段试凑（docs/05 风险 R1）。气动下降段的增益在运行时还会
+ * 按动压再做一次缩放，以保持环路带宽恒定。
+ */
+export function defaultGains(): ControlGains {
+  return {
+    attitudeKp: {
+      default: 3.0,
+      GRAVITY_TURN: 2.5,
+      COAST: 1.0,
+      FLIP: 2.0,
+      BOOSTBACK: 2.5,
+      ENTRY_BURN: 3.0,
+      AERO_DESCENT: 4.0,
+      LANDING_BURN: 6.0,
+    },
+    attitudeKd: {
+      default: 4.0,
+      GRAVITY_TURN: 5.0,
+      COAST: 2.0,
+      FLIP: 5.0,
+      BOOSTBACK: 4.0,
+      ENTRY_BURN: 5.0,
+      AERO_DESCENT: 7.0,
+      LANDING_BURN: 8.0,
+    },
+    aeroKp: 1.2,
+    aeroKd: 0.8,
+  }
+}
+
+export function defaultSimConfig(): SimConfig {
+  return {
+    recoveryMode: 'RTLS',
+    landingEngineCount: 1,
+    throttleMin: FALCON9.stage1.throttleMin,
+    dryMass: FALCON9.stage1.dryMass,
+    thrustScale: 1.0,
+    windEnabled: false,
+    windSpeed: 0,
+    j2Enabled: false,
+    gains: defaultGains(),
+    timeScale: 1.0,
+  }
+}
