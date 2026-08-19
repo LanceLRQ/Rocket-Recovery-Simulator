@@ -166,7 +166,7 @@ export interface EntryGuidance {
 }
 
 export function createEntryGuidance(ctx: GuidanceContext): EntryGuidance {
-  function compute(_state: VehicleState, derived: DerivedState): GuidanceCommand {
+  function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
     const position = derived.enuPosition
     const velocity = derived.enuVelocity
     const mass = derived.mass
@@ -174,7 +174,7 @@ export function createEntryGuidance(ctx: GuidanceContext): EntryGuidance {
     const solved = solveEntryBurnDuration(position, velocity, mass, ctx)
     const burning = solved.tBurn > 0.05
     const thrustDir = V.length(velocity) > 1e-6 ? V.normalize(V.negate(velocity)) : V.create(0, 0, 1)
-    const qCmd = attitudeFromEnuThrustDirection(thrustDir, ctx.targetSite)
+    const qCmd = attitudeFromEnuThrustDirection(thrustDir, ctx.targetSite, state.t, ctx.frames)
 
     const saturated: string[] = []
     if (!solved.converged) saturated.push('burn_duration_max')

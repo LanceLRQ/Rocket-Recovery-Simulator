@@ -18,10 +18,25 @@ import { DEG, Q, V } from '@/core/math'
 // 制导上下文（guidance/index.ts 与各子模块共用，定义在此避免循环 import）
 // ============================================================
 
+/**
+ * 制导层需要的坐标变换能力。装配层（sim/simulation.ts）注入
+ * physics/frames.ts 的精确实现（含地球自转角 ω·t）；单元测试可用本文件
+ * 导出的 `approximateFrames` 在理想条件下做解析验证。
+ *
+ * guidance 层不得 import `@/physics`（docs/04 §8 依赖矩阵），这个接口就是
+ * 打破该耦合的注入点：结构上与 frames.ts 的两个函数签名完全一致。
+ */
+export interface GuidanceFrames {
+  enuVectorToEci(vEnu: Vec3, site: GeodeticSite, t: number): Vec3
+  eciVectorToEnu(vEci: Vec3, site: GeodeticSite, t: number): Vec3
+}
+
 export interface GuidanceContext {
   env: EnvironmentModel
   config: SimConfig
   targetSite: GeodeticSite
+  /** 坐标变换实现，由装配层注入（生产环境用 physics 精确实现，测试可用 approximateFrames）。 */
+  frames: GuidanceFrames
 }
 
 // ============================================================
@@ -172,18 +187,17 @@ export function predictStateAtAltitude(
 }
 
 // ============================================================
-// ENU ↔ ECI 姿态近似（★ 见报告"契约问题"）
+// ENU ↔ ECI 姿态近似（仅供单元测试使用，生产环境走 GuidanceFrames 注入）
 // ============================================================
 
 /**
  * 站心 ENU 基向量在 ECI 系下的取向。
  *
- * ⚠️ 已知简化：严格的 ENU→ECI 需要目标站点在当前任务时刻的地球自转角
- * （依赖 physics/frames.ts 的 earthRotationAngle），但制导层被要求不
- * import physics，EnvironmentModel 接口也未暴露坐标变换能力。这里退而
- * 求其次，只用站点经纬度构造 ENU 基向量，忽略回收全程（~8 分钟，地球
- * 自转 ω·t ≈ 2°）带来的姿态漂移。对姿态指令而言可接受的近似，但不应
- * 用于位置类高精度变换。详见任务报告"契约问题"一节。
+ * ⚠️ 已知简化（D4，见 docs/06-open-issues.md 第 2 节）：只用站点经纬度构造
+ * ENU 基向量，不含地球自转角 ω·t，忽略回收全程（~8 分钟，地球自转 ω·t ≈ 2°）
+ * 带来的姿态漂移。生产环境已改为经 `GuidanceContext.frames` 注入
+ * physics/frames.ts 的精确实现（含自转角）；这个近似版本只保留给单元测试
+ * 在理想条件（不关心自转、只验证解析几何关系）下使用，见 `approximateFrames`。
  */
 export function enuBasisAtSite(site: GeodeticSite): { east: Vec3; north: Vec3; up: Vec3 } {
   const lat = site.latitude * DEG
@@ -198,14 +212,14 @@ export function enuBasisAtSite(site: GeodeticSite): { east: Vec3; north: Vec3; u
   return { east, north, up }
 }
 
-/** 把 ENU 矢量按站心基向量投影到 ECI 系下的方向。 */
+/** 把 ENU 矢量按站心基向量投影到 ECI 系下的方向。不含自转修正，仅供测试使用。 */
 export function enuVectorToEci(v: Vec3, site: GeodeticSite): Vec3 {
   const { east, north, up } = enuBasisAtSite(site)
   return V.add(V.add(V.scale(east, v.x), V.scale(north, v.y)), V.scale(up, v.z))
 }
 
 /**
- * 把 ECI 矢量投影到站心 ENU 基向量下的分量。
+ * 把 ECI 矢量投影到站心 ENU 基向量下的分量。不含自转修正，仅供测试使用。
  *
  * docs/03 第 0 节把 ENU 定义为"原点着陆点"的站心系，但 `GuidanceCommand.aCmd`
  * 在上升段等远离目标点的阶段仍需要一个良定义的 ENU 表示——这里采用的约定是
@@ -218,10 +232,21 @@ export function eciVectorToEnu(v: Vec3, site: GeodeticSite): Vec3 {
 }
 
 /**
+ * 近似坐标变换实现，忽略地球自转（不看参数 t）。只供单元测试在理想条件下
+ * 做解析验证使用——生产环境由装配层注入 `physics.createGuidanceFrames()`
+ * 的精确实现。两者的差异正是 D4 债务修复前后的行为差异，predictor.test.ts
+ * 有一条断言直接对比这个差异。
+ */
+export const approximateFrames: GuidanceFrames = {
+  enuVectorToEci: (vEnu: Vec3, site: GeodeticSite) => enuVectorToEci(vEnu, site),
+  eciVectorToEnu: (vEci: Vec3, site: GeodeticSite) => eciVectorToEnu(vEci, site),
+}
+
+/**
  * 由 ENU 系下的期望推力方向，构造 BODY→ECI 姿态指令。
  * BODY +X 轴指向箭体头部（发动机在 -X 端），推力方向即 +X 轴指向。
  */
-export function attitudeFromEnuThrustDirection(thrustDirEnu: Vec3, site: GeodeticSite): Quat {
-  const dirEci = enuVectorToEci(thrustDirEnu, site)
+export function attitudeFromEnuThrustDirection(thrustDirEnu: Vec3, site: GeodeticSite, t: number, frames: GuidanceFrames): Quat {
+  const dirEci = frames.enuVectorToEci(thrustDirEnu, site, t)
   return Q.fromVectors(V.create(1, 0, 0), dirEci)
 }

@@ -11,6 +11,7 @@
 
 import type { DerivedState, FlightEvent, Phase, RecoveryMode, SimConfig, TouchdownVerdict, VehicleState } from '@/types'
 import { DEG, V, Q } from '@/core/math'
+import { PHASE_TRIGGERS } from '@/core/constants'
 import { FALCON9 } from './falcon9'
 
 export interface StateMachineOptions {
@@ -26,6 +27,15 @@ export interface StateMachineOptions {
    * 与 docs/02 第 1 节给出的运力损失区间一致。
    */
   mecoPropellantBudget?: () => number
+  /**
+   * 再入点火判据（COAST → ENTRY_BURN）。由制导层的 `guidance/entry.ts`
+   * `shouldTriggerEntryBurn` 提供——它用真实的弹道预报器算出 40 km 高度处的
+   * 穿越速度，比本状态机的兜底估算精确得多。
+   *
+   * 未提供时退回忽略阻力的能量法估算（见 COAST 分支），那个估算会系统性高估
+   * 穿越速度、导致提前点火，精度不足以支撑增益整定。
+   */
+  shouldTriggerEntryBurn?: () => boolean
 }
 
 export interface StateMachine {
@@ -38,8 +48,6 @@ const ATTITUDE_ERROR_LIMIT = 5 * DEG
 const OMEGA_LIMIT = 1 * DEG
 const SEPARATION_DELAY = 4 // s，固定延时，文档明确允许
 const LEG_DEPLOY_ALTITUDE = 1_000 // m
-const PITCH_KICK_ALTITUDE = 500 // m
-const PITCH_DEVIATION_LIMIT = 2 * DEG
 
 function snapshotOf(derived: DerivedState): FlightEvent['snapshot'] {
   return {
@@ -128,17 +136,48 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
         return { phase: state.phase, events }
       }
 
+      // 撞地检测对所有飞行中的阶段生效，而不只是 LEG_DEPLOY。
+      //
+      // 任何一段失控都可能让箭体在预期之外的阶段落地——上升段推力异常、翻转
+      // 机动收敛不了、着陆点火过晚。若只在 LEG_DEPLOY 拦截，其余情形会带着
+      // 箭体穿透地面继续积分：地心距小于地球半径后重力模型失去意义（平方反比
+      // 在此区间外推会给出巨大的错误加速度），大气模型也会外推出荒谬的密度，
+      // 状态在几十步内爆炸成 Infinity，掩盖真正的失效原因。
+      //
+      // 要求 verticalSpeed < 0 是为了排除发射台上的初始时刻（此时高度恰为 0
+      // 而箭体尚未离地），终态阶段则不再重复判定。
+      if (
+        derived.altitude <= 0 &&
+        derived.verticalSpeed < 0 &&
+        state.phase !== 'PRELAUNCH' &&
+        state.phase !== 'TOUCHDOWN' &&
+        state.phase !== 'FAILED'
+      ) {
+        return goTo('TOUCHDOWN', `Touchdown - ${evaluateTouchdown(state, derived)}`)
+      }
+
       switch (state.phase) {
         case 'PRELAUNCH':
           return goTo('LIFTOFF', 'Liftoff')
 
         case 'LIFTOFF':
-          if (derived.altitude > PITCH_KICK_ALTITUDE) return goTo('PITCH_KICK', 'Pitch Kick')
+          if (derived.altitude > PHASE_TRIGGERS.pitchKickAltitude) return goTo('PITCH_KICK', 'Pitch Kick')
           break
 
         case 'PITCH_KICK': {
-          const deviation = Math.abs(Math.PI / 2 - derived.pitch)
-          if (deviation > PITCH_DEVIATION_LIMIT) return goTo('GRAVITY_TURN', 'Gravity Turn')
+          // 判据取对地速度矢量偏离当地竖直的角度，而非姿态角——制导在本阶段把
+          // 姿态钉在固定偏置 1.5°（docs/03），姿态偏离到不了 2° 阈值，用姿态
+          // 判据会让本阶段永不退出。详见 PHASE_TRIGGERS.gravityTurnTrigger。
+          //
+          // verticalSpeed 是对地速度在当地 up 上的投影，groundSpeed 是其模长，
+          // 两者同源（均已扣除地球自转牵连），故水平分量可由勾股求得。
+          const horizontalSpeed = Math.sqrt(
+            Math.max(0, derived.groundSpeed ** 2 - derived.verticalSpeed ** 2),
+          )
+          const flightPathDeviation = Math.atan2(horizontalSpeed, derived.verticalSpeed)
+          if (flightPathDeviation > PHASE_TRIGGERS.gravityTurnTrigger) {
+            return goTo('GRAVITY_TURN', 'Gravity Turn')
+          }
           break
         }
 
@@ -174,6 +213,11 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
         }
 
         case 'COAST': {
+          const injected = options.shouldTriggerEntryBurn
+          if (injected) {
+            if (injected()) return goTo('ENTRY_BURN', 'Entry Burn Ignition')
+            break
+          }
           // 兜底判据：忽略阻力的能量法估算 40 km 高度处的速度（保守高估，提前进入减速）
           if (derived.altitude < 70_000) {
             const g = 9.80665
@@ -201,10 +245,7 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
           break
 
         case 'LEG_DEPLOY':
-          if (derived.altitude <= 0) {
-            const verdict = evaluateTouchdown(state, derived)
-            return goTo('TOUCHDOWN', `Touchdown - ${verdict}`)
-          }
+          // 正常着陆的触地由上方的全局撞地检测统一处理，此处无需重复判定
           break
 
         case 'TOUCHDOWN':

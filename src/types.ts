@@ -103,7 +103,15 @@ export interface VehicleState {
   v: Vec3
   /** 姿态四元数 BODY → ECI */
   q: Quat
-  /** 体系角速度 (rad/s) */
+  /**
+   * 体系角速度 (rad/s)。
+   *
+   * **分量语义固定为 x = 滚转、y = 俯仰、z = 偏航**（BODY 系 +X 指箭头）。
+   * 全项目一致：`control/allocation.ts` 按 `torqueCmd.y → gimbalPitch`、
+   * `torqueCmd.z → gimbalYaw` 分配，`vehicle/gridfin.ts` 的力矩反解同此约定。
+   * 力矩类的 Vec3（`ActuatorCommand.rcsTorque`、`ForceMoment.moment`）分量
+   * 语义与此相同。
+   */
   w: Vec3
   /** 主推进剂余量 (kg) */
   mProp: number
@@ -160,6 +168,16 @@ export interface DerivedState {
   enuPosition: Vec3
   /** 相对目标着陆点的 ENU 速度 (m/s)，分量语义同 enuPosition。 */
   enuVelocity: Vec3
+  /**
+   * 质心距箭底的距离 (m)。
+   *
+   * 控制层必须用这个真实值而非"半箭长"之类的固定近似：质心随推进剂消耗在
+   * 7~21 m 之间大幅变化且非单调（见 physics/rigidbody.ts 的 massProperties
+   * 注释），取固定值会让 TVC 力臂差到一倍，等效于姿态环增益翻倍。
+   */
+  comOffset: number
+  /** 主惯量 (kg·m²)：x 为绕箭体轴的滚转惯量，y/z 为横向惯量。理由同 comOffset。 */
+  inertia: Vec3
 }
 
 // ============================================================
@@ -227,6 +245,8 @@ export interface ActuatorCommand {
   gridfin: [number, number, number, number]
   /** RCS 期望力矩（体系，N·m） */
   rcsTorque: Vec3
+  /** 栅格翼展开指令。级间分离后置真，与 deployLegs 同构 */
+  deployGridfins: boolean
   /** 着陆腿展开指令 */
   deployLegs: boolean
 }
@@ -235,8 +255,8 @@ export interface ActuatorCommand {
 export interface ActuatorState {
   /** 实际节流 [0, 1] */
   throttleActual: number
-  /** 实际点火台数 */
-  enginesFiring: number
+  /** 实际点火台数。与 ActuatorCommand.engineCount / GuidanceCommand.engineCount 同域 */
+  enginesFiring: 0 | 1 | 3 | 9
   /** TVC 实际俯仰摆角 (rad)，限 ±5° */
   gimbalPitch: number
   /** TVC 实际偏航摆角 (rad) */
@@ -249,8 +269,13 @@ export interface ActuatorState {
   rcsFiring: boolean
   /** 着陆腿展开比例 [0, 1] */
   legDeployRatio: number
-  /** 栅格翼是否已展开 */
-  gridfinDeployed: boolean
+  /**
+   * 栅格翼展开比例 [0, 1]，与 legDeployRatio 同构。
+   *
+   * 用连续量而非布尔：渲染层需要展开动画，气动层需要按展开程度渐进放开
+   * 栅格翼的力矩贡献。发射台上恒为 0，级间分离后按 deployDuration 线性展开。
+   */
+  gridfinDeployRatio: number
 }
 
 // ============================================================

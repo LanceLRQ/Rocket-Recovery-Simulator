@@ -21,7 +21,7 @@ export function createActuatorState(): ActuatorState {
     rcsTorque: { x: 0, y: 0, z: 0 },
     rcsFiring: false,
     legDeployRatio: 0,
-    gridfinDeployed: false,
+    gridfinDeployRatio: 0,
   }
 }
 
@@ -44,8 +44,9 @@ export function updateActuator(
   )
 
   const gridfin = updateGridFin(
-    { angles: current.gridfinActual, deployed: current.gridfinDeployed },
+    { angles: current.gridfinActual, deployRatio: current.gridfinDeployRatio },
     cmd.gridfin,
+    cmd.deployGridfins,
     dt,
   )
 
@@ -68,6 +69,6 @@ export function updateActuator(
     rcsTorque: rcs.torque,
     rcsFiring: rcs.firing,
     legDeployRatio,
-    gridfinDeployed: gridfin.deployed,
+    gridfinDeployRatio: gridfin.deployRatio,
   }
 }

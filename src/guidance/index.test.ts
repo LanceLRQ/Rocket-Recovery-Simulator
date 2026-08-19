@@ -3,6 +3,7 @@ import type { DerivedState, EnvironmentModel, GeodeticSite, Phase, SimConfig, Ve
 import { V, Q } from '@/core/math'
 import { defaultSimConfig } from '@/vehicle/falcon9'
 import { createGuidance } from './index'
+import { approximateFrames } from './predictor'
 
 function idealEnvironment(): EnvironmentModel {
   return {
@@ -50,6 +51,10 @@ function buildDerived(overrides: Partial<DerivedState> = {}): DerivedState {
     roll: 0,
     enuPosition: V.create(1000, 500, 20_000),
     enuVelocity: V.create(-50, -20, -100),
+    // 阶段路由测试跨多个阶段复用同一组 derived，取一个中等推进剂余量
+    // （mass=40_000）下的质心/惯量，量级合理即可。
+    comOffset: 15.1,
+    inertia: V.create(110_000, 6_660_000, 6_660_000),
     ...overrides,
   }
 }
@@ -58,7 +63,7 @@ describe('createGuidance 阶段路由', () => {
   const activePhases: Phase[] = ['LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'BOOSTBACK', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'LEG_DEPLOY']
 
   it.each(activePhases)('%s 阶段返回同名 phase、有限的 aCmd 与 qCmd', (phase) => {
-    const guidance = createGuidance({ env: idealEnvironment(), config: config({ recoveryMode: 'RTLS' }), targetSite: SITE })
+    const guidance = createGuidance({ env: idealEnvironment(), config: config({ recoveryMode: 'RTLS' }), targetSite: SITE, frames: approximateFrames })
     const cmd = guidance.compute(buildState(phase), buildDerived())
     expect(cmd.phase).toBe(phase)
     expect(V.isFinite(cmd.aCmd)).toBe(true)
@@ -70,7 +75,7 @@ describe('createGuidance 阶段路由', () => {
   const idlePhases: Phase[] = ['PRELAUNCH', 'MECO', 'SEPARATION', 'FLIP', 'COAST', 'TOUCHDOWN', 'FAILED']
 
   it.each(idlePhases)('%s 阶段输出零推力、姿态有限的占位指令', (phase) => {
-    const guidance = createGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE })
+    const guidance = createGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames })
     const cmd = guidance.compute(buildState(phase), buildDerived())
     expect(cmd.phase).toBe(phase)
     expect(cmd.throttle).toBe(0)
@@ -80,7 +85,7 @@ describe('createGuidance 阶段路由', () => {
   })
 
   it('ASDS 模式下 BOOSTBACK 阶段跳过返场燃烧，输出零推力', () => {
-    const guidance = createGuidance({ env: idealEnvironment(), config: config({ recoveryMode: 'ASDS' }), targetSite: SITE })
+    const guidance = createGuidance({ env: idealEnvironment(), config: config({ recoveryMode: 'ASDS' }), targetSite: SITE, frames: approximateFrames })
     const cmd = guidance.compute(buildState('BOOSTBACK'), buildDerived())
     expect(cmd.throttle).toBe(0)
     expect(cmd.engineCount).toBe(0)
@@ -88,14 +93,14 @@ describe('createGuidance 阶段路由', () => {
   })
 
   it('RTLS 模式下 BOOSTBACK 阶段正常执行返场燃烧（非零推力或已收敛关机）', () => {
-    const guidance = createGuidance({ env: idealEnvironment(), config: config({ recoveryMode: 'RTLS' }), targetSite: SITE })
+    const guidance = createGuidance({ env: idealEnvironment(), config: config({ recoveryMode: 'RTLS' }), targetSite: SITE, frames: approximateFrames })
     const cmd = guidance.compute(buildState('BOOSTBACK'), buildDerived({ altitude: 80_000, enuPosition: V.create(-9000, 0, 80_000), enuVelocity: V.create(-1800, 0, 50) }))
     expect(cmd.engineCount === 3 || cmd.engineCount === 0).toBe(true)
     expect(cmd.debug.reason).not.toContain('ASDS')
   })
 
   it('LIFTOFF 与静止状态（v=0）下不因除零产生 NaN', () => {
-    const guidance = createGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE })
+    const guidance = createGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames })
     const cmd = guidance.compute(buildState('LIFTOFF', { v: V.zero() }), buildDerived({ speed: 0, verticalSpeed: 0, enuVelocity: V.zero() }))
     expect(V.isFinite(cmd.aCmd)).toBe(true)
     expect(Q.isFinite(cmd.qCmd)).toBe(true)

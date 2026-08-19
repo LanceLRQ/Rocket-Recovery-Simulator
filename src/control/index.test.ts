@@ -40,6 +40,9 @@ function buildDerived(overrides: Partial<DerivedState> = {}): DerivedState {
     roll: 0,
     enuPosition: V.create(0, 0, 500),
     enuVelocity: V.create(0, 0, -100),
+    // 落地前推进剂已大部消耗，质心明显低于满载值（见 physics/rigidbody.ts massProperties）。
+    comOffset: 11.0,
+    inertia: V.create(300_000, 12_000_000, 12_000_000),
     ...overrides,
   }
 }

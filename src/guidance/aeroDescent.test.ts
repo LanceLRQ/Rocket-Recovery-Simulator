@@ -8,6 +8,7 @@ import {
   computeLateralAccelCommand,
   createAeroDescentGuidance,
 } from './aeroDescent'
+import { approximateFrames } from './predictor'
 
 function idealEnvironment(overrides: Partial<EnvironmentModel> = {}): EnvironmentModel {
   return {
@@ -42,6 +43,9 @@ function buildDerived(overrides: Partial<DerivedState> = {}): DerivedState {
     roll: 0,
     enuPosition: V.create(2000, -500, 20_000),
     enuVelocity: V.create(-50, 20, -390),
+    // 气动下降段推进剂已接近耗尽（mass=30_000），质心快速回升接近空箱值。
+    comOffset: 18.7,
+    inertia: V.create(93_000, 5_080_000, 5_080_000),
     ...overrides,
   }
 }
@@ -121,7 +125,7 @@ describe('allocateGridfins', () => {
 
 describe('createAeroDescentGuidance.compute', () => {
   it('输出的横向加速度指令方向指向减小落点误差', () => {
-    const guidance = createAeroDescentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE })
+    const guidance = createAeroDescentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames })
     const derived = buildDerived()
     const cmd = guidance.compute(dummyState(), derived)
     // 落点在目标东侧（预报点 x>0 大致对应），指令应带有修正分量，且是有限值
@@ -137,6 +141,7 @@ describe('createAeroDescentGuidance.compute', () => {
       env: idealEnvironment({ atmosphere: () => ({ density: 0.001, pressure: 100, temperature: 220, speedOfSound: 300 }) }),
       config: config(),
       targetSite: SITE,
+      frames: approximateFrames,
     })
     const derived = buildDerived({ dynamicPressure: 5 })
     const cmd = guidance.compute(dummyState(), derived)
@@ -145,14 +150,14 @@ describe('createAeroDescentGuidance.compute', () => {
   })
 
   it('debug.impactPointError 反映预报落点误差幅值', () => {
-    const guidance = createAeroDescentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE })
+    const guidance = createAeroDescentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames })
     const cmd = guidance.compute(dummyState(), buildDerived())
     expect(cmd.debug.impactPointError).toBeGreaterThan(0)
     expect(Number.isFinite(cmd.debug.impactPointError)).toBe(true)
   })
 
   it('debug.ignitionMargin 复用 landing.ts 的点火裕度预测（供状态机判断点火窗口）', () => {
-    const guidance = createAeroDescentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE })
+    const guidance = createAeroDescentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames })
     const cmd = guidance.compute(dummyState(), buildDerived({ altitude: 800, verticalSpeed: -180, enuVelocity: V.create(-5, 2, -180) }))
     expect(Number.isFinite(cmd.debug.ignitionMargin)).toBe(true)
   })

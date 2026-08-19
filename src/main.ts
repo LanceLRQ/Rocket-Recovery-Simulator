@@ -1,25 +1,72 @@
 /**
  * 入口装配点。
  *
- * 阶段 0 仅验证基建可用；仿真主循环、渲染与 UI 装配在阶段 2 完成，
- * 届时此文件替换为 simulation / renderer / ui 的组装逻辑。
- * 详见 docs/04-architecture.md 第 5 节。
+ * 这里是唯一同时持有 Simulation / Renderer / Ui 三者的地方，职责只有两件：
+ * 把用户操作路由到仿真，把仿真结果分发给渲染与界面。**不含任何算法逻辑**——
+ * 一旦这里出现物理或制导的计算，就说明某层的职责漏了。
+ *
+ * 渲染帧率与物理步长的解耦发生在 Simulation.advance 内部（固定 5 ms 累加器），
+ * 本文件只负责把墙钟增量交给它，不关心它推进了多少步。
  */
-import { FALCON9, minLandingTWR } from '@/vehicle/falcon9'
-import { EARTH } from '@/core/constants'
+
+import { createSimulation } from '@/sim/simulation'
+import { createRenderer } from '@/render'
+import type { Renderer } from '@/render'
+import { createUi } from '@/ui'
+import { defaultSimConfig } from '@/vehicle/falcon9'
+import type { SimConfig } from '@/types'
 
 const app = document.querySelector<HTMLDivElement>('#app')
-if (app) {
-  const twr = minLandingTWR()
-  app.innerHTML = `
-    <pre style="font: 13px/1.7 ui-monospace, monospace; padding: 24px;">
-猎鹰 9 号一级回收模拟 · 阶段 0 基建就绪
+if (!app) throw new Error('缺少挂载点 #app')
 
-一级发动机       ${FALCON9.stage1.engineCount} × Merlin 1D+
-海平面单台推力   ${(FALCON9.stage1.thrustSeaLevel / 1000).toFixed(0)} kN
-节流下限         ${(FALCON9.stage1.throttleMin * 100).toFixed(0)}%
-地球赤道半径     ${(EARTH.equatorialRadius / 1000).toFixed(1)} km
+const config: SimConfig = defaultSimConfig()
+const simulation = createSimulation(config)
 
-着陆最小推重比   ${twr.toFixed(3)}  ${twr > 1 ? '→ 无法悬停，必须 hoverslam' : ''}
-    </pre>`
+// renderer 需要 UI 布局出来的视口容器，而 UI 的回调又需要操作 renderer，
+// 两者互为前置。用延迟绑定打破：回调触发时 renderer 必定已完成构造。
+let renderer: Renderer | null = null
+
+const ui = createUi(app, config, {
+  onConfigChange(patch) {
+    simulation.updateConfig(patch)
+    // recoveryMode 变更会让 Simulation 自行重置，历史轨迹随之失效
+    if (patch.recoveryMode !== undefined) renderer?.resetTrajectory()
+  },
+  onReset() {
+    simulation.reset()
+    renderer?.resetTrajectory()
+  },
+  onTogglePause() {
+    simulation.setPaused(!simulation.paused)
+  },
+  onCameraChange(mode) {
+    renderer?.setCameraMode(mode)
+  },
+})
+
+renderer = createRenderer(ui.viewportElement, config)
+
+window.addEventListener('resize', () => renderer?.resize())
+
+let lastFrameMs: number | null = null
+
+function frame(nowMs: number): void {
+  // 首帧没有上一帧可参照，按零增量处理，避免把页面加载耗时当成仿真时间推进
+  const wallDt = lastFrameMs === null ? 0 : (nowMs - lastFrameMs) / 1000
+  lastFrameMs = nowMs
+
+  simulation.advance(wallDt)
+
+  if (renderer) {
+    renderer.update(simulation.state, simulation.derived, simulation.actuator)
+    renderer.setPredictedPath(simulation.predictedPathEnu())
+    const impactError = simulation.command.debug.impactPointError
+    renderer.setImpactError(Number.isFinite(impactError) ? impactError : null)
+  }
+
+  ui.update(simulation)
+
+  requestAnimationFrame(frame)
 }
+
+requestAnimationFrame(frame)

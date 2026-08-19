@@ -11,6 +11,7 @@ function cmd(overrides: Partial<ActuatorCommand> = {}): ActuatorCommand {
     gimbalYaw: 0,
     gridfin: [0, 0, 0, 0],
     rcsTorque: { x: 0, y: 0, z: 0 },
+    deployGridfins: false,
     deployLegs: false,
     ...overrides,
   }
@@ -23,7 +24,7 @@ describe('createActuatorState', () => {
     expect(s.enginesFiring).toBe(0)
     expect(s.gridfinActual).toEqual([0, 0, 0, 0])
     expect(s.legDeployRatio).toBe(0)
-    expect(s.gridfinDeployed).toBe(false)
+    expect(s.gridfinDeployRatio).toBe(0)
   })
 })
 
@@ -91,10 +92,21 @@ describe('updateActuator 组装行为', () => {
     expect(next.rcsFiring).toBe(true)
   })
 
-  it('栅格翼指令驱动 gridfinActual 变化', () => {
+  it('栅格翼指令驱动 gridfinActual 变化（需先下达展开指令）', () => {
     let s = createActuatorState()
-    for (let i = 0; i < 300; i++) s = updateActuator(s, cmd({ gridfin: [0.1, 0.1, 0.1, 0.1] }), 0.05, defaultSimConfig())
+    for (let i = 0; i < 300; i++) {
+      s = updateActuator(s, cmd({ gridfin: [0.1, 0.1, 0.1, 0.1], deployGridfins: true }), 0.05, defaultSimConfig())
+    }
     expect(s.gridfinActual[0]).toBeCloseTo(0.1, 3)
-    expect(s.gridfinDeployed).toBe(true)
+    expect(s.gridfinDeployRatio).toBe(1)
+  })
+
+  it('未下达展开指令时，即便有偏角指令栅格翼也纹丝不动', () => {
+    let s = createActuatorState()
+    for (let i = 0; i < 300; i++) {
+      s = updateActuator(s, cmd({ gridfin: [0.1, 0.1, 0.1, 0.1], deployGridfins: false }), 0.05, defaultSimConfig())
+    }
+    expect(s.gridfinActual[0]).toBe(0)
+    expect(s.gridfinDeployRatio).toBe(0)
   })
 })

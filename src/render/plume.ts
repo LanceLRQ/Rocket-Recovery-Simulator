@@ -98,7 +98,7 @@ export class PlumeSystem {
       densityRatio,
     )
 
-    const firing = new Set(firingEngineIndices(actuator.enginesFiring as 0 | 1 | 3 | 9))
+    const firing = new Set(firingEngineIndices(actuator.enginesFiring))
 
     for (let i = 0; i < this.plumeMeshes.length; i++) {
       const mesh = this.plumeMeshes[i]!

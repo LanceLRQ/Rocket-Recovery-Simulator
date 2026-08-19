@@ -7,14 +7,6 @@
  * 既满足任务要求实现 4.2 节公式，也可供控制层复用；本文件自身的 `updateGridFin`
  * 按契约类型消费"已反解的 4 片目标偏角"，并对其做防御性的按比例限幅（防止上游给出
  * 超限值时破坏力矩方向）。
- *
- * 契约缺陷：ActuatorState 只暴露 `gridfinDeployed`（布尔），没有像 `legDeployRatio`
- * 那样的连续展开比例字段，而 updateActuator 又必须是纯函数（不能用模块级变量记录
- * "展开开始时刻"）。这里的折衷：展开未完成时把角速度上限降到
- * maxDeflect / deployDuration（远低于正常工作速率 30°/s），直到实际偏角追上指令值
- * 才判定 deployed = true，之后恢复正常速率。若指令长期为 0（尚未需要栅格翼产生力矩），
- * 会立即判定"已展开"——这只影响渲染动画的观感，不影响力矩计算，真实的气动有效性始终
- * 由动压门控（见文档 4.3 节），与这里的布尔值无关。
  */
 
 import type { Vec3 } from '@/types'
@@ -25,11 +17,12 @@ export type GridFinAngles = [number, number, number, number]
 
 export interface GridFinState {
   angles: GridFinAngles
-  deployed: boolean
+  /** 展开比例 [0,1]，与 ActuatorState.gridfinDeployRatio 同构。展开不可逆，只增不减。 */
+  deployRatio: number
 }
 
 export function createGridFinState(): GridFinState {
-  return { angles: [0, 0, 0, 0], deployed: false }
+  return { angles: [0, 0, 0, 0], deployRatio: 0 }
 }
 
 /** 超限时整组按比例缩小，保持各片之间的相对比例（即力矩方向）不变。 */
@@ -51,20 +44,35 @@ export function allocateGridFinAngles(torqueCmd: Vec3, maxDeflect = FALCON9.grid
   return scaleToLimit(raw, maxDeflect)
 }
 
-export function updateGridFin(current: GridFinState, targetAngles: GridFinAngles, dt: number): GridFinState {
+/**
+ * 展开与偏转是两件独立的事：deploy 驱动 deployRatio 单调爬升（与着陆腿同构，
+ * 不可逆——为假时只是保持当前比例，不会回缩），偏角能否跟随 targetAngles 则由
+ * deployRatio 是否已达到 1 决定。未展开完成时栅格翼物理上转不动，这里直接把
+ * 角速度上限置零，而非像旧实现那样给一个"缓慢但非零"的过渡速率。
+ */
+export function updateGridFin(
+  current: GridFinState,
+  targetAngles: GridFinAngles,
+  deploy: boolean,
+  dt: number,
+): GridFinState {
   const { maxDeflect, rate, deployDuration } = FALCON9.gridFin
 
+  const deployRate = 1 / deployDuration
+  const deployTarget = deploy ? 1 : current.deployRatio
+  const deployRatio = clamp(
+    current.deployRatio + clamp(deployTarget - current.deployRatio, 0, deployRate * dt),
+    0,
+    1,
+  )
+
   const target = scaleToLimit(targetAngles, maxDeflect)
-  const deployRate = maxDeflect / deployDuration
-  const effectiveRate = current.deployed ? rate : deployRate
+  const effectiveRate = deployRatio >= 1 ? rate : 0
 
   const angles = current.angles.map((angle, i) => {
     const delta = clamp(target[i]! - angle, -effectiveRate * dt, effectiveRate * dt)
     return clamp(angle + delta, -maxDeflect, maxDeflect)
   }) as GridFinAngles
 
-  const caughtUp = angles.every((angle, i) => Math.abs(angle - target[i]!) < 1e-6)
-  const deployed = current.deployed || caughtUp
-
-  return { angles, deployed }
+  return { angles, deployRatio }
 }

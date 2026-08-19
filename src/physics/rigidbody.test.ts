@@ -24,17 +24,20 @@ function idleActuator(overrides: Partial<ActuatorState> = {}): ActuatorState {
     rcsTorque: { x: 0, y: 0, z: 0 },
     rcsFiring: false,
     legDeployRatio: 0,
-    gridfinDeployed: false,
+    gridfinDeployRatio: 0,
     ...overrides,
   }
 }
 
-describe('massProperties', () => {
+// 以下几条测试关注一级干重 + 推进剂本身的质量特性曲线，与上面级是否附着无关，
+// 统一取 SEPARATION（上面级已分离，massProperties 不叠加）以保持原有物理意涵不变。
+describe('massProperties（一级自身，SEPARATION 阶段，不含上面级）', () => {
   const config = defaultSimConfig()
+  const phase = 'SEPARATION'
 
   it('满箭与空箭质心位置有可见差异', () => {
-    const full = massProperties(FALCON9.stage1.propellantMass, config)
-    const empty = massProperties(0, config)
+    const full = massProperties(FALCON9.stage1.propellantMass, config, phase)
+    const empty = massProperties(0, config, phase)
     // 贮箱底部偏移（3.5m）把满箱时推进剂柱体的自身质心拉到接近箭体中点，
     // 与空箱（纯干重壳体，质心恰在箭体中点）天然更接近，故量级比"液面从
     // 箭底算起"的简化模型要小；0.5m 仍是明显可辨的差异（约占箭长的 1.2%）。
@@ -45,7 +48,7 @@ describe('massProperties', () => {
     const samples = 100
     const offsets: number[] = []
     for (let i = 0; i <= samples; i++) {
-      offsets.push(massProperties((FALCON9.stage1.propellantMass * i) / samples, config).comOffset)
+      offsets.push(massProperties((FALCON9.stage1.propellantMass * i) / samples, config, phase).comOffset)
     }
     const emptyOffset = offsets[0]!
     const fullOffset = offsets[samples]!
@@ -64,21 +67,60 @@ describe('massProperties', () => {
   })
 
   it('满箭与空箭转动惯量差异显著', () => {
-    const full = massProperties(FALCON9.stage1.propellantMass, config)
-    const empty = massProperties(0, config)
+    const full = massProperties(FALCON9.stage1.propellantMass, config, phase)
+    const empty = massProperties(0, config, phase)
     expect(full.inertia.y).toBeGreaterThan(empty.inertia.y * 1.5)
     expect(full.mass).toBeGreaterThan(empty.mass)
   })
 
   it('滚转惯量远小于横向惯量', () => {
-    const mid = massProperties(FALCON9.stage1.propellantMass * 0.5, config)
+    const mid = massProperties(FALCON9.stage1.propellantMass * 0.5, config, phase)
     expect(mid.inertia.x).toBeLessThan(mid.inertia.y * 0.1)
   })
 
   it('总质量恒等于干重加推进剂余量', () => {
     const mProp = 200_000
-    const result = massProperties(mProp, config)
+    const result = massProperties(mProp, config, phase)
     expect(result.mass).toBeCloseTo(config.dryMass + mProp, 6)
+  })
+})
+
+describe('massProperties（上面级叠加，按阶段门控）', () => {
+  const config = defaultSimConfig()
+  const fullProp = FALCON9.stage1.propellantMass
+
+  it('PRELAUNCH/LIFTOFF 阶段满推进剂时总质量为 563,100 kg（含上面级）', () => {
+    const prelaunch = massProperties(fullProp, config, 'PRELAUNCH')
+    const liftoff = massProperties(fullProp, config, 'LIFTOFF')
+    expect(prelaunch.mass).toBeCloseTo(563_100, 3)
+    expect(liftoff.mass).toBeCloseTo(563_100, 3)
+  })
+
+  it('SEPARATION 阶段同样推进剂量下总质量为 436,600 kg（上面级已分离）', () => {
+    const separated = massProperties(fullProp, config, 'SEPARATION')
+    expect(separated.mass).toBeCloseTo(436_600, 3)
+  })
+
+  it('PITCH_KICK / GRAVITY_TURN / MECO 同样叠加上面级质量', () => {
+    for (const phase of ['PITCH_KICK', 'GRAVITY_TURN', 'MECO'] as const) {
+      expect(massProperties(fullProp, config, phase).mass).toBeCloseTo(563_100, 3)
+    }
+  })
+
+  it('叠加上面级会把质心显著上移——同一 mProp 下上升段质心高于分离后质心', () => {
+    const ascending = massProperties(fullProp, config, 'GRAVITY_TURN')
+    const separated = massProperties(fullProp, config, 'SEPARATION')
+    // 上面级自身质心（56.3m）远高于一级满箱状态下的合成质心，叠加后必然显著拉高整体质心；
+    // 用"显著"（>5m）而非任意小差值，避免退化成对浮点误差的断言。
+    expect(ascending.comOffset).toBeGreaterThan(separated.comOffset + 5)
+  })
+
+  it('起飞总质量对应的推重比落在验收区间 1.3~1.5', () => {
+    const mass = massProperties(fullProp, config, 'PRELAUNCH').mass
+    const thrust = FALCON9.stage1.thrustSeaLevel * FALCON9.stage1.engineCount
+    const twr = thrust / (mass * 9.80665)
+    expect(twr).toBeGreaterThan(1.3)
+    expect(twr).toBeLessThan(1.5)
   })
 })
 
@@ -91,7 +133,7 @@ describe('computeForceMoment', () => {
     const actuator = idleActuator({ throttleActual: 1, enginesFiring: 9 })
 
     const result = computeForceMoment(depleted, actuator, config)
-    const mass = massProperties(0, config).mass
+    const mass = massProperties(0, config, depleted.phase).mass
     const gravityForce = V.scale(gravityAcceleration(depleted.r, config.j2Enabled), mass)
 
     // 无推力时合力应与纯重力矢量一致（发射台附近气动力可忽略）
@@ -128,7 +170,11 @@ describe('deriveState', () => {
 
     expect(derived.altitude).toBeCloseTo(SITES.launchPad.elevation, 0)
     expect(derived.pitch).toBeCloseTo(Math.PI / 2, 3)
-    expect(derived.mass).toBeCloseTo(config.dryMass + FALCON9.stage1.propellantMass, 3)
+    // PRELAUNCH 阶段上面级仍附着，总质量须含二级 + 整流罩/载荷
+    const upperStageMass = FALCON9.stage2.dryMass + FALCON9.stage2.propellantMass + FALCON9.payloadMass
+    expect(derived.mass).toBeCloseTo(config.dryMass + FALCON9.stage1.propellantMass + upperStageMass, 3)
+    expect(derived.comOffset).toBeGreaterThan(0)
+    expect(derived.inertia.y).toBeGreaterThan(0)
   })
 
   it('地面静止：groundSpeed 接近零，ECI speed 接近自转牵连速度', () => {
@@ -146,9 +192,17 @@ describe('deriveState', () => {
     expect(Math.abs(idle.axialAccel)).toBeLessThan(0.01)
 
     const firing = deriveState(state, idleActuator({ throttleActual: 1, enginesFiring: 9 }), config, SITES.landingZone)
-    const mass = massProperties(state.mProp, config).mass
+    const mass = massProperties(state.mProp, config, state.phase).mass
     const expectedTwr = (FALCON9.stage1.thrustSeaLevel * 9) / (mass * 9.80665)
     expect(firing.axialAccel).toBeCloseTo(expectedTwr, 1)
+  })
+
+  it('comOffset/inertia 直接复用 massProperties 的输出，口径必须完全一致（不得独立重算）', () => {
+    const state = createInitialState(config)
+    const derived = deriveState(state, idleActuator(), config, SITES.landingZone)
+    const expected = massProperties(state.mProp, config, state.phase)
+    expect(derived.comOffset).toBe(expected.comOffset)
+    expect(derived.inertia).toEqual(expected.inertia)
   })
 })
 

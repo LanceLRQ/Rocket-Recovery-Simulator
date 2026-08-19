@@ -42,7 +42,8 @@ export function createController(config: SimConfig): Controller {
 
     const allocation = allocateControl({
       angularAccelCmd: attitude.angularAccelCmd,
-      mass: derived.mass,
+      comOffset: derived.comOffset,
+      inertia: derived.inertia,
       dynamicPressure: derived.dynamicPressure,
       engineCount: cmd.engineCount,
       // TVC 可用推力用制导给出的节流做近似——节流本身在下面按 aCmd 精确反解，
@@ -73,6 +74,8 @@ export function createController(config: SimConfig): Controller {
       // 见任务报告"关键设计决策"一节。
       gridfin: allocation.gridfin,
       rcsTorque: allocation.rcsTorque,
+      // 与传给 allocateControl 的 gridfinDeployed 同源：级间分离后即展开。
+      deployGridfins: gridfinDeployed,
       deployLegs: LEG_DEPLOY_PHASES.has(cmd.phase),
     }
   }

@@ -11,6 +11,7 @@ import type { EnvironmentModel } from '@/types'
 import { atmosphereAt } from './atmosphere'
 import { gravityMagnitude } from './gravity'
 import { dragAcceleration } from './aerodynamics'
+import { enuVectorToEci, eciVectorToEnu } from './frames'
 
 export * from './frames'
 export * from './atmosphere'
@@ -25,4 +26,14 @@ export function createEnvironmentModel(): EnvironmentModel {
     dragAcceleration,
     atmosphere: atmosphereAt,
   }
+}
+
+/**
+ * 生产环境的精确坐标变换（含地球自转角 ω·t），供装配层注入制导层
+ * （guidance/predictor.ts 的 GuidanceContext.frames，修复 D4）。
+ * 返回类型结构化匹配 guidance 层的 GuidanceFrames 接口，这里不 import
+ * guidance 的类型，避免形成 physics → guidance 的反向依赖。
+ */
+export function createGuidanceFrames() {
+  return { enuVectorToEci, eciVectorToEnu }
 }

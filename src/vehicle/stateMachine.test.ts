@@ -36,6 +36,9 @@ function makeDerived(overrides: Partial<DerivedState> = {}): DerivedState {
     roll: 0,
     enuPosition: { x: 0, y: 0, z: 0 },
     enuVelocity: { x: 0, y: 0, z: 0 },
+    // 与 mass: 436_000 对应的满载质心/惯量量级（见 physics/rigidbody.ts massProperties）。
+    comOffset: 20.5,
+    inertia: { x: 774_000, y: 44_000_000, z: 44_000_000 },
     ...overrides,
   }
 }
@@ -94,9 +97,25 @@ describe('状态机 RTLS 全流程', () => {
     phase = sm.update(makeState({ phase, t: 10 }), makeDerived({ altitude: 600 })).phase
     expect(phase).toBe('PITCH_KICK')
 
-    phase = sm.update(makeState({ phase, t: 12 }), makeDerived({ altitude: 700, pitch: Math.PI / 2 })).phase
+    // 退出判据是对地速度矢量偏离竖直（PHASE_TRIGGERS.gravityTurnTrigger），
+    // 与姿态角无关：这里速度矢量仍然竖直，应停留在 PITCH_KICK
+    phase = sm.update(
+      makeState({ phase, t: 12 }),
+      makeDerived({ altitude: 700, verticalSpeed: 100, groundSpeed: 100 }),
+    ).phase
     expect(phase).toBe('PITCH_KICK')
-    phase = sm.update(makeState({ phase, t: 15 }), makeDerived({ altitude: 900, pitch: Math.PI / 2 - 3 * DEG })).phase
+
+    // 速度矢量偏离 3° > 2° 阈值，转入引力转弯
+    const vVertical = 100
+    const vHorizontal = vVertical * Math.tan(3 * DEG)
+    phase = sm.update(
+      makeState({ phase, t: 15 }),
+      makeDerived({
+        altitude: 900,
+        verticalSpeed: vVertical,
+        groundSpeed: Math.hypot(vVertical, vHorizontal),
+      }),
+    ).phase
     expect(phase).toBe('GRAVITY_TURN')
 
     phase = sm.update(makeState({ phase, t: 20, mProp: 300_000 }), makeDerived({ altitude: 30_000 })).phase
@@ -159,6 +178,37 @@ describe('状态机 RTLS 全流程', () => {
     )
     expect(touchdown.phase).toBe('TOUCHDOWN')
     expect(touchdown.events[0]?.label).toContain('SUCCESS')
+  })
+})
+
+describe('PITCH_KICK 退出判据（防回归）', () => {
+  // 这两条守住一个曾让整条上升弹道卡死的缺陷：docs/02 的转换条件表写的是
+  // "俯仰角偏离竖直 > 2°"，而 docs/03 规定 pitch kick 姿态偏置固定 1.5°——
+  // 制导把姿态一直钉在 1.5°，用姿态判据永远够不到 2°，PITCH_KICK 永不退出，
+  // 一路空烧到燃料耗尽。判据必须看对地速度矢量，与姿态角无关。
+
+  it('姿态偏离远超阈值但速度矢量仍竖直时，不得退出 PITCH_KICK', () => {
+    const sm = createStateMachine(defaultSimConfig())
+    const derived = makeDerived({
+      altitude: 700,
+      pitch: Math.PI / 2 - 10 * DEG, // 姿态偏离 10°，远超旧的 2° 姿态阈值
+      verticalSpeed: 100,
+      groundSpeed: 100, // 速度矢量严格竖直
+    })
+    expect(sm.update(makeState({ phase: 'PITCH_KICK', t: 12 }), derived).phase).toBe('PITCH_KICK')
+  })
+
+  it('姿态钉死在 1.5° 偏置时，仍能凭速度矢量偏离退出 PITCH_KICK', () => {
+    const sm = createStateMachine(defaultSimConfig())
+    const vVertical = 100
+    const vHorizontal = vVertical * Math.tan(2.5 * DEG)
+    const derived = makeDerived({
+      altitude: 900,
+      pitch: Math.PI / 2 - 1.5 * DEG, // 真实工况：姿态恒为 pitch kick 偏置，< 2°
+      verticalSpeed: vVertical,
+      groundSpeed: Math.hypot(vVertical, vHorizontal), // 速度矢量偏离 2.5° > 2°
+    })
+    expect(sm.update(makeState({ phase: 'PITCH_KICK', t: 15 }), derived).phase).toBe('GRAVITY_TURN')
   })
 })
 

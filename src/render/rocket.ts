@@ -36,7 +36,6 @@ const GRIDFIN_MOUNT_Y = STAGE1_HALF - 3.5
 const LEG_MOUNT_Y = -STAGE1_HALF + 3.0
 const LEG_STRUT_LENGTH = Math.hypot(LEG_FOOT_RADIUS - BODY_RADIUS, 3.3)
 const LEG_DEPLOY_MAX_ANGLE = (65 * Math.PI) / 180
-const GRIDFIN_DEPLOY_RATE = 1 / 2.0 // 1/s，展开耗时参考 docs/01 ~2s，渲染层独立取值
 
 const ENGINE_ANGLES = Array.from({ length: 8 }, (_, i) => (i / 8) * Math.PI * 2)
 
@@ -282,12 +281,9 @@ export class RocketModel {
 
     for (let i = 0; i < this.gridfins.length; i++) {
       const fin = this.gridfins[i]!
-      const target = actuator.gridfinDeployed ? 1 : 0
-      const step = GRIDFIN_DEPLOY_RATE * dt
-      fin.deployRatio =
-        fin.deployRatio < target
-          ? Math.min(target, fin.deployRatio + step)
-          : Math.max(target, fin.deployRatio - step)
+      // gridfinDeployRatio 是连续量（[0,1]），直接作为展开动画的目标值——
+      // 不再是布尔切换后本地插值，作动器层的展开过程在这里如实可见。
+      fin.deployRatio = actuator.gridfinDeployRatio
       fin.deployPivot.rotation.z = -(Math.PI / 2) * fin.deployRatio
       const deflect = actuator.gridfinActual[i] ?? 0
       fin.deflectPivot.rotation.x = deflect

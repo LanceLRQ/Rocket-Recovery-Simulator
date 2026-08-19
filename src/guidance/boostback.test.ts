@@ -3,6 +3,7 @@ import type { DerivedState, EnvironmentModel, GeodeticSite, SimConfig, VehicleSt
 import { V, Q } from '@/core/math'
 import { defaultSimConfig } from '@/vehicle/falcon9'
 import { createBoostbackGuidance } from './boostback'
+import { approximateFrames } from './predictor'
 
 function idealEnvironment(g = 9.81): EnvironmentModel {
   return {
@@ -33,6 +34,10 @@ function buildDerived(overrides: Partial<DerivedState> = {}): DerivedState {
     roll: 0,
     enuPosition: V.create(-9000, 0, 80_000),
     enuVelocity: V.create(-1800, 0, 50),
+    // 回推段推进剂已消耗约 92%（mass=60_000），质心比满载时明显下移（见
+    // physics/rigidbody.ts massProperties 的非单调质心曲线）。
+    comOffset: 11.9,
+    inertia: V.create(140_000, 7_900_000, 7_900_000),
     ...overrides,
   }
 }
@@ -60,6 +65,7 @@ describe('boostback 落点反解收敛性', () => {
       env: idealEnvironment(),
       config: config({ recoveryMode: 'RTLS' }),
       targetSite: SITE,
+      frames: approximateFrames,
     })
     const derived = buildDerived()
 
@@ -79,6 +85,7 @@ describe('boostback 落点反解收敛性', () => {
       env: idealEnvironment(),
       config: config({ recoveryMode: 'RTLS' }),
       targetSite: SITE,
+      frames: approximateFrames,
     })
     const derived = buildDerived()
     for (let i = 0; i < 5; i++) {
@@ -92,6 +99,7 @@ describe('boostback 落点反解收敛性', () => {
       env: idealEnvironment(),
       config: config({ recoveryMode: 'RTLS' }),
       targetSite: SITE,
+      frames: approximateFrames,
     })
     const cmd = guidance.compute(dummyState(), buildDerived())
     expect(Q.isFinite(cmd.qCmd)).toBe(true)
@@ -103,11 +111,13 @@ describe('boostback 落点反解收敛性', () => {
       env: idealEnvironment(),
       config: config({ recoveryMode: 'RTLS' }),
       targetSite: SITE,
+      frames: approximateFrames,
     })
     const asds = createBoostbackGuidance({
       env: idealEnvironment(),
       config: config({ recoveryMode: 'ASDS' }),
       targetSite: SITE,
+      frames: approximateFrames,
     })
     const derived = buildDerived()
     const rtlsCmd = rtls.compute(dummyState(), derived)
@@ -124,6 +134,7 @@ describe('boostback 落点反解收敛性', () => {
       env: idealEnvironment(),
       config: config({ recoveryMode: 'ASDS' }),
       targetSite: SITE,
+      frames: approximateFrames,
     })
     const derived = buildDerived({
       altitude: 1000,

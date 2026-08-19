@@ -1,0 +1,160 @@
+/**
+ * 遥测存储：环形缓冲 + 事件时间线 + 算法决策日志。
+ *
+ * 三条数据流的消费者不同，保留策略也不同：
+ * - `samples`  → 图表。20 Hz 记录，长任务（ASDS ~9 分钟）会产生上万点，
+ *                必须有上限并在超出时降采样，否则内存与绘制开销都会失控。
+ * - `events`   → 时间线面板。只在阶段切换等关键时刻产生，数量天然很少，全部保留。
+ * - `decisions`→ 决策日志面板。10 Hz 产生，只保留最近若干条（滚动窗口）。
+ *
+ * 本模块是纯数据结构，不依赖 DOM，可独立单元测试。
+ */
+
+import type { FlightEvent, GuidanceDebug, Phase, TelemetrySample } from '@/types'
+
+/**
+ * 一条算法决策日志。
+ *
+ * `lines` 是预格式化好的可读文本（每元素一行），UI 层直接渲染不再做数值格式化——
+ * 这样"决策日志长什么样"这件事有唯一的实现位置，改格式不需要动 UI。
+ * 格式参考 docs/04 第 7.2 节。
+ */
+export interface DecisionEntry {
+  /** 任务时间 T+ (s) */
+  t: number
+  phase: Phase
+  /** 原始 debug 快照，供需要精确值的消费者（如导出）使用 */
+  debug: GuidanceDebug
+  /** 预格式化的展示文本，每元素一行 */
+  lines: string[]
+  /** 本条是否含饱和标记，UI 可据此高亮 */
+  hasSaturation: boolean
+}
+
+/** 遥测存储的只读视图，UI 层只依赖这个接口，不依赖 Simulation。 */
+export interface TelemetryView {
+  /** 按时间升序的采样序列，已降采样 */
+  samples(): readonly TelemetrySample[]
+  /** 按时间升序的关键事件 */
+  events(): readonly FlightEvent[]
+  /** 按时间升序的决策日志（最近 N 条） */
+  decisions(): readonly DecisionEntry[]
+  /** 最新一次采样，无数据时为 null */
+  latest(): TelemetrySample | null
+}
+
+export interface TelemetryStore extends TelemetryView {
+  record(sample: TelemetrySample): void
+  pushEvent(event: FlightEvent): void
+  pushDecision(entry: DecisionEntry): void
+  reset(): void
+}
+
+/** 采样保留上限。超出后按 2:1 抽稀，保证图表点数始终有界（docs/04 §7.3：每图 2,000 点）。 */
+export const MAX_SAMPLES = 2_000
+
+/** 决策日志保留条数。10 Hz 产生，200 条约覆盖最近 20 秒。 */
+export const MAX_DECISIONS = 200
+
+export function createTelemetryStore(): TelemetryStore {
+  let sampleBuf: TelemetrySample[] = []
+  let eventBuf: FlightEvent[] = []
+  let decisionBuf: DecisionEntry[] = []
+
+  return {
+    samples() {
+      return sampleBuf
+    },
+    events() {
+      return eventBuf
+    },
+    decisions() {
+      return decisionBuf
+    },
+    latest() {
+      return sampleBuf.length > 0 ? sampleBuf[sampleBuf.length - 1]! : null
+    },
+
+    record(sample) {
+      sampleBuf.push(sample)
+      if (sampleBuf.length >= MAX_SAMPLES) {
+        // 2:1 抽稀：丢弃偶数索引，只保留奇数索引，容量减半。
+        // 保留的最早元素是原索引 1（几乎等于原索引 0 的时刻），最新元素
+        // 是原索引末位（未变）——首尾时间跨度因此实质上不丢失。
+        sampleBuf = sampleBuf.filter((_, i) => i % 2 === 1)
+      }
+    },
+
+    pushEvent(event) {
+      eventBuf.push(event)
+    },
+
+    pushDecision(entry) {
+      decisionBuf.push(entry)
+      if (decisionBuf.length > MAX_DECISIONS) {
+        // 先进先出：丢弃最旧的一条
+        decisionBuf.shift()
+      }
+    },
+
+    reset() {
+      sampleBuf = []
+      eventBuf = []
+      decisionBuf = []
+    },
+  }
+}
+
+/** 把带符号的数值格式化为 "+1.2" / "-0.4" 这种始终带符号的字符串。 */
+function formatSigned(value: number, digits: number): string {
+  const fixed = value.toFixed(digits)
+  return value >= 0 ? `+${fixed}` : fixed
+}
+
+/**
+ * 把制导输出格式化成决策日志条目。
+ *
+ * 与 createTelemetryStore 分开导出，便于单独测试格式化逻辑，
+ * 也便于 UI 在需要时对历史 debug 重新格式化。
+ *
+ * 格式参考 docs/04 第 7.2 节。NaN 字段（多数阶段 tGo/zem/zev/ignitionMargin/
+ * impactPointError 都是 NaN）整项跳过，不输出 "NaN" 字样。
+ */
+export function formatDecision(
+  t: number,
+  phase: Phase,
+  debug: GuidanceDebug,
+  throttle: number,
+  engineCount: number,
+): DecisionEntry {
+  const head: string[] = [`T+ ${t.toFixed(1)}`, `[${phase}]`]
+  if (Number.isFinite(debug.tGo)) head.push(`t_go=${debug.tGo.toFixed(2)}s`)
+  if (Number.isFinite(debug.zem)) head.push(`ZEM=${debug.zem.toFixed(1)}m`)
+  if (Number.isFinite(debug.zev)) head.push(`ZEV=${debug.zev.toFixed(1)}m/s`)
+
+  const detail: string[] = []
+  if (engineCount > 0) {
+    const satText = debug.saturated.length > 0 ? debug.saturated.join('/') : '未饱和'
+    detail.push(`节流 ${(throttle * 100).toFixed(0)}% (${satText})`)
+  } else {
+    detail.push('发动机关闭')
+  }
+  if (Number.isFinite(debug.ignitionMargin)) {
+    detail.push(`预测触地速度 ${formatSigned(debug.ignitionMargin, 1)} m/s`)
+  }
+  if (Number.isFinite(debug.impactPointError)) {
+    detail.push(`落点误差 ${debug.impactPointError.toFixed(0)}m`)
+  }
+
+  const lines: string[] = [head.join('  ')]
+  if (detail.length > 0) lines.push(`          ${detail.join('  ')}`)
+  lines.push(`          → ${debug.reason}`)
+
+  return {
+    t,
+    phase,
+    debug,
+    lines,
+    hasSaturation: debug.saturated.length > 0,
+  }
+}

@@ -14,6 +14,7 @@ import type {
   SimConfig,
   GeodeticSite,
   Vec3,
+  Phase,
 } from '@/types'
 import type { DerivativeFn } from '@/core/integrator'
 import { V, Q, clamp } from '@/core/math'
@@ -50,11 +51,32 @@ const PROPELLANT_TANK_BOTTOM_OFFSET = 3.5
 const PROPELLANT_TANK_LENGTH_RATIO = 0.8
 
 /**
+ * MECO 前二级仍附着在一级上，动力学必须把它算进去；SEPARATION 及以后二级已分离。
+ * 这 5 个阶段与 docs/02-flight-profile.md 的上升段划分一致。
+ */
+const UPPER_STAGE_ATTACHED_PHASES: ReadonlySet<Phase> = new Set<Phase>([
+  'PRELAUNCH',
+  'LIFTOFF',
+  'PITCH_KICK',
+  'GRAVITY_TURN',
+  'MECO',
+])
+
+/** 二级 + 整流罩/载荷的合计质量 (kg)：4,000 + 107,500 + 15,000。上升段作为附加质量整体叠加。 */
+const UPPER_STAGE_MASS = FALCON9.stage2.dryMass + FALCON9.stage2.propellantMass + FALCON9.payloadMass
+
+/** 二级堆叠段跨度 (m)：全箭长减一级长度，占据箭底以上 [stage1.length, totalLength] 区间。 */
+const UPPER_STAGE_SPAN = FALCON9.totalLength - FALCON9.stage1.length
+
+/** 二级堆叠段自身质心，距箭底 (m)：段起点 + 半跨。 */
+const UPPER_STAGE_COM_OWN = FALCON9.stage1.length + UPPER_STAGE_SPAN / 2
+
+/**
  * 当前质量特性。
  * 推进剂液面下降会同时改变总质量、质心位置与转动惯量——三者必须一致地更新，
  * 否则力矩计算与角加速度会对不上。
  *
- * 干重按均质薄壁圆柱壳处理，跨全箭长；推进剂按实心圆柱处理，占据贮箱段
+ * 一级干重按均质薄壁圆柱壳处理，跨一级全长；一级推进剂按实心圆柱处理，占据贮箱段
  * [PROPELLANT_TANK_BOTTOM_OFFSET, PROPELLANT_TANK_BOTTOM_OFFSET + propHeight]，
  * 液面下降即 propHeight 随剩余量线性缩短。
  *
@@ -62,8 +84,21 @@ const PROPELLANT_TANK_LENGTH_RATIO = 0.8
  * 但推进剂占总质量的比重同时在下降，干重壳体（质心在箭体中部、更高）的权重相对
  * 上升，快烧完时又把质心往上拉回——空箱质心因此高于满箱质心，中间存在一个真实的
  * 极小值。这是两种效应此消彼长的直接结果，不是数值伪影。
+ *
+ * MECO 前二级 + 整流罩/载荷仍压在一级上（UPPER_STAGE_ATTACHED_PHASES），必须叠加
+ * 其质量与几何，否则少算 126,500 kg（占起飞总质量 22.5%），加速度偏大约 29%，
+ * 整条上升弹道跑偏——这正是本函数曾经的契约缺陷。二级几何按均质实心圆柱处理，
+ * 堆叠在一级顶部（UPPER_STAGE_SPAN、UPPER_STAGE_COM_OWN），共用一级直径（没有
+ * 整流罩单独的几何数据）。SEPARATION 及以后二级已分离，不再叠加。
+ *
+ * ⚠️ 参数表（一级干重 25,600 + 一级满推进剂 411,000 + 二级/载荷 126,500）相加得
+ * 起飞总质量 563,100 kg，起飞推重比（9 台海平面推力 / 起飞重量）实算约 1.377；
+ * 而 docs/01-falcon9-parameters.md 记录的官方起飞质量是 549,054 kg（差 2.5%），
+ * 官方推重比说法为 1.41。这是因为参数表各分项本身都标注为 [估算] 级，各自独立
+ * 取值、并不保证相加后对上官方总量——以参数表为准保持内部自洽，不要为了凑官方
+ * 总质量去反向调整参数表里的分项数值。验收时起飞推重比取 1.3~1.5 区间。
  */
-export function massProperties(mProp: number, config: SimConfig): MassProperties {
+export function massProperties(mProp: number, config: SimConfig, phase: Phase): MassProperties {
   const { length, diameter, propellantMass: propellantMassFull } = FALCON9.stage1
   const dryMass = config.dryMass
   const radius = diameter / 2
@@ -73,28 +108,39 @@ export function massProperties(mProp: number, config: SimConfig): MassProperties
   const fillFraction = propellantMassFull > 0 ? propMass / propellantMassFull : 0
   const propHeight = fillFraction * tankLength
 
-  const totalMass = dryMass + propMass
+  const upperStageMass = UPPER_STAGE_ATTACHED_PHASES.has(phase) ? UPPER_STAGE_MASS : 0
+
+  const totalMass = dryMass + propMass + upperStageMass
   const dryComOwn = length / 2
   const propComOwn = PROPELLANT_TANK_BOTTOM_OFFSET + propHeight / 2
-  const comOffset = totalMass > 0 ? (dryMass * dryComOwn + propMass * propComOwn) / totalMass : 0
+  const comOffset =
+    totalMass > 0
+      ? (dryMass * dryComOwn + propMass * propComOwn + upperStageMass * UPPER_STAGE_COM_OWN) / totalMass
+      : 0
 
-  // 薄壁圆柱壳：绕自身轴 I = M·R²，绕过质心横轴 I = M·(R²/2 + L²/12)
+  // 薄壁圆柱壳（一级干重）：绕自身轴 I = M·R²，绕过质心横轴 I = M·(R²/2 + L²/12)
   const dryAxis = dryMass * radius * radius
   const dryTransverseOwn = dryMass * (radius * radius / 2 + (length * length) / 12)
   const dryTransverse = dryTransverseOwn + dryMass * (dryComOwn - comOffset) ** 2
 
-  // 实心圆柱（推进剂充满截面）：绕自身轴 I = ½MR²，绕过质心横轴 I = M·(3R²+h²)/12
+  // 实心圆柱（一级推进剂，充满截面）：绕自身轴 I = ½MR²，绕过质心横轴 I = M·(3R²+h²)/12
   const propAxis = 0.5 * propMass * radius * radius
   const propTransverseOwn = propMass > 0 ? (propMass * (3 * radius * radius + propHeight * propHeight)) / 12 : 0
   const propTransverse = propTransverseOwn + propMass * (propComOwn - comOffset) ** 2
+
+  // 实心圆柱（二级 + 整流罩/载荷，均质近似）：公式同上，跨度取 UPPER_STAGE_SPAN
+  const upperAxis = 0.5 * upperStageMass * radius * radius
+  const upperTransverseOwn =
+    upperStageMass > 0 ? (upperStageMass * (3 * radius * radius + UPPER_STAGE_SPAN * UPPER_STAGE_SPAN)) / 12 : 0
+  const upperTransverse = upperTransverseOwn + upperStageMass * (UPPER_STAGE_COM_OWN - comOffset) ** 2
 
   return {
     mass: totalMass,
     comOffset,
     inertia: {
-      x: dryAxis + propAxis,
-      y: dryTransverse + propTransverse,
-      z: dryTransverse + propTransverse,
+      x: dryAxis + propAxis + upperAxis,
+      y: dryTransverse + propTransverse + upperTransverse,
+      z: dryTransverse + propTransverse + upperTransverse,
     },
   }
 }
@@ -152,7 +198,7 @@ function computeThrust(
 function stateDynamics(state: VehicleState, actuator: ActuatorState, config: SimConfig) {
   const altitude = altitudeOf(state.r)
   const atmosphere = atmosphereAt(altitude)
-  const massProps = massProperties(state.mProp, config)
+  const massProps = massProperties(state.mProp, config, state.phase)
 
   const gravityForce = V.scale(gravityAcceleration(state.r, config.j2Enabled), massProps.mass)
 
@@ -173,7 +219,7 @@ function stateDynamics(state: VehicleState, actuator: ActuatorState, config: Sim
     q: state.q,
     atmosphere,
     gridfinDeflections: actuator.gridfinActual,
-    gridfinDeployed: actuator.gridfinDeployed,
+    gridfinDeployRatio: actuator.gridfinDeployRatio,
     legDeployRatio: actuator.legDeployRatio,
     massProps,
   })
@@ -277,6 +323,10 @@ export function deriveState(
     roll,
     enuPosition,
     enuVelocity,
+    // 直接复用 stateDynamics 已算好的质量特性，不重算——重算会与力矩计算用的
+    // massProps 口径不一致，这正是 comOffset/inertia 曾经缺失时的债务成因。
+    comOffset: massProps.comOffset,
+    inertia: massProps.inertia,
   }
 }
 

@@ -12,8 +12,8 @@ import { FALCON9 } from './falcon9'
 export interface EngineActuatorState {
   /** 实际节流 [0, 1]。点火/关机斜坡期间可低于 throttleMin */
   throttleActual: number
-  /** 实际点火台数 */
-  enginesFiring: number
+  /** 实际点火台数。与 ActuatorState.enginesFiring 同域 */
+  enginesFiring: 0 | 1 | 3 | 9
   /** TVC 实际俯仰摆角 (rad) */
   gimbalPitch: number
   /** TVC 实际偏航摆角 (rad) */
@@ -52,7 +52,7 @@ export function updateEngine(
     FALCON9.stage1
 
   let throttleActual: number
-  let enginesFiring: number
+  let enginesFiring: 0 | 1 | 3 | 9
 
   if (cmd.engineCount > 0 && current.enginesFiring === 0) {
     // 点火斜坡：从零线性爬升到节流下限，尚未达到下限前不进入正常滞后跟踪

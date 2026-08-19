@@ -11,6 +11,9 @@ import { G0, ATMOSPHERE } from '@/core/constants'
 import { DEG, interpolateTable } from '@/core/math'
 
 export const FALCON9 = {
+  /** 全长（含整流罩）(m) [官方]。减去一级长度即上面级堆叠段的跨度 */
+  totalLength: 70,
+
   stage1: {
     engineCount: 9,
     /** 单台海平面推力 (N) [官方] */

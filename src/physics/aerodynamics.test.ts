@@ -15,7 +15,7 @@ function baseInput(overrides: Partial<AeroInput> = {}): AeroInput {
     q: Q.identity(),
     atmosphere: atmosphereAt(10_000),
     gridfinDeflections: [0, 0, 0, 0],
-    gridfinDeployed: false,
+    gridfinDeployRatio: 0,
     legDeployRatio: 0,
     massProps: baseMassProps(),
     ...overrides,
@@ -121,9 +121,9 @@ describe('aerodynamics：跨音速压心前移改变力矩', () => {
 })
 
 describe('aerodynamics：栅格翼力矩', () => {
-  it('未展开时不产生控制力矩', () => {
+  it('展开比例为 0 时不产生控制力矩', () => {
     const input = baseInput({
-      gridfinDeployed: false,
+      gridfinDeployRatio: 0,
       gridfinDeflections: [10 * DEG, -10 * DEG, 10 * DEG, -10 * DEG],
     })
     const withDeflection = aerodynamics(input)
@@ -131,9 +131,9 @@ describe('aerodynamics：栅格翼力矩', () => {
     expect(withDeflection.moment).toEqual(withoutDeflection.moment)
   })
 
-  it('展开后差动偏转在对应轴产生力矩', () => {
+  it('完全展开后差动偏转在对应轴产生力矩', () => {
     const input = baseInput({
-      gridfinDeployed: true,
+      gridfinDeployRatio: 1,
       gridfinDeflections: [10 * DEG, 0, -10 * DEG, 0], // δ_pitch = (δ1-δ3)/2 ≠ 0，其余为 0
     })
     const result = aerodynamics(input)
@@ -144,13 +144,22 @@ describe('aerodynamics：栅格翼力矩', () => {
 
   it('四片同向偏转只产生滚转力矩', () => {
     const input = baseInput({
-      gridfinDeployed: true,
+      gridfinDeployRatio: 1,
       gridfinDeflections: [10 * DEG, 10 * DEG, 10 * DEG, 10 * DEG],
     })
     const result = aerodynamics(input)
     expect(Math.abs(result.moment.x)).toBeGreaterThan(0)
     expect(result.moment.y).toBeCloseTo(0, 6)
     expect(result.moment.z).toBeCloseTo(0, 6)
+  })
+
+  it('力矩随展开比例线性缩放，而非布尔跳变', () => {
+    const deflections: [number, number, number, number] = [10 * DEG, 10 * DEG, 10 * DEG, 10 * DEG]
+    const half = aerodynamics(baseInput({ gridfinDeployRatio: 0.5, gridfinDeflections: deflections }))
+    const full = aerodynamics(baseInput({ gridfinDeployRatio: 1, gridfinDeflections: deflections }))
+    // 若实现仍是布尔门控（ratio>0 即视为满力矩），half 与 full 会相等——这条断言会失败，
+    // 从而暴露退化实现；真正的线性缩放下 half 应恰为 full 的一半。
+    expect(half.moment.x).toBeCloseTo(full.moment.x / 2, 9)
   })
 })
 

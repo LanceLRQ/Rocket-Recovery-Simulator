@@ -3,6 +3,8 @@
  * 对应 docs/01-falcon9-parameters.md 第 4 节。
  */
 
+import { DEG } from './math'
+
 /** 标准重力加速度 (m/s²)。用于比冲换算，是定义值而非当地重力。 */
 export const G0 = 9.80665
 
@@ -83,6 +85,33 @@ export const ATMOSPHERE = {
     { baseAltitude: 51_000, lapseRate: -0.0028, baseTemperature: 270.65, basePressure: 66.939 },
     { baseAltitude: 71_000, lapseRate: -0.002, baseTemperature: 214.65, basePressure: 3.9564 },
   ],
+} as const
+
+/**
+ * 阶段转换阈值。
+ *
+ * 这些门限同时被 `guidance/ascent.ts`（制导律）与 `vehicle/stateMachine.ts`
+ * （阶段机）消费。放在 core 层是为了避免两处各定义一份而悄悄分叉——本项目
+ * 正是因为两处重复定义、且判据对象不一致，导致 PITCH_KICK 阶段永不退出、
+ * 整条上升弹道卡死到燃料耗尽（详见 gravityTurnTrigger 的说明）。
+ */
+export const PHASE_TRIGGERS = {
+  /** LIFTOFF → PITCH_KICK 的触发高度 (m)。docs/02 第 5 节 */
+  pitchKickAltitude: 500,
+
+  /**
+   * PITCH_KICK → GRAVITY_TURN：**对地速度矢量**偏离当地竖直超过此值 (rad)。
+   *
+   * ⚠️ 判据对象必须是速度矢量，不能是姿态角。docs/02 的转换条件表原文写的是
+   * "俯仰角偏离竖直 > 2°"，但 docs/03 规定 pitch kick 的姿态偏置固定为 1.5°——
+   * 制导会把姿态一直钉在 1.5°，姿态偏离永远到不了 2°，用姿态判据必然死锁。
+   *
+   * 速度矢量则会自然增长过阈值：推力偏置 1.5° 时竖直净加速度约 3.70 m/s²
+   * （13.51·cos1.5° − 9.807）、水平约 0.354 m/s²，速度矢量偏角渐近
+   * atan(0.354/3.70) = 5.46°，pitch kick 后约 9 秒达到 2°（≈T+26s），
+   * 与真实猎鹰 9 号引力转弯时机相符。
+   */
+  gravityTurnTrigger: 2 * DEG,
 } as const
 
 /** 仿真时序参数。物理步长与制导/控制频率的关系见 docs/04 第 5 节。 */

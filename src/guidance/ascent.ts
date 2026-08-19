@@ -9,17 +9,19 @@
 
 import type { DerivedState, GuidanceCommand, GuidanceDebug, RecoveryMode, Vec3, VehicleState } from '@/types'
 import { DEG, Q, V, clamp } from '@/core/math'
-import { EARTH, G0 } from '@/core/constants'
+import { EARTH, G0, PHASE_TRIGGERS } from '@/core/constants'
 import { FALCON9, engineThrust } from '@/vehicle/falcon9'
-import { eciVectorToEnu, type GuidanceContext } from './predictor'
+import type { GuidanceContext } from './predictor'
 
 /**
- * 阶段切换阈值。docs/02 第 5 节要求"全部使用物理状态触发,禁止硬编码时间戳"，
- * 但触发判据的具体门限值天然属于制导律参数——导出给 vehicle/stateMachine.ts
- * （不属于本层范围）复用，避免同一个数字在两处重复定义。
+ * 阶段切换阈值统一由 `core/constants.ts` 的 PHASE_TRIGGERS 提供。
+ *
+ * 这两个门限同时被本文件（制导律）与 vehicle/stateMachine.ts（阶段机）消费，
+ * 曾各自定义一份并因判据对象不一致而导致 PITCH_KICK 永不退出，故下沉到 core 层。
+ * 此处保留再导出，兼容既有引用。
  */
-export const PITCH_KICK_ALTITUDE = 500 // m，docs/02：LIFTOFF → PITCH_KICK 触发高度
-export const GRAVITY_TURN_TRIGGER = 2 * DEG // 速度矢量偏离竖直超过此值即转入引力转弯
+export const PITCH_KICK_ALTITUDE = PHASE_TRIGGERS.pitchKickAltitude
+export const GRAVITY_TURN_TRIGGER = PHASE_TRIGGERS.gravityTurnTrigger
 
 const PITCH_KICK_ANGLE = 1.5 * DEG // docs/03 1.1 节
 const MAX_Q_BUCKET_THROTTLE = 0.7
@@ -195,7 +197,7 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
 
     const thrustMag = engineCount * perEngineThrust * throttle
     const aCmdEci = V.scale(thrustDirEci, thrustMag / mass)
-    const aCmd = eciVectorToEnu(aCmdEci, ctx.targetSite)
+    const aCmd = ctx.frames.eciVectorToEnu(aCmdEci, ctx.targetSite, state.t)
 
     // ---- MECO 预算（信息性，供仿真/状态机层据此触发阶段切换；见报告契约问题） ----
     const budgetResult = mecoBudget(derived)

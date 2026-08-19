@@ -3,13 +3,10 @@
  * 按 TVC → 栅格翼 → RCS 优先级逐级分配，每一级都算出"实际达成的力矩"，
  * 残差才传给下一级——TVC 有 ±5° 硬限幅，饱和后的剩余力矩必须由后级补偿。
  *
- * ⚠️ 契约缺口：`createController(config)` 的签名只带 SimConfig，
- * `Controller.compute(state, derived, cmd)` 里 DerivedState 也没有转动惯量
- * 与质心位置（那是 MassProperties，由 physics/rigidbody.ts 持有，未走接口
- * 暴露给控制层）。本文件用 derived.mass 结合 falcon9.ts 的几何参数做工程
- * 近似：横向惯量按细长杆 I≈(1/12)mL²，滚转惯量按实心圆柱 I≈½mr²，TVC
- * 力臂取半箭长。这些近似只影响分配的"手感"（响应快慢），不影响算法结构，
- * 已在报告"契约问题"一节说明，供后续把真实 MassProperties 接进来时替换。
+ * 力矩指令与 TVC 力臂直接使用 derived.inertia / derived.comOffset（来自
+ * physics/rigidbody.ts 的 massProperties() 真实质量特性），不再用细长杆
+ * 惯量估算或半箭长力臂近似——质心随推进剂消耗在 7~21 m 之间大幅变化且
+ * 非单调，取固定值会让 TVC 力臂差到一倍，等效于姿态环增益翻倍。
  */
 
 import type { Vec3 } from '@/types'
@@ -19,8 +16,10 @@ import { FALCON9 } from '@/vehicle/falcon9'
 export interface AllocationInput {
   /** 来自 control/attitude.ts 的角加速度指令 (rad/s²) */
   angularAccelCmd: Vec3
-  /** 当前总质量 (kg)，derived.mass */
-  mass: number
+  /** 质心距箭底的距离 (m)，derived.comOffset——万向节在箭底，此即 TVC 力臂 */
+  comOffset: number
+  /** 主惯量 (kg·m²)，derived.inertia */
+  inertia: Vec3
   /** 动压 (Pa) */
   dynamicPressure: number
   /** 当前点火台数，0 表示未点火（TVC 不可用） */
@@ -43,23 +42,19 @@ export interface AllocationResult {
   achievedTorque: Vec3
 }
 
-/** 细长杆近似横向惯量 + 实心圆柱近似滚转惯量（工程近似，见文件头说明）。 */
-function estimateInertia(mass: number): Vec3 {
-  const L = FALCON9.stage1.length
-  const r = FALCON9.stage1.diameter / 2
-  return V.create(0.5 * mass * r * r, (mass * L * L) / 12, (mass * L * L) / 12)
-}
-
-const TVC_ARM_LENGTH = FALCON9.stage1.length / 2 // 工程近似，见文件头说明
-
-function tvcAxis(torqueComponent: number, thrust: number): { angle: number; achieved: number; saturated: boolean } {
-  if (thrust <= 1e-6) return { angle: 0, achieved: 0, saturated: false }
-  const ratio = clamp(torqueComponent / (thrust * TVC_ARM_LENGTH), -1, 1)
+/** TVC 单轴力矩换算：力臂用调用方传入的真实质心-箭底距离（万向节在箭底）。 */
+function tvcAxis(
+  torqueComponent: number,
+  thrust: number,
+  armLength: number,
+): { angle: number; achieved: number; saturated: boolean } {
+  if (thrust <= 1e-6 || armLength <= 1e-6) return { angle: 0, achieved: 0, saturated: false }
+  const ratio = clamp(torqueComponent / (thrust * armLength), -1, 1)
   const rawAngle = Math.asin(ratio)
   const gimbalMax = FALCON9.stage1.gimbalMax
   const angle = clamp(rawAngle, -gimbalMax, gimbalMax)
   const saturated = Math.abs(rawAngle) > gimbalMax + 1e-9
-  return { angle, achieved: thrust * TVC_ARM_LENGTH * Math.sin(angle), saturated }
+  return { angle, achieved: thrust * armLength * Math.sin(angle), saturated }
 }
 
 const GRIDFIN_Q_LOW = 1_000 // Pa，docs/03 4.3 & 7 节
@@ -130,8 +125,7 @@ function rcsAllocate(residual: Vec3, weight: number): { torque: Vec3; firing: bo
  */
 export function allocateControl(input: AllocationInput): AllocationResult {
   const saturated: string[] = []
-  const inertia = estimateInertia(input.mass)
-  const torqueCmd = V.mulComponents(inertia, input.angularAccelCmd)
+  const torqueCmd = V.mulComponents(input.inertia, input.angularAccelCmd)
 
   const engineOn = input.engineCount > 0 && input.throttle > 0
   const wTvc = engineOn ? 1 : 0
@@ -139,8 +133,8 @@ export function allocateControl(input: AllocationInput): AllocationResult {
 
   // ---- 第一级：TVC（只能控制俯仰/偏航，滚转分量原样传给下一级） ----
   const thrust = input.engineCount * FALCON9.stage1.thrustSeaLevel * input.throttle * input.thrustScale
-  const pitchResult = tvcAxis(torqueCmd.y * wTvc, thrust)
-  const yawResult = tvcAxis(torqueCmd.z * wTvc, thrust)
+  const pitchResult = tvcAxis(torqueCmd.y * wTvc, thrust, input.comOffset)
+  const yawResult = tvcAxis(torqueCmd.z * wTvc, thrust, input.comOffset)
   if (pitchResult.saturated || yawResult.saturated) saturated.push('gimbal_limit')
 
   const tvcAchieved = V.create(0, pitchResult.achieved, yawResult.achieved)

@@ -1,6 +1,6 @@
 # 06 · 当前进度与未清理事项
 
-> **活文档**，随开发进度更新。最后更新：2026-08-19
+> **活文档**，随开发进度更新。最后更新：2026-08-19（阶段 2 完成）
 >
 > 这里记录的是**无法从代码本身读出来的**东西：为什么某处是错的、欠了什么账、
 > 下一步该干什么。开新会话或接手时先读这一篇。
@@ -16,156 +16,111 @@
 | 阶段 1A | vehicle/（发动机·栅格翼·RCS·作动器·状态机） | ✅ 完成（`60c0f1c`） |
 | 阶段 1B | guidance/ + control/ | ✅ 完成（`60c0f1c`） |
 | 阶段 1C | render/ | ✅ 完成（`60c0f1c`） |
-| **阶段 2** | **sim/ + ui/ + main.ts 装配** | ❌ **未开始** |
-| 阶段 3 | 集成调试与增益整定 | ❌ 未开始 |
+| **阶段 2** | **sim/ + ui/ + main.ts 装配 + 契约债务清理** | ✅ **完成** |
+| 阶段 3 | 集成调试与增益整定 | ⬅️ **下一步** |
 | 阶段 4 | 质量门禁与验收 | ❌ 未开始 |
 
-**当前规模**：实现 6,871 行 + 测试 3,996 行，328 项单元测试通过，`tsc` 零错误。
+**当前规模**：实现 8,935 行 + 测试 5,175 行 + 样式 453 行，77 个源文件，
+395 项单元测试通过，`tsc` 零错误，`pnpm build` 成功。
 
 **当前能力边界**：
-- ✅ 全部单元测试可跑；制导算法在理想环境下已验证到解析精度
-- ✅ `src/render/demo.ts` + `demo.html` 可用假轨迹目视验证渲染
-- ❌ **完整仿真跑不起来** —— 六层代码都在，但没有任何东西把它们串起来。
-  `main.ts` 仍是阶段 0 的占位页。
+
+- ✅ 全链路打通，`pnpm dev` 可运行，完整仿真从 `PRELAUNCH` 跑到明确结局，全程无 NaN
+- ✅ 制导算法在理想环境下已验证到解析精度
+- ✅ 面板、决策日志、四联图表、参数编辑器齐备
+- ⚠️ **弹道尚未整定** —— 能跑完不等于跑得对。当前 RTLS 实测结局是 `CRASH`，
+  且 `BOOSTBACK` 之后的 6 个阶段从未被执行到（见 [3.0 节实测基线](#30-阶段-2-交付时的实测基线)）。
+  这正是阶段 3 要解决的问题，**不是装配缺陷**。
 
 ---
 
 ## 2. 契约债务
 
-按对仿真结果的实际影响排序。前两条会实质影响物理正确性，必须在阶段 2 解决。
+### 2.1 已清理（阶段 2）
 
-### D1 上升段质量未计入二级与整流罩（高）
+| # | 原问题 | 落地位置 |
+|---|---|---|
+| D1 | 上升段质量未计入二级与整流罩，少算 126.5 t（22.5%），加速度偏大约 29% | `massProperties(mProp, config, phase)` 增加阶段入参，`SEPARATION` 前叠加上面级质量/质心/惯量（`physics/rigidbody.ts:107`） |
+| D2 | 控制层用半箭长当 TVC 力臂、用细长杆公式估惯量，与刚体层口径差一倍 | `DerivedState` 增加 `comOffset`/`inertia`，`allocation.ts` 删除 `estimateInertia()` 与 `TVC_ARM_LENGTH`，改用真实值 |
+| D3 | 栅格翼只有布尔 `gridfinDeployed`，发射台上就被判定为已展开 | 改为连续量 `gridfinDeployRatio`，与着陆腿同构；气动力矩按比例线性折减 |
+| D4 | 制导预报器的 ENU 变换忽略地球自转，8 分钟约 2° 偏差 | `GuidanceContext` 增加 `frames` 注入，装配层注入 `physics/frames.ts` 的精确变换 |
+| D5 | `enginesFiring` 是裸 `number`，与 `engineCount` 的 `0\|1\|3\|9` 不一致 | 统一收窄为 `0\|1\|3\|9`，渲染层的防御性收窄随之删除 |
 
-| | |
-|---|---|
-| **现象** | `physics/rigidbody.ts` 的 `massProperties(mProp, config)` 只建模一级干重 + 一级推进剂 |
-| **影响** | MECO 前二级（4 t 干重 + 107.5 t 推进剂）与整流罩载荷（15 t）仍附着在箭上。全箭起飞应为 563.1 t，现在只算 436.6 t，**质量少算 22.5%，导致加速度偏大约 29%**，上升弹道整个跑偏，MECO 速度与高度都会偏离标称 |
-| **根因** | `VehicleState` 没有字段承载"二级是否已分离"，`massProperties` 签名也拿不到 `phase` |
-| **修法** | 给 `massProperties` 增加 `phase` 入参（或在 `VehicleState` 增加已分离标志），`SEPARATION` 之前叠加二级与载荷的质量、质心与惯量贡献。二级参数已在 `FALCON9.stage2` 与 `FALCON9.payloadMass` |
-| **验证** | 起飞推重比应为 1.41（`falcon9.test.ts` 已有该断言，但它是直接用常量表相加算的，**没有走 `massProperties`**——修完要让集成测试也覆盖这条路径） |
+> 详细的技术推导（上面级几何、质心非单调曲线、平行轴项）已写进
+> `physics/rigidbody.ts` 的 `massProperties` 注释，此处不重复。
 
-### D2 控制层与刚体层的质量特性口径不一致（高）
+### 2.2 未清理
 
-| | |
-|---|---|
-| **现象** | `control/allocation.ts:53` 把 TVC 力臂固定取半箭长 `length/2 = 21.3 m`，惯量用 `estimateInertia()` 的细长杆/圆柱公式估算；而 `physics/rigidbody.ts` 用真实的 `massProps.comOffset` 与 `massProps.inertia` |
-| **影响** | 质心随推进剂消耗在 **7~21 m 之间大幅变化**（见 D 注）。剩余 20% 时真实质心约 10.3 m，与控制器假设的 21.3 m 差一倍——**控制器算出的摆角，实际产生的力矩是它预期的两倍**，等效于姿态环增益翻倍，很可能振荡。这也是 docs/05 风险 R1 的实际来源之一 |
-| **根因** | `Controller.compute(state, derived, cmd)` 与 `createController(config)` 都拿不到 `MassProperties`；`DerivedState` 也没暴露 `comOffset` / `inertia` |
-| **修法** | 二选一：(a) 在 `DerivedState` 增加 `comOffset` 与 `inertia` 字段（推荐，派生量本就该由 `deriveState` 统一算好供各层消费）；(b) 给 `Controller` 接口增加 `MassProperties` 入参 |
+#### D6 轨迹点上限静默丢弃（低）
 
-> **D 注**：质心之所以大幅变化且非单调，是液面下降与干重占比上升两种效应此消彼长的真实结果，
-> 详见 `physics/rigidbody.ts` 的 `massProperties` 注释。这不是建模缺陷，控制层必须跟上这个变化。
+`render/trajectory.ts` 达到 40,000 点上限后静默 `return`。按 20 m 采样间隔覆盖约 800 km，
+ASDS 最远场景够用，但静默截断本身不理想，可补一条日志。
 
-### D3 栅格翼缺少连续展开量（中）
+#### D7 控制层看不到栅格翼的实际展开进度（中）
 
 | | |
 |---|---|
-| **现象** | `ActuatorState` 只有布尔 `gridfinDeployed`。`vehicle/gridfin.ts` 在偏角指令为 0 时会立即判定"已展开"（`caughtUp` 恒真） |
-| **影响** | 火箭还在发射台上，`gridfinDeployed` 就是 `true`，**渲染层会把栅格翼画成已展开状态**。力矩计算不受影响（偏角为零，且气动有效性另由动压门控） |
-| **根因** | 契约设计不对称——着陆腿给了 `legDeployRatio` 连续量，栅格翼只给了布尔；而 `updateActuator` 被要求为纯函数，无法用模块变量记录展开起始时刻 |
-| **修法** | `ActuatorState` 增加 `gridfinDeployRatio: number`，`ActuatorCommand` 增加 `deployGridfins: boolean`，与着陆腿同构处理 |
+| **现象** | `allocation.ts` 的 `wGridfin` 由 `control/index.ts:41` 按**阶段集合**判定（`GRIDFIN_DEPLOYED_PHASES.has(phase)`），不读 `ActuatorState.gridfinDeployRatio` |
+| **影响** | 两层口径不一致：控制层认为一进 `SEPARATION` 栅格翼即 100% 可用，物理层认为要花 2 秒展开、期间偏角锁死（`effectiveRate = 0`）。若这 2 秒内 `wGridfin > 0`，allocation 会把力矩记作"栅格翼已达成"并从 residual 扣除，而栅格翼实际纹丝不动——**控制力矩凭空丢失** |
+| **当前为何不出事** | 分离在约 70 km 高度，动压远低于 `GRIDFIN_Q_LOW`(1,000 Pa)，`smoothstep` 返回 0；等到 `AERO_DESCENT` 动压上来时 `deployRatio` 早已是 1。**这是靠巧合安全，不是设计安全** |
+| **根因** | `Controller.compute(state, derived, cmd)` 签名里没有 `ActuatorState`，控制层结构上拿不到展开进度 |
+| **修法** | 二选一：给 `Controller.compute` 增加 `actuator` 入参；或在 `DerivedState` 暴露 `gridfinDeployRatio` |
 
-### D4 制导预报器的 ENU 变换忽略地球自转（中）
+#### D8 TVC 力矩符号与物理真值相反（中）
 
 | | |
 |---|---|
-| **现象** | `guidance/predictor.ts` 自己构造 ENU 基向量，只用站点经纬度，不含自转角 `ω·t` |
-| **影响** | 回收全程约 8 分钟，地球转过约 2°，落点预报存在系统性偏差 |
-| **根因** | 阶段 1 要求制导层不得 import `@/physics`（当时 physics 还是骨架），只能自己近似 |
-| **修法** | physics 现已实现完毕，阶段 2 装配时把 `frames.ts` 的精确变换通过 `GuidanceContext` 注入 |
-
-### D5 enginesFiring 与 engineCount 类型不一致（低）
-
-`ActuatorState.enginesFiring` 是裸 `number`，而 `GuidanceCommand.engineCount` / `ActuatorCommand.engineCount` 是 `0|1|3|9` 联合类型。渲染层已做防御性收窄。建议统一。
-
-### D6 轨迹点上限静默丢弃（低）
-
-`render/trajectory.ts` 达到 40,000 点上限后静默 `return`。按 20 m 采样间隔覆盖约 800 km，ASDS 最远场景够用，但静默截断本身不理想，可补一条日志。
+| **现象** | `physics/rigidbody.ts:162` 的 `tvcMoment.y = −comOffset · forceBody.z`，而 `τ = r × F` 在 `r = (−comOffset, 0, 0)`（质心指向箭底万向节）下应为 `+comOffset · Fz` |
+| **验证** | 火箭竖直、推力偏向 BODY +Z → 箭底被推向 +Z → 箭头往 −Z 倒 → 绕 **+Y** 轴转 → `τ_y > 0`。代码给出的是负值 |
+| **影响** | **姿态动力学是自洽的**，不影响稳定性——`control/allocation.ts` 反解摆角时用了同一套约定，控制器要 `+τ_y` 就给出正 `gimbalPitch`，经 `Ry(θ)·X = (cosθ,0,−sinθ)` 使 `Fz = −F·sinθ`，代回 `−c·Fz = +c·F·sinθ`，正好是控制器期望的力矩。**唯一实际后果是 `gimbalPitch` 的符号与真实相反，渲染层会把喷管画成往反方向摆** |
+| **修法** | 同时翻转 `rigidbody.ts` 与 `allocation.ts` 两处符号（闭环不变，纯符号改动），并同步相关测试 |
+| **何时修** | 阶段 3 第 6 步验证翻转机动时一并处理——那时才看得出喷管摆向对不对 |
 
 ---
 
 ## 3. 剩余阶段计划
 
----
+### 3.0 阶段 2 交付时的实测基线
 
-## 阶段 2 · 装配（下一步）
+**这是阶段 3 的起点，先看懂它再动手调参。** RTLS 默认配置下的实测阶段推进：
 
-目标：**让完整仿真能从起飞跑到触地不崩溃**。这一阶段不要求着陆成功，只要求
-全链路打通、数值不发散、面板能看到数据。着陆能否成功是阶段 3 的事。
+```
+PRELAUNCH → LIFTOFF        T+0.0s
+LIFTOFF   → PITCH_KICK     T+16.6s   h=0.50km   v=414
+PITCH_KICK→ GRAVITY_TURN   T+35.2s   h=2.73km   v=451
+GRAVITY_TURN → MECO        T+148.6s  h=109.3km  v=2241  vv=2128  mProp=14.8t
+MECO → SEPARATION          T+152.7s  h=117.8km
+SEPARATION → FLIP          T+152.7s
+FLIP → TOUCHDOWN           T+675.9s  h=0        vv=-939m/s   verdict=CRASH
+```
 
-### 2.1 sim 层
+三个已知偏差，按修复顺序排列（**上游不修，下游无从判断**）：
 
-| 文件 | 内容 |
-|---|---|
-| `sim/simulation.ts` | 固定 5 ms 步长主循环；制导 10 Hz / 控制 100 Hz / 遥测 20 Hz 与物理步长解耦（见 [docs/04 §5](./04-architecture.md#5-主循环设计)）；阶段事件记录；每步 `isStateFinite` 守护，一旦出现 NaN 立即停机并报告发生在哪个阶段 |
-| `sim/telemetry.ts` | 遥测环形缓冲（每图 2,000 点上限，超出降采样）+ 决策日志队列 |
-| `main.ts` | 替换阶段 0 占位页，装配 simulation + renderer + ui |
+| # | 现象 | 标称 | 实测 | 判断 |
+|---|---|---|---|---|
+| 1 | **引力转弯严重不足** | MECO 时以水平速度为主 | vv=2128 / vh=703，几乎垂直上升 | 弹道太陡是一切下游问题的根源 |
+| 2 | **MECO 时燃料几乎耗尽** | RTLS 回收预算约 30%（≈123 t） | 仅剩 14.8 t | 弹道太陡导致重力损失巨大；也需复核 `computeMecoPropellantBudget` |
+| 3 | **FLIP 阶段永不退出** | 姿态误差 <5° 且角速度 <1°/s | 角速度卡在 1.66°/s | 见下方分析 |
 
-**主循环的两个易错点**：
-
-- 墙钟时间要按 `TIMING.maxFrameTime`（0.1 s）截断再乘 `timeScale`，否则切后台标签页回来会一次推进上千步
-- 物理步长必须固定 5 ms 并用累加器消费，**不要**直接用帧间隔积分——否则掉帧会改变仿真结果，可复现性失效（`core/integrator.test.ts` 有一条可复现性断言守着这个前提）
-
-### 2.2 顺带清理契约债务
-
-装配层是唯一同时看得见物理层与控制层的地方，[D1](#d1-上升段质量未计入二级与整流罩高) 与 [D2](#d2-控制层与刚体层的质量特性口径不一致高) 必须在这里还清，否则阶段 3 调不出结果：
-
-- **D1**：给 `massProperties` 加 `phase` 入参，`SEPARATION` 前叠加二级与载荷质量
-- **D2**：在 `DerivedState` 增加 `comOffset` 与 `inertia`，让 `control/allocation.ts` 用真实值替换 `TVC_ARM_LENGTH` 与 `estimateInertia()`
-- 顺手处理 [D3](#d3-栅格翼缺少连续展开量中)（加 `gridfinDeployRatio`）与 [D5](#d5-enginesfiring-与-enginecount-类型不一致低)（统一类型），改动都很小
-- [D4](#d4-制导预报器的-enu-变换忽略地球自转中) 把 `frames.ts` 的精确变换经 `GuidanceContext` 注入
-
-> 改 `types.ts` 会波及多层，建议一次性改完再统一跑全量测试，不要分批改。
-
-### 2.3 待接线的注入点
-
-阶段 1 各 Agent 按契约预留了这些口子，散落在四份交付报告里，务必逐个接上：
-
-| 注入点 | 提供方 | 消费方 |
-|---|---|---|
-| `shouldIgniteLanding: () => boolean` | `GuidanceDebug.ignitionMargin` 由正穿零 | `vehicle/stateMachine.ts` |
-| `mecoPropellantBudget: () => number` | `guidance/ascent.ts` 的 `computeMecoPropellantBudget` | `vehicle/stateMachine.ts` |
-| 再入点火触发 | `guidance/entry.ts` 的 `shouldTriggerEntryBurn` | `vehicle/stateMachine.ts` |
-| 预测轨迹 / 落点误差圈 | `guidance/predictor.ts` 输出 | `render` 的 `setPredictedPath` / `setImpactError` |
-
-> 状态机对前三项都有保守的内部兜底估算，不接线也能跑，但精度不足以支撑阶段 3 的整定。
-> `stateMachine.ts` **不应反向依赖 guidance**，接线必须在装配层完成。
-
-### 2.4 UI 层
-
-| 文件 | 内容 |
-|---|---|
-| `ui/panels.ts` | 遥测 / 姿态 / 发动机三大面板（字段清单见 [docs/04 §7.1](./04-architecture.md#71-面板布局)） |
-| `ui/decisionLog.ts` | **算法决策日志**——逐周期展示 `t_go` / ZEM / ZEV / `ignitionMargin` / 饱和标记 / `reason`。这是项目的核心看点，也是阶段 3 定位问题的主要工具 |
-| `ui/charts.ts` | 四联滚动图表（Canvas 2D 自绘）。**速度-高度图要叠加 suicide burn 边界曲线**，让点火唯一解可见 |
-| `ui/paramEditor.ts` | 参数实时编辑；增益滑块支持飞行中调整——这是阶段 3 整定的主要手段，务必做出来 |
-
-### 2.5 阶段 2 完成判据
-
-- [ ] 仿真能从 `PRELAUNCH` 跑到 `TOUCHDOWN`（或明确的失败结局），全程无 NaN
-- [ ] 状态机 14 个阶段按顺序推进，事件时间线可在面板查看
-- [ ] 决策日志逐周期输出，`reason` 字段可读
-- [ ] 四联图表正常滚动
-- [ ] 参数编辑器可改增益并立即生效
-- [ ] 全量测试仍全绿，`tsc` 零错误
-
----
-
-## 阶段 3 · 集成调试与增益整定
-
-这是最不可预测的阶段。**必须按下面的顺序逐段确认，不要一上来就调着陆段**——
-上游任何一段不对，下游都无从判断问题出在自己还是继承来的。
+**FLIP 卡住的根因不在 FLIP 本身**：该阶段目标姿态定义为"箭体 +X 对齐 −v"，
+而纯弹道飞行中速度矢量持续转向（上升→顶点→下落，方向翻转 180°），
+箭体一直在追一个转动的目标，姿态永远收敛不到稳态。真实剖面里 FLIP 之后紧接
+BOOSTBACK 有动力段主动改变速度矢量，不会出现这种情况。
+**所以修好偏差 1 与 2、让 boostback 真正点得着火，偏差 3 大概率自行消失。**
 
 ### 3.1 调试顺序
 
+**必须按顺序逐段确认，不要一上来就调着陆段**——上游任何一段不对，下游都无从判断
+问题出在自己还是继承来的。
+
 | # | 目标 | 判据 | 对照 |
 |---|---|---|---|
-| 1 | 跑完不崩 | 全程无 NaN、角速度不发散 | — |
-| 2 | 起飞与引力转弯 | 起飞推重比 ≈ 1.41；弹道平滑无突跳 | [docs/01](./01-falcon9-parameters.md) |
+| 1 | 跑完不崩 | 全程无 NaN、角速度不发散 | ✅ 阶段 2 已达成 |
+| 2 | 起飞与引力转弯 | 起飞推重比 ≈ 1.377（见 4 节 E8）；**MECO 时水平速度占主导** | [docs/01](./01-falcon9-parameters.md) |
 | 3 | **Max-Q** | T+60~85 s，动压 25~40 kPa | [docs/02 §2](./02-flight-profile.md#2-rtls-完整时间线) |
-| 4 | **MECO** | 速度 1,900~2,400 m/s，高度 60~85 km | 同上 |
+| 4 | **MECO** | 速度 1,900~2,400 m/s，高度 60~85 km，剩余推进剂 ≈ 回收预算 | 同上 |
 | 5 | 姿态环整定 | 全程无振荡，**跨音速段最危险**（压心前移 8% 箭长） | [docs/03 §6.2](./03-guidance-control-algorithms.md#62-增益调度) |
-| 6 | 翻转机动 | 180° 无过冲，稳态误差 < 0.5° | — |
+| 6 | 翻转机动 | 180° 无过冲，稳态误差 < 0.5°；**顺带验证 D8 的喷管摆向** | — |
 | 7 | Boostback 收敛 | 落点预报误差 < 500 m | [docs/03 §2](./03-guidance-control-algorithms.md#2-返场段guidanceboostbackts) |
 | 8 | Entry burn | 出口速度 900~1,200 m/s | [docs/02](./02-flight-profile.md) |
 | 9 | 气动下降 | 栅格翼能把落点误差收敛到百米级 | — |
@@ -173,12 +128,17 @@
 | 11 | ASDS 模式 | 同上，且横向 divert > 10 km 仍收敛 | — |
 | 12 | 鲁棒性 | 质量 ±5% / 推力 ±3% / 风扰 15 m/s 仍成功 | [docs/05 §4.2](./05-implementation-plan.md#42-鲁棒性验收) |
 
-### 3.2 预期最难的两处
+### 3.2 预期最难的三处
+
+**引力转弯弹道太陡**（阶段 2 实测新增，优先级最高）
+当前 pitch kick 偏置 1.5°、持续到速度矢量偏离 2° 即转入引力转弯，实测转弯量远远不够。
+可调的手段：加大 pitch kick 角度、延长 pitch kick 持续时间（提高 `gravityTurnTrigger`）、
+或在引力转弯段引入主动的俯仰程序角而非纯粹跟随速度矢量。
+注意真实猎鹰 9 号 MECO 时高度约 70 km、速度约 2,300 m/s 且以水平分量为主。
 
 **姿态环跨音速振荡**（docs/05 风险 R1）
 压心在 M≈1 附近前移约 8% 箭长，静稳定裕度剧变，固定增益必然出问题。手段：
 面板增益滑块在线调、按 `q̄` 分段调度、必要时给角速度反馈加低通。
-注意 D2 修完之前调这个是白费功夫——力臂口径不一致会掩盖真实的增益问题。
 
 **Suicide burn 时序**（docs/05 风险 R2）
 着陆时刻推重比恒 > 1，点火早晚各差一秒结果完全不同。建议：
@@ -189,16 +149,21 @@
 
 ### 3.3 诊断手段
 
-出问题时按这个顺序查，决策日志是主要工具：
+出问题时按这个顺序查，**决策日志是主要工具**：
 
 | 现象 | 先看什么 |
 |---|---|
 | 姿态振荡 | 决策日志的 `saturated` 是否含 `gimbal_limit`；角速度是否周期性变号 |
 | 落点收敛不了 | `impactPointError` 是否单调下降；`iterations` 是否顶到上限（割线法没收敛） |
 | 着陆撞地 | `ignitionMargin` 穿零时刻 vs 实际点火时刻；`t_go` 是否有跳变 |
-| 燃料提前耗尽 | MECO 时的 `mProp` vs `computeMecoPropellantBudget` 的预算；boostback Δv 是否超预期 |
-| 数值发散 | 哪个阶段出现的；把 `timeScale` 调到 0.25 慢放复现 |
+| 燃料提前耗尽 | MECO 时的 `mProp` vs `computeMecoPropellantBudget` 的预算；弹道是否过陡（重力损失） |
+| 数值发散 | `Simulation.failureNote` 记录了发散发生的阶段与时刻；把 `timeScale` 调到 0.25 慢放复现 |
+| 阶段卡住不推进 | 该阶段的转换判据所比较的物理量，是否被上游制导钉死在阈值之内（E6 就是这么来的） |
 | 结果不可复现 | 检查是否引入了 `Math.random()` 或依赖墙钟时间的逻辑 |
+
+> **写一次性诊断脚本的方法**：项目没装 `vite-node`，直接写临时 `src/**/__diag.test.ts`
+> 用 vitest 跑最方便（别名解析、TS 编译都现成）。注意 vitest 4 会吞掉 `console.log`，
+> 把结果 `writeFileSync` 到文件再读。**跑完记得删除临时文件。**
 
 ### 3.4 阶段 3 完成判据
 
@@ -215,23 +180,29 @@
 
 完整清单见 [docs/05 §4](./05-implementation-plan.md#4-验收标准)，重点：
 
-- [ ] `pnpm typecheck` 零 Error
-- [ ] `pnpm build` 成功
-- [ ] 全量单元测试通过
+- [x] `pnpm typecheck` 零 Error
+- [x] `pnpm build` 成功
+- [x] 全量单元测试通过
 - [ ] 桌面浏览器 1× 倍速 ≥ 60 fps，4× 倍速 ≥ 30 fps
 - [ ] 单个制导周期耗时 < 2 ms（含落点预报迭代）
-- [ ] UI 验收：五种相机可切换、决策日志可读、速度-高度图叠加了点火边界曲线
+- [x] **图表绘制路径的实机验收**（阶段 2 已做一轮）：jsdom 拿不到 canvas 2d context，
+      `charts.test.ts` 只覆盖 `suicideBurnSpeed` 纯函数，绘制代码在单测中从不执行，
+      只能靠浏览器验证。已确认四个图表 canvas 均真实绘制了像素、Max-Q 峰值标记正常。
+      **后续每次改动 `charts.ts` 都要重做这一步，单测不会告诉你画错了。**
+- [ ] UI 验收（剩余项）：五种相机可切换、速度-高度图的点火边界曲线在进入下降段后
+      与实际轨迹相切——当前弹道打不到那个阶段，需等阶段 3 整定完成后才验得了
 
 ### 4.2 文档同步
 
 - [ ] 本文档的进度快照与债务清单更新到实际状态
 - [ ] 阶段 3 整定出来的增益值回写 `defaultGains()`，并在注释说明整定依据
-- [ ] 若阶段 2/3 又发现新的规格错误，补进第 4 节追溯表
+- [ ] 若阶段 3 又发现新的规格错误，补进第 4 节追溯表
 - [ ] 根目录补一份 README（面向使用者：怎么跑起来、面板怎么看、能调什么）
 
 ### 4.3 二期可选项（不在当前范围）
 
-见 [docs/05 §7](./05-implementation-plan.md#7-后续可选扩展二期不在本次范围)：G-FOLD 凸优化制导、蒙特卡洛打靶、整流罩回收、星舰剖面、物理层 Worker 化、遥测导出。
+见 [docs/05 §7](./05-implementation-plan.md#7-后续可选扩展二期不在本次范围)：G-FOLD 凸优化制导、
+蒙特卡洛打靶、整流罩回收、星舰剖面、物理层 Worker 化、遥测导出。
 
 ---
 
@@ -246,19 +217,26 @@
 | E3 | `constants.ts` 把 `ATMOSPHERE.layers.baseAltitude` 标注为"几何高度" | US1976 分层实为**位势高度**。缺换算导致剖面在 71 km 处错位约 800 m，压强偏差 12% | 补 `geopotentialRadius` 常量与警告；`atmosphere.ts` 加 `H = r₀Z/(r₀+Z)` 换算 |
 | E4 | docs/01 记 LZ-1 距发射场 "~9 km" | 按 `SITES` 中经纬度实算为 14,830 m（haversine 独立验证） | 三处文档与注释均已更正 |
 | E5 | 派工要求"验证质心随推进剂消耗单调移动" | 该要求本身错误，导致实现用端点线性插值抹平真实曲线，质心行程从 13.5 m 压到 3.0 m | 恢复真实液面下降模型，测试改为验证"先降后升" |
+| **E6** | **docs/02 §5 把 `PITCH_KICK → GRAVITY_TURN` 判据写成"俯仰角偏离竖直 > 2°"** | **与 docs/03 规定的 pitch kick 姿态偏置 1.5° 直接冲突——制导把姿态钉在 1.5°，姿态偏离永远到不了 2°，该阶段死锁、一路空烧到燃料耗尽（实测 T+721s 才因耗尽被迫转 MECO）** | **判据改用对地速度矢量偏离（渐近 5.46° > 2°，实测 T+35s 触发）；两处重复定义的门限下沉到 `core/constants.ts` 的 `PHASE_TRIGGERS`** |
+| **E7** | **`stateMachine.ts` 只在 `LEG_DEPLOY` 阶段检测触地** | **这不是规格错误而是实现遗漏——docs/02 §5 表格最后一行 `→ TOUCHDOWN \| h ≤ 0` 前面本就没写来源阶段，即"任何阶段"之意。漏检导致箭体穿透地面继续积分，重力与大气模型在地下外推出荒谬值，状态在几十步内爆炸成 Infinity，掩盖真正的失效原因** | **撞地检测提升为全局判定（排除 PRELAUNCH 与终态，并要求 `verticalSpeed < 0` 以避开发射台上高度恰为 0 的时刻）** |
+| E8 | docs/01 记起飞推重比 ≈ 1.41 | 该值由官方起飞质量 549,054 kg 得出，而参数表各分项（均为 [估算] 级）相加是 563,100 kg，实算 1.377。两者差 2.5%，**不是 bug** | 以参数表为准保持内部自洽，验收区间取 1.3~1.5；已在 `rigidbody.ts` 注释说明，避免后来者反向调参去凑官方值 |
 
 ---
 
 ## 5. 派工经验（供后续阶段参考）
 
-本项目阶段 1 由 5 个 Agent 并行完成，主进程负责契约锁定与逐个复核。踩到的坑：
+阶段 1 由 5 个 Agent 并行完成，阶段 2 由 4 个 Agent 并行 + 1 个收尾，主进程负责契约锁定与逐个复核。
 
-1. **单个 Agent 范围过大会零产出**。第一次派工给了一个 Agent 10 个文件、1000+ 行，它试图一次性输出全部代码，撞上 64K 输出上限被中断，**所有骨架函数原样未动**。拆成三分之一大小后正常。派工时应明确要求：逐文件完成、写完立刻跑测试、**报告禁止粘贴源码全文**。
+1. **单个 Agent 范围过大会零产出**。阶段 1 曾给一个 Agent 派 10 个文件、1000+ 行，它试图一次性输出全部代码，撞上 64K 输出上限被中断，**所有骨架函数原样未动**。拆成三分之一大小后正常。派工时应明确要求：逐文件完成、写完立刻跑测试、**报告禁止粘贴源码全文**。
 
 2. **要警惕自证测试**。有一版大气测试写作 `atmosphereAt(layer.baseAltitude)` 对照 `layer.baseTemperature`——分层边界处 `dh=0`，公式必然退化成 base 值，误差恒为 0，这条断言无论实现对错都通过。复核时应问："这个测试在实现错误时会失败吗？"
 
 3. **Agent 报告的数字要独立验算**。出现过报告把 20 km 处的偏差数字写成 71 km 处的（0.99% vs 实际 12.03%），结论方向虽对但数据不可信。
 
-4. **Agent 提出的契约质疑往往是对的**。上表 E1~E4 全部由 Agent 在实现时发现并顶回来，经独立验算确认属实。收到"文档这里似乎有问题"的报告时，应先验算再判断，不要默认文档正确。
+4. **Agent 提出的契约质疑往往是对的，但它给的修法未必对**。E1~E4、E6 均由 Agent 在实现时发现并顶回来，经独立验算确认属实。但阶段 2 中，Agent 诊断出 PITCH_KICK 死锁后建议"改用速度矢量判据并从 `ascent.ts` import 常量"——**诊断对，修法错**：那会造成 `vehicle → guidance` 的反向依赖，违反依赖矩阵，常量应下沉到 `core/`。**收到报告先验算再判断，两头都不要默认正确。**
 
-5. **并行前必须锁死契约**。`types.ts` 与 `core/math.ts` 先行锁定后，三组才能零冲突并行。跨组依赖（如制导需要重力/阻力）用注入接口（`EnvironmentModel`）解耦，让被依赖方未完成时下游仍可独立开发与测试。
+5. **验算时要盯住量纲与物理意义，不能只对公式**。验证"改用速度矢量能否解决死锁"时，若把竖直加速度误取为推力加速度（13.51 m/s²）而非**净**加速度（13.51·cos1.5° − 9.807 = 3.70 m/s²），会算出渐近偏角 1.49° < 2°，得出"改了也没用"的错误结论。差别只在有没有减重力。
+
+6. **并行前必须锁死契约**。`types.ts` 与 `core/math.ts` 先行锁定后，各组才能零冲突并行。跨组依赖（如制导需要重力/阻力、需要精确坐标变换）一律用注入接口（`EnvironmentModel`、`GuidanceFrames`）解耦，让被依赖方未完成时下游仍可独立开发与测试。
+
+7. **契约变更要一次改完再派工**。阶段 2 的 `types.ts` 变更（3 处）由主进程先改完并锁定，四个 Agent 才能并行——它们的对外函数签名全部不变，新增量一律走 `DerivedState` 字段传递，因此互不阻塞。

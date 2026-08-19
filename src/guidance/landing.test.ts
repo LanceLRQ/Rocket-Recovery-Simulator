@@ -10,6 +10,7 @@ import {
   solveTGo,
   zemZevAcceleration,
 } from './landing'
+import { approximateFrames } from './predictor'
 
 function idealEnvironment(g = 9.81, pressure = 101_325): EnvironmentModel {
   return {
@@ -47,6 +48,9 @@ function buildDerived(overrides: Partial<DerivedState> = {}): DerivedState {
     roll: 0,
     enuPosition: V.create(0, 0, 1000),
     enuVelocity: V.create(0, 0, -100),
+    // 着陆段仅剩残余推进剂（mass=28_600），质心已回升到接近空箱值。
+    comOffset: 19.4,
+    inertia: V.create(90_000, 4_760_000, 4_760_000),
     ...overrides,
   }
 }
@@ -302,6 +306,7 @@ describe('createLandingGuidance.compute', () => {
       env: idealEnvironment(9.81),
       config: makeConfig(),
       targetSite: LANDING_SITE,
+      frames: approximateFrames,
     })
     const derived = buildDerived({
       altitude: 1500,
@@ -324,6 +329,7 @@ describe('createLandingGuidance.compute', () => {
       env: idealEnvironment(9.81),
       config: makeConfig(),
       targetSite: LANDING_SITE,
+      frames: approximateFrames,
     })
     const derived = buildDerived({
       altitude: 20,
@@ -341,6 +347,7 @@ describe('createLandingGuidance.compute', () => {
       env: idealEnvironment(9.81),
       config: makeConfig({ landingEngineCount: 3 }),
       targetSite: LANDING_SITE,
+      frames: approximateFrames,
     })
     const fast = guidance.compute(dummyState(), buildDerived({ enuVelocity: V.create(0, 0, -150), verticalSpeed: -150 }))
     const slow = guidance.compute(dummyState(), buildDerived({ enuVelocity: V.create(0, 0, -20), verticalSpeed: -20 }))
@@ -353,6 +360,7 @@ describe('createLandingGuidance.compute', () => {
       env: idealEnvironment(9.81),
       config: makeConfig(),
       targetSite: LANDING_SITE,
+      frames: approximateFrames,
     })
     const derived = buildDerived({ altitude: 800, enuVelocity: V.create(0, 0, -180), verticalSpeed: -180 })
     const cmd = guidance.compute(dummyState(), derived)

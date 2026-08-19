@@ -9,6 +9,7 @@ import {
   predictPeakDynamicPressure,
   estimateBoostbackDeltaV,
 } from './ascent'
+import { approximateFrames } from './predictor'
 
 function idealEnvironment(overrides: Partial<EnvironmentModel> = {}): EnvironmentModel {
   return {
@@ -55,6 +56,9 @@ function buildDerived(overrides: Partial<DerivedState> = {}): DerivedState {
     roll: 0,
     enuPosition: V.zero(),
     enuVelocity: V.zero(),
+    // 上升段推进剂接近满载（~90%），质心接近半箭长（见 physics/rigidbody.ts massProperties）。
+    comOffset: 19.0,
+    inertia: V.create(700_000, 34_000_000, 34_000_000),
     ...overrides,
   }
 }
@@ -65,7 +69,7 @@ function config(overrides: Partial<SimConfig> = {}): SimConfig {
 
 describe('姿态指令', () => {
   it('LIFTOFF：机体 +X 轴对齐当地竖直方向', () => {
-    const guidance = createAscentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE })
+    const guidance = createAscentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames })
     const cmd = guidance.compute(buildState({ phase: 'LIFTOFF' }), buildDerived())
     const dir = Q.rotate(cmd.qCmd, V.create(1, 0, 0))
     const up = V.normalize(R_ECI)
@@ -73,7 +77,7 @@ describe('姿态指令', () => {
   })
 
   it('PITCH_KICK：俯仰偏置角度约 1.5°，朝东向偏', () => {
-    const guidance = createAscentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE })
+    const guidance = createAscentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames })
     const cmd = guidance.compute(buildState({ phase: 'PITCH_KICK' }), buildDerived())
     const dir = Q.rotate(cmd.qCmd, V.create(1, 0, 0))
     const up = V.normalize(R_ECI)
@@ -84,7 +88,7 @@ describe('姿态指令', () => {
   })
 
   it('GRAVITY_TURN：推力方向对齐相对气流速度（已扣除自转牵连）', () => {
-    const guidance = createAscentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE })
+    const guidance = createAscentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames })
     const v = V.create(50, 800, 300)
     const cmd = guidance.compute(buildState({ phase: 'GRAVITY_TURN', v }), buildDerived())
     const dir = Q.rotate(cmd.qCmd, V.create(1, 0, 0))
@@ -97,7 +101,7 @@ describe('姿态指令', () => {
 
 describe('Max-Q 节流桶', () => {
   it('当前动压超过预测峰值的 80% 时节流至 70%', () => {
-    const guidance = createAscentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE })
+    const guidance = createAscentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames })
     // axialAccel=0：外推轨迹保持匀速，预测峰值恰好等于当前动压，比值=1 > 0.8
     const derived = buildDerived({ speed: 500, axialAccel: 0, dynamicPressure: 0.5 * 1.0 * 500 * 500 })
     const cmd = guidance.compute(buildState({ phase: 'GRAVITY_TURN' }), derived)
@@ -106,7 +110,7 @@ describe('Max-Q 节流桶', () => {
   })
 
   it('当前动压远低于预测峰值时保持满推力', () => {
-    const guidance = createAscentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE })
+    const guidance = createAscentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames })
     // axialAccel 较大：外推轨迹速度快速上升，预测峰值远高于当前动压
     const derived = buildDerived({ speed: 200, axialAccel: 3.0, dynamicPressure: 0.5 * 1.0 * 200 * 200 })
     const cmd = guidance.compute(buildState({ phase: 'GRAVITY_TURN' }), derived)
@@ -117,7 +121,7 @@ describe('Max-Q 节流桶', () => {
 
 describe('轴向过载限幅', () => {
   it('超过 4g 时按比例节流，限幅后精确回到 4g', () => {
-    const guidance = createAscentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE })
+    const guidance = createAscentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames })
     // 9 台满推、质量 180,000kg：(9*845000)/180000/9.81 ≈ 4.31g，超过 4g 限幅
     const derived = buildDerived({ mass: 180_000, dynamicPressure: 0, axialAccel: 0, speed: 0 })
     const cmd = guidance.compute(buildState({ phase: 'GRAVITY_TURN' }), derived)
@@ -130,7 +134,7 @@ describe('轴向过载限幅', () => {
   })
 
   it('低于 4g 时不触发限幅', () => {
-    const guidance = createAscentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE })
+    const guidance = createAscentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames })
     const derived = buildDerived({ mass: 400_000, dynamicPressure: 0, axialAccel: 0, speed: 0 })
     const cmd = guidance.compute(buildState({ phase: 'GRAVITY_TURN' }), derived)
     expect(cmd.debug.saturated).not.toContain('axial_load_limit')
@@ -144,11 +148,13 @@ describe('MECO 回收燃料预算反向规划', () => {
       env: idealEnvironment(),
       config: config({ recoveryMode: 'RTLS' }),
       targetSite: SITE,
+      frames: approximateFrames,
     })
     const asds = computeMecoPropellantBudget(derived, {
       env: idealEnvironment(),
       config: config({ recoveryMode: 'ASDS' }),
       targetSite: SITE,
+      frames: approximateFrames,
     })
     expect(rtls.budget).toBeGreaterThan(asds.budget)
     expect(rtls.budget).toBeGreaterThan(0)
@@ -157,7 +163,7 @@ describe('MECO 回收燃料预算反向规划', () => {
 
   it('预算量级与一级干质量同一数量级（数千至数万公斤），不出现病态值', () => {
     const derived = buildDerived({ enuVelocity: V.create(1600, 0, 0) })
-    const result = computeMecoPropellantBudget(derived, { env: idealEnvironment(), config: config(), targetSite: SITE })
+    const result = computeMecoPropellantBudget(derived, { env: idealEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames })
     expect(result.budget).toBeGreaterThan(1000)
     expect(result.budget).toBeLessThan(200_000)
     expect(Number.isFinite(result.budget)).toBe(true)

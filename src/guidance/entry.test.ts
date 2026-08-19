@@ -9,7 +9,7 @@ import {
   speedAt40km,
   ENTRY_VELOCITY_LIMIT,
 } from './entry'
-import type { GuidanceContext } from './predictor'
+import { approximateFrames, type GuidanceContext } from './predictor'
 
 function reentryEnvironment(densityScale = 1): EnvironmentModel {
   return {
@@ -36,7 +36,7 @@ function config(overrides: Partial<SimConfig> = {}): SimConfig {
 }
 
 function makeCtx(overrides: Partial<GuidanceContext> = {}): GuidanceContext {
-  return { env: reentryEnvironment(), config: config(), targetSite: SITE, ...overrides }
+  return { env: reentryEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames, ...overrides }
 }
 
 function buildDerived(overrides: Partial<DerivedState> = {}): DerivedState {
@@ -57,6 +57,9 @@ function buildDerived(overrides: Partial<DerivedState> = {}): DerivedState {
     roll: 0,
     enuPosition: V.create(-50_000, 0, 65_000),
     enuVelocity: V.create(300, 0, -1990),
+    // 再入烧蚀段推进剂余量更低（mass=50_000），越过质心极小值点后开始回升。
+    comOffset: 13.1,
+    inertia: V.create(130_000, 7_500_000, 7_500_000),
     ...overrides,
   }
 }

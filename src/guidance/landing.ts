@@ -505,7 +505,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     const throttle = clamp(constrained.thrust / (engineCount * perEngineThrust), ctx.config.throttleMin, 1.0)
 
     const thrustDirEnu = V.length(constrained.aCmd) > 1e-9 ? V.normalize(constrained.aCmd) : { x: 0, y: 0, z: 1 }
-    const qCmd = attitudeFromEnuThrustDirection(thrustDirEnu, ctx.targetSite)
+    const qCmd = attitudeFromEnuThrustDirection(thrustDirEnu, ctx.targetSite, state.t, ctx.frames)
 
     const reason = buildReason({
       terminalMode,

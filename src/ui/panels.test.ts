@@ -1,0 +1,225 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest'
+import type { ActuatorState, DerivedState, FlightOutcome, VehicleState } from '@/types'
+import {
+  createAttitudePanel,
+  createEnginePanel,
+  createStatusBar,
+  createTelemetryPanel,
+  formatDegrees,
+  formatNumber,
+} from './panels'
+
+function readRowValue(root: HTMLElement, label: string): string | null | undefined {
+  const rows = Array.from(root.querySelectorAll('.ui-row'))
+  const match = rows.find((row) => row.querySelector('.ui-row__label')?.textContent === label)
+  return match?.querySelector('.ui-row__value')?.textContent
+}
+
+function makeVehicleState(overrides: Partial<VehicleState> = {}): VehicleState {
+  return {
+    t: 123.4,
+    r: { x: 0, y: 0, z: 6_378_137 },
+    v: { x: 100, y: 0, z: 0 },
+    q: { w: 1, x: 0, y: 0, z: 0 },
+    w: { x: 0.1, y: 0.2, z: 0.3 },
+    mProp: 200_000,
+    mRcs: 150,
+    phase: 'GRAVITY_TURN',
+    ...overrides,
+  }
+}
+
+function makeDerivedState(overrides: Partial<DerivedState> = {}): DerivedState {
+  return {
+    altitude: 15_000,
+    downrange: 8_000,
+    speed: 650,
+    groundSpeed: 640,
+    verticalSpeed: 300,
+    mach: 2.1,
+    dynamicPressure: 12_000,
+    axialAccel: 2.5,
+    aoa: 0.05,
+    mass: 350_000,
+    airDensity: 0.5,
+    pitch: Math.PI / 2,
+    yaw: 0,
+    roll: 0,
+    enuPosition: { x: 0, y: 0, z: 15_000 },
+    enuVelocity: { x: 0, y: 0, z: 300 },
+    comOffset: 15,
+    inertia: { x: 1e6, y: 5e7, z: 5e7 },
+    ...overrides,
+  }
+}
+
+function makeActuatorState(overrides: Partial<ActuatorState> = {}): ActuatorState {
+  return {
+    throttleActual: 0.8,
+    enginesFiring: 3,
+    gimbalPitch: 0.02,
+    gimbalYaw: -0.01,
+    gridfinActual: [0.1, -0.1, 0.05, -0.05],
+    rcsTorque: { x: 0, y: 0, z: 0 },
+    rcsFiring: false,
+    legDeployRatio: 0,
+    gridfinDeployRatio: 1,
+    ...overrides,
+  }
+}
+
+function makeOutcome(overrides: Partial<FlightOutcome> = {}): FlightOutcome {
+  return {
+    verdict: 'SUCCESS',
+    verticalSpeed: -1.2,
+    horizontalSpeed: 0.5,
+    targetMiss: 3.1,
+    tiltAngle: 0.02,
+    propellantRemaining: 1_500,
+    ...overrides,
+  }
+}
+
+describe('数值格式化', () => {
+  it('formatNumber 对有限数按位数格式化', () => {
+    expect(formatNumber(12.345, 1)).toBe('12.3')
+    expect(formatNumber(0, 0)).toBe('0')
+  })
+
+  it('formatNumber 对 NaN / Infinity 显示占位符而非 "NaN" / "Infinity"', () => {
+    expect(formatNumber(NaN, 1)).toBe('—')
+    expect(formatNumber(Infinity, 1)).toBe('—')
+    expect(formatNumber(-Infinity, 1)).toBe('—')
+    expect(formatNumber(NaN)).not.toContain('NaN')
+    expect(formatNumber(Infinity)).not.toContain('Infinity')
+  })
+
+  it('formatDegrees 把弧度转换为角度', () => {
+    expect(formatDegrees(Math.PI / 2, 1)).toBe('90.0')
+    expect(formatDegrees(Math.PI, 0)).toBe('180')
+  })
+
+  it('formatDegrees 对 NaN 显示占位符', () => {
+    expect(formatDegrees(NaN)).toBe('—')
+  })
+})
+
+describe('遥测面板', () => {
+  it('渲染出关键字段的期望文本', () => {
+    const panel = createTelemetryPanel()
+    const state = makeVehicleState({ t: 447.2 })
+    const derived = makeDerivedState({ altitude: 15_000, mach: 2.1, dynamicPressure: 12_000 })
+    panel.update(state, derived)
+
+    expect(readRowValue(panel.element, 'T+')).toBe('447.2')
+    expect(readRowValue(panel.element, '高度')).toBe('15000')
+    expect(readRowValue(panel.element, '马赫数')).toBe('2.10')
+    // 动压面板按 kPa 显示：12000 Pa = 12.00 kPa
+    expect(readRowValue(panel.element, '动压 q̄')).toBe('12.00')
+  })
+
+  it('NaN 字段显示占位符，不显示 "NaN"', () => {
+    const panel = createTelemetryPanel()
+    panel.update(makeVehicleState(), makeDerivedState({ mach: NaN, axialAccel: Infinity }))
+    expect(readRowValue(panel.element, '马赫数')).toBe('—')
+    expect(readRowValue(panel.element, '轴向过载')).toBe('—')
+  })
+
+  it('update 幂等：同一快照连调两次 DOM 结果一致', () => {
+    const panel = createTelemetryPanel()
+    const state = makeVehicleState()
+    const derived = makeDerivedState()
+    panel.update(state, derived)
+    const first = panel.element.innerHTML
+    panel.update(state, derived)
+    expect(panel.element.innerHTML).toBe(first)
+  })
+})
+
+describe('姿态面板', () => {
+  it('俯仰角以角度制显示', () => {
+    const panel = createAttitudePanel()
+    panel.update(makeVehicleState(), makeDerivedState({ pitch: Math.PI / 2 }))
+    expect(readRowValue(panel.element, '俯仰')).toBe('90.0')
+  })
+
+  it('体轴角速度按度/秒显示', () => {
+    const panel = createAttitudePanel()
+    panel.update(makeVehicleState({ w: { x: Math.PI, y: 0, z: 0 } }), makeDerivedState())
+    expect(readRowValue(panel.element, '滚转角速度')).toBe('180.0')
+  })
+})
+
+describe('发动机面板', () => {
+  it('按 enginesFiring 点亮对应数量的指示灯', () => {
+    const panel = createEnginePanel()
+
+    panel.update(makeActuatorState({ enginesFiring: 0 }))
+    expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(0)
+
+    panel.update(makeActuatorState({ enginesFiring: 1 }))
+    expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(1)
+
+    panel.update(makeActuatorState({ enginesFiring: 3 }))
+    expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(3)
+
+    panel.update(makeActuatorState({ enginesFiring: 9 }))
+    expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(9)
+  })
+
+  it('节流条宽度反映 throttleActual', () => {
+    const panel = createEnginePanel()
+    panel.update(makeActuatorState({ throttleActual: 0.4 }))
+    const fill = panel.element.querySelector('.ui-progress__fill') as HTMLElement
+    expect(fill.style.width).toBe('40%')
+  })
+
+  it('RCS 喷气状态切换文本', () => {
+    const panel = createEnginePanel()
+    panel.update(makeActuatorState({ rcsFiring: true }))
+    expect(readRowValue(panel.element, 'RCS')).toBe('喷气中')
+    panel.update(makeActuatorState({ rcsFiring: false }))
+    expect(readRowValue(panel.element, 'RCS')).toBe('关闭')
+  })
+
+  it('update 幂等：同一快照连调两次 DOM 结果一致', () => {
+    const panel = createEnginePanel()
+    const actuator = makeActuatorState()
+    panel.update(actuator)
+    const first = panel.element.innerHTML
+    panel.update(actuator)
+    expect(panel.element.innerHTML).toBe(first)
+  })
+})
+
+describe('状态条', () => {
+  it('outcome 为 null 时不显示终局横幅', () => {
+    const bar = createStatusBar()
+    bar.update({ phase: 'GRAVITY_TURN', recoveryMode: 'RTLS', paused: false, outcome: null, stopReason: null })
+    const banner = bar.element.querySelector('.ui-verdict') as HTMLElement
+    expect(banner.style.display).toBe('none')
+  })
+
+  it('outcome 非 null 时高亮显示 verdict', () => {
+    const bar = createStatusBar()
+    bar.update({
+      phase: 'TOUCHDOWN',
+      recoveryMode: 'ASDS',
+      paused: false,
+      outcome: makeOutcome({ verdict: 'SUCCESS' }),
+      stopReason: 'TOUCHDOWN',
+    })
+    const banner = bar.element.querySelector('.ui-verdict') as HTMLElement
+    expect(banner.style.display).not.toBe('none')
+    expect(banner.classList.contains('ui-verdict--success')).toBe(true)
+    expect(banner.textContent).toContain('成功着陆')
+  })
+
+  it('暂停状态显示徽标', () => {
+    const bar = createStatusBar()
+    bar.update({ phase: 'COAST', recoveryMode: 'RTLS', paused: true, outcome: null, stopReason: null })
+    const badge = bar.element.querySelector('.ui-statusbar__badge--paused') as HTMLElement
+    expect(badge.style.display).not.toBe('none')
+  })
+})

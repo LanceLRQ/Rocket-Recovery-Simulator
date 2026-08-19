@@ -25,8 +25,8 @@ export interface AeroInput {
   atmosphere: AtmosphereState
   /** 4 片栅格翼实际偏角 (rad) */
   gridfinDeflections: [number, number, number, number]
-  /** 栅格翼是否已展开。未展开时不产生控制力矩 */
-  gridfinDeployed: boolean
+  /** 栅格翼展开比例 [0,1]。控制力矩按此比例连续缩放，未展开完成时气动能力按比例折减 */
+  gridfinDeployRatio: number
   /** 着陆腿展开比例 [0,1]，影响阻力系数 */
   legDeployRatio: number
   /** 当前质量特性，力矩计算需要质心位置 */
@@ -53,7 +53,7 @@ const X_AXIS: Vec3 = { x: 1, y: 0, z: 0 }
 export function aerodynamics(input: AeroInput): AeroResult {
   // rEci 在完整气动模型里未使用——密度/声速已经通过 atmosphere 传入，
   // 位置只在气动之外的重力等模块里需要，这里保留字段只为满足 AeroInput 的通用契约。
-  const { vAir, q, atmosphere, gridfinDeflections, gridfinDeployed, legDeployRatio, massProps } = input
+  const { vAir, q, atmosphere, gridfinDeflections, gridfinDeployRatio, legDeployRatio, massProps } = input
 
   const speed = V.length(vAir)
   const mach = atmosphere.speedOfSound > 0 ? speed / atmosphere.speedOfSound : 0
@@ -95,14 +95,17 @@ export function aerodynamics(input: AeroInput): AeroResult {
   const leverArm: Vec3 = { x: cpOffset - massProps.comOffset, y: 0, z: 0 }
   let moment = V.cross(leverArm, normalForceBody)
 
-  if (gridfinDeployed) {
+  if (gridfinDeployRatio > 0) {
     const [d1, d2, d3, d4] = gridfinDeflections
     const dPitch = (d1 - d3) / 2
     const dYaw = (d2 - d4) / 2
     const dRoll = (d1 + d2 + d3 + d4) / 4
     // docs/03 第 4.2 节的反解关系式，量级近似：单位偏角的力矩取
     // q̄·S·Cl_α·armFromCoM，四片按差动/同向组合分别产生俯仰/偏航/滚转力矩。
-    const k = dynamicPressure * FALCON9.gridFin.area * FALCON9.gridFin.liftSlope * FALCON9.gridFin.armFromCoM
+    // 按 gridfinDeployRatio 线性折减：未完全展开的栅格翼气动有效面积不足，
+    // 力矩贡献连续过渡，而非展开/未展开的布尔跳变。
+    const k =
+      dynamicPressure * FALCON9.gridFin.area * FALCON9.gridFin.liftSlope * FALCON9.gridFin.armFromCoM * gridfinDeployRatio
     moment = V.add(moment, { x: k * dRoll, y: k * dPitch, z: k * dYaw })
   }
 

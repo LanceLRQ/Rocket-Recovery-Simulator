@@ -54,7 +54,7 @@ export interface AeroDescentGuidance {
 export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuidance {
   const landing: LandingGuidance = createLandingGuidance(ctx)
 
-  function compute(_state: VehicleState, derived: DerivedState): GuidanceCommand {
+  function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
     const saturated: string[] = []
     const r = derived.enuPosition
     const v = derived.enuVelocity
@@ -89,7 +89,7 @@ export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuid
       V.lengthSq(bankAxisPerp) > 1e-9
         ? V.normalize(V.add(V.scale(retroDir, Math.cos(aoaCmd)), V.scale(bankAxisPerp, Math.sin(aoaCmd))))
         : retroDir
-    const qCmd = attitudeFromEnuThrustDirection(thrustDirEnu, ctx.targetSite)
+    const qCmd = attitudeFromEnuThrustDirection(thrustDirEnu, ctx.targetSite, state.t, ctx.frames)
 
     const allocation = allocateGridfins(aoaCmd, bankAngle)
     if (allocation.saturated) saturated.push('gridfin_limit')

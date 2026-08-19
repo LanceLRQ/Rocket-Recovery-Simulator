@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { EnvironmentModel, GeodeticSite } from '@/types'
 import { V, DEG, Q } from '@/core/math'
+import { EARTH } from '@/core/constants'
 import {
   enuBasisAtSite,
   predictImpactPoint,
@@ -9,7 +10,9 @@ import {
   attitudeFromEnuThrustDirection,
   enuVectorToEci,
   eciVectorToEnu,
+  approximateFrames,
 } from './predictor'
+import { enuVectorToEci as preciseEnuVectorToEci } from '@/physics/frames'
 
 /** 理想环境：常重力、零阻力。用于用解析解验证预报器数值精度。 */
 function idealEnvironment(g = 9.81): EnvironmentModel {
@@ -120,7 +123,7 @@ describe('ENU ↔ ECI 姿态近似', () => {
   })
 
   it('推力沿 up 方向时，姿态指令把机体 +X 轴转到 up 方向', () => {
-    const q = attitudeFromEnuThrustDirection(V.create(0, 0, 1), equatorSite)
+    const q = attitudeFromEnuThrustDirection(V.create(0, 0, 1), equatorSite, 0, approximateFrames)
     const bodyXInEci = Q.rotate(q, V.create(1, 0, 0))
     expect(bodyXInEci.x).toBeCloseTo(1, 6)
     expect(bodyXInEci.y).toBeCloseTo(0, 6)
@@ -142,5 +145,42 @@ describe('ENU ↔ ECI 姿态近似', () => {
     const { up } = enuBasisAtSite(site)
     expect(up.x).toBeCloseTo(Math.cos(30 * DEG), 9)
     expect(up.z).toBeCloseTo(Math.sin(30 * DEG), 9)
+  })
+})
+
+// ============================================================
+// D4：证明"精确实现随地球自转变化、近似实现不看自转"这条差异确实存在
+// （docs/06-open-issues.md 第 2 节）。
+//
+// 这里特意从 '@/physics/frames' 引入精确实现——只在测试文件里这样做，用来
+// 交叉验证装配层注入的 GuidanceFrames 与 physics 精确实现是同一个东西；
+// guidance 的生产代码（predictor.ts 等）本身仍然完全不 import @/physics，
+// 该约束没有被打破。
+// ============================================================
+describe('D4：ENU→ECI 坐标变换的自转修正', () => {
+  // 站点选在赤道零经度：这样 ENU 矢量只要不含 north 分量（north 沿自转轴，
+  // 不受绕 Z 轴自转影响），变换到 ECI 后就整体落在赤道面内、与自转轴垂直，
+  // 旋转前后的夹角就精确等于自转角 θ=ω·t 本身，不需要再按纬度打折扣，
+  // 断言的期望值可以直接用 EARTH.rotationRate 算出来，不依赖被测代码本身。
+  const site: GeodeticSite = { name: 'equator', latitude: 0, longitude: 0, elevation: 0 }
+  const vEnu = V.create(1000, 0, 500) // east + up 分量，不含 north 分量
+  const T_LANDING_DURATION = 480 // s，8 分钟，docs/06 D4 给出的回收全程量级
+
+  it('精确实现（physics/frames.ts 经 GuidanceContext.frames 注入）：t=0 与 t=480s 下同一 ENU 矢量变换到 ECI 后夹角约为地球自转 8 分钟转过的角度（约 2°）', () => {
+    const eciAt0 = preciseEnuVectorToEci(vEnu, site, 0)
+    const eciAt480 = preciseEnuVectorToEci(vEnu, site, T_LANDING_DURATION)
+    const angle = V.angleBetween(eciAt0, eciAt480)
+    const expectedAngle = EARTH.rotationRate * T_LANDING_DURATION // 赤道面内矢量，旋转角就是自转角本身
+
+    expect(angle / DEG).toBeCloseTo(expectedAngle / DEG, 4)
+    expect(angle / DEG).toBeCloseTo(2.0, 1) // 量级约 2°，与 docs/06 D4 描述一致
+  })
+
+  it('近似实现（approximateFrames）忽略地球自转：t=0 与 t=480s 下同一 ENU 矢量变换到 ECI 结果完全相同', () => {
+    const eciAt0 = approximateFrames.enuVectorToEci(vEnu, site, 0)
+    const eciAt480 = approximateFrames.enuVectorToEci(vEnu, site, T_LANDING_DURATION)
+    expect(eciAt0.x).toBeCloseTo(eciAt480.x, 12)
+    expect(eciAt0.y).toBeCloseTo(eciAt480.y, 12)
+    expect(eciAt0.z).toBeCloseTo(eciAt480.z, 12)
   })
 })

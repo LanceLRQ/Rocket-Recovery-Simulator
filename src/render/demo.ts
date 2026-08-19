@@ -163,6 +163,13 @@ function gridfinDeployed(phase: Phase): boolean {
   return idx >= PHASES.indexOf('SEPARATION') && phase !== 'FAILED'
 }
 
+/** 栅格翼展开比例，与 legDeployRatio 同构：分离后线性爬升，供渲染层展开动画使用。 */
+function gridfinDeployRatioAt(t: number): number {
+  const start = PHASE_START.SEPARATION
+  const duration = 2.0 // [docs/01] 栅格翼展开耗时
+  return Math.max(0, Math.min(1, (t - start) / duration))
+}
+
 function legDeployRatio(t: number): number {
   const start = PHASE_START.LEG_DEPLOY
   const duration = 5.0 // [docs/01] 着陆腿展开耗时
@@ -241,6 +248,10 @@ function buildSample(t: number): { state: VehicleState; derived: DerivedState; a
     roll: 0.05 * Math.sin(clampedT * 0.3),
     enuPosition: { x: 0, y: distance, z: altitude },
     enuVelocity: { x: 0, y: northSpeed, z: verticalSpeed },
+    // demo 轨迹不跑真实质量特性积分，取一个随推进剂消耗粗略线性插值的示意值，
+    // 仅用于让渲染层跑通字段，不作为物理事实（真实值见 physics/rigidbody.ts）。
+    comOffset: 21.3 - 11 * (1 - state.mProp / 411_000),
+    inertia: { x: 700_000, y: 2_000_000 + 3.2e7 * (state.mProp / 411_000), z: 2_000_000 + 3.2e7 * (state.mProp / 411_000) },
   }
 
   const actuator: ActuatorState = {
@@ -252,7 +263,7 @@ function buildSample(t: number): { state: VehicleState; derived: DerivedState; a
     rcsTorque: rcs ? { x: 0, y: 0, z: 500 } : { x: 0, y: 0, z: 0 },
     rcsFiring: rcs,
     legDeployRatio: legRatio,
-    gridfinDeployed: deployed,
+    gridfinDeployRatio: gridfinDeployRatioAt(clampedT),
   }
 
   return { state, derived, actuator }

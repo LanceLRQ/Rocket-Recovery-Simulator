@@ -213,7 +213,7 @@ export function createBoostbackGuidance(ctx: GuidanceContext): BoostbackGuidance
     const burnComplete = solution.tBurn <= T_BURN_MIN + 1e-6 && residual < CONVERGE_THRESHOLD
     const dir = thrustDirection(v, solution.thetaBb)
     const throttle = burnComplete ? 0 : 1.0
-    const qCmd = attitudeFromEnuThrustDirection(dir, ctx.targetSite)
+    const qCmd = attitudeFromEnuThrustDirection(dir, ctx.targetSite, state.t, ctx.frames)
 
     const converged = residual < CONVERGE_THRESHOLD
     const reason = burnComplete

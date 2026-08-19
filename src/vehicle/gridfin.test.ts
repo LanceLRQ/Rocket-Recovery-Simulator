@@ -4,8 +4,8 @@ import { FALCON9 } from './falcon9'
 import { createGridFinState, allocateGridFinAngles, updateGridFin, type GridFinAngles } from './gridfin'
 
 describe('createGridFinState', () => {
-  it('初始状态四片归零、未展开', () => {
-    expect(createGridFinState()).toEqual({ angles: [0, 0, 0, 0], deployed: false })
+  it('初始状态四片归零、展开比例为零', () => {
+    expect(createGridFinState()).toEqual({ angles: [0, 0, 0, 0], deployRatio: 0 })
   })
 })
 
@@ -46,39 +46,73 @@ describe('三轴力矩分配', () => {
   })
 })
 
-describe('updateGridFin 速率限幅与展开', () => {
-  it('已展开状态下单步变化量不超过 rate * dt', () => {
-    const current = { angles: [0, 0, 0, 0] as GridFinAngles, deployed: true }
+describe('updateGridFin 展开比例', () => {
+  it('deploy=true 时 deployRatio 从 0 线性增长到 1，耗时等于 deployDuration', () => {
     const dt = 0.01
-    const next = updateGridFin(current, [FALCON9.gridFin.maxDeflect, 0, 0, 0], dt)
+    const steps = FALCON9.gridFin.deployDuration / dt
+    let s = { angles: [0, 0, 0, 0] as GridFinAngles, deployRatio: 0 }
+
+    // 走到耗时一半：比例应接近 0.5，既非 0 也未提前到 1（证明是线性爬升而非阶跃）
+    for (let i = 0; i < steps / 2; i++) s = updateGridFin(s, [0, 0, 0, 0], true, dt)
+    expect(s.deployRatio).toBeCloseTo(0.5, 6)
+
+    for (let i = 0; i < steps / 2; i++) s = updateGridFin(s, [0, 0, 0, 0], true, dt)
+    expect(s.deployRatio).toBeCloseTo(1, 6)
+
+    // 之后再走多几步，比例应恒定在 1（不会超调）
+    for (let i = 0; i < 50; i++) s = updateGridFin(s, [0, 0, 0, 0], true, dt)
+    expect(s.deployRatio).toBe(1)
+  })
+
+  it('deploy=false 时 deployRatio 恒为 0', () => {
+    let s = { angles: [0, 0, 0, 0] as GridFinAngles, deployRatio: 0 }
+    for (let i = 0; i < 500; i++) s = updateGridFin(s, [10 * DEG, 10 * DEG, 10 * DEG, 10 * DEG], false, 0.05)
+    expect(s.deployRatio).toBe(0)
+  })
+
+  it('deploy 转为 false 后展开比例保持不回缩', () => {
+    let s = { angles: [0, 0, 0, 0] as GridFinAngles, deployRatio: 0 }
+    for (let i = 0; i < 100; i++) s = updateGridFin(s, [0, 0, 0, 0], true, 0.01)
+    const reached = s.deployRatio
+    expect(reached).toBeGreaterThan(0)
+    for (let i = 0; i < 100; i++) s = updateGridFin(s, [0, 0, 0, 0], false, 0.01)
+    expect(s.deployRatio).toBe(reached)
+  })
+})
+
+describe('updateGridFin 速率限幅与偏转', () => {
+  it('未展开完成（deployRatio < 1）时偏角不产生任何变化', () => {
+    const current = { angles: [0, 0, 0, 0] as GridFinAngles, deployRatio: 0 }
+    const dt = 0.01
+    const next = updateGridFin(current, [FALCON9.gridFin.maxDeflect, 0, 0, 0], true, dt)
+    // 这一步 deployRatio 刚从 0 起步，远未到 1，偏角应仍为 0
+    expect(next.angles[0]).toBe(0)
+  })
+
+  it('展开完成后单步变化量不超过 rate * dt', () => {
+    const current = { angles: [0, 0, 0, 0] as GridFinAngles, deployRatio: 1 }
+    const dt = 0.01
+    const next = updateGridFin(current, [FALCON9.gridFin.maxDeflect, 0, 0, 0], true, dt)
+    expect(next.angles[0]).toBeGreaterThan(0)
     expect(next.angles[0]).toBeLessThanOrEqual(FALCON9.gridFin.rate * dt + 1e-9)
   })
 
   it('偏角被钳制在 ±maxDeflect', () => {
-    let s = { angles: [0, 0, 0, 0] as GridFinAngles, deployed: true }
-    for (let i = 0; i < 500; i++) s = updateGridFin(s, [1, 1, 1, 1], 0.05)
+    let s = { angles: [0, 0, 0, 0] as GridFinAngles, deployRatio: 1 }
+    for (let i = 0; i < 500; i++) s = updateGridFin(s, [1, 1, 1, 1], true, 0.05)
     expect(s.angles[0]).toBeCloseTo(FALCON9.gridFin.maxDeflect, 6)
   })
 
-  it('展开过程中速率低于正常工作速率', () => {
-    const current = { angles: [0, 0, 0, 0] as GridFinAngles, deployed: false }
-    const dt = 0.01
-    const next = updateGridFin(current, [FALCON9.gridFin.maxDeflect, 0, 0, 0], dt)
-    const deployRate = FALCON9.gridFin.maxDeflect / FALCON9.gridFin.deployDuration
-    expect(next.angles[0]).toBeCloseTo(deployRate * dt, 9)
-    expect(next.angles[0]).toBeLessThan(FALCON9.gridFin.rate * dt)
-  })
-
-  it('偏角追上指令值后判定为已展开', () => {
-    let s = { angles: [0, 0, 0, 0] as GridFinAngles, deployed: false }
-    for (let i = 0; i < 500; i++) s = updateGridFin(s, [10 * DEG, 10 * DEG, 10 * DEG, 10 * DEG], 0.05)
-    expect(s.deployed).toBe(true)
+  it('展开完成后偏角能追上指令值', () => {
+    let s = { angles: [0, 0, 0, 0] as GridFinAngles, deployRatio: 1 }
+    for (let i = 0; i < 500; i++) s = updateGridFin(s, [10 * DEG, 10 * DEG, 10 * DEG, 10 * DEG], true, 0.05)
+    expect(s.angles[0]).toBeCloseTo(10 * DEG, 6)
   })
 
   it('原对象未被修改（纯函数）', () => {
-    const current = { angles: [1 * DEG, 0, 0, 0] as GridFinAngles, deployed: true }
-    const snapshot = { angles: [...current.angles], deployed: current.deployed }
-    updateGridFin(current, [10 * DEG, 10 * DEG, 10 * DEG, 10 * DEG], 0.1)
+    const current = { angles: [1 * DEG, 0, 0, 0] as GridFinAngles, deployRatio: 1 }
+    const snapshot = { angles: [...current.angles], deployRatio: current.deployRatio }
+    updateGridFin(current, [10 * DEG, 10 * DEG, 10 * DEG, 10 * DEG], true, 0.1)
     expect(current).toEqual(snapshot)
   })
 })

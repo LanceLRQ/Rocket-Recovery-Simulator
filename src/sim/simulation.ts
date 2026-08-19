@@ -1,0 +1,395 @@
+/**
+ * 仿真主循环。这是唯一同时看得见全部六层的地方，因此也是各层接线的唯一位置。
+ *
+ * 三个必须守住的性质（对应 docs/04 第 5 节与 docs/06 §2.1）：
+ *
+ * 1. **物理步长固定 5 ms**，用累加器消费墙钟时间。绝不能直接拿帧间隔当积分步长——
+ *    那样掉一帧就会改变仿真结果，可复现性失效（core/integrator.test.ts 有一条
+ *    可复现性断言守着这个前提）。
+ * 2. **墙钟增量先按 TIMING.maxFrameTime 截断再乘 timeScale**。顺序反了的话，
+ *    切后台标签页几分钟再回来会一次推进上万步，直接卡死。
+ * 3. **制导 10 Hz / 控制 100 Hz / 遥测 20 Hz 与物理步长解耦**，用步计数器分频。
+ *
+ * 数值守护：每步检查状态有限性，一旦出现 NaN 立即停机、置 FAILED，并记录发生
+ * 在哪个阶段——阶段 3 调试时这是第一手线索。
+ */
+
+import type {
+  ActuatorCommand,
+  ActuatorState,
+  DerivedState,
+  FlightOutcome,
+  GeodeticSite,
+  GuidanceCommand,
+  Phase,
+  SimConfig,
+  Vec3,
+  VehicleState,
+} from '@/types'
+import type { TelemetryView } from './telemetry'
+import { createTelemetryStore, formatDecision } from './telemetry'
+import { createEnvironmentModel, createGuidanceFrames, createInitialState, deriveState, makeDerivativeFn } from '@/physics'
+import { rk4Step, isStateFinite } from '@/core/integrator'
+import { SITES, TIMING } from '@/core/constants'
+import { V, Q } from '@/core/math'
+import { createGuidance, type Guidance, type GuidanceContext } from '@/guidance'
+import { computeMecoPropellantBudget } from '@/guidance/ascent'
+import { shouldTriggerEntryBurn as triggerEntryBurn } from '@/guidance/entry'
+import { rk2BallisticStep, type BallisticState } from '@/guidance/predictor'
+import { createController, type Controller } from '@/control'
+import { createActuatorState, updateActuator } from '@/vehicle/actuators'
+import { createStateMachine, evaluateTouchdown, type StateMachine } from '@/vehicle/stateMachine'
+
+/** 仿真停机原因。null 表示仍在运行。 */
+export type StopReason = 'TOUCHDOWN' | 'FAILED' | 'NUMERICAL' | null
+
+export interface Simulation {
+  readonly state: VehicleState
+  readonly derived: DerivedState
+  readonly actuator: ActuatorState
+  readonly command: GuidanceCommand
+  readonly telemetry: TelemetryView
+  /** 终局结果，未结束时为 null */
+  readonly outcome: FlightOutcome | null
+  /** 停机原因，null 表示仍在推进 */
+  readonly stopReason: StopReason
+  /** 数值发散时记录发生的阶段，供诊断 */
+  readonly failureNote: string | null
+
+  /** 推进一个固定物理步（TIMING.physicsDt）。已停机时为空操作。 */
+  step(): void
+
+  /**
+   * 按墙钟增量推进。内部完成截断、倍速缩放与累加器消费。
+   * @param wallDtSeconds 距上一帧的墙钟秒数
+   * @returns 本次实际推进的物理步数
+   */
+  advance(wallDtSeconds: number): number
+
+  /** 暂停/恢复。暂停时 advance 不消费累加器。 */
+  setPaused(paused: boolean): void
+  readonly paused: boolean
+
+  /**
+   * 原地更新配置。增益、倍速、风场等可在飞行中即时生效。
+   *
+   * ⚠️ recoveryMode 变更会改变目标站点，必须配合 reset 使用；
+   * 实现应在检测到 recoveryMode 变化时自动 reset，避免留下不一致状态。
+   */
+  updateConfig(patch: Partial<SimConfig>): void
+  readonly config: SimConfig
+
+  /** 回到发射台初始状态，清空遥测。传入新配置则一并替换。 */
+  reset(config?: SimConfig): void
+
+  /**
+   * 预测轨迹（ENU，相对目标着陆点）。供渲染层虚线显示。
+   * 无动力弹道前向积分，点数有界；当前阶段不适用时返回空数组。
+   */
+  predictedPathEnu(): readonly Vec3[]
+}
+
+// ============================================================
+// 分频步数（由 TIMING 换算成"每隔多少个物理步执行一次"）
+// ============================================================
+
+const GUIDANCE_STEP_INTERVAL = Math.round(1 / (TIMING.guidanceHz * TIMING.physicsDt))
+const CONTROL_STEP_INTERVAL = Math.round(1 / (TIMING.controlHz * TIMING.physicsDt))
+const TELEMETRY_STEP_INTERVAL = Math.round(1 / (TIMING.telemetryHz * TIMING.physicsDt))
+
+/**
+ * 累加器比较容差。0.1、0.005 等十进制小数在 IEEE-754 双精度下不能精确表示，
+ * 反复"累加再相减"会积累浮点误差——实测 accumulator=0.1 时连续减 0.005 二十次，
+ * 到第 20 次前 accumulator 会因误差略小于 0.005 而被判定"不够一步"，少推进一步。
+ * 用一个远小于单步时长的容差抵消这类浮点噪声，不影响真实的步数判断。
+ */
+const ACCUMULATOR_EPSILON = 1e-9
+
+// ============================================================
+// 预测轨迹参数
+// ============================================================
+
+/** 预测弹道前向积分总时长 (s)，供渲染层虚线显示。 */
+const PREDICT_HORIZON_SEC = 30
+/** 预测轨迹点数上限，保持在百点量级。 */
+const PREDICT_POINTS = 100
+/** 这些阶段的弹道预测没有意义：尚未起飞、已触地、已失败。 */
+const PREDICT_INAPPLICABLE_PHASES = new Set<Phase>(['PRELAUNCH', 'TOUCHDOWN', 'FAILED'])
+
+/** 按回收模式选择目标着陆站点：RTLS 用陆上着陆区，ASDS 用海上驳船。 */
+function pickTargetSite(config: SimConfig): GeodeticSite {
+  return config.recoveryMode === 'RTLS' ? SITES.landingZone : SITES.droneShip
+}
+
+/**
+ * 箭体倾斜角：箭体 +X 轴（箭头方向）与当地垂直方向的夹角。
+ * 与 vehicle/stateMachine.ts 内部 evaluateTouchdown 使用的判据完全同口径
+ * （同样以 state.r 的径向方向近似当地垂直），保证 FlightOutcome.tiltAngle
+ * 与触地判据看到的是同一个数。
+ */
+function tiltAngleOf(state: VehicleState): number {
+  const xAxisEci = Q.rotate(state.q, V.create(1, 0, 0))
+  const up = V.normalize(state.r)
+  return V.angleBetween(xAxisEci, up)
+}
+
+export function createSimulation(config: SimConfig): Simulation {
+  const env = createEnvironmentModel()
+
+  // 下列变量在 initFlight / rebuildAlgorithms 中被(重新)赋值；本函数入口处
+  // 紧接着就会调用 initFlight(config) 完成首次初始化，closures（step/advance/
+  // 返回的方法）实际执行时这些变量必已就绪。
+  let cfg: SimConfig = config
+  let targetSite: GeodeticSite = pickTargetSite(cfg)
+  let ctx: GuidanceContext = { env, config: cfg, targetSite, frames: createGuidanceFrames() }
+  let guidance: Guidance = createGuidance(ctx)
+  let controller: Controller = createController(cfg)
+  let stateMachine: StateMachine
+
+  let state: VehicleState
+  let derived: DerivedState
+  let actuator: ActuatorState
+  let command: GuidanceCommand
+  let actuatorCmd: ActuatorCommand
+
+  let tick = 0
+  let accumulator = 0
+  let paused = false
+  let stopReason: StopReason = null
+  let failureNote: string | null = null
+  let outcome: FlightOutcome | null = null
+
+  // 着陆点火判据（注入点 1）：闭包记住上一制导周期的 ignitionMargin，
+  // 检测"由负穿零"沿。NaN 视为无有效判据，退回 false。
+  let prevIgnitionMargin = NaN
+  let ignitionCrossed = false
+
+  const telemetry = createTelemetryStore()
+
+  function shouldIgniteLanding(): boolean {
+    return ignitionCrossed
+  }
+
+  /** 注入点 2：MECO 回收燃料预算，直接转发制导层的反向规划结果。 */
+  function mecoPropellantBudget(): number {
+    return computeMecoPropellantBudget(derived, ctx).budget
+  }
+
+  /**
+   * 注入点 3：再入点火判据。用制导层基于弹道预报器的精确判断，替换状态机内部
+   * 忽略阻力的能量法兜底估算。
+   *
+   * 状态机不得反向依赖 guidance（docs/04 §8 依赖矩阵），所以这条线只能在装配层接。
+   */
+  function shouldTriggerEntryBurn(): boolean {
+    return triggerEntryBurn(derived, ctx)
+  }
+
+  function buildOutcome(): FlightOutcome {
+    const verdict = evaluateTouchdown(state, derived)
+    const horizontalSpeed = Math.hypot(derived.enuVelocity.x, derived.enuVelocity.y)
+    const targetMiss = Math.hypot(derived.enuPosition.x, derived.enuPosition.y)
+    return {
+      verdict,
+      verticalSpeed: derived.verticalSpeed,
+      horizontalSpeed,
+      targetMiss,
+      tiltAngle: tiltAngleOf(state),
+      propellantRemaining: state.mProp,
+    }
+  }
+
+  /** 用当前 cfg 重建制导/控制算法实例，不触碰飞行状态——供在飞行中调参使用。 */
+  function rebuildAlgorithms(): void {
+    ctx = { env, config: cfg, targetSite, frames: createGuidanceFrames() }
+    guidance = createGuidance(ctx)
+    controller = createController(cfg)
+  }
+
+  /** 完整地(重新)开始一次飞行：目标站点、算法实例、载具状态、遥测全部重置。 */
+  function initFlight(nextConfig: SimConfig): void {
+    cfg = nextConfig
+    targetSite = pickTargetSite(cfg)
+    rebuildAlgorithms()
+    stateMachine = createStateMachine(cfg, {
+      shouldIgniteLanding,
+      mecoPropellantBudget,
+      shouldTriggerEntryBurn,
+    })
+
+    state = createInitialState(cfg)
+    actuator = createActuatorState()
+    derived = deriveState(state, actuator, cfg, targetSite)
+
+    tick = 0
+    accumulator = 0
+    stopReason = null
+    failureNote = null
+    outcome = null
+    prevIgnitionMargin = NaN
+    ignitionCrossed = false
+
+    telemetry.reset()
+
+    // 预先跑一次制导与控制，避免 tick=0 时命令处于未初始化状态——
+    // 分频计数器要到 tick 达到各自周期才会重算，第一批物理步之前必须
+    // 已经有一份合理的初始指令。
+    command = guidance.compute(state, derived)
+    actuatorCmd = controller.compute(state, derived, command)
+  }
+
+  initFlight(config)
+
+  function step(): void {
+    if (stopReason !== null) return
+
+    tick++
+
+    if (tick % GUIDANCE_STEP_INTERVAL === 0) {
+      command = guidance.compute(state, derived)
+
+      const margin = command.debug.ignitionMargin
+      ignitionCrossed =
+        Number.isFinite(prevIgnitionMargin) && Number.isFinite(margin) && prevIgnitionMargin < 0 && margin >= 0
+      prevIgnitionMargin = margin
+
+      telemetry.pushDecision(
+        formatDecision(state.t, state.phase, command.debug, command.throttle, command.engineCount),
+      )
+    }
+
+    if (tick % CONTROL_STEP_INTERVAL === 0) {
+      actuatorCmd = controller.compute(state, derived, command)
+    }
+
+    actuator = updateActuator(actuator, actuatorCmd, TIMING.physicsDt, cfg)
+
+    const nextState = rk4Step(state, TIMING.physicsDt, makeDerivativeFn(actuator, cfg))
+
+    // 数值守护：出现 NaN/Inf 立即停机，记录发生在哪个阶段（用积分前已知的阶段，
+    // 此时状态机尚未跑，state.phase 就是失效发生时刻的阶段）。
+    if (!isStateFinite(nextState)) {
+      failureNote = `数值发散于 ${state.phase} 阶段，T+${state.t.toFixed(3)}s`
+      state = nextState
+      stopReason = 'NUMERICAL'
+      return
+    }
+    state = nextState
+
+    derived = deriveState(state, actuator, cfg, targetSite)
+
+    const result = stateMachine.update(state, derived)
+    if (result.phase !== state.phase) {
+      state = { ...state, phase: result.phase }
+    }
+    for (const event of result.events) telemetry.pushEvent(event)
+
+    if (tick % TELEMETRY_STEP_INTERVAL === 0) {
+      telemetry.record({ t: state.t, state, derived, actuator, debug: command.debug })
+    }
+
+    if (state.phase === 'TOUCHDOWN') {
+      outcome = buildOutcome()
+      stopReason = 'TOUCHDOWN'
+    } else if (state.phase === 'FAILED') {
+      // 正常情况下不会走到这里——上面的数值守护会更早拦截。这是状态机自身
+      // 对"派生量非有限"的兜底检测（例如物理层某个中间量出现 0/0），留作
+      // 防御性覆盖。
+      failureNote = failureNote ?? `派生量非有限，状态机于 T+${state.t.toFixed(3)}s 判定飞行失败`
+      stopReason = 'FAILED'
+    }
+  }
+
+  function advance(wallDtSeconds: number): number {
+    if (paused) return 0
+
+    // 先截断墙钟增量，再乘倍速——顺序反了的话，切后台标签页几分钟再回来
+    // 会用巨大的 wallDt 乘倍速，一次性推进上万步。
+    const clamped = Math.min(wallDtSeconds, TIMING.maxFrameTime)
+    accumulator += clamped * cfg.timeScale
+
+    let steps = 0
+    while (accumulator >= TIMING.physicsDt - ACCUMULATOR_EPSILON && stopReason === null) {
+      step()
+      accumulator -= TIMING.physicsDt
+      steps++
+    }
+    return steps
+  }
+
+  return {
+    get state() {
+      return state
+    },
+    get derived() {
+      return derived
+    },
+    get actuator() {
+      return actuator
+    },
+    get command() {
+      return command
+    },
+    telemetry,
+    get outcome() {
+      return outcome
+    },
+    get stopReason() {
+      return stopReason
+    },
+    get failureNote() {
+      return failureNote
+    },
+
+    step,
+    advance,
+
+    setPaused(p: boolean) {
+      paused = p
+    },
+    get paused() {
+      return paused
+    },
+
+    updateConfig(patch: Partial<SimConfig>) {
+      const recoveryModeChanged =
+        patch.recoveryMode !== undefined && patch.recoveryMode !== cfg.recoveryMode
+      const merged: SimConfig = { ...cfg, ...patch }
+
+      if (recoveryModeChanged) {
+        // 目标站点变了，必须整体重开一次飞行，否则会留下"新站点 + 旧轨迹"的
+        // 不一致状态。
+        initFlight(merged)
+      } else {
+        cfg = merged
+        rebuildAlgorithms()
+      }
+    },
+    get config() {
+      return cfg
+    },
+
+    reset(nextConfig?: SimConfig) {
+      initFlight(nextConfig ?? cfg)
+    },
+
+    predictedPathEnu(): readonly Vec3[] {
+      if (PREDICT_INAPPLICABLE_PHASES.has(state.phase)) return []
+
+      const dt = PREDICT_HORIZON_SEC / PREDICT_POINTS
+      let s: BallisticState = {
+        t: 0,
+        position: V.clone(derived.enuPosition),
+        velocity: V.clone(derived.enuVelocity),
+        mass: derived.mass,
+      }
+
+      const points: Vec3[] = [V.clone(s.position)]
+      for (let i = 0; i < PREDICT_POINTS && s.position.z > 0; i++) {
+        s = rk2BallisticStep(s, env, dt)
+        points.push(V.clone(s.position))
+      }
+      return points
+    },
+  }
+}

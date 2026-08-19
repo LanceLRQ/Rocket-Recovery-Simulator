@@ -6,7 +6,10 @@ import { allocateControl, type AllocationInput } from './allocation'
 function baseInput(overrides: Partial<AllocationInput> = {}): AllocationInput {
   return {
     angularAccelCmd: V.zero(),
-    mass: 400_000,
+    // 推进剂接近满载时的质心与惯量量级（见 physics/rigidbody.ts massProperties），
+    // 不再用半箭长 / 细长杆估算。
+    comOffset: 19.0,
+    inertia: V.create(700_000, 34_000_000, 34_000_000),
     dynamicPressure: 0,
     engineCount: 9,
     throttle: 1.0,
@@ -23,9 +26,8 @@ describe('allocateControl', () => {
     const result = allocateControl(input)
 
     expect(result.saturated).toEqual([])
-    const inertiaY = (input.mass * FALCON9.stage1.length ** 2) / 12
-    const torqueCmdY = inertiaY * 0.01
-    const torqueCmdZ = inertiaY * -0.008
+    const torqueCmdY = input.inertia.y * 0.01
+    const torqueCmdZ = input.inertia.z * -0.008
     expect(result.achievedTorque.y).toBeCloseTo(torqueCmdY, -1)
     expect(result.achievedTorque.z).toBeCloseTo(torqueCmdZ, -1)
     // 未饱和时栅格翼与 RCS 不应有贡献（栅格翼未展开、姿态误差已被 TVC 吃掉）
@@ -50,10 +52,9 @@ describe('allocateControl', () => {
     expect(result.saturated).toContain('gimbal_limit')
     expect(Math.abs(result.gimbalPitch)).toBeCloseTo(FALCON9.stage1.gimbalMax, 6)
 
-    const inertiaY = (input.mass * FALCON9.stage1.length ** 2) / 12
-    const torqueCmdY = inertiaY * 5
+    const torqueCmdY = input.inertia.y * 5
     const thrust = 9 * FALCON9.stage1.thrustSeaLevel
-    const tvcAchievedY = thrust * (FALCON9.stage1.length / 2) * Math.sin(FALCON9.stage1.gimbalMax)
+    const tvcAchievedY = thrust * input.comOffset * Math.sin(FALCON9.stage1.gimbalMax)
     expect(tvcAchievedY).toBeLessThan(torqueCmdY) // 确认这个场景确实会饱和
     // RCS 力矩应与残差同号（继续朝指令方向补偿），而不是零或反号
     expect(result.rcsTorque.y).toBeGreaterThan(0)
@@ -89,5 +90,19 @@ describe('allocateControl', () => {
     const maxPerAxis = FALCON9.rcs.thrustPerCluster * FALCON9.rcs.armFromCoM
     expect(result.saturated).toContain('rcs_limit')
     expect(Math.abs(result.rcsTorque.x)).toBeCloseTo(maxPerAxis, 0)
+  })
+
+  it('小角度范围内，comOffset 减半时 TVC 摆角约翻倍——证明力臂用的是传入值而非固定常量', () => {
+    // 角加速度指令刻意取得很小，保证两种 comOffset 下摆角都远离 ±5° 限幅，
+    // 落在 asin ≈ 线性 的小角度区间内，这样"摆角正比于 1/armLength"才是
+    // 严格可验证的断言，而不是被限幅掩盖的巧合。
+    const angularAccelCmd = V.create(0, 0.005, 0)
+    const fullArm = allocateControl(baseInput({ angularAccelCmd, comOffset: 19.0 }))
+    const halfArm = allocateControl(baseInput({ angularAccelCmd, comOffset: 9.5 }))
+
+    expect(fullArm.saturated).toEqual([])
+    expect(halfArm.saturated).toEqual([])
+    // 若实现仍在用固定的 TVC_ARM_LENGTH 常量，两者摆角会完全相等，本断言必失败
+    expect(halfArm.gimbalPitch).toBeCloseTo(fullArm.gimbalPitch * 2, 6)
   })
 })
