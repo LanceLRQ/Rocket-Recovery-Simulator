@@ -10,6 +10,9 @@
  */
 
 import type { Vec3, Quat, AtmosphereState, MassProperties } from '@/types'
+import { V, Q } from '@/core/math'
+import { FALCON9, dragCoefficient, centerOfPressureRatio, normalForceCoefficient } from '@/vehicle/falcon9'
+import { atmosphereAt } from './atmosphere'
 
 export interface AeroInput {
   /** ECI 位置 (m) */
@@ -43,10 +46,67 @@ export interface AeroResult {
   dynamicPressure: number
 }
 
+/** 箭体 +X 轴，即箭体纵轴在 BODY 系下的固定表示。 */
+const X_AXIS: Vec3 = { x: 1, y: 0, z: 0 }
+
 /** 完整的气动力与力矩计算。 */
 export function aerodynamics(input: AeroInput): AeroResult {
-  void input
-  throw new Error('aerodynamics: 待实现（阶段 1A）')
+  // rEci 在完整气动模型里未使用——密度/声速已经通过 atmosphere 传入，
+  // 位置只在气动之外的重力等模块里需要，这里保留字段只为满足 AeroInput 的通用契约。
+  const { vAir, q, atmosphere, gridfinDeflections, gridfinDeployed, legDeployRatio, massProps } = input
+
+  const speed = V.length(vAir)
+  const mach = atmosphere.speedOfSound > 0 ? speed / atmosphere.speedOfSound : 0
+  const dynamicPressure = 0.5 * atmosphere.density * speed * speed
+
+  // 转到 BODY 系计算攻角与力的分解，比在 ECI 系里维护箭体轴指向更直接。
+  const vAirBody = Q.rotateInverse(q, vAir)
+
+  // 攻角定义为箭体纵轴（一条线，不分箭头/箭尾）与气流的夹角，折入 [0, π/2]：
+  // 上升段箭头迎风、再入/着陆段箭尾迎风，两种姿态下都应得到同一套小攻角物理，
+  // 且 normalForceCoefficient 的细长体近似公式本身只在 [0, π/2] 内有意义。
+  const rawAngle = V.angleBetween(X_AXIS, vAirBody)
+  const aoa = rawAngle <= Math.PI / 2 ? rawAngle : Math.PI - rawAngle
+
+  const refArea = FALCON9.stage1.refArea
+  const legDrag = legDeployRatio * FALCON9.landingLegs.extraDragCoefficient
+  const cdTotal = dragCoefficient(mach) + legDrag
+  const cn = normalForceCoefficient(aoa)
+
+  // 轴向力沿箭体轴，方向与轴向相对气流分量相反（阻碍箭体沿轴向的运动，
+  // 无论箭头还是箭尾在前）。
+  const axialSign = vAirBody.x >= 0 ? 1 : -1
+  const axialForceBody = V.scale(X_AXIS, -axialSign * cdTotal * dynamicPressure * refArea)
+
+  // 法向力方向取气流垂直于箭体轴分量（crossflow）的方向——细长体理论下，
+  // 法向力随气流被箭体轴偏转的方向而生，其相对质心的力矩是否为恢复力矩，
+  // 完全由质心-压心相对位置的力臂符号决定，不需要在这里额外判断稳定性。
+  const crossflowBody: Vec3 = { x: 0, y: vAirBody.y, z: vAirBody.z }
+  const crossflowDir = V.normalize(crossflowBody)
+  const normalForceBody = V.scale(crossflowDir, cn * dynamicPressure * refArea)
+
+  const forceBody = V.add(axialForceBody, normalForceBody)
+  const force = Q.rotate(q, forceBody)
+
+  // 压心、质心均以"距箭底"表示，沿 +X（箭底→箭头）方向。力臂只在此轴上有分量，
+  // 意味着压心视为恰好位于纵轴上——轴向力与力臂共线，对质心不产生力矩，
+  // 只有法向力分量参与力矩计算。
+  const cpOffset = centerOfPressureRatio(mach) * FALCON9.stage1.length
+  const leverArm: Vec3 = { x: cpOffset - massProps.comOffset, y: 0, z: 0 }
+  let moment = V.cross(leverArm, normalForceBody)
+
+  if (gridfinDeployed) {
+    const [d1, d2, d3, d4] = gridfinDeflections
+    const dPitch = (d1 - d3) / 2
+    const dYaw = (d2 - d4) / 2
+    const dRoll = (d1 + d2 + d3 + d4) / 4
+    // docs/03 第 4.2 节的反解关系式，量级近似：单位偏角的力矩取
+    // q̄·S·Cl_α·armFromCoM，四片按差动/同向组合分别产生俯仰/偏航/滚转力矩。
+    const k = dynamicPressure * FALCON9.gridFin.area * FALCON9.gridFin.liftSlope * FALCON9.gridFin.armFromCoM
+    moment = V.add(moment, { x: k * dRoll, y: k * dPitch, z: k * dYaw })
+  }
+
+  return { force, moment, aoa, mach, dynamicPressure }
 }
 
 /**
@@ -57,8 +117,10 @@ export function aerodynamics(input: AeroInput): AeroResult {
  * 姿态相关气动计算，这里按零攻角的纯轴向阻力估算。
  */
 export function dragAcceleration(altitude: number, speed: number, mass: number): number {
-  void altitude
-  void speed
-  void mass
-  throw new Error('dragAcceleration: 待实现（阶段 1A）')
+  if (mass <= 0 || speed <= 0) return 0
+  const atmosphere = atmosphereAt(altitude)
+  const mach = atmosphere.speedOfSound > 0 ? speed / atmosphere.speedOfSound : 0
+  const dynamicPressure = 0.5 * atmosphere.density * speed * speed
+  const dragForce = dragCoefficient(mach) * dynamicPressure * FALCON9.stage1.refArea
+  return dragForce / mass
 }

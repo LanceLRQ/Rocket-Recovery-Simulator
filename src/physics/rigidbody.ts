@@ -3,9 +3,6 @@
  *
  * 变质量处理：质量、质心与转动惯量随推进剂消耗实时变化。无公开数据，
  * 采用变截面细长体近似——均质圆柱壳（干重）叠加随液面下降的推进剂柱体。
- *
- * ⚠️ 本文件是阶段 0 锁定的签名骨架，函数体由阶段 1A 填充。
- *    实现时只删除 `void` 行与 `throw`，不要改动签名。
  */
 
 import type {
@@ -16,18 +13,188 @@ import type {
   MassProperties,
   SimConfig,
   GeodeticSite,
+  Vec3,
 } from '@/types'
 import type { DerivativeFn } from '@/core/integrator'
+import { V, Q, clamp } from '@/core/math'
+import { FALCON9, engineThrust, engineIsp, massFlowRate } from '@/vehicle/falcon9'
+import { rcsMassFlowRate } from '@/vehicle/rcs'
+import { G0, SITES } from '@/core/constants'
+import {
+  altitudeOf,
+  localUp,
+  siteEciPosition,
+  siteEciVelocity,
+  eciToEnu,
+  eciVectorToEnu,
+  airRelativeVelocity,
+  groundRange,
+} from './frames'
+import { atmosphereAt, windAt } from './atmosphere'
+import { gravityAcceleration } from './gravity'
+import { aerodynamics } from './aerodynamics'
+
+/** 箭体 +X 轴，即箭体纵轴在 BODY 系下的固定表示。 */
+const X_AXIS: Vec3 = { x: 1, y: 0, z: 0 }
+
+/**
+ * 推进剂贮箱底部距箭底的偏移 (m) [近似]。箭底留给发动机与推力结构，贮箱从
+ * 该高度往上开始。
+ */
+const PROPELLANT_TANK_BOTTOM_OFFSET = 3.5
+
+/**
+ * 推进剂贮箱跨度占箭长比例 [近似]。贮箱顶部留给级间段/栅格翼安装段，
+ * 不可能占满全箭长。没有公开的贮箱几何数据，取经验值。
+ */
+const PROPELLANT_TANK_LENGTH_RATIO = 0.8
 
 /**
  * 当前质量特性。
  * 推进剂液面下降会同时改变总质量、质心位置与转动惯量——三者必须一致地更新，
  * 否则力矩计算与角加速度会对不上。
+ *
+ * 干重按均质薄壁圆柱壳处理，跨全箭长；推进剂按实心圆柱处理，占据贮箱段
+ * [PROPELLANT_TANK_BOTTOM_OFFSET, PROPELLANT_TANK_BOTTOM_OFFSET + propHeight]，
+ * 液面下降即 propHeight 随剩余量线性缩短。
+ *
+ * 质心随消耗量并非单调：贮箱段本身位于箭体中下部，燃烧初期液面下降把质心往下拉；
+ * 但推进剂占总质量的比重同时在下降，干重壳体（质心在箭体中部、更高）的权重相对
+ * 上升，快烧完时又把质心往上拉回——空箱质心因此高于满箱质心，中间存在一个真实的
+ * 极小值。这是两种效应此消彼长的直接结果，不是数值伪影。
  */
 export function massProperties(mProp: number, config: SimConfig): MassProperties {
-  void mProp
-  void config
-  throw new Error('massProperties: 待实现（阶段 1A）')
+  const { length, diameter, propellantMass: propellantMassFull } = FALCON9.stage1
+  const dryMass = config.dryMass
+  const radius = diameter / 2
+  const tankLength = length * PROPELLANT_TANK_LENGTH_RATIO
+
+  const propMass = clamp(mProp, 0, propellantMassFull)
+  const fillFraction = propellantMassFull > 0 ? propMass / propellantMassFull : 0
+  const propHeight = fillFraction * tankLength
+
+  const totalMass = dryMass + propMass
+  const dryComOwn = length / 2
+  const propComOwn = PROPELLANT_TANK_BOTTOM_OFFSET + propHeight / 2
+  const comOffset = totalMass > 0 ? (dryMass * dryComOwn + propMass * propComOwn) / totalMass : 0
+
+  // 薄壁圆柱壳：绕自身轴 I = M·R²，绕过质心横轴 I = M·(R²/2 + L²/12)
+  const dryAxis = dryMass * radius * radius
+  const dryTransverseOwn = dryMass * (radius * radius / 2 + (length * length) / 12)
+  const dryTransverse = dryTransverseOwn + dryMass * (dryComOwn - comOffset) ** 2
+
+  // 实心圆柱（推进剂充满截面）：绕自身轴 I = ½MR²，绕过质心横轴 I = M·(3R²+h²)/12
+  const propAxis = 0.5 * propMass * radius * radius
+  const propTransverseOwn = propMass > 0 ? (propMass * (3 * radius * radius + propHeight * propHeight)) / 12 : 0
+  const propTransverse = propTransverseOwn + propMass * (propComOwn - comOffset) ** 2
+
+  return {
+    mass: totalMass,
+    comOffset,
+    inertia: {
+      x: dryAxis + propAxis,
+      y: dryTransverse + propTransverse,
+      z: dryTransverse + propTransverse,
+    },
+  }
+}
+
+/** 站点无关的当地 East/North/Up 基向量（在 ECI 系下），用于风场与姿态角提取。 */
+function localEnuBasis(rEci: Vec3): { east: Vec3; north: Vec3; up: Vec3 } {
+  const up = localUp(rEci)
+  // East = normalize(Ẑ × up)：与 frames.ts 内部的站点基向量构造在方向上完全等价
+  // （见该文件 siteEcefBasis 推导），差别只在于这里以箭体当前位置为原点，而非
+  // 固定站点——风场与姿态角都需要"箭体所在处"的当地水平面，不是某个远处站点的。
+  const east = V.normalize(V.cross({ x: 0, y: 0, z: 1 }, up))
+  const north = V.cross(up, east)
+  return { east, north, up }
+}
+
+/** 风矢量（ENU）转换到 ECI 系，转换基准取箭体当前位置的当地水平面。 */
+function windEciAt(rEci: Vec3, altitude: number, config: SimConfig): Vec3 {
+  const wind = windAt(altitude, config)
+  if (wind.x === 0 && wind.y === 0 && wind.z === 0) return V.zero()
+  const { east, north, up } = localEnuBasis(rEci)
+  return V.add(V.add(V.scale(east, wind.x), V.scale(north, wind.y)), V.scale(up, wind.z))
+}
+
+/** TVC 摆角对应的推力方向（BODY 系）：先绕 Y 轴摆俯仰，再绕 Z 轴摆偏航。 */
+function tvcThrustDirection(gimbalPitch: number, gimbalYaw: number): Vec3 {
+  const pitchQ = Q.fromAxisAngle({ x: 0, y: 1, z: 0 }, gimbalPitch)
+  const yawQ = Q.fromAxisAngle({ x: 0, y: 0, z: 1 }, gimbalYaw)
+  return Q.rotate(Q.multiply(yawQ, pitchQ), X_AXIS)
+}
+
+/** 推力（BODY 系），推进剂耗尽或未点火时恒为零矢量。 */
+function computeThrust(
+  state: VehicleState,
+  actuator: ActuatorState,
+  config: SimConfig,
+  ambientPressure: number,
+): { forceBody: Vec3; magnitude: number } {
+  if (state.mProp <= 0 || actuator.enginesFiring <= 0 || actuator.throttleActual <= 0) {
+    return { forceBody: V.zero(), magnitude: 0 }
+  }
+  const perEngineThrust = engineThrust(ambientPressure, config.thrustScale)
+  const magnitude = perEngineThrust * actuator.enginesFiring * actuator.throttleActual
+  const dirBody = tvcThrustDirection(actuator.gimbalPitch, actuator.gimbalYaw)
+  return { forceBody: V.scale(dirBody, magnitude), magnitude }
+}
+
+/**
+ * 合力合力矩与推进剂消耗率的共用计算核心。
+ * computeForceMoment、deriveState、makeDerivativeFn 都需要大气/质量特性/推力
+ * 这些中间量，合并成一次计算避免重复求值，也保证三者口径完全一致。
+ *
+ * 额外返回 nonGravityForce（推力 + 气动力，ECI 系，不含重力）——这正是
+ * 加速度计能感受到的比力，deriveState 的 axialAccel 靠它投影到箭轴得到。
+ */
+function stateDynamics(state: VehicleState, actuator: ActuatorState, config: SimConfig) {
+  const altitude = altitudeOf(state.r)
+  const atmosphere = atmosphereAt(altitude)
+  const massProps = massProperties(state.mProp, config)
+
+  const gravityForce = V.scale(gravityAcceleration(state.r, config.j2Enabled), massProps.mass)
+
+  const thrust = computeThrust(state, actuator, config, atmosphere.pressure)
+  const thrustForceEci = Q.rotate(state.q, thrust.forceBody)
+  // 万向节力臂沿箭体纵轴，r × F 结构上不可能产生滚转分量（docs/03 第 7 节）。
+  const tvcMoment: Vec3 = {
+    x: 0,
+    y: -massProps.comOffset * thrust.forceBody.z,
+    z: massProps.comOffset * thrust.forceBody.y,
+  }
+
+  const windEci = windEciAt(state.r, altitude, config)
+  const vAir = airRelativeVelocity(state.r, state.v, windEci)
+  const aero = aerodynamics({
+    rEci: state.r,
+    vAir,
+    q: state.q,
+    atmosphere,
+    gridfinDeflections: actuator.gridfinActual,
+    gridfinDeployed: actuator.gridfinDeployed,
+    legDeployRatio: actuator.legDeployRatio,
+    massProps,
+  })
+
+  const nonGravityForce = V.add(thrustForceEci, aero.force)
+  const force = V.add(gravityForce, nonGravityForce)
+  const moment = V.add(V.add(tvcMoment, actuator.rcsTorque), aero.moment)
+
+  const dmProp = thrust.magnitude > 0 ? -massFlowRate(thrust.magnitude, engineIsp(atmosphere.pressure)) : 0
+  const dmRcs = -rcsMassFlowRate(actuator.rcsTorque)
+
+  return {
+    forceMoment: { force, moment } as ForceMoment,
+    dmProp,
+    dmRcs,
+    nonGravityForce,
+    altitude,
+    atmosphere,
+    massProps,
+    aero,
+  }
 }
 
 /**
@@ -39,25 +206,78 @@ export function computeForceMoment(
   actuator: ActuatorState,
   config: SimConfig,
 ): ForceMoment {
-  void state
-  void actuator
-  void config
-  throw new Error('computeForceMoment: 待实现（阶段 1A）')
+  return stateDynamics(state, actuator, config).forceMoment
 }
 
 /**
  * 由状态向量计算全部派生量。
  * 制导与 UI 都消费这里的结果，避免各自重复推导导致口径不一致。
+ *
+ * axialAccel 是加速度计读数口径：箭体纵轴上的非引力比力（推力 + 气动力，
+ * 不含重力——重力不作用在结构上，加速度计感受不到）除以质量、再除以 G0。
+ * 发射台静止未点火时应约为 0；满推起飞时应接近当前推重比。
+ * guidance/ascent.ts 的 Max-Q 预报器按"总轴向过载"读取这个字段，
+ * 因此必须含推力分量，不能只是气动轴向近似。
  */
 export function deriveState(
   state: VehicleState,
+  actuator: ActuatorState,
   config: SimConfig,
   targetSite: GeodeticSite,
 ): DerivedState {
-  void state
-  void config
-  void targetSite
-  throw new Error('deriveState: 待实现（阶段 1A）')
+  const { altitude, atmosphere, massProps, aero, nonGravityForce } = stateDynamics(state, actuator, config)
+
+  const groundVelocityEci = airRelativeVelocity(state.r, state.v, V.zero())
+  const up = localUp(state.r)
+  const xAxisEci = Q.rotate(state.q, X_AXIS)
+
+  // downrange 的语义是"距发射场"，与 targetSite（RTLS/ASDS 目标点）是两个不同的站点。
+  const downrange = groundRange(state.r, siteEciPosition(SITES.launchPad, state.t))
+  const speed = V.length(state.v)
+  const groundSpeed = V.length(groundVelocityEci)
+  const verticalSpeed = V.dot(groundVelocityEci, up)
+  const axialAccel = V.dot(nonGravityForce, xAxisEci) / massProps.mass / G0
+
+  const { east, north } = localEnuBasis(state.r)
+
+  const pitch = Math.asin(clamp(V.dot(xAxisEci, up), -1, 1))
+  const horizontal = V.rejectFrom(xAxisEci, up)
+  const yaw = Math.atan2(V.dot(horizontal, east), V.dot(horizontal, north))
+
+  // roll 参考方向取"当地垂直投影到与箭轴垂直的平面"；箭体接近竖直时该投影退化，
+  // 改用正北方向兜底（发射台上竖直姿态正是这种退化情形）。
+  const bodyZEci = Q.rotate(state.q, { x: 0, y: 0, z: 1 })
+  const axisNearlyVertical = Math.abs(V.dot(up, xAxisEci)) > 0.999
+  const rollReference = V.normalize(V.rejectFrom(axisNearlyVertical ? north : up, xAxisEci))
+  const bodyZProjected = V.normalize(V.rejectFrom(bodyZEci, xAxisEci))
+  const roll = Math.atan2(
+    V.dot(xAxisEci, V.cross(rollReference, bodyZProjected)),
+    V.dot(rollReference, bodyZProjected),
+  )
+
+  const enuPosition = eciToEnu(state.r, targetSite, state.t)
+  // 触地判据（stateMachine.evaluateTouchdown）用 enuVelocity 的水平分量判断是否
+  // 静止，必须先扣除地球自转牵连，否则落地静止的箭体也会读出数百 m/s 的假速度。
+  const enuVelocity = eciVectorToEnu(groundVelocityEci, targetSite, state.t)
+
+  return {
+    altitude,
+    downrange,
+    speed,
+    groundSpeed,
+    verticalSpeed,
+    mach: aero.mach,
+    dynamicPressure: aero.dynamicPressure,
+    axialAccel,
+    aoa: aero.aoa,
+    mass: massProps.mass,
+    airDensity: atmosphere.density,
+    pitch,
+    yaw,
+    roll,
+    enuPosition,
+    enuVelocity,
+  }
 }
 
 /**
@@ -67,13 +287,43 @@ export function deriveState(
  * 一半，这个近似带来的误差远小于气动模型本身的不确定度。
  */
 export function makeDerivativeFn(actuator: ActuatorState, config: SimConfig): DerivativeFn {
-  void actuator
-  void config
-  throw new Error('makeDerivativeFn: 待实现（阶段 1A）')
+  return (state: VehicleState) => {
+    const { forceMoment, dmProp, dmRcs, massProps } = stateDynamics(state, actuator, config)
+
+    const dr = state.v
+    const dv = V.scale(forceMoment.force, 1 / massProps.mass)
+    const dq = Q.derivative(state.q, state.w)
+
+    // ω̇ = I⁻¹(τ − ω × Iω)，惯量取对角近似（主轴系），故除法按分量进行。
+    const iOmega = V.mulComponents(massProps.inertia, state.w)
+    const gyroTerm = V.cross(state.w, iOmega)
+    const dw = V.divComponents(V.sub(forceMoment.moment, gyroTerm), massProps.inertia)
+
+    return { dr, dv, dq, dw, dmProp, dmRcs }
+  }
 }
 
 /** 构造发射台上的初始状态：静止、竖直、满推进剂。 */
 export function createInitialState(config: SimConfig): VehicleState {
+  // 发射台的质量分布（干重、气动系数）与初始状态无关，此签名保留 config 只为
+  // 与其余物理层函数保持一致的调用约定，当前实现确实不需要读取它。
   void config
-  throw new Error('createInitialState: 待实现（阶段 1A）')
+
+  const site = SITES.launchPad
+  const t = 0
+  const r = siteEciPosition(site, t)
+  // "静止"是相对地面——ECI 系下仍有地球自转带来的牵连速度。
+  const v = siteEciVelocity(site, t)
+  const q = Q.fromVectors(X_AXIS, localUp(r))
+
+  return {
+    t,
+    r,
+    v,
+    q,
+    w: V.zero(),
+    mProp: FALCON9.stage1.propellantMass,
+    mRcs: FALCON9.rcs.propellantMass,
+    phase: 'PRELAUNCH',
+  }
 }
