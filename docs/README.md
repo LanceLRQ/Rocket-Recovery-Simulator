@@ -11,6 +11,7 @@
 | [03-guidance-control-algorithms.md](./03-guidance-control-algorithms.md) | 制导律、姿态控制、发动机控制算法设计 | 核心算法实现规格，含完整公式与伪代码 |
 | [04-architecture.md](./04-architecture.md) | 技术架构、模块划分、接口契约 | 代码组织与模块间协议 |
 | [05-implementation-plan.md](./05-implementation-plan.md) | 任务分解、并发派工、验收标准 | 施工计划与质量门禁 |
+| [06-open-issues.md](./06-open-issues.md) | **当前进度、契约债务、待办、已修正的规格错误** | **活文档 —— 开新会话或接手时先读这一篇** |
 
 ## 项目定位
 
