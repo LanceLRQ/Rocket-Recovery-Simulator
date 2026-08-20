@@ -7,9 +7,10 @@ import {
   shouldTriggerEntryBurn,
   solveEntryBurnDuration,
   speedAt40km,
+  predictEntryInterfaceVelocity,
   ENTRY_VELOCITY_LIMIT,
 } from './entry'
-import { approximateFrames, type GuidanceContext } from './predictor'
+import { approximateFrames, type BallisticState, type GuidanceContext } from './predictor'
 
 function reentryEnvironment(densityScale = 1): EnvironmentModel {
   return {
@@ -197,5 +198,41 @@ describe('createEntryGuidance.compute', () => {
     const cmd = guidance.compute(dummyState(), derived)
     expect(cmd.engineCount).toBe(0)
     expect(cmd.throttle).toBe(0)
+  })
+})
+
+describe('predictEntryInterfaceVelocity', () => {
+  // 滑行段要靠它提前把箭体摆到再入姿态。断言的核心是"取的是**下降段**穿越"
+  // ——返场燃烧结束时箭体常常在 70km 以下正在爬升，若直接问预报器"什么时候到
+  // 70km"会因为短路逻辑返回当下这一刻，把再入姿态指到反方向（docs/06 E22）。
+  it('从 70km 以下正在爬升的状态出发，取到的是越过远地点之后的下降段穿越', () => {
+    const ctx = makeCtx()
+    const climbing: BallisticState = {
+      t: 0,
+      position: V.create(60_000, 0, 50_000), // 低于 70km
+      velocity: V.create(-200, 0, 900), // 仍在爬升
+      mass: 40_000,
+    }
+    const v = predictEntryInterfaceVelocity(climbing, ctx)
+    expect(v).not.toBeNull()
+    // 下降段穿越：竖直分量必须为负。旧的短路会返回起点速度（vz=+900）。
+    expect(v!.z).toBeLessThan(0)
+  })
+
+  it('已经在 70km 以下且正在下降时，交接点已经过去，返回当前速度', () => {
+    // 这不是退化处理而是正确语义：此刻的逆速度方向就是该摆的再入姿态。
+    // 注意与上一条的区别——同样在 70km 以下，爬升与下降的答案完全不同，
+    // 判据是"越过远地点没有"，不是"高度够不够"。
+    const ctx = makeCtx()
+    const descending: BallisticState = {
+      t: 0,
+      position: V.create(20_000, 0, 50_000),
+      velocity: V.create(-150, 0, -600),
+      mass: 40_000,
+    }
+    const v = predictEntryInterfaceVelocity(descending, ctx)
+    expect(v).not.toBeNull()
+    expect(v!.x).toBeCloseTo(-150, 6)
+    expect(v!.z).toBeCloseTo(-600, 6)
   })
 })

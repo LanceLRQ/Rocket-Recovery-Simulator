@@ -12,9 +12,9 @@ import { Q, V } from '@/core/math'
 import { createAeroDescentGuidance } from './aeroDescent'
 import { createAscentGuidance } from './ascent'
 import { createBoostbackGuidance } from './boostback'
-import { createEntryGuidance } from './entry'
+import { createEntryGuidance, predictEntryInterfaceVelocity } from './entry'
 import { createLandingGuidance } from './landing'
-import type { GuidanceContext } from './predictor'
+import { attitudeFromEnuThrustDirection, type GuidanceContext } from './predictor'
 
 export type { GuidanceContext } from './predictor'
 
@@ -40,6 +40,50 @@ function retrogradeAttitude(state: VehicleState): Quat {
   const speed = V.length(state.v)
   const thrustDirEci = speed > 1e-3 ? V.negate(V.normalize(state.v)) : V.normalize(state.r)
   return Q.fromVectors(V.create(1, 0, 0), thrustDirEci)
+}
+
+/**
+ * 滑行段姿态：瞄准**再入交接点（70km）的预报速度**的逆方向，而不是当前速度。
+ *
+ * 这两者差别极大，而且是这一段唯一重要的设计决策。滑行段要飞越远地点，
+ * 速度矢量本身从"朝上"扫到"朝下"，实测转过 **154°**，且在远地点附近角速率
+ * 高达 1.9 °/s。而级间分离后只剩冷气 RCS，横向角加速度只有约 **0.12 °/s²**
+ * （16 kN·m 力矩配 8e6 kg·m² 惯量），根本追不上这个扫描：实测滑行段平均姿态
+ * 误差 90.9°、结束时仍差 93°，箭体是以近乎侧向的姿态进入再入点火的。
+ *
+ * 后果不是"姿态不好看"，而是直接毁掉落点：3 台机满推 60 m/s² 烧 11 秒，
+ * 全程平均指偏 52°，注入了几百 m/s 的非预期横向速度，实测把落点搬走 15km
+ * ——这是当前落点误差的最大单项来源。
+ *
+ * 瞄准交接点速度则完全不同：那是个**缓变**目标（滑行全程只慢慢漂移几度），
+ * RCS 有两百多秒可以从容转到位，再入点火一开始就在正确姿态上。真实的猎鹰
+ * 9 号也是这个逻辑——滑行段转成发动机朝前并保持，而不是跟着速度矢量转。
+ *
+ * 预报不可用时（弹道到不了交接高度，例如 ASDS 剖面的某些工况）退回当前
+ * 速度的逆方向，与旧行为一致。
+ */
+function coastCommand(state: VehicleState, derived: DerivedState, ctx: GuidanceContext): GuidanceCommand {
+  const vEntry = predictEntryInterfaceVelocity(
+    { t: 0, position: derived.enuPosition, velocity: derived.enuVelocity, mass: derived.mass },
+    ctx,
+  )
+
+  if (vEntry === null || V.length(vEntry) < 1e-3) {
+    return idleCommand(state.phase, state, '惯性滑行，再入交接点不可预报，暂按当前速度反向保持')
+  }
+
+  const thrustDirEnu = V.negate(V.normalize(vEntry))
+  return {
+    phase: state.phase,
+    aCmd: V.zero(),
+    qCmd: attitudeFromEnuThrustDirection(thrustDirEnu, ctx.targetSite, state.t, ctx.frames),
+    engineCount: 0,
+    throttle: 0,
+    debug: idleDebug(
+      `惯性滑行，提前摆到再入姿态（交接点速度 ${V.length(vEntry).toFixed(0)}m/s，` +
+        `当前姿态误差 ${((V.angleBetween(Q.rotate(state.q, V.create(1, 0, 0)), ctx.frames.enuVectorToEci(thrustDirEnu, ctx.targetSite, state.t)) * 180) / Math.PI).toFixed(0)}°）`,
+    ),
+  }
 }
 
 /** 无发动机指令、只维持姿态的过渡阶段共用输出。 */
@@ -120,7 +164,7 @@ export function createGuidance(ctx: GuidanceContext): Guidance {
         return flipCommand(state, ctx.config.throttleMin)
 
       case 'COAST':
-        return idleCommand(state.phase, state, '惯性滑行，RCS 维持姿态')
+        return coastCommand(state, derived, ctx)
 
       case 'TOUCHDOWN':
         return idleCommand(state.phase, state, '已触地')

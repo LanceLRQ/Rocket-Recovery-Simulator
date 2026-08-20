@@ -162,6 +162,38 @@ export function solveEntryBurnDuration(
   return { tBurn, converged, iterations: iterations + extensions, peakDynamicPressure: peakQ }
 }
 
+/**
+ * 预报**下降段**穿过再入交接高度（70km）时的 ENU 速度矢量。
+ * 这条弹道在预报窗口内到不了交接高度时返回 null。
+ *
+ * 供滑行段提前摆好再入姿态使用，见 guidance/index.ts 的 COAST 分支。
+ *
+ * 两处实现要点：
+ *
+ * 1. **必须先滑过远地点**。predictStateAtAltitude 有一条"当前高度已低于目标
+ *    就原样返回"的短路，而返场燃烧结束时箭体常常在 70km 以下**正在爬升**
+ *    （返场弹道远地点在 180km 量级），直接调用会把交接点误判成当下这一刻。
+ * 2. **步长取 5s 这个粗粒度是刻意的**。调用方每个制导周期都要问一次，用
+ *    0.5s 步长跑完两三百秒的滑行段，成本会乘以制导频率累积到百万步量级。
+ *    而这里只需要一个**方向**：滑行段在 70km 以上几乎无阻力，轨迹平滑，
+ *    粗步长对速度方向的影响远小于姿态环本身的跟踪误差。
+ */
+export function predictEntryInterfaceVelocity(initial: BallisticState, ctx: GuidanceContext): Vec3 | null {
+  const dt = 5
+  const maxTime = 900
+  const site = ctx.targetSite
+
+  let s = initial
+  while (s.t - initial.t < maxTime && s.velocity.z > 0) {
+    const next = rk2BallisticStep(s, ctx.env, site, dt)
+    if (next.position.z <= 0) return null // 还没到远地点就已触地，不存在再入交接
+    s = next
+  }
+
+  const crossing = predictStateAtAltitude(s, ENTRY_TRIGGER_ALTITUDE, ctx.env, site, { dt, maxTime })
+  return crossing.reached ? crossing.state.velocity : null
+}
+
 /** 供状态机判断 COAST → ENTRY_BURN 转换：h < 70km 且预测 40km 处速度超限。 */
 export function shouldTriggerEntryBurn(derived: DerivedState, ctx: GuidanceContext): boolean {
   if (derived.altitude >= ENTRY_TRIGGER_ALTITUDE) return false

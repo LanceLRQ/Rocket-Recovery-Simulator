@@ -57,6 +57,24 @@ const AERO_GAIN_MIN_Q = 500 // Pa
 const FLIP_OMEGA_MAX = 10 * DEG
 
 /**
+ * 滑行段的角速度上限，刻意取得比 FLIP 低一个数量级。
+ *
+ * 这里限的不是"转不转得动"，而是**氮气预算**。转过固定角度所需的冲量正比于
+ * 峰值角速度（加速一次、刹车一次，各 I·Δω），所以慢慢转比抢时间转省得多。
+ * 滑行段有两百多秒可用，而 FLIP 只有十几秒的窗口——两者的最优取舍完全相反。
+ *
+ * 实测代价：曾经按最短时间 bang-bang 转 85°，60 秒烧掉 160kg（总量仅 200kg），
+ * 之后全程失去姿态控制。限到 1°/s 后转完约 90 秒，冲量需求降到约 1/3。
+ */
+const COAST_OMEGA_MAX = 1 * DEG
+
+/** 走"限速 + 减速曲线"大角度机动律的阶段。见 slewProfile 的说明。 */
+const SLEW_PROFILE_OMEGA_MAX: Partial<Record<Phase, number>> = {
+  FLIP: FLIP_OMEGA_MAX,
+  COAST: COAST_OMEGA_MAX,
+}
+
+/**
  * 减速能力折扣系数。
  *
  * `maxAngularAccel` 是单轴满力矩下的理想值，实际机动中三轴共享同一组推力器、
@@ -68,10 +86,23 @@ const FLIP_DECEL_MARGIN = 0.6
 /**
  * 一次姿态控制解算。
  *
- * FLIP 阶段走独立的速度剖面跟踪律而不是直接对四元数误差做 PD——180° 大角度
- * 机动如果只用比例项，Kp 越大转得越快、但角速度没有上限，容易在目标附近
- * 因为惯性冲过头（超调）；梯形剖面先按最大角加速度把角速度限制在
- * ω_max 以内，再根据剩余误差角提前减速，从机理上就不会超调。
+ * FLIP 与 COAST 走"限速 + 减速曲线"的大角度机动律，而不是直接对四元数误差做
+ * PD。原因是标准 PD 输出的是**期望角加速度**，它默认执行机构给得起这个加速度；
+ * 一旦要求远超实际能力，闭环就退化成"单向满推、永不刹车"：
+ *
+ *   实测（滑行段，修复前）：误差 85°，Kp=1.0 → 指令 0.67 rad/s² = 38°/s²，
+ *   而分离后只剩冷气 RCS，实际能力 0.115°/s²，**差 330 倍**。控制器于是连续
+ *   满喷把箭体越转越快（60 秒加速到 4°/s），Kd 项 0.066 rad/s² 小一个量级
+ *   根本刹不住，直到 200kg 氮气烧光只剩 0——之后箭体以 1.887°/s 匀速翻滚，
+ *   走完再入、气动下降、着陆全程，姿态完全失控。
+ *
+ * 梯形剖面从机理上避开这一点：先按可用角加速度把角速度限在 ω_max 以内，再按
+ * 减速曲线 ω=√(2αθ) 提前刹车，"能刹住"这个前提被显式保证。
+ *
+ * ⚠️ 其余阶段仍走标准 PD，因为动力段有 TVC，可用角加速度高两个数量级，PD
+ * 要求的加速度落在能力范围内、前提成立。**判据不是"哪个阶段"而是"要求的角
+ * 加速度有没有超出执行机构能力"**——新增任何 RCS-only 的大角度机动阶段时，
+ * 要先核这一条，否则会重蹈上面那个失效模式。
  */
 export function computeAttitudeTorque(input: AttitudeControlInput): AttitudeControlResult {
   const qe = Q.error(input.qCurrent, input.qCmd)
@@ -88,17 +119,18 @@ export function computeAttitudeTorque(input: AttitudeControlInput): AttitudeCont
     kd *= scale
   }
 
-  if (input.phase === 'FLIP') {
+  const omegaMax = SLEW_PROFILE_OMEGA_MAX[input.phase]
+  if (omegaMax !== undefined) {
     // qe.xyz = sin(angle/2)·axis，归一化后直接就是误差旋转轴；取负号与标准
     // PD 的 -Kp·qe.xyz 同号，即"转向目标"的方向
     const axis = errorAngle > 1e-6 ? V.normalize(V.negate(errorAxisRaw)) : V.zero()
     // 减速曲线 ω = √(2·α·θ)：以可用减速度 α 从当前角速度刹到零，恰好走完剩余
     // 误差角 θ。α 取真实能力打折后的值，保证"能刹住"这个前提真的成立。
     const decel = Math.max(input.maxAngularAccel * FLIP_DECEL_MARGIN, 1e-6)
-    const omegaAllowed = Math.min(FLIP_OMEGA_MAX, Math.sqrt(2 * decel * errorAngle))
+    const omegaAllowed = Math.min(omegaMax, Math.sqrt(2 * decel * errorAngle))
     const omegaDesired = V.scale(axis, omegaAllowed)
     const angularAccelCmd = V.scale(V.sub(omegaDesired, input.omega), kd)
-    const rateLimited = V.length(input.omega) >= FLIP_OMEGA_MAX - 1e-6
+    const rateLimited = V.length(input.omega) >= omegaMax - 1e-6
     return { angularAccelCmd, errorAngle, rateLimited }
   }
 
