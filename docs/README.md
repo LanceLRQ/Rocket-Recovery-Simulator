@@ -1,6 +1,6 @@
 # 猎鹰 9 号一级回收模拟 · 文档索引
 
-本目录存放项目的调研结论、算法设计与实施规划。所有文档在编码开始前完成，作为实现阶段的唯一事实来源（Single Source of Truth）。
+本目录存放项目的调研结论、算法设计与实施规划。01~05 在编码开始前完成，作为实现阶段的唯一事实来源（Single Source of Truth）；06 起是随开发推进增补的活文档与专项方案。
 
 ## 文档清单
 
@@ -12,6 +12,8 @@
 | [04-architecture.md](./04-architecture.md) | 技术架构、模块划分、接口契约 | 代码组织与模块间协议 |
 | [05-implementation-plan.md](./05-implementation-plan.md) | 任务分解、并发派工、验收标准 | 施工计划与质量门禁 |
 | [06-open-issues.md](./06-open-issues.md) | **当前进度、契约债务、待办、已修正的规格错误** | **活文档 —— 开新会话或接手时先读这一篇** |
+| [07-references.md](./07-references.md) | 外部参考资料索引，含核验状态标注 | 查证某个判断的外部依据；`references/` 存许可证允许再分发的原文 |
+| [08-aero-descent-trim-feedforward.md](./08-aero-descent-trim-feedforward.md) | 气动下降段配平前馈改造方案（**已诊断，未实施**） | 当前唯一未达标项（落点偏差）的动手前方案 |
 
 ## 项目定位
 
