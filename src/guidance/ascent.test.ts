@@ -109,6 +109,59 @@ describe('姿态指令', () => {
     expect(dir.y).toBeGreaterThan(0)
   })
 
+  /**
+   * 方位角是与 pitchKickAngle 正交的第二个弹道自由度：前者决定往哪飞，后者决定
+   * 飞多平。引入之前实现把方向写死为正东，等价于本参数恒为 π/2。
+   *
+   * 参考系见 R_ECI 的注释：赤道零经度处 up≈+X、east≈+Y、north≈+Z，因此方位角
+   * 可以直接由 dir 的 y/z 分量读出，不需要再做基变换。
+   */
+  describe('发射方位角', () => {
+    function kickDirection(azimuthDeg: number) {
+      const cfg = config({ recoveryMode: 'ASDS', launchAzimuth: (azimuthDeg * Math.PI) / 180 })
+      const guidance = createAscentGuidance({
+        env: idealEnvironment(),
+        config: cfg,
+        targetSite: SITE,
+        frames: approximateFrames,
+      })
+      const cmd = guidance.compute(buildState({ phase: 'PITCH_KICK' }), buildDerived())
+      return { dir: Q.rotate(cmd.qCmd, V.create(1, 0, 0)), cfg }
+    }
+
+    it('90°（默认）：纯东向偏置，无南北分量', () => {
+      const { dir } = kickDirection(90)
+      expect(dir.y).toBeGreaterThan(0)
+      expect(Math.abs(dir.z)).toBeLessThan(1e-5)
+    })
+
+    it('0°：偏置转为纯北向——方位角确实改变了弹道朝向，而不是被忽略', () => {
+      const { dir } = kickDirection(0)
+      expect(dir.z).toBeGreaterThan(0)
+      expect(Math.abs(dir.y)).toBeLessThan(1e-5)
+    })
+
+    it('180°：偏置转为纯南向', () => {
+      const { dir } = kickDirection(180)
+      expect(dir.z).toBeLessThan(0)
+      expect(Math.abs(dir.y)).toBeLessThan(1e-5)
+    })
+
+    it('45°：东北等分，两个水平分量相等', () => {
+      const { dir } = kickDirection(45)
+      expect(dir.y).toBeGreaterThan(0)
+      expect(dir.z).toBeCloseTo(dir.y, 5)
+    })
+
+    it('改方位角不改变俯仰偏置的大小——两个自由度互不干扰', () => {
+      for (const az of [0, 45, 90, 135, 200, 315]) {
+        const { dir, cfg } = kickDirection(az)
+        const angle = V.angleBetween(dir, V.normalize(R_ECI))
+        expect(angle, `方位角 ${az}° 下俯仰偏置失真`).toBeCloseTo(cfg.pitchKickAngle, 3)
+      }
+    })
+  })
+
   it('GRAVITY_TURN：推力方向对齐相对气流速度（已扣除自转牵连）', () => {
     const guidance = createAscentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames })
     const v = V.create(50, 800, 300)

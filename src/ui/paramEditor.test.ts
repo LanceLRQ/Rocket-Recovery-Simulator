@@ -1,0 +1,148 @@
+// @vitest-environment jsdom
+/**
+ * 参数面板的行为测试，只覆盖"任务剖面"这一组新控件。
+ *
+ * 面板本身不持有仿真真值（见 paramEditor.ts 顶部注释），所以这里验的只有两件事：
+ * 控件改动是否被翻译成正确量纲的 config 补丁，以及只对某个剖面有意义的控件
+ * 是否随剖面显隐。
+ */
+
+import { describe, expect, it, vi } from 'vitest'
+import type { SimConfig } from '@/types'
+import type { UiCallbacks } from './index'
+import { defaultSimConfig } from '@/vehicle/falcon9'
+import { createParamEditorPanel } from './paramEditor'
+
+const SOLVED_SITE = { name: 'ASOG', latitude: 28.263, longitude: -73.468, elevation: 0 }
+
+function makeCallbacks(overrides: Partial<UiCallbacks> = {}): UiCallbacks {
+  return {
+    onConfigChange: vi.fn(),
+    onReset: vi.fn(),
+    onTogglePause: vi.fn(),
+    onCameraChange: vi.fn(),
+    onSolveDroneShipPlacement: vi.fn(() => ({
+      site: SOLVED_SITE,
+      residual: 33,
+      iterations: 3,
+      converged: true,
+    })),
+    ...overrides,
+  }
+}
+
+function mount(config: SimConfig, callbacks: UiCallbacks) {
+  const panel = createParamEditorPanel(config, callbacks)
+  document.body.appendChild(panel.element)
+  return panel
+}
+
+/** 按可见文案定位控件所在的 .ui-field，避免依赖 DOM 结构里的下标。 */
+function fieldByLabel(root: HTMLElement, label: string): HTMLElement {
+  const found = Array.from(root.querySelectorAll('.ui-field')).find(
+    (f) => f.querySelector('.ui-field__label')?.textContent === label,
+  )
+  if (!found) throw new Error(`未找到标签为「${label}」的控件`)
+  return found as HTMLElement
+}
+
+function setRange(root: HTMLElement, label: string, value: number): void {
+  const input = fieldByLabel(root, label).querySelector('input') as HTMLInputElement
+  input.value = String(value)
+  input.dispatchEvent(new Event('input'))
+}
+
+/** 等一帧，让 requestAnimationFrame 里的解算回调跑完。 */
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()))
+}
+
+describe('参数面板 · 任务剖面', () => {
+  it('发射方位角以角度显示、以弧度回传——量纲翻译不能漏', () => {
+    const callbacks = makeCallbacks()
+    const panel = mount(defaultSimConfig(), callbacks)
+
+    setRange(panel.element, '发射方位角', 135)
+
+    expect(callbacks.onConfigChange).toHaveBeenCalledWith({ launchAzimuth: (135 * Math.PI) / 180 })
+  })
+
+  it('方位角读数带方位标注，便于对照', () => {
+    const panel = mount({ ...defaultSimConfig(), launchAzimuth: Math.PI / 2 }, makeCallbacks())
+    const value = fieldByLabel(panel.element, '发射方位角').querySelector('.ui-field__value')
+    expect(value?.textContent).toContain('东')
+  })
+
+  it('载荷质量原样回传', () => {
+    const callbacks = makeCallbacks()
+    const panel = mount(defaultSimConfig(), callbacks)
+    const input = fieldByLabel(panel.element, '载荷质量 (kg)').querySelector('input') as HTMLInputElement
+
+    input.value = '5500'
+    input.dispatchEvent(new Event('change'))
+
+    expect(callbacks.onConfigChange).toHaveBeenCalledWith({ payloadMass: 5500 })
+  })
+
+  it('RTLS 下隐藏驳船布放（LZ-1 是固定设施，没有布放这回事）', () => {
+    const panel = mount({ ...defaultSimConfig(), recoveryMode: 'RTLS' }, makeCallbacks())
+    expect(fieldByLabel(panel.element, '驳船布放').hidden).toBe(true)
+  })
+
+  it('切到 ASDS 后驳船布放显现', () => {
+    const panel = mount({ ...defaultSimConfig(), recoveryMode: 'RTLS' }, makeCallbacks())
+    const select = fieldByLabel(panel.element, '回收剖面').querySelector('select') as HTMLSelectElement
+
+    select.value = 'ASDS'
+    select.dispatchEvent(new Event('change'))
+
+    expect(fieldByLabel(panel.element, '驳船布放').hidden).toBe(false)
+  })
+
+  it('未布放时如实显示"固定默认位置"，不假装已经摆对', () => {
+    const panel = mount({ ...defaultSimConfig(), recoveryMode: 'ASDS' }, makeCallbacks())
+    const status = fieldByLabel(panel.element, '驳船布放').querySelector('.ui-field__value')
+    expect(status?.textContent).toContain('固定默认位置')
+  })
+
+  it('点击解算：先禁用按钮并给出"解算中"提示，再在下一帧出结果', async () => {
+    const callbacks = makeCallbacks()
+    const panel = mount({ ...defaultSimConfig(), recoveryMode: 'ASDS' }, callbacks)
+    const row = fieldByLabel(panel.element, '驳船布放')
+    const button = row.querySelector('button') as HTMLButtonElement
+    const status = row.querySelector('.ui-field__value') as HTMLElement
+
+    button.click()
+    // 关键：解算同步阻塞数秒，必须在让出绘制之前就把状态改掉，
+    // 否则用户看到的是整页卡死而不是"在算"。
+    expect(button.disabled).toBe(true)
+    expect(status.textContent).toContain('解算中')
+    expect(callbacks.onSolveDroneShipPlacement).not.toHaveBeenCalled()
+
+    await nextFrame()
+
+    expect(callbacks.onSolveDroneShipPlacement).toHaveBeenCalledOnce()
+    expect(status.textContent).toContain('28.263')
+    expect(status.textContent).toContain('残差 33 m')
+    expect(button.disabled).toBe(false)
+  })
+
+  it('解算未收敛时显示残差并标明未收敛，不冒充成功', async () => {
+    const callbacks = makeCallbacks({
+      onSolveDroneShipPlacement: vi.fn(() => ({
+        site: SOLVED_SITE,
+        residual: 12_345,
+        iterations: 6,
+        converged: false,
+      })),
+    })
+    const panel = mount({ ...defaultSimConfig(), recoveryMode: 'ASDS' }, callbacks)
+    const row = fieldByLabel(panel.element, '驳船布放')
+    ;(row.querySelector('button') as HTMLButtonElement).click()
+    await nextFrame()
+
+    const status = row.querySelector('.ui-field__value') as HTMLElement
+    expect(status.textContent).toContain('未收敛')
+    expect(status.textContent).toContain('12.3 km')
+  })
+})

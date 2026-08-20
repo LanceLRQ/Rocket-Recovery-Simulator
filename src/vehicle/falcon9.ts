@@ -244,6 +244,13 @@ export function defaultSimConfig(): SimConfig {
     windSpeed: 0,
     j2Enabled: false,
     pitchKickAngle: PHASE_TRIGGERS.pitchKickAngle,
+    // 正东，即引入本参数之前写死的方向。注意 Math.cos(Math.PI/2)=6.1e-17 而非 0，
+    // 会掺入一个 1e-17 量级的北向分量：解析上等价，数值上不是逐位复现（实测端到端
+    // 触地速度在第 10 位有效数字起有差异）。不值得为此特判方位角，但对比基线数字时
+    // 要知道这个量级的漂移是预期内的。
+    launchAzimuth: Math.PI / 2,
+    droneShipSite: null,
+    payloadMass: FALCON9.payloadMass,
     gravityTurnTrigger: PHASE_TRIGGERS.gravityTurnTrigger,
     gains: defaultGains(),
     timeScale: 1.0,

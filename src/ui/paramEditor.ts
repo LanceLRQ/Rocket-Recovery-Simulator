@@ -173,6 +173,9 @@ export function createParamEditorPanel(
 
   addSelect(body, '回收剖面', RECOVERY_OPTIONS, config.recoveryMode, (value) => {
     emit({ recoveryMode: value })
+    // syncDroneRow 声明在下方（函数声明提升，回调实际执行时其闭包变量早已就绪）：
+    // 驳船那一行只对 ASDS 有意义，切剖面时要跟着显隐。
+    syncDroneRow()
   })
 
   addSelect(body, '着陆发动机台数', LANDING_ENGINE_OPTIONS, config.landingEngineCount === 3 ? '3' : '1', (value) => {
@@ -220,6 +223,67 @@ export function createParamEditorPanel(
     { min: 0.25, max: 4, step: 0.25, initial: config.timeScale, format: (v) => `${v.toFixed(2)}x` },
     (value) => emit({ timeScale: value }),
   )
+
+  // ---- 任务剖面 ----
+  // 决定"往哪飞、带多重"，与下面"上升段弹道整定"决定的"飞多平"正交。
+  body.appendChild(el('div', 'ui-paramEditor__subheading', '任务剖面（重跑后生效）'))
+
+  addRange(
+    body,
+    '发射方位角',
+    {
+      min: 0,
+      max: 359,
+      step: 1,
+      initial: config.launchAzimuth / DEG,
+      // 正北 0、顺时针为正的标准航向约定；同时标出方位便于对照。
+      format: (v) => `${v.toFixed(0)}° ${['北', '东北', '东', '东南', '南', '西南', '西', '西北'][Math.round(v / 45) % 8]}`,
+    },
+    (value) => emit({ launchAzimuth: value * DEG }),
+  )
+
+  addNumber(body, '载荷质量 (kg)', { min: 0, max: 23_000, step: 500, initial: config.payloadMass }, (value) => {
+    emit({ payloadMass: value })
+  })
+
+  // ---- 驳船布放 ----
+  // 只对 ASDS 有意义：LZ-1 是真实固定设施，驳船则按每次任务的弹道布放。
+  const droneWrap = field(body, '驳船布放')
+  const droneStatus = el('div', 'ui-field__value')
+  const droneButton = el('button', 'ui-button', '按弹道解算位置')
+  droneButton.type = 'button'
+  droneWrap.appendChild(droneStatus)
+  droneWrap.appendChild(droneButton)
+
+  function describeDroneSite(): string {
+    const site = config.droneShipSite
+    if (!site) return '固定默认位置（未按弹道布放）'
+    return `${site.latitude.toFixed(3)}°, ${site.longitude.toFixed(3)}°`
+  }
+
+  function syncDroneRow(): void {
+    const isAsds = config.recoveryMode === 'ASDS'
+    droneWrap.hidden = !isAsds
+    droneButton.disabled = !isAsds
+    droneStatus.textContent = describeDroneSite()
+  }
+
+  droneButton.addEventListener('click', () => {
+    // 解算是同步的、要跑数次全流程仿真（约 4.5 s）。先禁用按钮并改文案，再让出
+    // 一帧给浏览器绘制，否则用户只会看到整页无响应——把"卡住"和"在算"区分开。
+    droneButton.disabled = true
+    droneStatus.textContent = '解算中…（数秒）'
+    requestAnimationFrame(() => {
+      const result = callbacks.onSolveDroneShipPlacement()
+      config = { ...config, droneShipSite: result.site }
+      droneStatus.textContent = result.converged
+        ? `${describeDroneSite()}（残差 ${result.residual.toFixed(0)} m）`
+        : `${describeDroneSite()}（未收敛，残差 ${(result.residual / 1000).toFixed(1)} km）`
+      droneButton.disabled = config.recoveryMode !== 'ASDS'
+    })
+  })
+
+  syncDroneRow()
 
   // ---- 上升段弹道整定 ----
   // 这两个门限决定 MECO 时的飞行路径角、高度与余料，是上升段弹道形状的主控参数。

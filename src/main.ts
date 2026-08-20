@@ -10,6 +10,7 @@
  */
 
 import { createSimulation } from '@/sim/simulation'
+import { solveDroneShipSite } from '@/sim/droneShipPlacement'
 import { createRenderer } from '@/render'
 import type { Renderer } from '@/render'
 import { createUi } from '@/ui'
@@ -19,7 +20,9 @@ import type { SimConfig } from '@/types'
 const app = document.querySelector<HTMLDivElement>('#app')
 if (!app) throw new Error('缺少挂载点 #app')
 
-const config: SimConfig = defaultSimConfig()
+// 装配层跟一份配置镜像：Simulation 内部也有一份（updateConfig 打补丁进去），
+// 但驳船布放解算需要"当前完整配置"作为输入，所以这里必须同步维护。
+let config: SimConfig = defaultSimConfig()
 const simulation = createSimulation(config)
 
 // renderer 需要 UI 布局出来的视口容器，而 UI 的回调又需要操作 renderer，
@@ -28,9 +31,19 @@ let renderer: Renderer | null = null
 
 const ui = createUi(app, config, {
   onConfigChange(patch) {
+    config = { ...config, ...patch }
     simulation.updateConfig(patch)
     // recoveryMode 变更会让 Simulation 自行重置，历史轨迹随之失效
     if (patch.recoveryMode !== undefined) renderer?.resetTrajectory()
+  },
+  onSolveDroneShipPlacement() {
+    const result = solveDroneShipSite(config)
+    // 即使没收敛也把当前最好的位置应用下去并如实回传：面板会显示残差，让用户
+    // 看到"解到哪一步"，而不是悄悄退回固定默认值假装成功。
+    config = { ...config, droneShipSite: result.site }
+    simulation.updateConfig({ droneShipSite: result.site })
+    renderer?.resetTrajectory()
+    return result
   },
   onReset() {
     simulation.reset()

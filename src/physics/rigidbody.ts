@@ -62,8 +62,17 @@ const UPPER_STAGE_ATTACHED_PHASES: ReadonlySet<Phase> = new Set<Phase>([
   'MECO',
 ])
 
-/** 二级 + 整流罩/载荷的合计质量 (kg)：4,000 + 107,500 + 15,000。上升段作为附加质量整体叠加。 */
-const UPPER_STAGE_MASS = FALCON9.stage2.dryMass + FALCON9.stage2.propellantMass + FALCON9.payloadMass
+/**
+ * 二级 + 整流罩/载荷的合计质量 (kg)：4,000 + 107,500 + 载荷。上升段作为附加质量
+ * 整体叠加，分离后归零。
+ *
+ * 载荷取自 `config.payloadMass` 而非 `FALCON9.payloadMass`——它是区分任务剖面的
+ * 主要物理旋钮（轻载荷才回得来，重载荷只能走 ASDS），必须可调；`FALCON9.payloadMass`
+ * 退化为默认值。
+ */
+function upperStageMassOf(config: SimConfig): number {
+  return FALCON9.stage2.dryMass + FALCON9.stage2.propellantMass + config.payloadMass
+}
 
 /** 二级堆叠段跨度 (m)：全箭长减一级长度，占据箭底以上 [stage1.length, totalLength] 区间。 */
 const UPPER_STAGE_SPAN = FALCON9.totalLength - FALCON9.stage1.length
@@ -108,7 +117,7 @@ export function massProperties(mProp: number, config: SimConfig, phase: Phase): 
   const fillFraction = propellantMassFull > 0 ? propMass / propellantMassFull : 0
   const propHeight = fillFraction * tankLength
 
-  const upperStageMass = UPPER_STAGE_ATTACHED_PHASES.has(phase) ? UPPER_STAGE_MASS : 0
+  const upperStageMass = UPPER_STAGE_ATTACHED_PHASES.has(phase) ? upperStageMassOf(config) : 0
 
   const totalMass = dryMass + propMass + upperStageMass
   const dryComOwn = length / 2

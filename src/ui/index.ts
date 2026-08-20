@@ -18,6 +18,7 @@ import type {
 import type { CameraMode } from '@/render'
 import type { TelemetryView } from '@/sim/telemetry'
 import type { StopReason } from '@/sim/simulation'
+import type { DroneShipPlacementResult } from '@/sim/droneShipPlacement'
 import { createAttitudePanel, createEnginePanel, createStatusBar, createTelemetryPanel } from './panels'
 import { createDecisionLogPanel } from './decisionLog'
 import { createChartsPanel } from './charts'
@@ -51,6 +52,13 @@ export interface UiCallbacks {
   onReset(): void
   onTogglePause(): void
   onCameraChange(mode: CameraMode): void
+  /**
+   * 按当前配置解算 ASDS 驳船布放位置，应用到仿真，并把结果回传给面板显示。
+   *
+   * ⚠️ **同步阻塞数秒**（要跑 3 次全流程仿真，实测约 4.5 s）。UI 侧必须先把
+   * 按钮置为不可用并让浏览器画一帧，否则用户看到的是整页卡死而不是"解算中"。
+   */
+  onSolveDroneShipPlacement(): DroneShipPlacementResult
 }
 
 export interface UiRoot {

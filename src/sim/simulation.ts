@@ -123,9 +123,16 @@ const PREDICT_POINTS = 100
 /** 这些阶段的弹道预测没有意义：尚未起飞、已触地、已失败。 */
 const PREDICT_INAPPLICABLE_PHASES = new Set<Phase>(['PRELAUNCH', 'TOUCHDOWN', 'FAILED'])
 
-/** 按回收模式选择目标着陆站点：RTLS 用陆上着陆区，ASDS 用海上驳船。 */
+/**
+ * 按回收模式选择目标着陆站点：RTLS 用陆上着陆区，ASDS 用海上驳船。
+ *
+ * LZ-1 是真实存在的固定设施，写死是对的；驳船不是——它按每次任务的弹道布放，
+ * 所以走 `config.droneShipSite`，为空时才退回 `SITES.droneShip` 那个典型值
+ * （见 `SimConfig.droneShipSite` 的注释）。
+ */
 function pickTargetSite(config: SimConfig): GeodeticSite {
-  return config.recoveryMode === 'RTLS' ? SITES.landingZone : SITES.droneShip
+  if (config.recoveryMode === 'RTLS') return SITES.landingZone
+  return config.droneShipSite ?? SITES.droneShip
 }
 
 /**

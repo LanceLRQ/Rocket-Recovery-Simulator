@@ -280,6 +280,25 @@ function localEastAt(rEci: Vec3): Vec3 {
   return V.normalize(V.cross(spinAxis, rEci))
 }
 
+/** 北向单位矢量。ENU 右手系满足 e × n = u，故 n = u × e。 */
+function localNorthAt(rEci: Vec3): Vec3 {
+  return V.normalize(V.cross(localUpAt(rEci), localEastAt(rEci)))
+}
+
+/**
+ * 发射方位角对应的水平单位矢量。方位角按标准航向约定：正北 0、顺时针为正，
+ * 于是水平方向 = sin(ψ)·东 + cos(ψ)·北（ψ=π/2 时退化为纯东向）。
+ *
+ * 极点附近 `localEastAt` 的叉乘会退化（位置矢量与自转轴共线），但发射场都在
+ * 中低纬度，这里不额外兜底——真出现只可能是上游状态已经坏了，静默兜底反而
+ * 会把它藏起来。
+ */
+function launchHeadingAt(rEci: Vec3, azimuth: number): Vec3 {
+  const east = localEastAt(rEci)
+  const north = localNorthAt(rEci)
+  return V.normalize(V.add(V.scale(east, Math.sin(azimuth)), V.scale(north, Math.cos(azimuth))))
+}
+
 /** 相对大气的速度：扣除地球自转牵连（docs/03 1.2 节）。风场未接入 EnvironmentModel，见任务报告"契约问题"。 */
 function velocityRelativeToAir(state: VehicleState): Vec3 {
   const transportVelocity = V.cross(V.create(0, 0, EARTH.rotationRate), state.r)
@@ -314,13 +333,16 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
       attitudeNote = '竖直上升，姿态锁定'
     } else if (state.phase === 'PITCH_KICK') {
       const up = localUpAt(state.r)
-      const east = localEastAt(state.r)
+      const heading = launchHeadingAt(state.r, ctx.config.launchAzimuth)
       // RTLS 按 RTLS_PITCH_KICK_SCALE 折减，弹道更"抬"；ASDS 原样使用面板值，
       // 见该常量的注释——两种剖面对返场燃料的需求完全不同，不能共用一个角度。
       const kick = ctx.config.recoveryMode === 'RTLS' ? ctx.config.pitchKickAngle * RTLS_PITCH_KICK_SCALE : ctx.config.pitchKickAngle
-      // 从竖直方向朝发射方位角（取东向）偏置 Δθ_kick，给引力转弯提供初始扰动
-      thrustDirEci = V.normalize(V.add(V.scale(up, Math.cos(kick)), V.scale(east, Math.sin(kick))))
-      attitudeNote = `Pitch Kick，俯仰偏置 ${(kick * (180 / Math.PI)).toFixed(1)}°`
+      // 从竖直方向朝发射方位角偏置 Δθ_kick，给引力转弯提供初始扰动。这是方位角
+      // 唯一的注入点——此后引力转弯沿相对气流速度方向飞，方位由这次扰动确定并保持。
+      thrustDirEci = V.normalize(V.add(V.scale(up, Math.cos(kick)), V.scale(heading, Math.sin(kick))))
+      attitudeNote =
+        `Pitch Kick，俯仰偏置 ${(kick * (180 / Math.PI)).toFixed(1)}°，` +
+        `方位角 ${((ctx.config.launchAzimuth * 180) / Math.PI).toFixed(1)}°`
     } else {
       const vAir = velocityRelativeToAir(state)
       thrustDirEci = V.length(vAir) > 1e-6 ? V.normalize(vAir) : localUpAt(state.r)

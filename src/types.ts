@@ -385,6 +385,40 @@ export interface SimConfig {
    */
   pitchKickAngle: number
   /**
+   * 发射方位角 (rad)，正北为 0、顺时针为正（正东 = π/2），标准航向约定。
+   *
+   * **决定弹道往哪个方向飞**，是与 `pitchKickAngle`（决定弹道多平）正交的另一个
+   * 自由度。此前实现把 pitch kick 方向写死为正东，等价于本参数恒为 π/2——那不是
+   * "默认值"，是模型里根本没有这个自由度，导致回收目标点只能靠"碰巧在正东"来
+   * 够到（`SITES.droneShip` 固定经度 −76.5 造成的数百公里下程失配即源于此）。
+   *
+   * 只在 PITCH_KICK 阶段注入一次：引力转弯此后沿相对气流速度方向飞，方位由那次
+   * 初始扰动确定并保持，不需要逐周期再控。
+   */
+  launchAzimuth: number
+  /**
+   * ASDS 驳船站点。`null` 表示用 `SITES.droneShip` 的固定默认值。
+   *
+   * 真实任务是**按当次弹道去布放驳船**，不是让箭去够一个固定坐标——把它写死是
+   * 建模错误而非可调参数。实测固定在经度 −76.5（下程 402 km）时，箭落在驳船以东
+   * 297.8 km、南 5.9 km：偏差 99% 是下程失配，横向只有 6 km。用
+   * `sim/droneShipPlacement.ts::solveDroneShipSite` 解出来的位置在下程约 699 km，
+   * 正好落在真实 GTO 任务的 600~700 km 布放带内。
+   *
+   * 默认留 `null` 而不是启动时自动解算：解算要跑 3 次全流程仿真（约 4.5 s），
+   * 塞进 `createSimulation` 会让每次构造都付这个代价，也会让 `defaultSimConfig()`
+   * 不再是纯函数。由调用方（UI、验收测试）显式解一次再填进来。
+   */
+  droneShipSite: GeodeticSite | null
+  /**
+   * 载荷质量 (kg)，默认 `FALCON9.payloadMass`。
+   *
+   * **区分两种回收剖面的主要物理旋钮**：载荷越重，上升段同样的推进剂能换到的
+   * 速度越低、一级能留给回收的余料越少，重载荷任务因此只能走 ASDS。真实猎鹰 9 号
+   * 的 RTLS/ASDS 之分正是由载荷决定的，不是操作偏好。
+   */
+  payloadMass: number
+  /**
    * PITCH_KICK → GRAVITY_TURN 的退出阈值 (rad)：对地速度矢量偏离当地竖直的角度。
    *
    * ⚠️ **必须小于 pitchKickAngle 对应的渐近偏角**，否则该阶段永不退出。

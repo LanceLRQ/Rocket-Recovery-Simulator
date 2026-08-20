@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest'
+import { EARTH, SITES } from '@/core/constants'
+import { defaultSimConfig } from '@/vehicle/falcon9'
+import { createSimulation } from './simulation'
+import { offsetSite, solveDroneShipSite } from './droneShipPlacement'
+import type { GeodeticSite, SimConfig } from '@/types'
+
+const DEG = Math.PI / 180
+
+function asdsConfig(overrides: Partial<SimConfig> = {}): SimConfig {
+  return { ...defaultSimConfig(), recoveryMode: 'ASDS', ...overrides }
+}
+
+/** 跑完一次全流程，返回触地点相对目标站点的 ENU 偏移量 (m)。 */
+function missOf(config: SimConfig): number {
+  const sim = createSimulation(config)
+  for (let i = 0; i < 400_000 && sim.stopReason === null; i++) sim.step()
+  return Math.hypot(sim.derived.enuPosition.x, sim.derived.enuPosition.y)
+}
+
+describe('offsetSite', () => {
+  const base: GeodeticSite = { name: 'seed', latitude: 28.35, longitude: -76.5, elevation: 0 }
+
+  it('零偏移返回同一位置', () => {
+    const moved = offsetSite(base, 0, 0)
+    expect(moved.latitude).toBeCloseTo(base.latitude, 12)
+    expect(moved.longitude).toBeCloseTo(base.longitude, 12)
+  })
+
+  it('纯北向偏移只改纬度，且换算量级正确', () => {
+    const oneDegNorth = EARTH.equatorialRadius * DEG // 1° 纬度对应的弧长
+    const moved = offsetSite(base, 0, oneDegNorth)
+    expect(moved.latitude - base.latitude).toBeCloseTo(1, 6)
+    expect(moved.longitude).toBeCloseTo(base.longitude, 12)
+  })
+
+  it('纯东向偏移只改经度，且按 cosφ 收缩——同样的东向距离在高纬度对应更大的经度差', () => {
+    const arc = 100_000
+    const low = offsetSite({ ...base, latitude: 10 }, arc, 0)
+    const high = offsetSite({ ...base, latitude: 60 }, arc, 0)
+    expect(low.latitude).toBeCloseTo(10, 12)
+    expect(Math.abs(high.longitude - base.longitude)).toBeGreaterThan(Math.abs(low.longitude - base.longitude))
+  })
+
+  it('保留站点名与高程，除非显式改名', () => {
+    expect(offsetSite(base, 1000, 1000).name).toBe('seed')
+    expect(offsetSite(base, 1000, 1000, 'ASOG').name).toBe('ASOG')
+    expect(offsetSite(base, 1000, 1000).elevation).toBe(base.elevation)
+  })
+})
+
+describe('solveDroneShipSite', () => {
+  // 这些用例每条都要跑数次全流程仿真（单次约 1.5 s），是本仓库最慢的一组测试。
+  // 慢的是被测对象本身而不是测试写法：布放解算的定义就是"跑弹道看落在哪"。
+  const solved = solveDroneShipSite(asdsConfig())
+
+  it('★ 在迭代上限内收敛，残余落点偏移小于 100 m', () => {
+    expect(solved.converged, `残余 ${solved.residual.toFixed(0)} m`).toBe(true)
+    expect(solved.residual).toBeLessThan(100)
+  })
+
+  it('★ 解出的位置把 ASDS 落点偏差从数百公里压到百米级', () => {
+    const before = missOf(asdsConfig())
+    const after = missOf(asdsConfig({ droneShipSite: solved.site }))
+    expect(before).toBeGreaterThan(100_000) // 固定默认值下实测约 297.9 km
+    expect(after).toBeLessThan(100)
+  })
+
+  it('解出的下程距离落在真实 GTO 任务的驳船布放带（600~700 km）内', () => {
+    // 独立于解算器自身的合理性佐证：若某个建模错误把弹道带偏，这个量级会先失真。
+    const pad = SITES.launchPad
+    const dLon = (solved.site.longitude - pad.longitude) * DEG
+    const dLat = (solved.site.latitude - pad.latitude) * DEG
+    const east = dLon * EARTH.equatorialRadius * Math.cos(pad.latitude * DEG)
+    const north = dLat * EARTH.equatorialRadius
+    const downrange = Math.hypot(east, north)
+    expect(downrange).toBeGreaterThan(600_000)
+    expect(downrange).toBeLessThan(700_000)
+  })
+
+  it('发射方位角改变时解出的驳船位置随之改变——布放确实跟着弹道走', () => {
+    // 方位角 70° 比 90° 更偏北，驳船也应该更偏北。只跑 2 次迭代取方向性结论，
+    // 不要求收敛：这条断言要验的是"跟随"，不是"精度"。
+    const north70 = solveDroneShipSite(asdsConfig({ launchAzimuth: 70 * DEG }), { maxIterations: 2 }).site
+    expect(north70.latitude).toBeGreaterThan(solved.site.latitude)
+  })
+})
