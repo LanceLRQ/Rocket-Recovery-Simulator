@@ -3,6 +3,7 @@ import type { DerivedState, EnvironmentModel, SimConfig, Vec3, VehicleState } fr
 import { V, Q, solveQuarticReal } from '@/core/math'
 import { FALCON9, defaultSimConfig, engineIsp, engineThrust, massFlowRate } from '@/vehicle/falcon9'
 import {
+  applyLateralFeasibilityGate,
   applyThrustConstraints,
   createLandingGuidance,
   predictTouchdownVelocity,
@@ -289,6 +290,85 @@ describe('推力约束处理', () => {
     const up = V.create(0, 0, 1)
     const angle = V.angleBetween(result.aCmd, up)
     expect(angle).toBeLessThanOrEqual(baseInput.coneHalfAngleRad + 1e-6)
+  })
+})
+
+describe('ZEM/ZEV 横向可行性闸门', () => {
+  const CONE = (20 * Math.PI) / 180
+
+  /** 按闸门的输入口径构造一组自洽的 ZEM/ZEV 状态。 */
+  function gateCase(opts: {
+    rLat: number
+    vLat: number
+    tGo: number
+    vertical: number
+    maxAccelAvail: number
+  }) {
+    const r = V.create(opts.rLat, 0, 800)
+    const v = V.create(opts.vLat, 0, -60)
+    const aCmd = V.create(
+      (-6 * opts.rLat) / opts.tGo ** 2 - (4 * opts.vLat) / opts.tGo,
+      0,
+      opts.vertical,
+    )
+    return {
+      aCmd,
+      r,
+      v,
+      tGo: opts.tGo,
+      maxAccelAvail: opts.maxAccelAvail,
+      coneHalfAngleRad: CONE,
+    }
+  }
+
+  it('权能充裕时是恒等变换，不干扰 ZEM/ZEV 本身的最优性', () => {
+    // 横向需求 |chase|+|brake| = 6*20/100 + 4*2/10 = 1.2+0.8 = 2.0
+    // cap = min(25*tan20°=9.10, sqrt(30²-25²)=16.6) = 9.10，远超需求
+    const input = gateCase({ rLat: 20, vLat: 2, tGo: 10, vertical: 25, maxAccelAvail: 30 })
+    const result = applyLateralFeasibilityGate(input)
+    expect(result.gated).toBe(false)
+    expect(result.aCmd.x).toBeCloseTo(input.aCmd.x, 9)
+    expect(result.aCmd.y).toBeCloseTo(input.aCmd.y, 9)
+    expect(result.aCmd.z).toBeCloseTo(input.aCmd.z, 9)
+  })
+
+  it('★ 横向权能不足时，指令由"继续追点"翻转为"刹车"——正是失控模式的成因', () => {
+    // 复刻实测失效工况：距目标 1200m，已经以 67 m/s 冲向目标。
+    // 原始 ZEM/ZEV：chase = +72、brake = -26.8，合成 +45.2 —— 已经 67 m/s 了
+    // 还在继续加速，这就是"横向甩出去"的来源。
+    const input = gateCase({ rLat: -1200, vLat: 67, tGo: 10, vertical: 20, maxAccelAvail: 30 })
+    expect(input.aCmd.x).toBeGreaterThan(40) // 未闸门时确实还在加速
+
+    const result = applyLateralFeasibilityGate(input)
+    expect(result.gated).toBe(true)
+    // 刹车项优先拿满预算，追点项一分拿不到 → 横向指令与速度反向
+    expect(result.aCmd.x).toBeLessThan(0)
+    // cap = min(20*tan20°=7.28, sqrt(900-400)=22.36) = 7.28
+    expect(Math.abs(result.aCmd.x)).toBeCloseTo(20 * Math.tan(CONE), 6)
+  })
+
+  it('削减只发生在横向，竖直分量原样保留', () => {
+    const input = gateCase({ rLat: -1200, vLat: 67, tGo: 10, vertical: 20, maxAccelAvail: 30 })
+    const result = applyLateralFeasibilityGate(input)
+    expect(result.aCmd.z).toBe(input.aCmd.z)
+  })
+
+  it('竖直需求逼近满推力时横向配额被幅值锥压到零，而不是去挤占竖直', () => {
+    // vertical=29.9 已经几乎用满 maxAccelAvail=30：
+    // capByMagnitude = sqrt(30²-29.9²) ≈ 2.45，远小于 capByAngle = 29.9*tan20° ≈ 10.9
+    const input = gateCase({ rLat: -1200, vLat: 67, tGo: 10, vertical: 29.9, maxAccelAvail: 30 })
+    const result = applyLateralFeasibilityGate(input)
+    const lateral = Math.hypot(result.aCmd.x, result.aCmd.y)
+    expect(lateral).toBeLessThanOrEqual(Math.sqrt(30 ** 2 - 29.9 ** 2) + 1e-9)
+    // 合成幅值不超过可用值 → applyThrustConstraints 不需要再等比缩小
+    expect(V.length(result.aCmd)).toBeLessThanOrEqual(30 + 1e-6)
+  })
+
+  it('竖直分量不向上时不介入，交由方向锥按既有行为处理', () => {
+    const input = gateCase({ rLat: -1200, vLat: 67, tGo: 10, vertical: -5, maxAccelAvail: 30 })
+    const result = applyLateralFeasibilityGate(input)
+    expect(result.gated).toBe(false)
+    expect(result.aCmd).toEqual(input.aCmd)
   })
 })
 

@@ -147,6 +147,86 @@ export interface ThrustConstraintResult {
 }
 
 /**
+ * 推力方向锥半角（docs/03 5.3 节）。四处消费者必须同源：`applyThrustConstraints`
+ * 的实际约束、终端模式与 ZEM/ZEV 闸门的横向配额、以及点火判据的推力折减
+ * （`IGNITION_DECISION_THRUST_DERATE`）。任何一处单独漂移，都会让"决策时假设的
+ * 可用竖直推力"与"执行时真正拿到的"对不上——docs/06 链 3 记的就是这类不自洽。
+ */
+const THRUST_CONE_HALF_ANGLE = 20 * DEG
+
+export interface LateralGateInput {
+  /** ZEM/ZEV 原始指令，竖直分量原样透传 */
+  aCmd: Vec3
+  /** 相对目标的 ENU 位置（目标在原点） */
+  r: Vec3
+  /** ENU 速度 */
+  v: Vec3
+  tGo: number
+  /** 当前构型满推力可给出的加速度幅值 (m/s²) */
+  maxAccelAvail: number
+  coneHalfAngleRad: number
+}
+
+export interface LateralGateResult {
+  aCmd: Vec3
+  /** 横向需求是否超出可用权能而被削减 */
+  gated: boolean
+}
+
+/**
+ * ZEM/ZEV 横向可行性闸门：竖直是硬约束，横向只能拿剩下的；横向内部再按
+ * **先刹车、后追点**的优先级分配。
+ *
+ * 动机（实测复现，RTLS 全流程）：`applyThrustConstraints` 只约束方向锥角度与
+ * 合成幅值，两者都不区分"这份推力花在竖直还是横向"。落点误差没收敛时 ZEM/ZEV
+ * 的横向分量会长期顶格，幅值钳位再把整条指令**等比缩小**——被稀释的不只是
+ * 横向，连竖直分量也一起缩了。实测 `IGNITION_MARGIN_RESERVE=-50` 的工况：竖直
+ * 方向其实已经软着陆到 h=0/vv=-1 m/s，但 ZEM/ZEV 一路把横向速度累到 67 m/s，
+ * 箭体横着蹭过地面没触发触地判据，随后 1 台机节流下限 TWR≈1.01 又把它托起来。
+ *
+ * 这个"追一个追不到的目标、把自己甩出去"的模式，根源是 ZEM/ZEV 把两件优先级
+ * 完全不同的事塞进了同一个矢量。把它拆开（横向重力为零时是**精确恒等式**，
+ * 不是近似）：
+ *
+ *   a_lat = −6·r_lat/t²  −  4·v_lat/t
+ *           ╰─ 追点项 ─╯    ╰─ 刹车项 ─╯
+ *
+ * ⚠️ 不要凭直觉按 `6·ZEM/t²` 和 `−2·ZEV/t` 去拆。后者展开是 `+2·v_lat/t`，
+ * 方向**顺着**速度，根本不是刹车项；真正的 `−4·v_lat/t` 要把 ZEM 项里含
+ * `v·t` 的那部分合并进来才出现。按错误的拆法做优先级分配会把油门优先喂给
+ * 加速项，正好放大上面那个失效模式。
+ *
+ * 分配规则：横向预算先满足刹车项，剩下的才给追点项。这样横向速度越大、刹车
+ * 项越大、留给追点的越少——自带负反馈，横向速度不会再跑飞。权能充裕时两项
+ * 都原样通过，退化成原始 ZEM/ZEV，不影响它本来的最优性。
+ *
+ * 剩余量用标量差 `cap − |刹车|` 而不是矢量作差：两项方向不一致时这偏保守
+ * （三角不等式），但保守的方向是"少追一点点"，代价远小于"甩出去"。
+ */
+export function applyLateralFeasibilityGate(input: LateralGateInput): LateralGateResult {
+  const vertical = input.aCmd.z
+  // 竖直分量不向上时不介入：这时 20° 方向锥本身就会把整条指令判为越界，
+  // 交给 applyThrustConstraints 按既有行为处理。此处若强行按 tan 锥算，
+  // 只会得到零横向 + 朝下的退化指令，反而比原行为更糟。
+  if (vertical <= 0) return { aCmd: input.aCmd, gated: false }
+
+  const capByAngle = vertical * Math.tan(input.coneHalfAngleRad)
+  const capByMagnitude = Math.sqrt(Math.max(0, input.maxAccelAvail ** 2 - vertical ** 2))
+  const cap = Math.min(capByAngle, capByMagnitude)
+
+  const brake = V.create((-4 * input.v.x) / input.tGo, (-4 * input.v.y) / input.tGo, 0)
+  const chase = V.create((-6 * input.r.x) / input.tGo ** 2, (-6 * input.r.y) / input.tGo ** 2, 0)
+
+  const brakeClamped = V.clampMagnitude(brake, cap)
+  const remaining = Math.max(0, cap - V.length(brakeClamped))
+  const chaseClamped = V.clampMagnitude(chase, remaining)
+  const lateral = V.add(brakeClamped, chaseClamped)
+
+  const gated = V.length(brake) + V.length(chase) > cap + 1e-9
+  return { aCmd: V.create(lateral.x, lateral.y, vertical), gated }
+}
+
+/**
  * 把 ZEM/ZEV 给出的无约束加速度指令投影到执行机构能力范围内：
  * 先做方向锥约束（docs/03 5.3 节，防止过大倾角），再做幅值钳位。
  */
@@ -463,7 +543,7 @@ const ENGINE_DOWNSHIFT_HYSTERESIS = 20
  * 推力算——一旦真的点火，`compute()` 里 `applyThrustConstraints` 仍然按
  * 满推力算实际指令，折减只影响决策，不影响执行。
  */
-const IGNITION_DECISION_THRUST_DERATE = Math.cos(20 * DEG)
+const IGNITION_DECISION_THRUST_DERATE = Math.cos(THRUST_CONE_HALF_ANGLE)
 
 /**
  * 发动机台数选择——docs/06 "链 3" 记录的原始缺陷：`landingEngineCount` 曾经是
@@ -790,7 +870,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       // applyThrustConstraints 不需要再等比缩小，verticalAccelCmd 能被
       // 原样保留。
       const maxAccelAvail = (engineCount * perEngineThrust) / mass
-      const lateralCapByAngle = verticalAccelCmd * Math.tan(20 * DEG)
+      const lateralCapByAngle = verticalAccelCmd * Math.tan(THRUST_CONE_HALF_ANGLE)
       const lateralCapByMagnitude = Math.sqrt(Math.max(0, maxAccelAvail ** 2 - verticalAccelCmd ** 2))
       const lateralCap = Math.min(lateralCapByAngle, lateralCapByMagnitude)
       const lateralCmd = V.clampMagnitude(V.create(-TERMINAL_LATERAL_KP * v.x, -TERMINAL_LATERAL_KP * v.y, 0), lateralCap)
@@ -816,7 +896,19 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       const zemZev = zemZevAcceleration(r, v, g, tGoOut)
       zemMag = V.length(zemZev.zem)
       zevMag = V.length(zemZev.zev)
-      aCmd = zemZev.aCmd
+      // 横向可行性闸门（见 applyLateralFeasibilityGate 注释）。放在
+      // applyThrustConstraints 之前，是为了让"削减"发生在横向而不是等比缩小
+      // 整条指令——后者会把竖直分量一起稀释掉。
+      const gate = applyLateralFeasibilityGate({
+        aCmd: zemZev.aCmd,
+        r,
+        v,
+        tGo: tGoOut,
+        maxAccelAvail: (engineCount * perEngineThrust) / mass,
+        coneHalfAngleRad: THRUST_CONE_HALF_ANGLE,
+      })
+      if (gate.gated) saturated.push('lateral_authority')
+      aCmd = gate.aCmd
     }
 
     const thrustMinTotal = engineCount * perEngineThrust * ctx.config.throttleMin
@@ -826,7 +918,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       mass,
       minThrust: thrustMinTotal,
       maxThrust: thrustMaxTotal,
-      coneHalfAngleRad: 20 * DEG,
+      coneHalfAngleRad: THRUST_CONE_HALF_ANGLE,
     })
     saturated.push(...constrained.saturated)
 
