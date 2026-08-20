@@ -8,10 +8,12 @@ import { V, bisect } from '@/core/math'
 import { engineIsp, engineThrust, massFlowRate } from '@/vehicle/falcon9'
 import {
   attitudeFromEnuThrustDirection,
+  predictImpactPoint,
   predictStateAtAltitude,
   rk2BallisticStep,
   type BallisticState,
   type GuidanceContext,
+  type ImpactPrediction,
 } from './predictor'
 
 const ENGINE_COUNT = 3
@@ -163,24 +165,26 @@ export function solveEntryBurnDuration(
 }
 
 /**
- * 预报**下降段**穿过再入交接高度（70km）时的 ENU 速度矢量。
+ * 预报**下降段**穿过再入交接高度（70km）时的弹道状态。
  * 这条弹道在预报窗口内到不了交接高度时返回 null。
- *
- * 供滑行段提前摆好再入姿态使用，见 guidance/index.ts 的 COAST 分支。
  *
  * 两处实现要点：
  *
  * 1. **必须先滑过远地点**。predictStateAtAltitude 有一条"当前高度已低于目标
  *    就原样返回"的短路，而返场燃烧结束时箭体常常在 70km 以下**正在爬升**
  *    （返场弹道远地点在 180km 量级），直接调用会把交接点误判成当下这一刻。
- * 2. **步长取 5s 这个粗粒度是刻意的**。调用方每个制导周期都要问一次，用
- *    0.5s 步长跑完两三百秒的滑行段，成本会乘以制导频率累积到百万步量级。
- *    而这里只需要一个**方向**：滑行段在 70km 以上几乎无阻力，轨迹平滑，
- *    粗步长对速度方向的影响远小于姿态环本身的跟踪误差。
+ * 2. **步长可调，两个调用场景对精度的要求差一个量级**。姿态预摆只需要一个
+ *    方向（滑行段在 70km 以上几乎无阻力、轨迹平滑，粗步长的影响远小于姿态环
+ *    自身的跟踪误差），而返场落点预报要拿这里的**位置**继续往下积分，步长粗
+ *    了会直接变成落点偏差。默认取粗值服务前者，后者显式传细步长。
  */
-export function predictEntryInterfaceVelocity(initial: BallisticState, ctx: GuidanceContext): Vec3 | null {
-  const dt = 5
-  const maxTime = 900
+export function predictEntryInterfaceState(
+  initial: BallisticState,
+  ctx: GuidanceContext,
+  opts: { dt?: number; maxTime?: number } = {},
+): BallisticState | null {
+  const dt = opts.dt ?? 5
+  const maxTime = opts.maxTime ?? 900
   const site = ctx.targetSite
 
   let s = initial
@@ -191,7 +195,57 @@ export function predictEntryInterfaceVelocity(initial: BallisticState, ctx: Guid
   }
 
   const crossing = predictStateAtAltitude(s, ENTRY_TRIGGER_ALTITUDE, ctx.env, site, { dt, maxTime })
-  return crossing.reached ? crossing.state.velocity : null
+  return crossing.reached ? crossing.state : null
+}
+
+/**
+ * 预报下降段穿过再入交接高度时的 ENU 速度矢量。
+ * 供滑行段提前摆好再入姿态使用，见 guidance/index.ts 的 COAST 分支。
+ */
+export function predictEntryInterfaceVelocity(initial: BallisticState, ctx: GuidanceContext): Vec3 | null {
+  return predictEntryInterfaceState(initial, ctx)?.velocity ?? null
+}
+
+/**
+ * 把再入减速燃烧算进落点预报：滑过远地点 → 下降穿过 70km 交接高度 →
+ * 沿逆速度方向减速燃烧 burnDuration 秒 → 继续无动力弹道直到落地。
+ *
+ * 供返场目标函数使用（boostback.ts）。纯弹道预报会系统性高估射程——逆速度
+ * 减速让实际落点比弹道落点前移上千米，返场若瞄着弹道落点烧，等于把这段
+ * 前移量整个留给下游去补。
+ *
+ * **burnDuration 由调用方传入而不在这里反解**，两个原因：
+ * 1. 反解一次要跑十几趟燃烧+滑行积分，而返场目标函数每个制导周期要调用
+ *    八次（4 次有限差分 × 2 次牛顿迭代），成本会乘八。
+ * 2. 更要紧的是**数值**：solveEntryBurnDuration 的二分容差是 0.5s，把它塞进
+ *    目标函数意味着输出被量化到 0.5s 的台阶上。而返场的有限差分步长
+ *    DELTA_T_BURN 恰好也是 0.5s，落点对燃烧时长的敏感度可达 2~3 万 m/s
+ *    量级（见 boostback.ts 注释）——台阶跳变会直接污染雅可比。
+ * 调用方每周期解一次、在整个周期内冻结，既省成本又让目标函数保持光滑。
+ *
+ * 若给进来的状态**已经在交接高度以下且正在下降**，交接点就是此刻——减速燃烧
+ * 从当前状态起算，这是 predictEntryInterfaceState 的既有语义（见 entry.test.ts
+ * 对应用例），不是退化处理。
+ */
+export function predictImpactPointThroughEntryBurn(
+  initial: BallisticState,
+  burnDuration: number,
+  ctx: GuidanceContext,
+): ImpactPrediction {
+  // 交接点的位置要继续往下积分成落点，用与落点预报同量级的细步长。
+  const atInterface = predictEntryInterfaceState(initial, ctx, { dt: 0.5 })
+  if (atInterface === null) {
+    // 预报窗口内根本落不了地（例如轨迹接近水平）：没有交接点可言，退回纯弹道。
+    return predictImpactPoint(initial, ctx.env, ctx.targetSite)
+  }
+  const afterBurn = simulateEntryBurn(
+    atInterface.position,
+    atInterface.velocity,
+    atInterface.mass,
+    burnDuration,
+    ctx,
+  )
+  return predictImpactPoint({ ...afterBurn, t: atInterface.t }, ctx.env, ctx.targetSite)
 }
 
 /** 供状态机判断 COAST → ENTRY_BURN 转换：h < 70km 且预测 40km 处速度超限。 */

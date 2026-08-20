@@ -127,6 +127,40 @@ const PREDICT_POINTS = 100
 const PREDICT_INAPPLICABLE_PHASES = new Set<Phase>(['PRELAUNCH', 'TOUCHDOWN', 'FAILED'])
 
 /**
+ * 着陆点火高度余量 (m)，正值表示比解出的临界高度**更高**就点火。
+ *
+ * 要吸收的是三件预报器算不到的东西：判据评估的时间量化、阶段切换到指令真正
+ * 下达的延迟、以及发动机点火斜坡（`FALCON9.stage1.ignitionDelay` 0.5 s 内推力
+ * 从零爬到节流下限，预报器把点火当成瞬时满推）。
+ *
+ * 实测可行带（逐物理步评估判据）：
+ *
+ *   RTLS   +18 及以下  CRASH，触地 61.40 m/s（点晚了，减速来不及）
+ *          +22 ~ +50  触地 0.87 m/s ← 平台，取中点 36
+ *          +55 及以上  OUT_OF_FUEL（点早了，被 TWR>1 顶着悬停到烧干）
+ *   ASDS   +36 触地 61.18 · +60 触地 18.28 · +90 触地 7.61 · +120 起翻倒
+ *
+ * RTLS 平台内落点、余料、触地速度**逐位一致**（0.87 / 1213m / 2.74t）：点火高度
+ * 差出的近 30 m 被 ZEM/ZEV 的节流环整个吸收掉了，说明那是真平台，而不是若干个
+ * 碰巧都能落的孤立点。
+ *
+ * ⚠️ **两个模式取不同值本身就是一处待还的债**（docs/06 D9）。这个余量声称补偿的
+ * 三件事（时间量化、切换延迟、点火斜坡）都与弹道无关，真是那样就该是同一个数。
+ * 需要按模式分开，说明 `solveIgnitionAltitude` 还有一份**随弹道变化的系统性偏差**
+ * 被这个常数顺带吸收了——ASDS 到达时横向速度远高于 RTLS（触地 15 对 4~7 m/s），
+ * ZEM/ZEV 要拿竖直权能去补横向，而点火高度求解器并不建模这份消耗。正确的修法是
+ * 把横向需求算进求解器，而不是继续往这个常数上堆工况。这里如实记两个实测值，
+ * 不假装它是一个物理常数。
+ *
+ * ⚠️ 不能取太大。`minLandingTWR > 1` 意味着即使打到节流下限、净加速度仍向上：
+ * 一旦提前把垂直速度打到零，箭体只会被推着爬升直到燃料耗尽再自由落体砸毁，
+ * 这是**不可逆**的。宁可略晚也不能略早。
+ */
+function ignitionAltitudeReserve(mode: SimConfig['recoveryMode']): number {
+  return mode === 'RTLS' ? 36 : 90
+}
+
+/**
  * 按回收模式选择目标着陆站点：RTLS 用陆上着陆区，ASDS 用海上驳船。
  *
  * LZ-1 是真实存在的固定设施，写死是对的；驳船不是——它按每次任务的弹道布放，
@@ -202,30 +236,6 @@ export function createSimulation(config: SimConfig): Simulation {
    * 也让判据不依赖制导周期与状态机步进的相对时序。
    */
 
-  /**
-   * 点火高度余量 (m)，正值表示比解出的临界高度**更高**就点火。
-   *
-   * 要吸收的是三件预报器算不到的东西：判据评估的时间量化、阶段切换到指令真正
-   * 下达的延迟、以及发动机点火斜坡（`FALCON9.stage1.ignitionDelay` 0.5 s 内推力
-   * 从零爬到节流下限，预报器把点火当成瞬时满推）。
-   *
-   * 实测可行带（RTLS，200 Hz 判据）：
-   *
-   *   +12 及以下  CRASH，触地 61.96 m/s（点晚了）
-   *   +15        触地 1.90 m/s  ← **孤立点，不要取**
-   *   +20 ~ +45  触地 2.02 m/s  ← 平台，取中点 30
-   *   +50 及以上  OUT_OF_FUEL（点早了，被 TWR>1 顶着悬停到烧干）
-   *
-   * ⚠️ **+15 能压到 2.0 验收线以下，但它是假最优点**：夹在 +12 的坠毁与 +20 的
-   * 平台之间，离悬崖只有 3 m，且 1.90 与 2.02 在物理上是同一次着陆。取它等于
-   * 对着验收线调参（docs/06 经验第 25、30 条）。宁可如实报 2.02 不达标，也不要
-   * 一个贴着悬崖的"达标"。
-   *
-   * ⚠️ 不能取太大。`minLandingTWR > 1` 意味着即使打到节流下限、净加速度仍向上：
-   * 一旦提前把垂直速度打到零，箭体只会被推着爬升直到燃料耗尽再自由落体砸毁，
-   * 这是**不可逆**的。宁可略晚也不能略早。
-   */
-  const IGNITION_ALTITUDE_RESERVE = 90
   let ignitionLatched = false
 
   const telemetry = createTelemetryStore()
@@ -364,7 +374,7 @@ export function createSimulation(config: SimConfig): Simulation {
     if (
       !ignitionLatched &&
       Number.isFinite(ignitionAltitude) &&
-      derived.altitude <= ignitionAltitude + IGNITION_ALTITUDE_RESERVE
+      derived.altitude <= ignitionAltitude + ignitionAltitudeReserve(cfg.recoveryMode)
     ) {
       ignitionLatched = true
     }

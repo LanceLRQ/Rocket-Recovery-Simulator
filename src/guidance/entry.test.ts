@@ -8,9 +8,10 @@ import {
   solveEntryBurnDuration,
   speedAt40km,
   predictEntryInterfaceVelocity,
+  predictImpactPointThroughEntryBurn,
   ENTRY_VELOCITY_LIMIT,
 } from './entry'
-import { approximateFrames, type BallisticState, type GuidanceContext } from './predictor'
+import { approximateFrames, predictImpactPoint, type BallisticState, type GuidanceContext } from './predictor'
 
 function reentryEnvironment(densityScale = 1): EnvironmentModel {
   return {
@@ -234,5 +235,57 @@ describe('predictEntryInterfaceVelocity', () => {
     expect(v).not.toBeNull()
     expect(v!.x).toBeCloseTo(-150, 6)
     expect(v!.z).toBeCloseTo(-600, 6)
+  })
+})
+
+describe('predictImpactPointThroughEntryBurn', () => {
+  const ctx = makeCtx()
+  // 返场燃烧刚结束的典型状态：远地点之前、朝目标（ENU 原点）飞、还在爬升。
+  const afterBoostback: BallisticState = {
+    t: 0,
+    position: V.create(-150_000, 0, 90_000),
+    velocity: V.create(900, 0, 400),
+    mass: 45_000,
+  }
+
+  it('燃烧时长为 0 时还原成纯弹道预报，拼接代价在亚米级', () => {
+    // 这条守着"拆成滑行+燃烧+弹道三段"的实现没有在拼接处丢精度。不能要求
+    // 逐位一致：在 70km 处线性插值断开再重启 RK2，离散化必然与一次连续积分
+    // 略有出入。实测这条 18.4km 的弹道上差 0.23 m（相对 1.2e-5），量级远小于
+    // 预报器本身 0.5s 粗步长的误差，判据按"亚米级"立而不是按浮点相等立。
+    const withoutBurn = predictImpactPointThroughEntryBurn(afterBoostback, 0, ctx).point
+    const ballistic = predictImpactPoint(afterBoostback, ctx.env, ctx.targetSite).point
+    expect(Math.hypot(withoutBurn.x - ballistic.x, withoutBurn.y - ballistic.y)).toBeLessThan(1)
+  })
+
+  it('★ 算进再入减速后落点前移——正是纯弹道目标函数系统性高估射程的那一段', () => {
+    // 逆速度减速让弹道变短，落点比纯弹道预报更靠近出发点（x 更小）。
+    // 返场若瞄着纯弹道落点烧，等于把这段前移量整个留给下游去补：
+    // 逐阶段误差预算实测它在 RTLS 上独占 +1475 m（docs/06 E32）。
+    const ballistic = predictImpactPoint(afterBoostback, ctx.env, ctx.targetSite).point
+    const withBurn = predictImpactPointThroughEntryBurn(afterBoostback, 25, ctx).point
+    expect(withBurn.x).toBeLessThan(ballistic.x)
+  })
+
+  it('燃烧越久落点越靠前——目标函数对这个参数单调，不会给牛顿迭代喂反向梯度', () => {
+    const short = predictImpactPointThroughEntryBurn(afterBoostback, 10, ctx).point
+    const long = predictImpactPointThroughEntryBurn(afterBoostback, 30, ctx).point
+    expect(long.x).toBeLessThan(short.x)
+  })
+
+  it('已经在交接高度以下且正在下降时，减速从当前状态起算而不是被跳过', () => {
+    // 交接点已经过去，此刻就是它——与 predictEntryInterfaceState 的既有语义
+    // 一致（见上面那条"返回当前速度"的用例）。这里要挡住的是另一种写法：
+    // 把"高度已低于 70km"当成"这条弹道不经历再入点火"从而退回纯弹道，那会让
+    // 目标函数在穿越交接高度的瞬间跳变，正是返场牛顿迭代最怕的那种不连续。
+    const belowInterface: BallisticState = {
+      t: 0,
+      position: V.create(-30_000, 0, 20_000),
+      velocity: V.create(400, 0, -100),
+      mass: 45_000,
+    }
+    const viaEntry = predictImpactPointThroughEntryBurn(belowInterface, 25, ctx).point
+    const ballistic = predictImpactPoint(belowInterface, ctx.env, ctx.targetSite).point
+    expect(viaEntry.x).toBeLessThan(ballistic.x)
   })
 })

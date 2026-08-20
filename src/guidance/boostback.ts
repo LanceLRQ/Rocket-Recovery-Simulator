@@ -10,13 +10,9 @@
 import type { DerivedState, GuidanceCommand, GuidanceDebug, Vec3, VehicleState } from '@/types'
 import { DEG, V, clamp } from '@/core/math'
 import { engineIsp, engineThrust, massFlowRate } from '@/vehicle/falcon9'
-import {
-  attitudeFromEnuThrustDirection,
-  predictImpactPoint,
-  type BallisticState,
-  type GuidanceContext,
-} from './predictor'
+import { attitudeFromEnuThrustDirection, type BallisticState, type GuidanceContext } from './predictor'
 import { estimateBoostbackDeltaV } from './ascent'
+import { predictEntryInterfaceState, predictImpactPointThroughEntryBurn, solveEntryBurnDuration } from './entry'
 
 const ENGINE_COUNT = 3
 const BURN_STEP_DT = 0.2 // s，燃烧段积分步长，比预报器 0.5s 更细——推力量级远大于阻力，步长太粗会明显偏航
@@ -96,17 +92,17 @@ function thrustDirection(r: Vec3, thetaBb: number, psiBb: number): Vec3 {
 }
 
 /**
- * 燃烧 tBurn 秒（3 台机满推，方向由 thetaBb 决定）后转入无动力弹道，
- * 返回预报落点（ENU，z=0）。燃烧段用简单欧拉步（BURN_STEP_DT 已经比较细，
- * 且燃烧段远短于预报器 600s 的时间尺度，无需 RK2 的额外精度）。
+ * 燃烧 tBurn 秒（3 台机满推，方向由 thetaBb 决定），返回燃烧结束时的弹道状态。
+ * 燃烧段用简单欧拉步（BURN_STEP_DT 已经比较细，且燃烧段远短于预报器 600s 的
+ * 时间尺度，无需 RK2 的额外精度）。
  */
-function predictBurnImpactPoint(
+function simulateBoostbackBurn(
   r: Vec3,
   v: Vec3,
   mass: number,
   x: BoostbackSolution,
   ctx: GuidanceContext,
-): Vec3 {
+): BallisticState {
   let pos = V.clone(r)
   let vel = V.clone(v)
   let m = mass
@@ -133,23 +129,26 @@ function predictBurnImpactPoint(
     remaining -= dt
   }
 
-  const ballistic: BallisticState = { t: 0, position: pos, velocity: vel, mass: m }
+  return { t: 0, position: pos, velocity: vel, mass: m }
+}
 
-  // ⚠️ 这里瞄的是**纯弹道**落点，没有把途中的再入减速燃烧算进去，是一处已知的
-  // 未建模项：逆速度减速会让弹道变短、落点系统性前移。逐阶段误差预算实测它
-  // 独占 **+1475 m**（ENTRY_BURN 入口 716m → AERO_DESCENT 入口 2190m），是当前
-  // 落点误差的最大单项。
-  //
-  // 补它的代码写过也测过（`entry.ts::predictImpactPointThroughEntryBurn` 那一版），
-  // 落点确实从 2048 砍到 1096 m，但**着陆段吸收不了随之而来的弹道位移**：到达
-  // 状态几乎没变（745m/340m/s 对 770m/348m/s，需要减速 77.6 对 78.6 m/s²），
-  // 点火余量却扫不出任何可落的值，触地竖直速度从 2.02 退化到 48~122 m/s。
-  // 根因是着陆段是 3 台机自杀燃烧、节流下限 TWR 恒为 3.0，可行窗口窄于一个采样
-  // 格点，现有的 2.02 m/s 是"某个格点碰巧落在窗口里"而非余量（docs/06 E29/E31）。
-  //
-  // **先让着陆段有真实余量（降低到达速度到单台机可用），再回来补这一项。**
-  // 顺序反了只会用一个更大的回归换一个更小的改善。
-  return predictImpactPoint(ballistic, ctx.env, ctx.targetSite).point
+/**
+ * 返场目标函数：燃烧 tBurn 秒后的预报落点（ENU，z=0）。
+ *
+ * 落点预报把途中的再入减速燃烧算进去（见 predictImpactPointThroughEntryBurn）。
+ * 曾经这里瞄的是纯弹道落点，逐阶段误差预算实测这一处未建模项独占 **+1475 m**
+ * （ENTRY_BURN 入口 716m → AERO_DESCENT 入口 2190m），是落点误差的最大单项。
+ */
+function predictBurnImpactPoint(
+  r: Vec3,
+  v: Vec3,
+  mass: number,
+  x: BoostbackSolution,
+  entryBurnDuration: number,
+  ctx: GuidanceContext,
+): Vec3 {
+  const ballistic = simulateBoostbackBurn(r, v, mass, x, ctx)
+  return predictImpactPointThroughEntryBurn(ballistic, entryBurnDuration, ctx).point
 }
 
 interface Vec2 {
@@ -179,12 +178,13 @@ function newtonStep(
   r: Vec3,
   v: Vec3,
   mass: number,
+  entryBurnDuration: number,
   ctx: GuidanceContext,
 ): { next: BoostbackSolution; residual: number } {
-  const f0 = predictBurnImpactPoint(r, v, mass, x, ctx)
-  const f1 = predictBurnImpactPoint(r, v, mass, { ...x, tBurn: x.tBurn + DELTA_T_BURN }, ctx)
-  const f2 = predictBurnImpactPoint(r, v, mass, { ...x, thetaBb: x.thetaBb + DELTA_THETA }, ctx)
-  const f3 = predictBurnImpactPoint(r, v, mass, { ...x, psiBb: x.psiBb + DELTA_PSI }, ctx)
+  const f0 = predictBurnImpactPoint(r, v, mass, x, entryBurnDuration, ctx)
+  const f1 = predictBurnImpactPoint(r, v, mass, { ...x, tBurn: x.tBurn + DELTA_T_BURN }, entryBurnDuration, ctx)
+  const f2 = predictBurnImpactPoint(r, v, mass, { ...x, thetaBb: x.thetaBb + DELTA_THETA }, entryBurnDuration, ctx)
+  const f3 = predictBurnImpactPoint(r, v, mass, { ...x, psiBb: x.psiBb + DELTA_PSI }, entryBurnDuration, ctx)
 
   const residual = magnitude2(f0)
   if (residual < CONVERGE_THRESHOLD) return { next: x, residual }
@@ -279,10 +279,23 @@ export function createBoostbackGuidance(ctx: GuidanceContext): BoostbackGuidance
     }
     lastT = state.t
 
+    // 再入燃烧时长每周期解一次并在本周期内冻结（理由见
+    // predictImpactPointThroughEntryBurn 注释：省八倍成本，且避免二分容差
+    // 的台阶跳变污染有限差分雅可比）。用本周期起始解跑出的弹道来解算，
+    // 相当于把"解燃烧时长"与"解返场控制量"拆成跨周期的不动点迭代——
+    // 返场解收敛时这一项自然也收敛。
+    const atInterface = predictEntryInterfaceState(simulateBoostbackBurn(r, v, mass, solution, ctx), ctx, {
+      dt: 0.5,
+    })
+    const entryBurnDuration =
+      atInterface === null
+        ? 0
+        : solveEntryBurnDuration(atInterface.position, atInterface.velocity, atInterface.mass, ctx).tBurn
+
     let residual = Number.NaN
     let iterations = 0
     for (let i = 0; i < MAX_ITERATIONS_PER_CYCLE; i++) {
-      const step = newtonStep(solution, r, v, mass, ctx)
+      const step = newtonStep(solution, r, v, mass, entryBurnDuration, ctx)
       residual = step.residual
       iterations++
       if (step.next === solution) break // 已收敛或雅可比奇异，本周期到此为止
