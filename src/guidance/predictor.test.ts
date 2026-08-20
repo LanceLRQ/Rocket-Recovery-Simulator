@@ -23,14 +23,50 @@ function idealEnvironment(g = 9.81): EnvironmentModel {
   }
 }
 
+// 大多数既有用例的场景是 x=y=0（正上方自由落体）或水平距离相对地球半径
+// （R=6,378,137m）可忽略，此时地心重力方向修正的水平分量严格为零或极小，
+// 科氏项量级 1e-4~1e-3 rad/s，对短时预报影响很小——这些用例数值上不受影响。
+// 站点取赤道零经度：east/north/up 与 ECI 坐标轴直接对齐，便于手算核对。
+const testSite: GeodeticSite = { name: 'test', latitude: 0, longitude: 0, elevation: 0 }
+
 describe('rk2BallisticStep', () => {
   it('单步自由落体的竖直分量匹配抛体运动解析解', () => {
     const env = idealEnvironment(9.81)
     const s0 = { t: 0, position: V.create(0, 0, 100), velocity: V.zero(), mass: 1000 }
-    const s1 = rk2BallisticStep(s0, env, 1.0)
-    // z(t) = z0 - 0.5*g*t^2
+    const s1 = rk2BallisticStep(s0, env, testSite, 1.0)
+    // z(t) = z0 - 0.5*g*t^2（x=y=0 时地心重力方向退化为竖直，与旧模型一致）
     expect(s1.position.z).toBeCloseTo(100 - 0.5 * 9.81 * 1, 6)
     expect(s1.velocity.z).toBeCloseTo(-9.81 * 1, 6)
+  })
+
+  it('重力水平分量：远离原点的物体一步之后被拉向原点竖轴（velocity.x 为负）', () => {
+    const env = idealEnvironment(9.81)
+    const s0 = { t: 0, position: V.create(100_000, 0, 50_000), velocity: V.zero(), mass: 1000 }
+    const s1 = rk2BallisticStep(s0, env, testSite, 1.0)
+    // 旧的平面重力模型这一项恒为 0，这条断言能真正抓住回归
+    expect(s1.velocity.x).toBeLessThan(0)
+  })
+
+  it('科里奥利偏转：北半球站点、纯北向速度一步之后产生东向（+x）速度分量', () => {
+    const env = idealEnvironment(9.81)
+    const northSite: GeodeticSite = { name: 'north30', latitude: 30, longitude: 0, elevation: 0 }
+    const s0 = { t: 0, position: V.create(0, 0, 10_000), velocity: V.create(0, 200, 0), mass: 1000 }
+    const s1 = rk2BallisticStep(s0, env, northSite, 1.0)
+    expect(s1.velocity.x).toBeGreaterThan(0)
+  })
+
+  it('原点正上方退化：x=y=0 时重力水平分量为零，与旧的平面模型一致', () => {
+    // 站点特意取北极（纬度 90°）：此时 Ω_enu=(0,0,Ω) 与纯竖直速度共线，
+    // cross(Ω_enu, (0,0,vz)) 恒为零矢量，科氏项对本用例贡献严格为 0——
+    // 这样断言的 0 只反映"重力水平分量"本身，不会被科氏项的耦合污染
+    // （赤道站点会污染：见下面科氏偏转用例的推导，vz 会通过科氏项耦合出
+    // x 方向的微小分量，此处刻意换站点绕开这个耦合，不是放宽精度）。
+    const poleSite: GeodeticSite = { name: 'pole', latitude: 90, longitude: 0, elevation: 0 }
+    const env = idealEnvironment(9.81)
+    const s0 = { t: 0, position: V.create(0, 0, 50_000), velocity: V.zero(), mass: 1000 }
+    const s1 = rk2BallisticStep(s0, env, poleSite, 1.0)
+    expect(s1.velocity.x).toBeCloseTo(0, 9)
+    expect(s1.velocity.y).toBeCloseTo(0, 9)
   })
 })
 
@@ -39,20 +75,29 @@ describe('predictImpactPoint', () => {
     const env = idealEnvironment(9.81)
     const h0 = 2000
     const s0 = { t: 0, position: V.create(0, 0, h0), velocity: V.zero(), mass: 1000 }
-    const result = predictImpactPoint(s0, env)
+    const result = predictImpactPoint(s0, env, testSite)
     const tExpected = Math.sqrt((2 * h0) / 9.81)
     expect(result.reachedGround).toBe(true)
     expect(result.timeToImpact).toBeCloseTo(tExpected, 1)
     expect(result.point.z).toBe(0)
   })
 
-  it('理想环境下抛体运动水平落点匹配 vx * t', () => {
+  it('理想环境下抛体运动水平落点匹配 vx * t（计入科氏对有效重力的一阶修正）', () => {
     const env = idealEnvironment(9.81)
     const h0 = 500
     const vx = 120
     const s0 = { t: 0, position: V.create(0, 0, h0), velocity: V.create(vx, 0, 0), mass: 1000 }
-    const result = predictImpactPoint(s0, env)
-    const tExpected = Math.sqrt((2 * h0) / 9.81)
+    const result = predictImpactPoint(s0, env, testSite)
+    // 旧断言用纯 t=sqrt(2h0/g) 算 tExpected，本用例原先按此断言，容差 toBeCloseTo(_,0)（±0.5m）。
+    // 加入科氏后实测漂移到 1212.62m（旧解析解给出 1211.57m，差 1.05m，超出原容差）。
+    // 物理原因：testSite 在赤道，Ω_enu=(0,Ω,0)（纯 north 分量）；水平速度 vx 与科氏项
+    // 耦合出竖直加速度修正 a_z += 2Ω·vx（推导见 predictor.ts ballisticAccel 的科氏项），
+    // 等效把重力削弱为 g_eff = g - 2Ω·vx ≈ 9.7925（vx 在下落过程中变化很小，一阶近似
+    // 视为常量），落地时间相应变长，水平位移变大。用 g_eff 重新算出的 t_expected 使
+    // vx*t_expected=1212.65m，与实测 1212.62m 只差 0.03m，在容差内——drift 已被解释，
+    // 不是放宽精度掩盖问题。
+    const gEff = 9.81 - 2 * EARTH.rotationRate * vx
+    const tExpected = Math.sqrt((2 * h0) / gEff)
     expect(result.point.x).toBeCloseTo(vx * tExpected, 0)
     expect(result.point.y).toBeCloseTo(0, 6)
   })
@@ -60,7 +105,7 @@ describe('predictImpactPoint', () => {
   it('已经在地面或以下时立即返回当前水平位置', () => {
     const env = idealEnvironment(9.81)
     const s0 = { t: 0, position: V.create(50, 30, 0), velocity: V.create(1, 1, -1), mass: 1000 }
-    const result = predictImpactPoint(s0, env)
+    const result = predictImpactPoint(s0, env, testSite)
     expect(result.reachedGround).toBe(true)
     expect(result.timeToImpact).toBe(0)
     expect(result.point).toEqual({ x: 50, y: 30, z: 0 })
@@ -69,7 +114,7 @@ describe('predictImpactPoint', () => {
   it('速度接近水平、maxTime 内无法落地时如实报告 reachedGround=false', () => {
     const env = idealEnvironment(0.0001) // 近似零重力
     const s0 = { t: 0, position: V.create(0, 0, 100), velocity: V.create(50, 0, 0), mass: 1000 }
-    const result = predictImpactPoint(s0, env, { maxTime: 5 })
+    const result = predictImpactPoint(s0, env, testSite, { maxTime: 5 })
     expect(result.reachedGround).toBe(false)
   })
 
@@ -80,8 +125,8 @@ describe('predictImpactPoint', () => {
       dragAcceleration: (_alt, speed) => 0.02 * speed * speed,
     }
     const s0 = { t: 0, position: V.create(0, 0, 1000), velocity: V.create(100, 0, 0), mass: 1000 }
-    const noDrag = predictImpactPoint(s0, envNoDrag)
-    const withDrag = predictImpactPoint(s0, envDrag)
+    const noDrag = predictImpactPoint(s0, envNoDrag, testSite)
+    const withDrag = predictImpactPoint(s0, envDrag, testSite)
     expect(withDrag.point.x).toBeLessThan(noDrag.point.x)
   })
 })
@@ -90,7 +135,7 @@ describe('predictStateAtAltitude', () => {
   it('理想环境下自由落体穿过目标高度的时间与速度匹配解析解', () => {
     const env = idealEnvironment(9.81)
     const s0 = { t: 0, position: V.create(0, 0, 5000), velocity: V.zero(), mass: 1000 }
-    const result = predictStateAtAltitude(s0, 2000, env)
+    const result = predictStateAtAltitude(s0, 2000, env, testSite)
     const tExpected = Math.sqrt((2 * (5000 - 2000)) / 9.81)
     const vExpected = 9.81 * tExpected
     expect(result.reached).toBe(true)
@@ -102,7 +147,7 @@ describe('predictStateAtAltitude', () => {
   it('目标高度已经低于当前高度时立即返回', () => {
     const env = idealEnvironment(9.81)
     const s0 = { t: 0, position: V.create(0, 0, 100), velocity: V.zero(), mass: 1000 }
-    const result = predictStateAtAltitude(s0, 5000, env)
+    const result = predictStateAtAltitude(s0, 5000, env, testSite)
     expect(result.reached).toBe(true)
     expect(result.state).toBe(s0)
   })

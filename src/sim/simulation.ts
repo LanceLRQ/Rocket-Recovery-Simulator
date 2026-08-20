@@ -451,7 +451,7 @@ export function createSimulation(config: SimConfig): Simulation {
 
       const points: Vec3[] = [V.clone(s.position)]
       for (let i = 0; i < PREDICT_POINTS && s.position.z > 0; i++) {
-        s = rk2BallisticStep(s, env, dt)
+        s = rk2BallisticStep(s, env, targetSite, dt)
         points.push(V.clone(s.position))
       }
       return points

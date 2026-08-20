@@ -69,7 +69,7 @@ export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuid
     const mass = derived.mass
     const q = derived.dynamicPressure
 
-    const prediction = predictImpactPoint({ t: 0, position: r, velocity: v, mass }, ctx.env)
+    const prediction = predictImpactPoint({ t: 0, position: r, velocity: v, mass }, ctx.env, ctx.targetSite)
     const e = V.negate(prediction.point) // 目标在原点：误差 = 0 - 预报落点
     const impactPointError = V.length(e)
     const tGo = Math.max(prediction.timeToImpact, 0.5)

@@ -134,7 +134,7 @@ function predictBurnImpactPoint(
   }
 
   const ballistic: BallisticState = { t: 0, position: pos, velocity: vel, mass: m }
-  return predictImpactPoint(ballistic, ctx.env).point
+  return predictImpactPoint(ballistic, ctx.env, ctx.targetSite).point
 }
 
 interface Vec2 {

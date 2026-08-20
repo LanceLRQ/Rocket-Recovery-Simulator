@@ -70,7 +70,7 @@ function simulateEntryBurn(
 /** 燃烧 burnDuration 秒后继续无动力下坠，返回到达 40km 高度时的速度大小 (m/s)。 */
 export function speedAt40km(position: Vec3, velocity: Vec3, mass: number, burnDuration: number, ctx: GuidanceContext): number {
   const afterBurn = simulateEntryBurn(position, velocity, mass, burnDuration, ctx)
-  const crossing = predictStateAtAltitude(afterBurn, TARGET_ALTITUDE, ctx.env)
+  const crossing = predictStateAtAltitude(afterBurn, TARGET_ALTITUDE, ctx.env, ctx.targetSite)
   return V.length(crossing.state.velocity)
 }
 
@@ -92,7 +92,7 @@ function predictPeakDynamicPressureAfterBurn(afterBurn: BallisticState, ctx: Gui
   let peak = 0.5 * density0 * V.lengthSq(s.velocity)
   const steps = PEAK_Q_SCAN_HORIZON / PEAK_Q_SCAN_DT
   for (let i = 0; i < steps; i++) {
-    s = rk2BallisticStep(s, ctx.env, PEAK_Q_SCAN_DT)
+    s = rk2BallisticStep(s, ctx.env, ctx.targetSite, PEAK_Q_SCAN_DT)
     if (s.position.z <= 0) break
     // 高度判定必须先于动压采样：粗步长（0.5s×数百 m/s）可能一步就跨过
     // TARGET_ALTITUDE，若先采样再判定，会把"已经越过交接高度之后"那个点
@@ -169,6 +169,7 @@ export function shouldTriggerEntryBurn(derived: DerivedState, ctx: GuidanceConte
     { t: 0, position: derived.enuPosition, velocity: derived.enuVelocity, mass: derived.mass },
     TARGET_ALTITUDE,
     ctx.env,
+    ctx.targetSite,
   )
   return V.length(crossing.state.velocity) > ENTRY_VELOCITY_LIMIT
 }

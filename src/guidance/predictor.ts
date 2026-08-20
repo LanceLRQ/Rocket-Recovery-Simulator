@@ -1,8 +1,8 @@
 /**
  * 共用弹道预报器。
  *
- * 只考虑重力与阻力（无动力弹道），用粗步长 RK2 在 ENU 近场平面近似下预报轨迹。
- * boostback.ts 的落点反解、aeroDescent.ts 的落点误差都基于它。
+ * 只考虑重力（含地心方向修正与科里奥利）与阻力（无动力弹道），用粗步长 RK2
+ * 预报轨迹。boostback.ts 的落点反解、aeroDescent.ts 的落点误差都基于它。
  *
  * 制导计算全部在 ENU 系进行（docs/03 第 0 节），位置/速度以目标着陆点为原点，
  * z 分量即海拔高度。这里刻意不复用 core/integrator.ts 的 rk4Step/rk2Step——
@@ -13,6 +13,7 @@
 
 import type { EnvironmentModel, GeodeticSite, Quat, SimConfig, Vec3 } from '@/types'
 import { DEG, Q, V } from '@/core/math'
+import { EARTH } from '@/core/constants'
 
 // ============================================================
 // 制导上下文（guidance/index.ts 与各子模块共用，定义在此避免循环 import）
@@ -54,25 +55,58 @@ export interface BallisticState {
   mass: number
 }
 
-function ballisticAccel(state: BallisticState, env: EnvironmentModel): Vec3 {
+/**
+ * 弹道预报的参考系修正。
+ *
+ * ENU 是站心系：原点在着陆点、随地球自转。旧实现把它当平面惯性系处理——
+ * 重力恒为 (0,0,-g)、无科氏项——对预报 300+ 秒、横跨 100+ km 的返场弹道
+ * 来说这个近似本身就是主误差源。判决性对照（滑行段无推力，起点取 COAST
+ * 入口真实状态，终点比对 6-DOF 实际穿越 70km 的位置）：
+ *
+ *   平面重力+无科氏（旧实现）        7.18 km
+ *   仅补地心重力方向                 3.95 km
+ *   仅补科里奥利                     6.16 km
+ *   仅补离心                         6.98 km
+ *   地心重力方向 + 科里奥利（本实现） 2.86 km
+ *   再加离心                         2.82 km
+ *
+ * 离心项只贡献 0.04km（已被 gravityMagnitude 给出的有效重力吸收），
+ * 相对两项主修正可忽略——这里测过、故意不做，不是漏做。
+ */
+function ballisticAccel(state: BallisticState, env: EnvironmentModel, site: GeodeticSite): Vec3 {
   const altitude = Math.max(0, state.position.z)
   const g = env.gravityMagnitude(altitude)
   const speed = V.length(state.velocity)
   const dragMag = env.dragAcceleration(altitude, speed, state.mass)
   const dragAccel = speed > 1e-9 ? V.scale(V.normalize(state.velocity), -dragMag) : V.zero()
-  return V.add(V.create(0, 0, -g), dragAccel)
+
+  // (a) 重力指向地心，而非恒为 -z。ENU 原点在着陆点地表，地心在 ENU 系下
+  // 位于 (0, 0, -R)：箭体偏离着陆点上空越远，重力的水平分量越明显，
+  // 旧实现漏掉这一项会让预报的水平航程系统性偏大。
+  const { x, y, z } = state.position
+  const toCenter = V.create(-x, -y, -(EARTH.equatorialRadius + z))
+  const gravityAccel = V.scale(V.normalize(toCenter), g)
+
+  // (b) 科里奥利加速度 a_cor = -2·Ω×v。ENU 随地球自转，Ω 在 ENU 分量下
+  // 由站点纬度决定（自转轴沿地理北极方向，投影到 east/north/up 只剩
+  // north、up 两个分量，east 分量恒为零）。
+  const phi = site.latitude * DEG
+  const omegaEnu = V.create(0, EARTH.rotationRate * Math.cos(phi), EARTH.rotationRate * Math.sin(phi))
+  const coriolisAccel = V.scale(V.cross(omegaEnu, state.velocity), -2)
+
+  return V.add(V.add(gravityAccel, dragAccel), coriolisAccel)
 }
 
-/** RK2（中点法）弹道预报单步，仅重力 + 阻力。 */
-export function rk2BallisticStep(state: BallisticState, env: EnvironmentModel, dt: number): BallisticState {
-  const a0 = ballisticAccel(state, env)
+/** RK2（中点法）弹道预报单步，重力（地心方向）+ 科氏 + 阻力。 */
+export function rk2BallisticStep(state: BallisticState, env: EnvironmentModel, site: GeodeticSite, dt: number): BallisticState {
+  const a0 = ballisticAccel(state, env, site)
   const midState: BallisticState = {
     t: state.t + dt / 2,
     position: V.add(state.position, V.scale(state.velocity, dt / 2)),
     velocity: V.add(state.velocity, V.scale(a0, dt / 2)),
     mass: state.mass,
   }
-  const aMid = ballisticAccel(midState, env)
+  const aMid = ballisticAccel(midState, env, site)
   return {
     t: state.t + dt,
     position: V.add(state.position, V.scale(midState.velocity, dt)),
@@ -103,6 +137,7 @@ export interface ImpactPrediction {
 export function predictImpactPoint(
   initial: BallisticState,
   env: EnvironmentModel,
+  site: GeodeticSite,
   opts: { dt?: number; maxTime?: number } = {},
 ): ImpactPrediction {
   const dt = opts.dt ?? 0.5
@@ -119,7 +154,7 @@ export function predictImpactPoint(
 
   let s = initial
   while (s.t - initial.t < maxTime) {
-    const next = rk2BallisticStep(s, env, dt)
+    const next = rk2BallisticStep(s, env, site, dt)
     if (next.position.z <= 0) {
       // 整步跨越地面时线性插值到 z=0，避免落点因粗步长而产生台阶误差
       const denom = s.position.z - next.position.z
@@ -158,6 +193,7 @@ export function predictStateAtAltitude(
   initial: BallisticState,
   targetAltitude: number,
   env: EnvironmentModel,
+  site: GeodeticSite,
   opts: { dt?: number; maxTime?: number } = {},
 ): AltitudeCrossing {
   const dt = opts.dt ?? 0.5
@@ -167,7 +203,7 @@ export function predictStateAtAltitude(
 
   let s = initial
   while (s.t - initial.t < maxTime) {
-    const next = rk2BallisticStep(s, env, dt)
+    const next = rk2BallisticStep(s, env, site, dt)
     if (next.position.z <= targetAltitude) {
       const denom = s.position.z - next.position.z
       const frac = denom > 1e-9 ? (s.position.z - targetAltitude) / denom : 1
