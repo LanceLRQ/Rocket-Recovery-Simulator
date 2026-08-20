@@ -13,7 +13,7 @@
 | [05-implementation-plan.md](./05-implementation-plan.md) | 任务分解、并发派工、验收标准 | 施工计划与质量门禁 |
 | [06-open-issues.md](./06-open-issues.md) | **当前进度、契约债务、待办、已修正的规格错误** | **活文档 —— 开新会话或接手时先读这一篇** |
 | [07-references.md](./07-references.md) | 外部参考资料索引，含核验状态标注 | 查证某个判断的外部依据；`references/` 存许可证允许再分发的原文 |
-| [08-aero-descent-trim-feedforward.md](./08-aero-descent-trim-feedforward.md) | 气动下降段配平前馈改造方案（**已诊断，未实施**） | 当前唯一未达标项（落点偏差）的动手前方案 |
+| [08-aero-descent-trim-feedforward.md](./08-aero-descent-trim-feedforward.md) | 气动下降段配平前馈改造方案（**已实施**，见 06 文档 E35） | 落点偏差 1166 → 399 m 的方案与实施记录；含两处被实测推翻的原始结论 |
 
 ## 项目定位
 

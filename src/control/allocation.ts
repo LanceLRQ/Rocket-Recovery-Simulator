@@ -12,6 +12,7 @@
 import type { Vec3 } from '@/types'
 import { V, clamp, smoothstep } from '@/core/math'
 import { FALCON9 } from '@/vehicle/falcon9'
+import { gridfinDeflectionsForMoment, gridfinMoment } from '@/vehicle/aeroModel'
 
 export interface AllocationInput {
   /** 来自 control/attitude.ts 的角加速度指令 (rad/s²) */
@@ -60,12 +61,21 @@ function tvcAxis(
 const GRIDFIN_Q_LOW = 1_000 // Pa，docs/03 4.3 & 7 节
 const GRIDFIN_Q_HIGH = 5_000
 
-/** 单轴栅格翼力矩能力：两片对置偏转到最大角，line-lift 近似 L=q̄·S·Cl_α·δ。 */
-function gridfinAxisCapacity(dynamicPressure: number): number {
-  const { area, liftSlope, maxDeflect, armFromCoM } = FALCON9.gridFin
-  return 2 * dynamicPressure * area * liftSlope * maxDeflect * armFromCoM
-}
+/**
+ * 栅格翼展开比例：控制层看不到真实的展开进度（登记为 D7），只能按"已展开完成"
+ * 处理。`gridfinDeployed` 为 false 时权重本就是 0，不会走到这里。
+ */
+const GRIDFIN_DEPLOY_RATIO = 1
 
+/**
+ * 栅格翼分配：力矩指令经 `gridfinDeflectionsForMoment` 反解成 4 片偏角，
+ * 超限时**整组等比缩放**（保持力矩方向不变），达成力矩再由正向模型算回来。
+ *
+ * ⚠️ 反解与达成量都必须走 physics/aerodynamics.ts 的那一对函数。这里曾经自己
+ * 写过一份"单轴力臂力 = 2·q̄·S·Cl_α·arm"的系数，比物理模型大一倍——分配层
+ * 以为自己给出了 16000 N·m，箭体实际只收到 8000 N·m，且传给 RCS 的残差按虚高
+ * 值扣减，导致后级也少补（D10）。同一个物理问题只能有一处答案。
+ */
 function gridfinAllocate(
   residual: Vec3,
   weight: number,
@@ -73,36 +83,20 @@ function gridfinAllocate(
 ): { deflections: [number, number, number, number]; achieved: Vec3; saturated: boolean } {
   if (weight <= 1e-6) return { deflections: [0, 0, 0, 0], achieved: V.zero(), saturated: false }
 
-  const capacity = gridfinAxisCapacity(dynamicPressure)
-  const { maxDeflect, armFromCoM, area, liftSlope } = FALCON9.gridFin
-  const perAxisForce = 2 * dynamicPressure * area * liftSlope * armFromCoM
   const desired = V.scale(residual, weight)
+  const raw = gridfinDeflectionsForMoment(desired, dynamicPressure, GRIDFIN_DEPLOY_RATIO)
 
-  const deflectFor = (component: number) => (perAxisForce > 1e-6 ? clamp(component / perAxisForce, -maxDeflect, maxDeflect) : 0)
-  const dRoll = deflectFor(desired.x)
-  const dPitch = deflectFor(desired.y)
-  const dYaw = deflectFor(desired.z)
+  const maxDeflect = FALCON9.gridFin.maxDeflect
+  const maxAbs = Math.max(Math.abs(raw[0]), Math.abs(raw[1]), Math.abs(raw[2]), Math.abs(raw[3]))
+  const saturated = maxAbs > maxDeflect
+  const scale = saturated ? maxDeflect / maxAbs : 1
+  const deflections: [number, number, number, number] = [raw[0] * scale, raw[1] * scale, raw[2] * scale, raw[3] * scale]
 
-  let d1 = dRoll + dPitch
-  let d2 = dRoll + dYaw
-  let d3 = dRoll - dPitch
-  let d4 = dRoll - dYaw
-  const maxAbs = Math.max(Math.abs(d1), Math.abs(d2), Math.abs(d3), Math.abs(d4))
-  let saturated = false
-  let achieved = desired
-  if (maxAbs > maxDeflect) {
-    const scale = maxDeflect / maxAbs
-    d1 *= scale
-    d2 *= scale
-    d3 *= scale
-    d4 *= scale
-    achieved = V.scale(desired, scale)
-    saturated = true
+  return {
+    deflections,
+    achieved: gridfinMoment(deflections, dynamicPressure, GRIDFIN_DEPLOY_RATIO),
+    saturated,
   }
-  // 幅值兜底：即使未触发整组缩放，desired 也不应超过物理能力上限
-  achieved = V.clampMagnitude(achieved, capacity)
-
-  return { deflections: [d1, d2, d3, d4], achieved, saturated }
 }
 
 const RCS_DEADBAND_FRACTION = 0.05 // 工程近似：把 0.5° 姿态死区折算成力矩死区的比例，见文件头说明

@@ -54,6 +54,39 @@ function availableAngularAccel(derived: DerivedState, cmd: GuidanceCommand, conf
   return (rcsTorque + tvcTorque) / inertia
 }
 
+/**
+ * 栅格翼最终指令 = **配平前馈 + 姿态闭环分配**，两者相加而非二选一。
+ *
+ * 前馈（`cmd.gridfinCmd`，只有气动下降段有值）负责把工作点搬到配平位置，
+ * 闭环只处理它周围的残差。这里曾经把前馈整个丢掉，理由写的是"姿态闭环优先级
+ * 高于转向前馈，用闭环结果更安全"——那是个假二选一：PD 结构上守不住非零配平
+ * 攻角（稳态 `α_act/α_cmd = I·Kp/(I·Kp + q̄·C)` 随动压塌向零），丢掉前馈就是
+ * 让 PD 独自对抗整个气动恢复力矩，20 km 以下实测攻角被压到 0.2°，横向权能
+ * 完全用不上（docs/08）。
+ *
+ * **先相加、后限幅**：反过来会让前馈在饱和时被闭环悄悄吃掉。超限时整组等比
+ * 缩放，保持合成力矩方向不变——逐片钳位会扭转方向。
+ */
+function combineGridfinCommand(
+  feedback: [number, number, number, number],
+  feedforward: [number, number, number, number] | undefined,
+): [number, number, number, number] {
+  if (feedforward === undefined) return feedback
+
+  const sum: [number, number, number, number] = [
+    feedback[0] + feedforward[0],
+    feedback[1] + feedforward[1],
+    feedback[2] + feedforward[2],
+    feedback[3] + feedforward[3],
+  ]
+  const maxDeflect = FALCON9.gridFin.maxDeflect
+  const maxAbs = Math.max(Math.abs(sum[0]), Math.abs(sum[1]), Math.abs(sum[2]), Math.abs(sum[3]))
+  if (maxAbs <= maxDeflect) return sum
+
+  const scale = maxDeflect / maxAbs
+  return [sum[0] * scale, sum[1] * scale, sum[2] * scale, sum[3] * scale]
+}
+
 export function createController(config: SimConfig): Controller {
   function compute(state: VehicleState, derived: DerivedState, cmd: GuidanceCommand): ActuatorCommand {
     const attitude = computeAttitudeTorque({
@@ -95,12 +128,7 @@ export function createController(config: SimConfig): Controller {
       engineCount: throttleResult.engineCount,
       gimbalPitch: allocation.gimbalPitch,
       gimbalYaw: allocation.gimbalYaw,
-      // GuidanceCommand.gridfinCmd（aeroDescent.ts 的开环转向前馈）不在此直接
-      // 采用：气动下降段栅格翼是唯一的姿态控制手段，姿态闭环的优先级高于
-      // 转向前馈，用 allocateControl 的闭环分配结果作为最终执行指令更安全；
-      // gridfinCmd 保留在 GuidanceCommand 里供 UI 面板展示制导层的转向意图。
-      // 见任务报告"关键设计决策"一节。
-      gridfin: allocation.gridfin,
+      gridfin: gridfinDeployed ? combineGridfinCommand(allocation.gridfin, cmd.gridfinCmd) : allocation.gridfin,
       rcsTorque: allocation.rcsTorque,
       // 与传给 allocateControl 的 gridfinDeployed 同源：级间分离后即展开。
       deployGridfins: gridfinDeployed,

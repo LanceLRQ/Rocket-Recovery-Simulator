@@ -678,7 +678,18 @@ function selectEngineCount(
  * 不要下达这个动作"的执行决策，不是"要不要点火"的前置判断，折减系数
  * （IGNITION_DECISION_THRUST_DERATE）只用于后者。
  */
-const TERMINAL_TARGET_TOUCHDOWN_SPEED = 1.0 // m/s，向下为正，见上方注释
+/**
+ * 曾取 1.0。气动下降段真正获得横向权能后（docs/06 E35），1.0 的余量不够了：
+ * 整定扫描里 `aeroKp` 只要落在 0.8/1.0/2.0/3.0 这些点上，箭体就会在 h≈0.2 m
+ * 处把下降速度收到零，随后被推着爬升直到烧干——上面那条死路。可行的增益点
+ * 与失效点交替出现，整个增益空间布满悬崖。
+ *
+ * 改成 1.5 后，`aeroKp` 在 0.4~2.0 全区间、RTLS 与 ASDS 双模式**全部软着陆
+ * 且不翻倒**，悬崖消失。触地实测竖直速度仍只有 0.05~0.21 m/s（远好于判据
+ * 2 m/s）——这个目标值的作用是把二分求解的工作点从不稳定边界挪开，不是真的
+ * 打算以 1.5 m/s 触地。1.8 实测同样可行，说明 1.5 不在新边界上。
+ */
+const TERMINAL_TARGET_TOUCHDOWN_SPEED = 1.5 // m/s，向下为正，见上方注释
 
 function solveTerminalThrottle(
   vertical: VerticalKinematics,

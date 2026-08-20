@@ -1,0 +1,122 @@
+/**
+ * 载具气动模型：攻角、法向力、压心力矩与栅格翼控制力矩的**唯一**实现。
+ *
+ * 为什么住在 vehicle/ 而不是 physics/：这三层都要用同一套换算——
+ *
+ * - `physics/aerodynamics.ts` 正向算力与力矩；
+ * - `control/allocation.ts` 反解姿态闭环需要的栅格翼偏角；
+ * - `guidance/aeroDescent.ts` 反解配平前馈的偏角。
+ *
+ * 而 docs/04 §8 的依赖矩阵禁止 guidance/control 依赖 physics。气动系数
+ * （`normalForceCoefficient` / `centerOfPressureRatio`）本就在 vehicle 层，
+ * 把由它们导出的力矩模型放在同一层，三方都能合法引用。
+ *
+ * ⚠️ **同一个物理问题只能有一处答案。** 控制分配曾经自己写过一份
+ * "单轴力臂力 = 2·q̄·S·Cl_α·arm"，比 physics 的正向模型大一倍——分配层以为
+ * 自己给出了 16000 N·m，箭体实际只收到 8000 N·m，且传给 RCS 的残差按虚高值
+ * 扣减，后级跟着少补（docs/06 D10）。新增调用方一律走本文件，不要再抄系数。
+ */
+
+import type { Vec3 } from '@/types'
+import { V } from '@/core/math'
+import { FALCON9, centerOfPressureRatio, normalForceCoefficient } from './falcon9'
+
+/** 箭体 +X 轴，即箭体纵轴在 BODY 系下的固定表示。 */
+export const X_AXIS: Vec3 = { x: 1, y: 0, z: 0 }
+
+/**
+ * 攻角 (rad)：箭体纵轴（一条线，不分箭头/箭尾）与气流的夹角，折入 [0, π/2]。
+ *
+ * 上升段箭头迎风、再入/着陆段箭尾迎风，两种姿态下都应得到同一套小攻角物理，
+ * 且 normalForceCoefficient 的细长体近似公式本身只在 [0, π/2] 内有意义。
+ */
+export function angleOfAttackFromBodyAirflow(vAirBody: Vec3): number {
+  const rawAngle = V.angleBetween(X_AXIS, vAirBody)
+  return rawAngle <= Math.PI / 2 ? rawAngle : Math.PI - rawAngle
+}
+
+/**
+ * 法向力 (N，BODY 系)：**反抗**横流（气流垂直于箭体轴的速度分量），
+ * 大小为 CN(α)·q̄·S_ref。
+ *
+ * 与横流同向意味着对侧滑做正功、凭空注入能量，且会把力矩符号整体翻转，
+ * 使静稳定性反号——气动力恒为阻碍相对运动的力。
+ */
+export function normalForceBody(vAirBody: Vec3, dynamicPressure: number): Vec3 {
+  const cn = normalForceCoefficient(angleOfAttackFromBodyAirflow(vAirBody))
+  const crossflowDir = V.normalize({ x: 0, y: vAirBody.y, z: vAirBody.z })
+  return V.scale(crossflowDir, -cn * dynamicPressure * FALCON9.stage1.refArea)
+}
+
+/**
+ * 压心到质心的力臂 (m，BODY 系)。两者均以"距箭底"表示，沿 +X（箭底→箭头）。
+ *
+ * 力臂只在纵轴上有分量，意味着压心视为恰好位于纵轴上——轴向力与力臂共线，
+ * 对质心不产生力矩，只有法向力参与力矩计算。
+ */
+export function aeroLeverArm(mach: number, comOffset: number): Vec3 {
+  return { x: centerOfPressureRatio(mach) * FALCON9.stage1.length - comOffset, y: 0, z: 0 }
+}
+
+/**
+ * 箭体压心法向力对质心产生的力矩 (N·m，BODY 系)，**不含**栅格翼控制力矩。
+ *
+ * 力矩方向只取决于横流方向与力臂符号，与气流从箭头还是箭尾来无关；但"哪个
+ * 方向算恢复"随姿态而反：压心在质心之后（cp − com > 0）时，箭尾朝前是恢复
+ * 力矩、箭头朝前是发散力矩。这正是猎鹰 9 号必须箭尾朝前再入、而上升段只能
+ * 靠 TVC 稳定的物理原因，见 aerodynamics.test.ts 的静稳定性用例组。
+ */
+export function bodyAeroMoment(vAirBody: Vec3, mach: number, dynamicPressure: number, comOffset: number): Vec3 {
+  return V.cross(aeroLeverArm(mach, comOffset), normalForceBody(vAirBody, dynamicPressure))
+}
+
+/**
+ * 栅格翼单位偏角的力矩系数 k (N·m/rad)：力矩 = k · (dRoll, dPitch, dYaw)。
+ *
+ * docs/03 第 4.2 节的量级近似。按 deployRatio 线性折减：未完全展开的栅格翼
+ * 气动有效面积不足，力矩贡献连续过渡，而非展开/未展开的布尔跳变。
+ */
+function gridfinMomentGain(dynamicPressure: number, deployRatio: number): number {
+  const { area, liftSlope, armFromCoM } = FALCON9.gridFin
+  return dynamicPressure * area * liftSlope * armFromCoM * deployRatio
+}
+
+/**
+ * 4 片栅格翼偏角 → BODY 系控制力矩 (N·m)。四片按差动/同向组合分别产生
+ * 滚转/俯仰/偏航力矩。
+ *
+ * ⚠️ 这是**唯一**的栅格翼力矩模型。控制分配（control/allocation.ts）与制导层
+ * 的配平前馈都必须经由本函数及其逆函数换算，不得各自重写一份系数——两处
+ * 曾经对"单轴力臂力"各写各的，控制分配比物理真值大了一倍（见 docs/06 D10）。
+ */
+export function gridfinMoment(
+  deflections: [number, number, number, number],
+  dynamicPressure: number,
+  deployRatio: number,
+): Vec3 {
+  const [d1, d2, d3, d4] = deflections
+  const k = gridfinMomentGain(dynamicPressure, deployRatio)
+  return {
+    x: k * ((d1 + d2 + d3 + d4) / 4),
+    y: k * ((d1 - d3) / 2),
+    z: k * ((d2 - d4) / 2),
+  }
+}
+
+/**
+ * `gridfinMoment` 的**精确逆**：解出产生指定力矩所需的 4 片偏角 (rad)。
+ * 不做限幅——限幅策略（整组等比缩放 / 逐片钳位）由调用方按用途决定。
+ */
+export function gridfinDeflectionsForMoment(
+  momentBody: Vec3,
+  dynamicPressure: number,
+  deployRatio: number,
+): [number, number, number, number] {
+  const k = gridfinMomentGain(dynamicPressure, deployRatio)
+  if (k <= 1e-9) return [0, 0, 0, 0]
+  const dRoll = momentBody.x / k
+  const dPitch = momentBody.y / k
+  const dYaw = momentBody.z / k
+  return [dRoll + dPitch, dRoll + dYaw, dRoll - dPitch, dRoll - dYaw]
+}
+

@@ -1,10 +1,14 @@
 /**
  * 气动下降段制导（docs/03 第 4 节）：无动力段唯一的控制手段是 4 片栅格翼。
- * 落点误差 → 比例导引横向加速度指令 → 攻角/倾侧角 → 4 片偏角。
+ * 落点误差 → 比例导引横向加速度指令 → 攻角/倾侧角 → 指令姿态 → 配平前馈偏角。
+ *
+ * 末尾那一步是 docs/08 补上的：姿态给出去还不够，PD 结构上守不住非零配平攻角，
+ * 必须同时把抵消气动恢复力矩的栅格翼偏角一并算出来，作为前馈叠加到闭环分配上。
  */
 
 import type { DerivedState, GuidanceCommand, GuidanceDebug, Vec3, VehicleState } from '@/types'
-import { DEG, V, clamp } from '@/core/math'
+import { DEG, Q, V, clamp } from '@/core/math'
+import { bodyAeroMoment, gridfinDeflectionsForMoment } from '@/vehicle/aeroModel'
 import { FALCON9, normalForceCoefficient } from '@/vehicle/falcon9'
 import { attitudeFromEnuThrustDirection, predictImpactPoint, type GuidanceContext } from './predictor'
 import { createLandingGuidance, type LandingGuidance } from './landing'
@@ -42,17 +46,59 @@ export interface GridfinAllocation {
 }
 
 /**
- * 栅格翼 4 片偏角反解（docs/03 4.2 节），这里只用攻角/倾侧角构造一个无滚转
- * 分量的前馈估计——真正的姿态闭环力矩分配（含滚转、饱和后残差转移）是
- * control/allocation.ts 的职责，两者的关系见任务报告"关键设计决策"一节。
+ * 配平前馈的求解动压。**结果与动压无关**，取 1 Pa 只是避开 0/0：
+ *
+ * ```
+ * q̄·S_fin·Cl_α·δ·arm  =  q̄·S_ref·CN(α)·|cp − com|   → q̄ 两边约掉
+ * ```
+ *
+ * 恢复力矩与栅格翼力矩都正比于 q̄，配平偏角只取决于攻角与几何（压心随马赫数
+ * 移动、质心随推进剂消耗变化）。在这里显式取单位动压，让"与 q̄ 无关"这件事
+ * 在代码里是可见的，而不是靠调用方记得约分。
+ *
+ * ⚠️ docs/08 曾把左边写成 `2·S_fin`（抄自 control/allocation.ts 当时的错误
+ * 系数，即 D10），据此算出的配平需求整体只有真值的一半，得出"最坏工况 15.2°、
+ * 全部落在 20° 限幅内"的结论。实测正好差一倍：跨音速下约 10° 攻角就打满 20°，
+ * 质心偏低时 8° 即饱和。这也是本函数不自己写解析式、而是调正向模型精确逆的原因。
  */
-export function allocateGridfins(aoaCmd: number, bankAngle: number): GridfinAllocation {
+const TRIM_REFERENCE_Q = 1
+
+/**
+ * 栅格翼展开比例：制导层看不到真实展开进度（D7）。气动下降段远在分离后 2 s
+ * 的展开耗时之外，按已展开完成处理。
+ */
+const TRIM_DEPLOY_RATIO = 1
+
+/**
+ * 配平前馈：解出把箭体**稳在**指令姿态所需的 4 片栅格翼偏角（docs/08）。
+ *
+ * 箭尾朝前再入时压心在质心之后，气动恢复力矩像一个刚度正比于动压的弹簧，把
+ * 攻角拉回零。PD 姿态环原理上守不住非零配平攻角——稳态解
+ * `α_act/α_cmd = I·Kp/(I·Kp + q̄·C)` 随动压塌向零，这是控制律结构缺一项，
+ * 不是增益没调好。本函数补的就是缺的那一项：抵消恢复力矩，让 PD 只需处理残差。
+ *
+ * 取指令姿态（而非当前姿态）下的气流，因为配平量是**目标工作点**上的平衡控制；
+ * 用当前姿态算会退化成又一路反馈。
+ *
+ * 偏角由 `gridfinDeflectionsForMoment` 反解，它是 `vehicle/aeroModel.ts` 正向
+ * 力矩模型的精确逆——符号与系数不可能与物理层走样，这是本前馈唯一安全的构造
+ * 方式（开环注入的符号错误会主动把箭体推离指令攻角，且动压越高错得越狠）。
+ */
+export function trimGridfinDeflections(vAirBodyCmd: Vec3, mach: number, comOffset: number): GridfinAllocation {
+  const restoring = bodyAeroMoment(vAirBodyCmd, mach, TRIM_REFERENCE_Q, comOffset)
+  const raw = gridfinDeflectionsForMoment(V.negate(restoring), TRIM_REFERENCE_Q, TRIM_DEPLOY_RATIO)
+
   const maxDeflect = FALCON9.gridFin.maxDeflect
-  const raw = clamp(aoaCmd, -maxDeflect, maxDeflect)
-  const saturated = Math.abs(aoaCmd) > maxDeflect
-  const pitch = raw * Math.cos(bankAngle)
-  const yaw = raw * Math.sin(bankAngle)
-  return { deflections: [pitch, yaw, -pitch, -yaw], saturated }
+  const maxAbs = Math.max(Math.abs(raw[0]), Math.abs(raw[1]), Math.abs(raw[2]), Math.abs(raw[3]))
+  const saturated = maxAbs > maxDeflect
+  // 整组等比缩放而非逐片钳位：4 片偏角是一个力矩矢量的分解，逐片钳位会扭转
+  // 合成力矩的方向，等比缩放只减幅值。
+  const scale = saturated ? maxDeflect / maxAbs : 1
+
+  return {
+    deflections: [raw[0] * scale, raw[1] * scale, raw[2] * scale, raw[3] * scale],
+    saturated,
+  }
 }
 
 export interface AeroDescentGuidance {
@@ -93,13 +139,22 @@ export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuid
     const retroDir = V.negate(velDir)
     const bankAxis = V.create(Math.sin(bankAngle), Math.cos(bankAngle), 0)
     const bankAxisPerp = V.normalize(V.rejectFrom(bankAxis, velDir))
+    // 箭头要倾向 aLatCmd 的**反方向**。气动法向力产生在"速度前端倾向的那一侧"：
+    // 飞机箭头朝前，抬头得到向上的升力；本级箭尾朝前，速度前端是**箭尾**，
+    // 于是箭头朝东倾 = 箭尾朝西倾 = 气动力向西。把箭头朝指令方向倾会得到
+    // 精确反向的横向力（实测 cos = −1.000），是 docs/08 未能诊断出的真正根因。
     const thrustDirEnu =
       V.lengthSq(bankAxisPerp) > 1e-9
-        ? V.normalize(V.add(V.scale(retroDir, Math.cos(aoaCmd)), V.scale(bankAxisPerp, Math.sin(aoaCmd))))
+        ? V.normalize(V.sub(V.scale(retroDir, Math.cos(aoaCmd)), V.scale(bankAxisPerp, Math.sin(aoaCmd))))
         : retroDir
     const qCmd = attitudeFromEnuThrustDirection(thrustDirEnu, ctx.targetSite, state.t, ctx.frames)
 
-    const allocation = allocateGridfins(aoaCmd, bankAngle)
+    // 配平前馈在**指令姿态**下求解：把 vAir 转进 qCmd 的体轴系，解出稳住这个
+    // 姿态所需的偏角。derived.enuVelocity 已扣除地球自转牵连，等于零风条件下的
+    // vAir（physics/rigidbody.ts 与 frames.airRelativeVelocity 同源），制导层
+    // 与预报器一样不建模风。
+    const vAirBodyCmd = Q.rotateInverse(qCmd, ctx.frames.enuVectorToEci(v, ctx.targetSite, state.t))
+    const allocation = trimGridfinDeflections(vAirBodyCmd, derived.mach, derived.comOffset)
     if (allocation.saturated) saturated.push('gridfin_limit')
 
     const ignitionMargin = landing.ignitionMargin(derived)

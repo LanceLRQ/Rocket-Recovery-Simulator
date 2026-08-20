@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import type { Vec3 } from '@/types'
 import { V } from '@/core/math'
+import { gridfinMoment } from '@/vehicle/aeroModel'
 import { FALCON9 } from '@/vehicle/falcon9'
 import { allocateControl, type AllocationInput } from './allocation'
 
@@ -104,5 +106,65 @@ describe('allocateControl', () => {
     expect(halfArm.saturated).toEqual([])
     // 若实现仍在用固定的 TVC_ARM_LENGTH 常量，两者摆角会完全相等，本断言必失败
     expect(halfArm.gimbalPitch).toBeCloseTo(fullArm.gimbalPitch * 2, 6)
+  })
+})
+
+/**
+ * 分配层声称达成的栅格翼力矩，必须与箭体实际收到的力矩逐比特一致。
+ *
+ * 回归用例：这里曾经自己写过一份"单轴力臂力 = 2·q̄·S·Cl_α·arm"的系数，比
+ * vehicle/aeroModel.ts 的正向模型大一倍——分配层以为给出了 16000 N·m，箭体
+ * 实际只收到 8000 N·m，栅格翼权能凭空少一半；更糟的是传给 RCS 的残差按虚高值
+ * 扣减，后级也跟着少补（docs/06 D10）。
+ *
+ * 缺陷能长期存活，是因为两处各自内部自洽：分配层的单元测试只验它自己的算术，
+ * 物理层的只验它自己的力矩，没有一条用例把两边接起来。本用例就是那条接缝。
+ */
+describe('栅格翼分配与物理力矩模型同口径', () => {
+  function gridfinCase(angularAccelCmd: Vec3, dynamicPressure = 20_000) {
+    return allocateControl(
+      baseInput({
+        angularAccelCmd,
+        inertia: V.create(93_000, 5_080_000, 5_080_000),
+        comOffset: 18.7,
+        dynamicPressure,
+        engineCount: 0,
+        throttle: 0,
+        gridfinDeployed: true,
+      }),
+    )
+  }
+
+  it('★ 三个通道分别加指令，达成力矩与 gridfinMoment 正向模型完全一致', () => {
+    for (const cmd of [V.create(0, 0.002, 0), V.create(0, 0, 0.002), V.create(0.01, 0, 0)]) {
+      const r = gridfinCase(cmd)
+      const actual = gridfinMoment(r.gridfin, 20_000, 1)
+      expect(actual.x, `roll @ ${JSON.stringify(cmd)}`).toBeCloseTo(r.achievedTorque.x, 6)
+      expect(actual.y, `pitch @ ${JSON.stringify(cmd)}`).toBeCloseTo(r.achievedTorque.y, 6)
+      expect(actual.z, `yaw @ ${JSON.stringify(cmd)}`).toBeCloseTo(r.achievedTorque.z, 6)
+    }
+  })
+
+  it('★ 未饱和时，箭体实收力矩就等于力矩指令——不多不少', () => {
+    const inertia = V.create(93_000, 5_080_000, 5_080_000)
+    const cmd = V.create(0, 0.002, 0)
+    const r = gridfinCase(cmd)
+    expect(r.saturated).toEqual([])
+
+    // 关键在于左边取正向模型算出的**实收**力矩，而不是 achievedTorque——
+    // 旧实现的 achievedTorque 是它自己以为的值，两边都错才会一致，这条断言
+    // 必须绕过它才能真正咬住 D10。
+    expect(gridfinMoment(r.gridfin, 20_000, 1).y).toBeCloseTo(inertia.y * cmd.y, 6)
+  })
+
+  it('饱和时整组等比缩放，合成力矩方向不变、只是幅值不足', () => {
+    const r = gridfinCase(V.create(0, 0.5, 0.5))
+    expect(r.saturated).toContain('gridfin_limit')
+    for (const d of r.gridfin) expect(Math.abs(d)).toBeLessThanOrEqual(FALCON9.gridFin.maxDeflect + 1e-9)
+
+    const actual = gridfinMoment(r.gridfin, 20_000, 1)
+    // 指令是 y/z 等量，缩放只减幅值，两个通道仍应相等且同号
+    expect(actual.y).toBeCloseTo(actual.z, 6)
+    expect(actual.y).toBeGreaterThan(0)
   })
 })
