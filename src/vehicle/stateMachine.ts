@@ -181,11 +181,22 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
       // 在此区间外推会给出巨大的错误加速度），大气模型也会外推出荒谬的密度，
       // 状态在几十步内爆炸成 Infinity，掩盖真正的失效原因。
       //
-      // 要求 verticalSpeed < 0 是为了排除发射台上的初始时刻（此时高度恰为 0
-      // 而箭体尚未离地），终态阶段则不再重复判定。
+      // ⚠️ 排除"发射台上高度恰为 0"要按**阶段**做，不能按速度符号做。
+      //
+      // 原实现要求 `verticalSpeed < 0`，副作用是**下降段的箭体穿过地面再弹回来
+      // 不算触地**：实测着陆燃烧把箭体刹到 h=0 时竖直速度已经转成 +4 m/s（向上），
+      // 判据不认，仿真继续飞它——箭体被 minLandingTWR>1 顶着一路爬回 969 m，
+      // 单台机 40% 节流烧到燃料耗尽，最后自由落体砸出 122 m/s。真实结果是一次
+      // 4 m/s 的硬着陆，却被记成坠毁，把着陆段的整定完全带偏。
+      // （同一个洞在 ZEM/ZEV 横向失控那轮也显形过：箭体横着蹭过地面不触发。）
+      //
+      // 物理上 h ≤ 0 就是接地了，与此刻往哪个方向动无关。唯一的例外是箭体还在
+      // 发射台上没离地——那只发生在 PRELAUNCH 与 LIFTOFF（该阶段跨 0~500m）。
+      // 这两个阶段仍保留速度符号判据，好让"点火后掉回发射台"这种真失效被抓到。
+      const onPad = state.phase === 'PRELAUNCH' || state.phase === 'LIFTOFF'
       if (
         derived.altitude <= 0 &&
-        derived.verticalSpeed < 0 &&
+        (!onPad || derived.verticalSpeed < 0) &&
         state.phase !== 'PRELAUNCH' &&
         state.phase !== 'TOUCHDOWN' &&
         state.phase !== 'FAILED'

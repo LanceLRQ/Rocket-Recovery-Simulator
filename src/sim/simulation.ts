@@ -106,6 +106,9 @@ const TELEMETRY_STEP_INTERVAL = Math.round(1 / (TIMING.telemetryHz * TIMING.phys
  */
 const ACCUMULATOR_EPSILON = 1e-9
 
+/** 低于此高度时着陆制导按物理步频率运行，见 step() 内的说明。 */
+const TERMINAL_GUIDANCE_ALTITUDE = 20 // m
+
 // ============================================================
 // 注入判据与预测轨迹参数
 // ============================================================
@@ -222,7 +225,7 @@ export function createSimulation(config: SimConfig): Simulation {
    * 一旦提前把垂直速度打到零，箭体只会被推着爬升直到燃料耗尽再自由落体砸毁，
    * 这是**不可逆**的。宁可略晚也不能略早。
    */
-  const IGNITION_ALTITUDE_RESERVE = 30
+  const IGNITION_ALTITUDE_RESERVE = 90
   let ignitionLatched = false
 
   const telemetry = createTelemetryStore()
@@ -334,7 +337,13 @@ export function createSimulation(config: SimConfig): Simulation {
 
     tick++
 
-    if (tick % GUIDANCE_STEP_INTERVAL === 0) {
+    // 着陆终末段把制导提到物理步频率。10 Hz 在这里比过程本身还慢：实测箭体从
+    // h=1.98m/vv=17m/s 到 h=0.09m/vv=2m/s 只用 0.2 s，一个制导周期就跨掉其中一半，
+    // 最后一次油门指令按 1.98 m 算出、生效时箭体已在 0.3 m。对上游各段 10 Hz
+    // 完全够用（弹道时间尺度是几十到几百秒），只有这最后两三米不够。
+    const terminalApproach =
+      (state.phase === 'LANDING_BURN' || state.phase === 'LEG_DEPLOY') && derived.altitude < TERMINAL_GUIDANCE_ALTITUDE
+    if (tick % GUIDANCE_STEP_INTERVAL === 0 || terminalApproach) {
       command = guidance.compute(state, derived)
       telemetry.pushDecision(
         formatDecision(state.t, state.phase, command.debug, command.throttle, command.engineCount),

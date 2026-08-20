@@ -134,6 +134,21 @@ function predictBurnImpactPoint(
   }
 
   const ballistic: BallisticState = { t: 0, position: pos, velocity: vel, mass: m }
+
+  // ⚠️ 这里瞄的是**纯弹道**落点，没有把途中的再入减速燃烧算进去，是一处已知的
+  // 未建模项：逆速度减速会让弹道变短、落点系统性前移。逐阶段误差预算实测它
+  // 独占 **+1475 m**（ENTRY_BURN 入口 716m → AERO_DESCENT 入口 2190m），是当前
+  // 落点误差的最大单项。
+  //
+  // 补它的代码写过也测过（`entry.ts::predictImpactPointThroughEntryBurn` 那一版），
+  // 落点确实从 2048 砍到 1096 m，但**着陆段吸收不了随之而来的弹道位移**：到达
+  // 状态几乎没变（745m/340m/s 对 770m/348m/s，需要减速 77.6 对 78.6 m/s²），
+  // 点火余量却扫不出任何可落的值，触地竖直速度从 2.02 退化到 48~122 m/s。
+  // 根因是着陆段是 3 台机自杀燃烧、节流下限 TWR 恒为 3.0，可行窗口窄于一个采样
+  // 格点，现有的 2.02 m/s 是"某个格点碰巧落在窗口里"而非余量（docs/06 E29/E31）。
+  //
+  // **先让着陆段有真实余量（降低到达速度到单台机可用），再回来补这一项。**
+  // 顺序反了只会用一个更大的回归换一个更小的改善。
   return predictImpactPoint(ballistic, ctx.env, ctx.targetSite).point
 }
 
