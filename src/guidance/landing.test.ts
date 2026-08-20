@@ -501,6 +501,66 @@ describe('createLandingGuidance.compute', () => {
     expect(slow.engineCount).toBe(1)
   })
 
+  it('★ 贴近地面时不因缓冲不足而升到 3 台——那会用不可节流的推力把速度打到零', () => {
+    // `margin1 → 0` 是任何一次成功着陆的**正常终态**（h、v 同时趋零时
+    // `-sqrt(2g·h_剩余)` 必然趋零），所以固定缓冲阈值迟早被穿越。此处 margin1
+    // 约 -18，落在 (ENGINE_UPSHIFT_MARGIN, 0) 这一段：单台机停得住，只是没留够
+    // 缓冲。旧实现在这里升到 3 台，而 3 台机**节流下限**净减速就有 25 m/s²，
+    // 从 25m/-17.4m/s 只需 5.9m 就把速度打到零，此后 minLandingTWR>1 顶着箭体
+    // 不可逆爬升到烧干（全流程实测复现：单台机一路节流到 0.56 的下降在 h=29m
+    // 被这一次升档毁掉，OUT_OF_FUEL）。
+    const guidance = createLandingGuidance({
+      env: idealEnvironment(9.81),
+      config: makeConfig({ landingEngineCount: 1 }),
+      targetSite: LANDING_SITE,
+      frames: approximateFrames,
+    })
+    const cmd = guidance.compute(
+      dummyState(),
+      buildDerived({ altitude: 25, enuVelocity: V.create(0, 0, -17.4), verticalSpeed: -17.4, mass: 26_900 }),
+    )
+    expect(cmd.engineCount).toBe(1)
+  })
+
+  it('★ 单台机根本停不住时点火判据回退到 3 台口径，而不是退化成"立刻点火"', () => {
+    // 单台机判据的退化模式：`predict(1)` 在所有高度都为正 → 残差处处非负 →
+    // solveIgnitionAltitude 只能报"当前就是最晚时刻"。照它点火会远早于 3 台机的
+    // 真实边界，3 台机随即过度减速、被 TWR>1 顶到烧干（实测：900 m/s 入口在
+    // 3 台机边界之上 2.9km 点火，触地 169 m/s）。
+    const env = idealEnvironment(9.81)
+    const guidance = createLandingGuidance({
+      env,
+      config: makeConfig({ landingEngineCount: 1 }),
+      targetSite: LANDING_SITE,
+      frames: approximateFrames,
+    })
+    const derived = buildDerived({
+      altitude: 9_800,
+      enuVelocity: V.create(0, 0, -765),
+      verticalSpeed: -765,
+      mass: 45_600,
+    })
+    const solved = guidance.ignitionAltitude(derived)
+    // 回退支给出的是 3 台机的最晚可行点，必须**严格低于当前高度**——等于当前
+    // 高度正是退化行为的特征。
+    expect(Number.isFinite(solved)).toBe(true)
+    expect(solved).toBeLessThan(derived.altitude)
+    expect(solved).toBeGreaterThan(0)
+
+    // 与直接按 3 台机解出来的是同一个数：回退不是另起一套判据。
+    const threeEngine = solveIgnitionAltitude(
+      { altitude: derived.altitude, verticalSpeed: 765, mass: derived.mass },
+      env,
+      {
+        engineCount: 3,
+        throttle: 1.0,
+        dryMass: FALCON9.stage1.dryMass,
+        thrustScale: Math.cos((20 * Math.PI) / 180),
+      },
+    )
+    expect(solved).toBeCloseTo(threeEngine.altitude, 6)
+  })
+
   it('ignitionMargin 与 compute 内部台数决策一致（landingEngineCount=1 时同样成立）', () => {
     const guidance = createLandingGuidance({
       env: idealEnvironment(9.81),
@@ -620,7 +680,6 @@ describe('着陆燃烧闭环仿真：不同入口速度下的可行域', () => {
     let mass = entry.mass
     let t = 0
     let ignited = false
-    let prevMargin = NaN
 
     while (pos.z > 0 && t < maxTime) {
       const derived = buildDerived({
@@ -632,11 +691,13 @@ describe('着陆燃烧闭环仿真：不同入口速度下的可行域', () => {
       })
 
       if (!ignited) {
+        // **电平**判据（`margin >= 0`），不是穿越沿——与装配层 sim/simulation.ts
+        // 保持一致。这里曾经用沿检测，起始高度又是按 3 台机的自杀燃烧边界换算的；
+        // 点火判据改成单台机口径后窗口高得多，箭体从第一个采样起就已经在窗口内，
+        // 永远等不到"由负转正"，五条用例齐刷刷"全程未点火"。这正是 simulation.ts
+        // 那段注释记录过的失效模式，测试脚手架当时没跟着改。
         const margin = guidance.ignitionMargin(derived)
-        if (Number.isFinite(prevMargin) && Number.isFinite(margin) && prevMargin < 0 && margin >= 0) {
-          ignited = true
-        }
-        prevMargin = margin
+        if (Number.isFinite(margin) && margin >= 0) ignited = true
       }
 
       let totalA: Vec3

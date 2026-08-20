@@ -135,30 +135,22 @@ const PREDICT_INAPPLICABLE_PHASES = new Set<Phase>(['PRELAUNCH', 'TOUCHDOWN', 'F
  *
  * 实测可行带（逐物理步评估判据）：
  *
- *   RTLS   +18 及以下  CRASH，触地 61.40 m/s（点晚了，减速来不及）
- *          +22 ~ +50  触地 0.87 m/s ← 平台，取中点 36
- *          +55 及以上  OUT_OF_FUEL（点早了，被 TWR>1 顶着悬停到烧干）
- *   ASDS   +36 触地 61.18 · +60 触地 18.28 · +90 触地 7.61 · +120 起翻倒
+ *   RTLS   0 ~ 250 全部软着陆，触地 0.16~0.27 m/s ← **对这个常数已不敏感**
+ *   ASDS   +50 及以下 OUT_OF_FUEL · +70 ~ +120 软着陆 · +130 及以上 翻倒
  *
- * RTLS 平台内落点、余料、触地速度**逐位一致**（0.87 / 1213m / 2.74t）：点火高度
- * 差出的近 30 m 被 ZEM/ZEV 的节流环整个吸收掉了，说明那是真平台，而不是若干个
- * 碰巧都能落的孤立点。
+ * 取 ASDS 可行带中点 95，RTLS 在该点远离两端。
  *
- * ⚠️ **两个模式取不同值本身就是一处待还的债**（docs/06 D9）。这个余量声称补偿的
- * 三件事（时间量化、切换延迟、点火斜坡）都与弹道无关，真是那样就该是同一个数。
- * 需要按模式分开，说明 `solveIgnitionAltitude` 还有一份**随弹道变化的系统性偏差**
- * 被这个常数顺带吸收了——ASDS 到达时横向速度远高于 RTLS（触地 15 对 4~7 m/s），
- * ZEM/ZEV 要拿竖直权能去补横向，而点火高度求解器并不建模这份消耗。正确的修法是
- * 把横向需求算进求解器，而不是继续往这个常数上堆工况。这里如实记两个实测值，
- * 不假装它是一个物理常数。
+ * **这里曾经不得不按回收模式取两个值（RTLS 36 / ASDS 90），登记为 D9。**
+ * 当时的判断是：这个余量声称补偿的三件事都与弹道无关，需要两个值说明
+ * `solveIgnitionAltitude` 还有一份随弹道变化的系统性偏差被它顺带吸收了，
+ * 修法是把横向需求算进求解器而不是往常数上堆工况。实际的根因更靠上游——
+ * 点火判据与台数判据口径不一致（docs/06 E34）。那一处修好后 RTLS 的可行带
+ * 从 28 m 张开到整个扫描区间，两个模式随之收敛到同一个常数，D9 就地消解。
  *
- * ⚠️ 不能取太大。`minLandingTWR > 1` 意味着即使打到节流下限、净加速度仍向上：
- * 一旦提前把垂直速度打到零，箭体只会被推着爬升直到燃料耗尽再自由落体砸毁，
- * 这是**不可逆**的。宁可略晚也不能略早。
+ * ⚠️ 不能取太大。ASDS 在 +130 以上翻倒：点早了要在空中多停留，横向速度
+ * （触地 7 m/s 量级）有更长时间把箭体推歪。
  */
-function ignitionAltitudeReserve(mode: SimConfig['recoveryMode']): number {
-  return mode === 'RTLS' ? 36 : 90
-}
+const IGNITION_ALTITUDE_RESERVE = 95
 
 /**
  * 按回收模式选择目标着陆站点：RTLS 用陆上着陆区，ASDS 用海上驳船。
@@ -374,7 +366,7 @@ export function createSimulation(config: SimConfig): Simulation {
     if (
       !ignitionLatched &&
       Number.isFinite(ignitionAltitude) &&
-      derived.altitude <= ignitionAltitude + ignitionAltitudeReserve(cfg.recoveryMode)
+      derived.altitude <= ignitionAltitude + IGNITION_ALTITUDE_RESERVE
     ) {
       ignitionLatched = true
     }

@@ -354,8 +354,7 @@ export function predictTouchdownVelocity(
   // 数万米高空耗光燃料再自由落体砸毁（900 m/s 入口闭环仿真复现）。
   if (v <= 0) return Number.POSITIVE_INFINITY
 
-  while (t < maxTime) {
-    if (m <= opts.dryMass) return Number.POSITIVE_INFINITY
+  while (t < maxTime) {    if (m <= opts.dryMass) return Number.POSITIVE_INFINITY
 
     // RK2（中点法）：触地速度对点火时机的局部灵敏度很陡（实测约 3~4 (m/s)/m），
     // 一阶半隐式欧拉即便配合末步插值，全程累积的截断误差仍能达到 5 m/s 量级，
@@ -448,17 +447,24 @@ export interface IgnitionAltitudeResult {
  * 用二分法求解点火高度 h_ign：候选点火高度 h 对应的"若无动力下坠到 h 再点火"
  * 触地速度，是关于 h 的单调函数——h 越低，无动力下坠积累的速度越大，触地
  * 越快；h 越高，可用减速距离越充裕，触地速度（含 predictTouchdownVelocity
- * 的负值折算）越负。恰好过零的 h 就是 h_ign：早于它点火是浪费，晚于它点火
- * 会以正速度撞地。
+ * 的负值折算）越负。恰好过 `targetTouchdownVelocity` 的 h 就是 h_ign。
+ *
+ * `targetTouchdownVelocity` 默认 0，即"恰好停在地面"的最晚可行点火点。取负值
+ * 表示要求点火时刻就留出这么多减速余量——点火更早、烧得更多，换来的是整段
+ * 燃烧都有节流权能。调用方为什么要这个余量、取什么值，见 `ignitionOptions`。
  */
 export function solveIgnitionAltitude(
   current: VerticalKinematics,
   env: EnvironmentModel,
   opts: TouchdownPredictionOptions,
+  targetTouchdownVelocity = 0,
 ): IgnitionAltitudeResult {
   const residual = (h: number): number => {
     const vAtH = freeFallVelocityAt(h, current, env)
-    return predictTouchdownVelocity({ altitude: h, verticalSpeed: vAtH, mass: current.mass }, env, opts)
+    return (
+      predictTouchdownVelocity({ altitude: h, verticalSpeed: vAtH, mass: current.mass }, env, opts) -
+      targetTouchdownVelocity
+    )
   }
 
   const hi = current.altitude
@@ -500,9 +506,6 @@ export function solveIgnitionAltitude(
 // ============================================================
 // 5.5 发动机台数选择 / 5.6 终端修正
 // ============================================================
-
-/** 着陆可用的最大发动机台数。猎鹰 9 号着陆不用 9 台，最多 3 台（docs/02 §3）。 */
-const MAX_LANDING_ENGINES = 3
 
 const V_SWITCH_3TO1 = 60 // m/s，3-1 模式下切换到单台的速度阈值
 const TERMINAL_ALTITUDE = 50 // m，切终端模式的高度
@@ -587,6 +590,7 @@ function selectEngineCount(
   env: EnvironmentModel,
   dryMass: number,
   thrustScale: number,
+  throttleMin: number,
   previousCount: 1 | 3 | null,
 ): 1 | 3 {
   if (landingEngineCount === 3) {
@@ -616,7 +620,32 @@ function selectEngineCount(
   // 来回翻转（见 ENGINE_DOWNSHIFT_HYSTERESIS 注释）。之前不是 3 台（含首次调用，
   // previousCount 为 null）时用原始门槛，不额外拖慢首次升台数的响应。
   const threshold = previousCount === 3 ? ENGINE_UPSHIFT_MARGIN - ENGINE_DOWNSHIFT_HYSTERESIS : ENGINE_UPSHIFT_MARGIN
-  return margin1 > threshold ? 3 : 1
+  if (margin1 <= threshold) return 1
+
+  // margin1 > 0：单台机满推也**真的**停不住，必须升档，不附加任何条件。
+  // docs/06 链 3 的 6.5km/900m/s 工况就在这一支，landing.test.ts 守着它。
+  if (margin1 > 0) return 3
+
+  // 剩下的是 `threshold < margin1 <= 0`：单台机停得住，只是没留够缓冲。
+  //
+  // ⚠️ **`margin1 → 0` 是任何一次成功着陆的正常终态，不是危险信号**——h 与 v
+  // 同时趋零时 `-sqrt(2g·h_剩余)` 必然趋零，所以固定的缓冲阈值迟早会被穿越。
+  // 只看缓冲就升档，等于在快落地时把一台可节流的发动机换成三台不可节流的：
+  // 3 台机**节流下限**净减速就有 27.8 m/s²，从 29m/-17m/s 只需 5.4m 就把速度
+  // 打到零，此后 minLandingTWR>1 顶着箭体不可逆地爬升到烧干（实测复现：单台机
+  // 一路节流到 0.56 的漂亮下降，在 h=29m 被这一次升档毁掉，OUT_OF_FUEL）。
+  //
+  // 缓冲只有在"更强的构型确实能用"时才买得到东西。加这个条件不会翻转上面
+  // 那条优先级（见本函数顶部的 ⚠️）：那里说的是 `margin1 > 0` 的情形——
+  // "1 台满推停不住"与"3 台最小会过量"同时成立时唯一能停住的仍是 3 台——
+  // 已经被上一条 `margin1 > 0` 无条件放行接管了。
+  const threeAtMinThrottle = predictTouchdownVelocity(vertical, env, {
+    engineCount: 3,
+    throttle: throttleMin,
+    dryMass,
+    thrustScale: thrustScale * IGNITION_DECISION_THRUST_DERATE,
+  })
+  return threeAtMinThrottle > 0 ? 3 : 1
 }
 
 /**
@@ -777,34 +806,57 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
   }
 
   /**
-   * 点火裕度一律按**最大可用台数**（3 台）预测，而不是按 `selectEngineCount`
-   * 当前选中的台数。
+   * 点火判据用**单台机**预测，且要求点火时刻就已经留出 `ENGINE_UPSHIFT_MARGIN`
+   * 的减速余量——与 `selectEngineCount` 同一个量、同一个阈值。
    *
-   * 这个判据回答的问题是"现在是不是还能救回来的最后时刻"，那就必须用箭体
-   * 能拿出的最强减速能力去问——用弱的能力问，会得到"早就该点了"的答案。
+   * **点火判据和台数判据问的是同一个物理问题，必须同口径**（docs/06 经验 32）。
+   * 旧判据按 3 台机解"恰好停在地面"的最晚可行点，得到 739 m；而真实飞行到了
+   * 那里只能全程 3 台满油门冲到地面——3 台机节流下限 TWR 恒为 3.0，**触地那一刻
+   * 手里没有任何可调节的推力**，0.87 m/s 是"恰好在地面把速度耗尽"，不是控住的。
    *
-   * 更要命的是自指：`selectEngineCount` 内部要靠 `predictTouchdownVelocity`
-   * 判断"1 台够不够"，而这里又拿它选出的台数去算裕度，于是裕度成了台数的
-   * 函数、台数又是裕度的函数。实测后果是裕度曲线在台数翻转的那一刻出现跳变，
-   * 装配层的点火阈值只要跨过跳变口，点火高度就从 1.4 km 突跳到 10.1 km——
-   * 不是阈值敏感，是被判据自身的不连续放大的。按固定的最大台数算，曲线随
-   * 高度单调，阈值才有可解释的物理含义。
+   * 中间试过一版按 1 台解"恰好停在地面"（点火 3606 m），结果 OUT_OF_FUEL：判据说
+   * "单台机刚好够"，`selectEngineCount` 却因为 `margin1 = 0 > -20` 判定单台不够而
+   * 升到 3 台，过度减速被 TWR>1 顶上去烧干。**两个判据对同一件事给出相反答案。**
    *
-   * 台数的实际选择不受影响：点火之后 `compute()` 仍按 `selectEngineCount`
-   * 决定这一周期真正点几台，低速段照常降到 1 台做精细收尾。
+   * 解到 `margin1 == ENGINE_UPSHIFT_MARGIN` 就没有这个裂缝：点火那一刻
+   * `selectEngineCount` 恰好选 1 台（不满足 `> 阈值`），整段燃烧由单台机执行，
+   * `minLandingTWR` 1.01 意味着净加速度只有 0.1 m/s² 量级，节流有真实权能
+   * （docs/01 §5.1、falcon9.test.ts）。3 台机仍然随时可以升档兜底。
    */
-  function ignitionMargin(derived: DerivedState): number {
-    return predictTouchdownVelocity(verticalKinematics(derived), ctx.env, touchdownOptionsFor(MAX_LANDING_ENGINES))
+  const IGNITION_TARGET_MARGIN = ENGINE_UPSHIFT_MARGIN
+
+  /**
+   * 单台机判据在**单台机根本停不住**时会退化成"立刻点火"：`predict(1)` 在所有
+   * 高度都为正，残差处处非负，`solveIgnitionAltitude` 只能如实报"当前就是最晚
+   * 时刻"。此时按它点火会远早于 3 台机的真实边界（实测 900 m/s 入口：在 3 台机
+   * 边界之上 2.9 km 点火，3 台机过度减速把速度打到零，随后 TWR>1 顶着爬升到
+   * 烧干）。这种状态下单台机终末段本就不可得，判据应当回退到 3 台机口径。
+   *
+   * 判别用的就是单台机裕度本身：`< 0` 说明单台机尚有余量、窗口还没开，按单台
+   * 机解；否则单台机已经不够，交给 3 台机判据回答"现在是不是最后时刻"。
+   * 两支各自内部连续，切换只发生在单台机可行性丧失的那一刻，而那一刻箭体
+   * 要么早已点火（可行支已经触发过），要么从一开始就在回退支上。
+   */
+  function ignitionCriterion(derived: DerivedState): { margin: number; altitude: number } {
+    const vertical = verticalKinematics(derived)
+    const singleMargin =
+      predictTouchdownVelocity(vertical, ctx.env, touchdownOptionsFor(1)) - IGNITION_TARGET_MARGIN
+    const singleUsable = Number.isFinite(singleMargin) && singleMargin < 0
+
+    const opts = singleUsable ? touchdownOptionsFor(1) : touchdownOptionsFor(3)
+    const target = singleUsable ? IGNITION_TARGET_MARGIN : 0
+    const margin = singleUsable ? singleMargin : predictTouchdownVelocity(vertical, ctx.env, opts)
+    const solved = solveIgnitionAltitude(vertical, ctx.env, opts, target)
+    return { margin, altitude: solved.converged ? solved.altitude : Number.NaN }
   }
 
-  /** 同上，按最大可用台数解点火高度；不可解时如实返回 NaN 而不是 0。 */
+  function ignitionMargin(derived: DerivedState): number {
+    return ignitionCriterion(derived).margin
+  }
+
+  /** 同上，按同一套两段式假设解点火高度；不可解时如实返回 NaN 而不是 0。 */
   function ignitionAltitude(derived: DerivedState): number {
-    const result = solveIgnitionAltitude(
-      verticalKinematics(derived),
-      ctx.env,
-      touchdownOptionsFor(MAX_LANDING_ENGINES),
-    )
-    return result.converged ? result.altitude : Number.NaN
+    return ignitionCriterion(derived).altitude
   }
 
   function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
@@ -821,6 +873,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       ctx.env,
       ctx.config.dryMass,
       ctx.config.thrustScale,
+      ctx.config.throttleMin,
       prevEngineCount,
     )
     prevEngineCount = engineCount
@@ -962,6 +1015,12 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     const thrustDirEnu = V.length(constrained.aCmd) > 1e-9 ? V.normalize(constrained.aCmd) : { x: 0, y: 0, z: 1 }
     const qCmd = attitudeFromEnuThrustDirection(thrustDirEnu, ctx.targetSite, state.t, ctx.frames)
 
+    // 报给外部的裕度走**点火判据**口径（单台机 + IGNITION_TARGET_MARGIN），与
+    // 下面 debug.ignitionAltitude 是同一条曲线。上面那个 margin 是"本周期选中
+    // 台数下立即点火会怎样"，只服务于本函数内部的终端模式判定，两者口径不同，
+    // 不能混用：装配层的点火判据与 aeroDescent 报出的裕度必须是同一条曲线。
+    const criterionMargin = ignitionMargin(derived)
+
     const reason = buildReason({
       terminalMode,
       altitude,
@@ -970,7 +1029,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       zev: zevMag,
       throttle,
       saturated,
-      ignitionMargin: margin,
+      ignitionMargin: criterionMargin,
       ignitionAltitude: ignitionResult.altitude,
     })
 
@@ -978,8 +1037,8 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       tGo: tGoOut,
       zem: zemMag,
       zev: zevMag,
-      ignitionMargin: margin,
-      // 走 ignitionAltitude() 的最大台数口径，而不是上面 ignitionResult 的
+      ignitionMargin: criterionMargin,
+      // 走 ignitionAltitude() 的点火判据口径，而不是上面 ignitionResult 的
       // 当前台数口径：装配层的点火判据消费这个字段，必须与 aeroDescent 阶段
       // 报出来的是同一条曲线，否则阶段切换的那一刻会出现台数导致的跳变
       // （ignitionMargin 的注释记录过这个自指问题，实测能让点火高度从 1.4km
