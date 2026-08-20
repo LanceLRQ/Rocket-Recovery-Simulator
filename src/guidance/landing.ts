@@ -494,6 +494,20 @@ function selectEngineCount(
   if (landingEngineCount === 3) {
     return speed > V_SWITCH_3TO1 ? 3 : 1
   }
+
+  // 已经被顶成上升：任何推力都只会让情况更糟，给最小权能，靠重力把它拉回来。
+  // 必须拦在下面的升档判据之前——predictTouchdownVelocity 在这个入口会返回 +∞
+  // 哨兵（与"燃料耗尽"同值），升档判据会把它读成"权能严重不足"而升到 3 台，
+  // 正好是最坏动作：实测箭体从 h=5m 被 TWR≈3.3 顶着一路爬回 2km、烧光燃料再
+  // 自由落体，触地 169 m/s。
+  //
+  // ⚠️ 不要在这里再加一条"3 台最小节流已经过量就降到 1 台"。推力排序是
+  // 1 台满推(845kN) < 3 台最小(1014kN)，所以"3 台最小会过量"与"1 台满推停
+  // 不住"可以同时成立，此时唯一能停住的构型仍然是 3 台。把降档判据放在升档
+  // 判据之前，等于让"怕停住之后飘起来"压过"根本停不住"——优先级反了，
+  // landing.test.ts 的 h=800m/vv=-180 用例正是守着这一点。
+  if (vertical.verticalSpeed <= 0) return 1
+
   const margin1 = predictTouchdownVelocity(vertical, env, {
     engineCount: 1,
     throttle: 1.0,
@@ -550,6 +564,13 @@ function solveTerminalThrottle(
   const residual = (throttle: number): number =>
     predictTouchdownVelocity(vertical, env, { engineCount, throttle, dryMass, thrustScale }) -
     TERMINAL_TARGET_TOUCHDOWN_SPEED
+
+  // 已经被顶成上升：predictTouchdownVelocity 会返回 +∞ 哨兵（与"燃料耗尽"同值），
+  // 下面 `atMax >= 0` 会把它读成"满油门都来不及"而给出 100% 油门——正好是最坏
+  // 动作，等于在已经往上飞的时候再踩满油门。哨兵的真实语义是"靠继续烧已经救
+  // 不回来了"，对应的正确动作是把推力收到最小、让重力把箭体拉回来，而不是加推力。
+  // 实测未拦截时：箭体从 h=5m 被顶回 2km，烧光燃料后自由落体触地 170 m/s。
+  if (vertical.verticalSpeed <= 0) return { throttle: throttleMin, converged: true }
 
   const atMax = residual(1.0)
   if (atMax >= 0) return { throttle: 1.0, converged: true } // 满油门都来不及，只能全开
@@ -727,7 +748,21 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       thrustScale: ctx.config.thrustScale,
     })
 
-    if (altitude < TERMINAL_ALTITUDE || floorMargin <= 0) {
+    // 触发条件是**可行带的两端**，中间那段才归 ZEM/ZEV：
+    //   floorMargin <= 0 —— 连节流下限都绰绰有余，继续按能量最优走只会把这份
+    //                       富余浪费成"v 提前归零被 TWR_min>1 顶着爬升"的死结；
+    //   margin > 0      —— 反面：满油门都已经不够，预测触地速度为正（实测这
+    //                       条链上一直报 +60 m/s 量级）。这时竖直方向没有任何
+    //                       余量可以让给横向，而 ZEM/ZEV 仍会按方向锥把满额的
+    //                       sin(20°)≈25 m/s² 花在横向上，去追一个物理上追不到
+    //                       的目标——着陆燃烧只有约 5 秒，横向最多搬 300m，而
+    //                       实测 ZEM 全程稳定在 1200~1760m 几乎不降。代价是竖
+    //                       直减速被 cos(20°) 折掉、水平速度反而在最后 300m 里
+    //                       从 38 涨到 65 m/s，竖直和水平两头都保不住。
+    //
+    // 两端都没有可交易的余地，都应该把推力整体交给油门解算器；只有中间那段
+    // "停得住、但还有富余可以拿去修落点"的区间才是 ZEM/ZEV 真正的用武之地。
+    if (altitude < TERMINAL_ALTITUDE || floorMargin <= 0 || margin > 0) {
       terminalMode = true
       const throttleSolve = solveTerminalThrottle(
         vertical,

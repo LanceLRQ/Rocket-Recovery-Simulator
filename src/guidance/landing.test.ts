@@ -423,11 +423,37 @@ describe('createLandingGuidance.compute', () => {
       mass: 36_200,
     })
     const cmd = guidance.compute(dummyState(), derived)
-    expect(cmd.debug.tGo).toBeLessThan(20)
-    // 竖直分量应接近可用最大加速度（3 台满推 / 质量），而不是被拖长的 t_go
-    // 稀释成一个远低于可用推力的小指令
+    // 这个入口（h=6500m / 900m/s）连 3 台满推都停不住（需要 6750m），落在
+    // "满油门都不够"那一侧，因此走终端模式而不是 ZEM/ZEV——tGo 根本不再参与
+    // 解算，故此处不再断言 tGo，改为直接断言本用例真正关心的那件事：
+    // 竖直推力必须拿满，一点都不分给那个不可达的横向目标。
+    // （tGo 钳位本身的守卫搬到了下一条用例，那里 ZEM/ZEV 确实是活跃律。）
     const maxAccel = (3 * FALCON9.stage1.thrustSeaLevel) / derived.mass
     expect(cmd.aCmd.z).toBeGreaterThan(maxAccel * 0.85)
+    expect(Math.hypot(cmd.aCmd.x, cmd.aCmd.y)).toBeLessThan(maxAccel * 0.05)
+  })
+
+  it('ZEM/ZEV 仍是活跃律时，t_go 不会被不可达的横向目标拖到通用上限 60s', () => {
+    const guidance = createLandingGuidance({
+      env: idealEnvironment(9.81),
+      config: makeConfig({ landingEngineCount: 3 }),
+      targetSite: LANDING_SITE,
+      frames: approximateFrames,
+    })
+    // 入口速度选在 ZEM/ZEV 的活跃带内：3 台机在 h=6500m 处，节流下限停不住
+    // （需 v>484m/s），满推停得住（需 v<883m/s），700m/s 落在两者之间，
+    // 于是既不触发 floorMargin<=0 也不触发 margin>0，走的是 ZEM/ZEV 分支。
+    // 横向误差仍取 60km——不可达，正是当年把 solveTGo 拖到 T_GO_MAX 的工况。
+    const derived = buildDerived({
+      altitude: 6500,
+      enuPosition: V.create(60_000, 0, 6500),
+      enuVelocity: V.create(400, 0, -700),
+      verticalSpeed: -700,
+      mass: 36_200,
+    })
+    const cmd = guidance.compute(dummyState(), derived)
+    expect(Number.isFinite(cmd.debug.tGo)).toBe(true)
+    expect(cmd.debug.tGo).toBeLessThan(20)
   })
 })
 
