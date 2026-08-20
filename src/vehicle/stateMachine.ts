@@ -53,6 +53,26 @@ export interface StateMachine {
 }
 
 const V_LIMIT_ENTRY = 1_100 // m/s，COAST → ENTRY_BURN 判据用到的再入速度上限
+
+/**
+ * 再入减速的参考高度 (m)。ENTRY_BURN 的进门与出门判据**必须都以这个高度为准**，
+ * 见 case 'ENTRY_BURN' 的注释。
+ *
+ * 取 40 km 是因为再入燃烧的物理目的是限制穿越稠密大气时的气动加热与载荷，
+ * 而那发生在 40~50 km，不是 60 km 以上的近真空区。
+ */
+const ENTRY_REFERENCE_ALTITUDE = 40_000
+
+/**
+ * 忽略阻力的能量法：把当前速度投影到参考高度。`v² = v₀² + 2g·Δh`。
+ *
+ * 忽略阻力使结果偏高，方向是保守的（早点火、多减速）。进出两处判据共用同一个
+ * 函数，就不会再出现"一端用投影、另一端用瞬时"的口径分裂。
+ */
+function speedAtReferenceAltitude(derived: DerivedState): number {
+  const dh = derived.altitude - ENTRY_REFERENCE_ALTITUDE
+  return Math.sqrt(Math.max(0, derived.speed * derived.speed + 2 * 9.80665 * dh))
+}
 const V_TARGET_ENTRY: Record<RecoveryMode, number> = { RTLS: 1_000, ASDS: 1_100 }
 const ATTITUDE_ERROR_LIMIT = 30 * DEG
 const OMEGA_LIMIT = 5 * DEG
@@ -249,19 +269,36 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
             if (injected()) return goTo('ENTRY_BURN', 'Entry Burn Ignition')
             break
           }
-          // 兜底判据：忽略阻力的能量法估算 40 km 高度处的速度（保守高估，提前进入减速）
-          if (derived.altitude < 70_000) {
-            const g = 9.80665
-            const dh = derived.altitude - 40_000
-            const vAt40km = Math.sqrt(Math.max(0, derived.speed * derived.speed + 2 * g * dh))
-            if (vAt40km > V_LIMIT_ENTRY) return goTo('ENTRY_BURN', 'Entry Burn Ignition')
+          // 兜底判据：忽略阻力的能量法估算参考高度处的速度（保守高估，提前进入减速）
+          if (derived.altitude < 70_000 && speedAtReferenceAltitude(derived) > V_LIMIT_ENTRY) {
+            return goTo('ENTRY_BURN', 'Entry Burn Ignition')
           }
           break
         }
 
         case 'ENTRY_BURN': {
+          // ⚠️ 出门判据必须与进门判据**同口径**——都比较"投影到参考高度的速度"，
+          // 不能一端用投影、另一端用瞬时。
+          //
+          // 曾经写成 `derived.speed < vTarget`（瞬时值）。RTLS 剖面因此在 **59.8 km**
+          // 就关机：那一刻瞬时速度 984 < 1000 达标，但该高度几乎没有大气，投影到
+          // 40 km 其实是 √(984² + 2g·19800) = **1165 m/s**，远超门限。关机后箭体在
+          // 近真空里又自由落 20 km，速度**涨回 1209 m/s**——比关机时还快，等于这次
+          // 燃烧白烧。
+          //
+          // 后果一路传导到着陆段：箭体带着过高的速度冲进稠密大气，8 km 处仍有
+          // 945 m/s（该高度终端速度只有约 320 m/s），需要约 50 m/s² 减速而单台机
+          // 含阻力只给得起约 23，**任何高度都上不了单台机**；只能用 3 台，而 3 台
+          // 节流下限 TWR 恒为 3.0、没有节流余量，点火时机就被逼到几十米精度
+          // （docs/06 E29 量到可行窗口仅约 46 m 宽）。真实猎鹰 9 号正是烧到 40 km
+          // 才关机、并以单台机着陆。
+          //
+          // ASDS 剖面一直正常，是因为它的门限取 1100 更高，实际由 `altitude <
+          // ENTRY_REFERENCE_ALTITUDE` 那一支兜住——同一个缺陷只在 RTLS 上显形。
           const vTarget = V_TARGET_ENTRY[config.recoveryMode]
-          if (derived.speed < vTarget || derived.altitude < 40_000) return goTo('AERO_DESCENT', 'Aero Descent Start')
+          if (speedAtReferenceAltitude(derived) < vTarget || derived.altitude < ENTRY_REFERENCE_ALTITUDE) {
+            return goTo('AERO_DESCENT', 'Aero Descent Start')
+          }
           break
         }
 

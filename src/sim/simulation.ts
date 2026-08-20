@@ -177,27 +177,16 @@ export function createSimulation(config: SimConfig): Simulation {
    * 着陆点火判据（注入点 1）。
    *
    * **判据消费的是点火高度而不是点火裕度。** 两者由制导层同一次
-   * `solveIgnitionAltitude` 给出，但作为阈值判据的数值条件天差地别：
+   * `solveIgnitionAltitude` 给出，但作为阈值判据的数值条件天差地别：裕度对高度的
+   * 灵敏度实测 3~4 (m/s)/m，一个 0.1 s 制导周期就能跳数十 m/s（实测相邻两周期
+   * −19.8 → +63.6）；而解出的点火高度在整段下降里只漂 3 m。同一个物理判断，
+   * 换个坐标表达，一个每周期跳 83 m/s，另一个两公里内漂 3 m。判据用后者，
+   * 顺带使它可以被物理步循环安全复用（见 step() 内的说明）。
    *
-   *   裕度对高度的灵敏度实测 3~4 (m/s)/m，而 10 Hz 制导周期在 450 m/s 下降率
-   *   下每周期跨 45 m 高度，于是裕度每周期跳数十 m/s——实测点火决策那一周期
-   *   margin=−19.8，下一周期就是 +63.6，**一个 0.1 s 周期跳了 83 m/s**。
-   *   用固定阈值去截这样一条陡曲线，落点只能是"要么晚一大截、要么早一大截"，
-   * 而解出的点火高度在 3486 m → 1265 m 的整段下降里稳定在 **1201~1204 m**（波动 3 m）。
-   * 同一个物理判断，换个坐标去表达，一个每周期跳 83 m/s，另一个两公里内漂 3 m。
-   *
-   * ⚠️ **但这没有拓宽可行窗口**。换判据前曾假设"两端都失败是因为陡曲线上截不准"，
-   * 实测证伪：高度判据给出的地形与裕度判据完全一致（余量 +30/+60 都是触地 27.1 m/s，
-   * +85 就 OUT_OF_FUEL）。**窗口本身只有约 46 m 宽**，与用什么量去截无关。窗口窄的
-   * 真因在上游——箭体到达着陆燃烧时 h=1226 m 仍有 449 m/s 下降率，而 3 台机节流下限
-   * 的 TWR 恒为 3.0（`minLandingTWR>1`，docs/01 §5.1），既停不慢也悬不住，只能把
-   * 点火时刻卡到几十米精度。真实猎鹰 9 号靠**单台机**着陆（TWR 1.01，可悬停）绕开
-   * 这件事，前提是到达速度低得多。
-   *
-   * ⚠️ 更要紧的是：可选的点火高度被 10 Hz 制导采样**量化**成约 45 m 的格点
-   * （实测只能取到 1182 / 1226 / 1272 三个值，正是 449 m/s × 0.1 s）。窗口宽约 46 m
-   * ≈ **恰好一格**，系统能工作是因为有一个格点碰巧落在窗口内。这不是裕度，是巧合，
-   * 上游到达条件一变就可能整体错格。
+   * ⚠️ **换判据本身不拓宽可行窗口**。曾假设"两端都失败是因为陡曲线上截不准"，
+   * 实测证伪：高度判据给出的地形与裕度判据逐点对应。窗口宽窄由物理决定，
+   * 与用什么量去截无关——真正拓宽它的是上游到达条件（见 stateMachine.ts 的
+   * ENTRY_BURN 出门判据），那一处修好后触地竖直速度由 27.1 降到 2.0 m/s。
    *
    * 判据是**电平**（`altitude <= ignitionAltitude`）而不是穿越**沿**。早先用沿
    * 检测是错的：箭体若在进入 AERO_DESCENT 时就已经越过点火边界——上游任何一段
@@ -209,25 +198,31 @@ export function createSimulation(config: SimConfig): Simulation {
    * 锁存是因为箭体持续下坠、条件单调变为满足，一旦成立就不该再撤销；显式锁存
    * 也让判据不依赖制导周期与状态机步进的相对时序。
    */
+
   /**
    * 点火高度余量 (m)，正值表示比解出的临界高度**更高**就点火。
    *
-   * 要吸收的是三件预报器算不到的东西：制导 10 Hz 采样（约 45 m）、阶段切换到指令
-   * 真正下达的延迟（又一个周期）、以及发动机点火斜坡（`FALCON9.stage1.ignitionDelay`
-   * 0.5 s 内推力从零爬到节流下限，预报器把点火当成瞬时满推）。
+   * 要吸收的是三件预报器算不到的东西：判据评估的时间量化、阶段切换到指令真正
+   * 下达的延迟、以及发动机点火斜坡（`FALCON9.stage1.ignitionDelay` 0.5 s 内推力
+   * 从零爬到节流下限，预报器把点火当成瞬时满推）。
    *
-   * 实测平台区 **+30 ~ +70**（都落到点火高度 1226 m、触地 27.1 m/s），取中点 50。
-   * 两侧紧邻的格点都失败：+20 → 1182 m 点晚，触地 72.3 m/s；+85 → 1272 m 点早，
-   * 被 TWR>1 顶着悬停到燃料耗尽，触地 142.0 m/s。
+   * 实测可行带（RTLS，200 Hz 判据）：
    *
-   * ⚠️ **不要以为 +30~+70 这 40 m 是裕度**。可选点火高度被采样率量化成 45 m 格点，
-   * 这段区间只对应**同一个格点**——真实裕度是零，见上方判据注释。
+   *   +12 及以下  CRASH，触地 61.96 m/s（点晚了）
+   *   +15        触地 1.90 m/s  ← **孤立点，不要取**
+   *   +20 ~ +45  触地 2.02 m/s  ← 平台，取中点 30
+   *   +50 及以上  OUT_OF_FUEL（点早了，被 TWR>1 顶着悬停到烧干）
+   *
+   * ⚠️ **+15 能压到 2.0 验收线以下，但它是假最优点**：夹在 +12 的坠毁与 +20 的
+   * 平台之间，离悬崖只有 3 m，且 1.90 与 2.02 在物理上是同一次着陆。取它等于
+   * 对着验收线调参（docs/06 经验第 25、30 条）。宁可如实报 2.02 不达标，也不要
+   * 一个贴着悬崖的"达标"。
    *
    * ⚠️ 不能取太大。`minLandingTWR > 1` 意味着即使打到节流下限、净加速度仍向上：
    * 一旦提前把垂直速度打到零，箭体只会被推着爬升直到燃料耗尽再自由落体砸毁，
    * 这是**不可逆**的。宁可略晚也不能略早。
    */
-  const IGNITION_ALTITUDE_RESERVE = 50
+  const IGNITION_ALTITUDE_RESERVE = 30
   let ignitionLatched = false
 
   const telemetry = createTelemetryStore()
@@ -341,20 +336,28 @@ export function createSimulation(config: SimConfig): Simulation {
 
     if (tick % GUIDANCE_STEP_INTERVAL === 0) {
       command = guidance.compute(state, derived)
-
-      const ignitionAltitude = command.debug.ignitionAltitude
-      // NaN 表示制导层还没解出有效的点火高度（窗口未开启或二分不收敛），不作判据。
-      if (
-        !ignitionLatched &&
-        Number.isFinite(ignitionAltitude) &&
-        derived.altitude <= ignitionAltitude + IGNITION_ALTITUDE_RESERVE
-      ) {
-        ignitionLatched = true
-      }
-
       telemetry.pushDecision(
         formatDecision(state.t, state.phase, command.debug, command.throttle, command.engineCount),
       )
+    }
+
+    // 点火判据按**物理步**（200 Hz）评估，不跟着制导的 10 Hz 走：可选的点火高度
+    // 会被评估频率量化，10 Hz 在 347 m/s 下降率下量化成 35 m 的格点，而可行窗口
+    // 只有一格宽——理想点火点落在两格之间就取不到（实测卡在触地 2.02 m/s，
+    // 验收线 2.0）。200 Hz 把格点细到 1.7 m。
+    //
+    // 用上一周期算出的 `ignitionAltitude` 是安全的：实测它在 3486 m → 1265 m 的
+    // 整段下降里只漂 3 m，一个制导周期内的陈旧度远小于格点本身。这也正是当初把
+    // 判据从"裕度"换成"高度"的收益——裕度每周期跳数十 m/s，根本不能这样复用。
+    //
+    // NaN 表示制导层还没解出有效的点火高度（窗口未开启或二分不收敛），不作判据。
+    const ignitionAltitude = command.debug.ignitionAltitude
+    if (
+      !ignitionLatched &&
+      Number.isFinite(ignitionAltitude) &&
+      derived.altitude <= ignitionAltitude + IGNITION_ALTITUDE_RESERVE
+    ) {
+      ignitionLatched = true
     }
 
     if (tick % CONTROL_STEP_INTERVAL === 0) {

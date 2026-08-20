@@ -216,6 +216,41 @@ describe('PITCH_KICK 退出判据（防回归）', () => {
   })
 })
 
+describe('ENTRY_BURN 出门判据（防回归）', () => {
+  // 进门与出门必须同口径：都比较"投影到 40 km 参考高度的速度"。曾经出门用瞬时
+  // 速度，RTLS 因此在 59.8 km 就关机，之后在近真空里又把速度涨回去，整段燃烧白烧。
+  const sm = () => createStateMachine(defaultSimConfig()) // RTLS，V_TARGET_ENTRY = 1000
+
+  it('★ 高空瞬时速度已达标、但投影到 40km 仍超标时，不得退出 ENTRY_BURN', () => {
+    // 60 km 处 984 m/s：瞬时 984 < 1000 看着达标，但投影是
+    // √(984² + 2×9.80665×20000) ≈ 1166 m/s，远超门限——该高度几乎没有大气，
+    // 关机后箭体只会继续加速。
+    const { phase } = sm().update(
+      makeState({ phase: 'ENTRY_BURN', t: 400 }),
+      makeDerived({ altitude: 60_000, speed: 984 }),
+    )
+    expect(phase).toBe('ENTRY_BURN')
+  })
+
+  it('投影速度降到门限以下时正常退出，上一条不能把正常路径一起挡掉', () => {
+    // 45 km 处 900 m/s：投影 √(900² + 2×9.80665×5000) ≈ 953 < 1000
+    const { phase } = sm().update(
+      makeState({ phase: 'ENTRY_BURN', t: 410 }),
+      makeDerived({ altitude: 45_000, speed: 900 }),
+    )
+    expect(phase).toBe('AERO_DESCENT')
+  })
+
+  it('降到参考高度以下时无条件退出，不会因投影速度仍高而烧穿', () => {
+    // 39 km、速度 1500：投影项为零（Δh<0 被 max 截断），靠高度这一支兜住
+    const { phase } = sm().update(
+      makeState({ phase: 'ENTRY_BURN', t: 420 }),
+      makeDerived({ altitude: 39_000, speed: 1_500 }),
+    )
+    expect(phase).toBe('AERO_DESCENT')
+  })
+})
+
 describe('状态机 ASDS 跳过 BOOSTBACK', () => {
   it('FLIP 完成后直接进入 COAST', () => {
     const config: SimConfig = { ...defaultSimConfig(), recoveryMode: 'ASDS' }
