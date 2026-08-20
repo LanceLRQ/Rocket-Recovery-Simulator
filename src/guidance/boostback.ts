@@ -294,6 +294,7 @@ export function createBoostbackGuidance(ctx: GuidanceContext): BoostbackGuidance
       zem: NaN,
       zev: NaN,
       ignitionMargin: NaN,
+      ignitionAltitude: NaN,
       impactPointError: residual,
       saturated: [],
       iterations,

@@ -217,6 +217,19 @@ export interface GuidanceDebug {
    * 由正穿零的时刻即 suicide burn 点火时机。
    */
   ignitionMargin: number
+  /**
+   * ★ 解出的自杀燃烧点火高度 (m)：无动力下坠到此高度再全推力点火，恰好触地速度为零。
+   *
+   * **这是点火判据应当消费的量，`ignitionMargin` 不是。** 两者由同一次
+   * `solveIgnitionAltitude` 给出，但作为阈值判据的数值条件天差地别：裕度对高度的
+   * 灵敏度实测 3~4 (m/s)/m，10 Hz 制导周期在 450 m/s 下程跨 45 m 高度，于是裕度
+   * 每周期跳数十 m/s（实测相邻两周期 −19.8 → +63.6，跳了 83 m/s）——用固定阈值截
+   * 这样一条陡曲线，只能"要么晚一大截、要么早一大截"。而高度每周期只变 45 m、
+   * 点火高度约 1200 m，相对误差小两个量级，是平滑穿越。
+   *
+   * 窗口尚不可解时为 NaN（例如推进剂已耗尽）。
+   */
+  ignitionAltitude: number
   /** 落点预报误差 (m)，boostback 与气动下降段有效 */
   impactPointError: number
   /** 本周期饱和的约束名，如 ['throttle_max', 'gimbal_limit'] */

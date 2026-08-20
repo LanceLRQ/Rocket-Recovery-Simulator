@@ -114,6 +114,7 @@ const FAKE_DEBUG: GuidanceDebug = {
   zem: 10,
   zev: 20,
   ignitionMargin: 0,
+  ignitionAltitude: NaN,
   impactPointError: 5,
   saturated: [],
   iterations: 3,

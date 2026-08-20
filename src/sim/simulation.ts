@@ -176,37 +176,58 @@ export function createSimulation(config: SimConfig): Simulation {
   /**
    * 着陆点火判据（注入点 1）。
    *
-   * `ignitionMargin` 的物理含义是"此刻全推力点火的预测触地速度"（向下为正）：
-   * 负值表示会在触地前把速度打成向上、即点早了；跨过零就是最后的可行时刻。
+   * **判据消费的是点火高度而不是点火裕度。** 两者由制导层同一次
+   * `solveIgnitionAltitude` 给出，但作为阈值判据的数值条件天差地别：
    *
-   * 因此判据是**电平**（`margin >= 0`）而不是穿零**沿**。早先用沿检测
-   * （`prev < 0 && margin >= 0`）是错的：箭体若在进入 AERO_DESCENT 时就已经
-   * 越过点火边界——上游任何一段留料不足或减速不够都会导致这种情况——margin
-   * 从第一个采样起就是正的，永远等不到"由负变正"，点火判据**永不触发**，
-   * 箭体一路自由落体撞地。沿检测的本意是防止上升段误触发，但状态机只在
-   * AERO_DESCENT 分支查询这个判据（stateMachine.ts 的 case 'AERO_DESCENT'），
-   * 那层防御本就多余。
+   *   裕度对高度的灵敏度实测 3~4 (m/s)/m，而 10 Hz 制导周期在 450 m/s 下降率
+   *   下每周期跨 45 m 高度，于是裕度每周期跳数十 m/s——实测点火决策那一周期
+   *   margin=−19.8，下一周期就是 +63.6，**一个 0.1 s 周期跳了 83 m/s**。
+   *   用固定阈值去截这样一条陡曲线，落点只能是"要么晚一大截、要么早一大截"，
+   * 而解出的点火高度在 3486 m → 1265 m 的整段下降里稳定在 **1201~1204 m**（波动 3 m）。
+   * 同一个物理判断，换个坐标去表达，一个每周期跳 83 m/s，另一个两公里内漂 3 m。
    *
-   * 锁存是因为箭体持续下坠、margin 单调变正，一旦成立就不该再撤销；显式锁存
+   * ⚠️ **但这没有拓宽可行窗口**。换判据前曾假设"两端都失败是因为陡曲线上截不准"，
+   * 实测证伪：高度判据给出的地形与裕度判据完全一致（余量 +30/+60 都是触地 27.1 m/s，
+   * +85 就 OUT_OF_FUEL）。**窗口本身只有约 46 m 宽**，与用什么量去截无关。窗口窄的
+   * 真因在上游——箭体到达着陆燃烧时 h=1226 m 仍有 449 m/s 下降率，而 3 台机节流下限
+   * 的 TWR 恒为 3.0（`minLandingTWR>1`，docs/01 §5.1），既停不慢也悬不住，只能把
+   * 点火时刻卡到几十米精度。真实猎鹰 9 号靠**单台机**着陆（TWR 1.01，可悬停）绕开
+   * 这件事，前提是到达速度低得多。
+   *
+   * ⚠️ 更要紧的是：可选的点火高度被 10 Hz 制导采样**量化**成约 45 m 的格点
+   * （实测只能取到 1182 / 1226 / 1272 三个值，正是 449 m/s × 0.1 s）。窗口宽约 46 m
+   * ≈ **恰好一格**，系统能工作是因为有一个格点碰巧落在窗口内。这不是裕度，是巧合，
+   * 上游到达条件一变就可能整体错格。
+   *
+   * 判据是**电平**（`altitude <= ignitionAltitude`）而不是穿越**沿**。早先用沿
+   * 检测是错的：箭体若在进入 AERO_DESCENT 时就已经越过点火边界——上游任何一段
+   * 留料不足或减速不够都会导致这种情况——从第一个采样起条件就已成立，永远等不到
+   * "由未满足变满足"，点火判据**永不触发**，箭体一路自由落体撞地。沿检测的本意是
+   * 防止上升段误触发，但状态机只在 AERO_DESCENT 分支查询这个判据
+   * （stateMachine.ts 的 case 'AERO_DESCENT'），那层防御本就多余。
+   *
+   * 锁存是因为箭体持续下坠、条件单调变为满足，一旦成立就不该再撤销；显式锁存
    * 也让判据不依赖制导周期与状态机步进的相对时序。
+   */
+  /**
+   * 点火高度余量 (m)，正值表示比解出的临界高度**更高**就点火。
    *
-   * 阈值取负而非零：`margin = 0` 是**零余量**的理论极限点——那一刻全推力才刚好
-   * 够把速度归零，闭环没有任何回旋空间，任何模型误差（预报器用零攻角轴向阻力、
-   * 真实是箭尾迎风的大阻力构型）、姿态建立延迟、节流响应滞后都会直接变成撞地
-   * 速度。实测卡在零余量时触地仍有 100 m/s。真实火箭的做法相反：在**还有富余
-   * 能力**时点火，再靠节流回调把多余的推力收掉。
+   * 要吸收的是三件预报器算不到的东西：制导 10 Hz 采样（约 45 m）、阶段切换到指令
+   * 真正下达的延迟（又一个周期）、以及发动机点火斜坡（`FALCON9.stage1.ignitionDelay`
+   * 0.5 s 内推力从零爬到节流下限，预报器把点火当成瞬时满推）。
    *
-   * 取 −20 m/s 意味着"此刻全推力点火会把箭体打成离地时仍以 20 m/s 上升"，即
-   * 预留了这么多可被节流吃掉的裕度。这个量级大致对应发动机点火斜坡
-   * （`FALCON9.stage1.ignitionDelay` 0.5 s 内推力从零爬到节流下限）期间白白损失
-   * 的速度，而预报器把点火当成瞬时满推、算不到这一段。
+   * 实测平台区 **+30 ~ +70**（都落到点火高度 1226 m、触地 27.1 m/s），取中点 50。
+   * 两侧紧邻的格点都失败：+20 → 1182 m 点晚，触地 72.3 m/s；+85 → 1272 m 点早，
+   * 被 TWR>1 顶着悬停到燃料耗尽，触地 142.0 m/s。
+   *
+   * ⚠️ **不要以为 +30~+70 这 40 m 是裕度**。可选点火高度被采样率量化成 45 m 格点，
+   * 这段区间只对应**同一个格点**——真实裕度是零，见上方判据注释。
    *
    * ⚠️ 不能取太大。`minLandingTWR > 1` 意味着即使打到节流下限、净加速度仍向上：
    * 一旦提前把垂直速度打到零，箭体只会被推着爬升直到燃料耗尽再自由落体砸毁，
-   * 这是**不可逆**的。实测 −120 时 RTLS 正是这个模式（触地 166.9 m/s，恰好等于
-   * 从弹起高度自由落体的速度）。宁可略晚也不能略早。
+   * 这是**不可逆**的。宁可略晚也不能略早。
    */
-  const IGNITION_MARGIN_RESERVE = -20
+  const IGNITION_ALTITUDE_RESERVE = 50
   let ignitionLatched = false
 
   const telemetry = createTelemetryStore()
@@ -321,9 +342,15 @@ export function createSimulation(config: SimConfig): Simulation {
     if (tick % GUIDANCE_STEP_INTERVAL === 0) {
       command = guidance.compute(state, derived)
 
-      const margin = command.debug.ignitionMargin
-      // NaN 表示制导层还没给出有效裕度（点火窗口未开启），不作判据。
-      if (!ignitionLatched && Number.isFinite(margin) && margin >= IGNITION_MARGIN_RESERVE) ignitionLatched = true
+      const ignitionAltitude = command.debug.ignitionAltitude
+      // NaN 表示制导层还没解出有效的点火高度（窗口未开启或二分不收敛），不作判据。
+      if (
+        !ignitionLatched &&
+        Number.isFinite(ignitionAltitude) &&
+        derived.altitude <= ignitionAltitude + IGNITION_ALTITUDE_RESERVE
+      ) {
+        ignitionLatched = true
+      }
 
       telemetry.pushDecision(
         formatDecision(state.t, state.phase, command.debug, command.throttle, command.engineCount),

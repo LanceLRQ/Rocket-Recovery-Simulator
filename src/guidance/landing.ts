@@ -465,6 +465,24 @@ export function solveIgnitionAltitude(
   if (hi <= 0) return { altitude: 0, converged: true, iterations: 0 }
 
   const atCurrent = residual(hi)
+  if (!Number.isFinite(atCurrent)) {
+    // ⚠️ `+∞` 与"点晚了"**必须分开**，尽管它们在 `>= 0` 这个判据下同号。
+    //
+    // 这里的 `+∞` 来自 predictTouchdownVelocity 的燃料耗尽/超时哨兵，语义是
+    // "从这么高的地方一路全推力烧下去，会先把燃料烧干"——这在气动下降段的
+    // 高空是**常态**，正确动作是"还不到点火时候，继续下坠"。而"点晚了"是
+    // 一个有限的正残差。
+    //
+    // 混同的后果实测过：装配层改用高度穿越判据后，本函数在 60 km 处返回
+    // `altitude = hi`（当前高度）且 `converged = true`，判据读成"该点火了"
+    // 于是在 60 km 点火，烧干后自由落体触地 229.6 m/s；给判据加负余量后
+    // 条件变成 `h <= h − 余量`，**永远不成立、全程不点火**，剩 8.89 t 燃料砸地。
+    //
+    // 另外，`+∞` 时残差在 [0, hi] 上不再单调：高处 `+∞`、中段为负、贴地为正，
+    // 有两个变号点，bisect 的前提本就不成立。如实报"窗口未开启"，等箭体降到
+    // 残差有限（此时单调性恢复）再解。
+    return { altitude: Number.NaN, converged: false, iterations: 0 }
+  }
   if (atCurrent >= 0) {
     // 当前高度立即点火已经触地过快（或恰好为零），说明点火时机已到甚至偏晚，无需二分
     return { altitude: hi, converged: true, iterations: 0 }
@@ -695,6 +713,13 @@ export interface LandingGuidance {
   compute(state: VehicleState, derived: DerivedState): GuidanceCommand
   /** 供 aeroDescent 复用：当前若立即全推力点火，预测触地速度 (m/s，向下为正)。 */
   ignitionMargin(derived: DerivedState): number
+  /**
+   * 供 aeroDescent 与装配层复用：解出的点火高度 (m)。
+   *
+   * 与 `ignitionMargin` 同口径（同样按最大可用台数解，理由见 `ignitionMargin`
+   * 的注释），但**这个才是点火判据该用的量**——理由见 `GuidanceDebug.ignitionAltitude`。
+   */
+  ignitionAltitude(derived: DerivedState): number
 }
 
 /**
@@ -770,6 +795,16 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
    */
   function ignitionMargin(derived: DerivedState): number {
     return predictTouchdownVelocity(verticalKinematics(derived), ctx.env, touchdownOptionsFor(MAX_LANDING_ENGINES))
+  }
+
+  /** 同上，按最大可用台数解点火高度；不可解时如实返回 NaN 而不是 0。 */
+  function ignitionAltitude(derived: DerivedState): number {
+    const result = solveIgnitionAltitude(
+      verticalKinematics(derived),
+      ctx.env,
+      touchdownOptionsFor(MAX_LANDING_ENGINES),
+    )
+    return result.converged ? result.altitude : Number.NaN
   }
 
   function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
@@ -944,6 +979,12 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       zem: zemMag,
       zev: zevMag,
       ignitionMargin: margin,
+      // 走 ignitionAltitude() 的最大台数口径，而不是上面 ignitionResult 的
+      // 当前台数口径：装配层的点火判据消费这个字段，必须与 aeroDescent 阶段
+      // 报出来的是同一条曲线，否则阶段切换的那一刻会出现台数导致的跳变
+      // （ignitionMargin 的注释记录过这个自指问题，实测能让点火高度从 1.4km
+      // 突跳到 10.1km）。ignitionResult 仍供 reason 文本描述当前构型。
+      ignitionAltitude: ignitionAltitude(derived),
       impactPointError: NaN,
       saturated,
       iterations: tGoIterations + ignitionResult.iterations,
@@ -963,7 +1004,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     }
   }
 
-  return { compute, ignitionMargin }
+  return { compute, ignitionMargin, ignitionAltitude }
 }
 
 function buildReason(info: {

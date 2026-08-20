@@ -28,6 +28,7 @@ function idleDebug(reason: string): GuidanceDebug {
     zem: NaN,
     zev: NaN,
     ignitionMargin: NaN,
+    ignitionAltitude: NaN,
     impactPointError: NaN,
     saturated: [],
     iterations: 0,

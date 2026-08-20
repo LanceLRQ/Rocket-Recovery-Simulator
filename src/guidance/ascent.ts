@@ -386,6 +386,7 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
       zem: NaN,
       zev: NaN,
       ignitionMargin: NaN,
+      ignitionAltitude: NaN,
       impactPointError: NaN,
       saturated,
       iterations: 0,

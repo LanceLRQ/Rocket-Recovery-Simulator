@@ -246,6 +246,36 @@ describe('suicide burn 点火判据', () => {
     expect(Math.abs(touchdown)).toBeLessThan(2)
   })
 
+  it('★ 高空"烧下去会先烧干"时报窗口未开启，而不是把当前高度当成点火高度', () => {
+    // 与"点晚了"同为 `>= 0`，但语义相反：这里的 +∞ 是燃料耗尽/超时哨兵，
+    // 正确动作是继续下坠等窗口打开。若返回 { altitude: hi, converged: true }，
+    // 装配层的高度穿越判据会读成"该点火了"——实测在 60 km 就点火、烧干后
+    // 自由落体触地 229.6 m/s；判据带负余量时则条件恒不成立、全程不点火。
+    const env = idealEnvironment(9.81)
+    const highAndFast = { altitude: 60_000, verticalSpeed: 970, mass: 34_500 }
+    const opts = { engineCount: 3, throttle: 1.0, dryMass: FALCON9.stage1.dryMass }
+
+    // 前提：当前高度立即点火确实是 +∞（燃料不够烧完这段）
+    expect(Number.isFinite(predictTouchdownVelocity(highAndFast, env, opts))).toBe(false)
+
+    const ignition = solveIgnitionAltitude(highAndFast, env, opts)
+    expect(ignition.converged).toBe(false)
+    expect(Number.isNaN(ignition.altitude)).toBe(true)
+    // 尤其不能等于当前高度——那正是被误读成"该点火了"的那个值
+    expect(ignition.altitude).not.toBe(highAndFast.altitude)
+  })
+
+  it('残差有限（窗口已打开）时仍照常二分求解，上一条不能把正常路径一起挡掉', () => {
+    const env = idealEnvironment(9.81)
+    const current = { altitude: 3000, verticalSpeed: 200, mass: 35_600 }
+    const opts = { engineCount: 1, throttle: 1.0, dryMass: FALCON9.stage1.dryMass }
+    expect(Number.isFinite(predictTouchdownVelocity(current, env, opts))).toBe(true)
+
+    const ignition = solveIgnitionAltitude(current, env, opts)
+    expect(ignition.converged).toBe(true)
+    expect(Number.isFinite(ignition.altitude)).toBe(true)
+  })
+
   it('单台机着陆模式的点火高度高于三台机（推力弱，需要更早点火留出减速距离）', () => {
     const env = idealEnvironment(9.81)
     const current = { altitude: 3000, verticalSpeed: 200, mass: 35_600 }

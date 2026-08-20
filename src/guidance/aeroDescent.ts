@@ -103,19 +103,23 @@ export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuid
     if (allocation.saturated) saturated.push('gridfin_limit')
 
     const ignitionMargin = landing.ignitionMargin(derived)
+    const ignitionAltitude = landing.ignitionAltitude(derived)
 
     const reason = `落点误差 ${impactPointError.toFixed(0)}m（t_go≈${tGo.toFixed(1)}s），攻角 ${(
       (aoaCmd * 180) /
       Math.PI
     ).toFixed(1)}°，倾侧角 ${((bankAngle * 180) / Math.PI).toFixed(0)}°（${
       saturated.length > 0 ? saturated.join('/') : '未饱和'
-    }），点火裕度 ${Number.isFinite(ignitionMargin) ? `${ignitionMargin.toFixed(1)}m/s` : '窗口未开启'}`
+    }），点火裕度 ${Number.isFinite(ignitionMargin) ? `${ignitionMargin.toFixed(1)}m/s` : '窗口未开启'}${
+      Number.isFinite(ignitionAltitude) ? `，点火高度 ${ignitionAltitude.toFixed(0)}m` : ''
+    }`
 
     const debug: GuidanceDebug = {
       tGo: NaN,
       zem: NaN,
       zev: NaN,
       ignitionMargin,
+      ignitionAltitude,
       impactPointError,
       saturated,
       iterations: 0,

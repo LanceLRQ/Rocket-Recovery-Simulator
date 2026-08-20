@@ -237,6 +237,7 @@ export function createEntryGuidance(ctx: GuidanceContext): EntryGuidance {
       zem: NaN,
       zev: NaN,
       ignitionMargin: NaN,
+      ignitionAltitude: NaN,
       impactPointError: NaN,
       saturated,
       iterations: solved.iterations,

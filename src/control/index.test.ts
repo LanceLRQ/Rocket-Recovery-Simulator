@@ -5,7 +5,17 @@ import { defaultSimConfig } from '@/vehicle/falcon9'
 import { createController } from './index'
 
 function idleDebug(): GuidanceDebug {
-  return { tGo: NaN, zem: NaN, zev: NaN, ignitionMargin: NaN, impactPointError: NaN, saturated: [], iterations: 0, reason: 'test' }
+  return {
+    tGo: NaN,
+    zem: NaN,
+    zev: NaN,
+    ignitionMargin: NaN,
+    ignitionAltitude: NaN,
+    impactPointError: NaN,
+    saturated: [],
+    iterations: 0,
+    reason: 'test',
+  }
 }
 
 function buildState(overrides: Partial<VehicleState> = {}): VehicleState {
