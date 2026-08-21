@@ -720,6 +720,64 @@ function selectEngineCount(
  */
 const TERMINAL_TARGET_TOUCHDOWN_SPEED = 1.5 // m/s，向下为正，见上方注释
 
+/**
+ * 触地关机允许的自由落体触地速度上限 (m/s)。
+ *
+ * 关机后剩下的高度由重力走完，触地速度就是 `sqrt(vd² + 2gh)`。取 2.0 是直接
+ * 对齐 ★ 验收判据"触地竖直速度 < 2 m/s"——判据允许多少，关机就只在能兑现
+ * 多少的时刻才动手，不额外留裕度也不额外收紧。
+ */
+const CUTOFF_MAX_TOUCHDOWN_SPEED = 2.0
+
+/**
+ * 触地关机判据。
+ *
+ * ⚠️ 这条通路补的是**执行机构可达集合里的一个空洞**，不是一次整定。
+ *
+ * `minLandingTWR > 1`（docs/01 §5.1）意味着：只要发动机还在烧，无论油门收到
+ * 多低，净加速度恒为向上。也就是说"继续燃烧"这个动作族里**根本不存在净向下
+ * 的选项**。一旦竖直速度在 h>0 处被打到零，箭体就不可逆地爬升到燃料耗尽再
+ * 自由落体——`solveTerminalThrottle` 顶部那个 `verticalSpeed <= 0` 分支返回
+ * `throttleMin`，注释写的是"把推力收到最小、让重力把箭体拉回来"，这句话是
+ * 错的：最小推力同样拉不回来，它只是让爬升慢一点。唯一能让重力重新占上风的
+ * 动作是**关机**，而在这条通路补上之前，制导层根本没有这个动作可选。
+ *
+ * 后果不是偶发失效，而是**整个增益空间的结局由抽奖决定**：`aeroKp`、再入目标
+ * 速度、`TERMINAL_TARGET_TOUCHDOWN_SPEED` 这些互不相干的参数，实测都只是在重摇
+ * "会不会恰好在离地几厘米处被刹停"这一个骰子。ASDS 扫描里 vT=500 软着陆、450
+ * 烧干、400 软着陆、350 烧干，交替出现且与参数大小无关，正是这个抽奖的样貌。
+ * RTLS 长期看起来正常，只是因为 `TERMINAL_TARGET_TOUCHDOWN_SPEED=1.5` 恰好把它
+ * 摇在了安全侧——docs/06 里"1.0 时增益空间布满悬崖、1.5 后悬崖消失"的那次整定，
+ * 消除的是症状而不是病灶。
+ *
+ * 两个条件同时成立才关机：
+ *  1. `floorMargin <= 0` —— 连节流下限都会让箭体在触地前把速度打过零，
+ *     即"继续烧必然停在空中"。这个量 compute() 已经算出来了，直接复用。
+ *     ⚠️ 必须把 `predictTouchdownVelocity` 的 **+∞ 哨兵一并算作成立**。哨兵表示
+ *     "箭体已经被顶成上升（或燃料耗尽），靠继续烧救不回来"，也就是这条判据要
+ *     捕捉的情形中**最极端**的那一档；按数值大小读成"还没减速够"会恰好在最该
+ *     关机的时刻拒绝关机。这个洞是被单元测试逮到的：贴地慢降 + 3 台机节流下限
+ *     一步就把速度顶过零，返回 +∞，原实现因此不关机。
+ *  2. 关机后的自由落体触地速度 ≤ `CUTOFF_MAX_TOUCHDOWN_SPEED` —— 关机是有
+ *     代价的，剩下的高度要靠重力走完。没有这一条，"太早关机"会换成硬砸。
+ *
+ * 光有条件 1 不够、光有条件 2 也不够，这一点在数据上很清楚：实测两条同时成立
+ * 的时刻是 h≈0.03 m、vd≈1.0 m/s，自由落体只再加 0.3 m/s。条件 1 首次成立时
+ * （h≈0.10 m、vd≈2.0）自由落体是 2.42 m/s，已经超标——差的就是那两个制导周期。
+ *
+ * 关机后上锁：Merlin 的 TEA-TEB 点火剂份数有限，不做反复重启；且没有锁存时
+ * "关机→重新下坠→判据不再成立→复燃→再次刹停"会退化成抖振。
+ */
+/** 此刻关机、剩余高度全由重力走完时的触地速度 (m/s)，向下为正。 */
+function ballisticTouchdownSpeed(altitude: number, descentRate: number, gravityMag: number): number {
+  return Math.sqrt(Math.max(0, descentRate * descentRate + 2 * gravityMag * altitude))
+}
+
+function shouldCutOff(altitude: number, descentRate: number, gravityMag: number, floorMargin: number): boolean {
+  if (Number.isFinite(floorMargin) && floorMargin > 0) return false
+  return ballisticTouchdownSpeed(altitude, descentRate, gravityMag) <= CUTOFF_MAX_TOUCHDOWN_SPEED
+}
+
 function solveTerminalThrottle(
   vertical: VerticalKinematics,
   env: EnvironmentModel,
@@ -821,6 +879,8 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
   // 供 selectEngineCount 的台数迟滞使用（见 ENGINE_DOWNSHIFT_HYSTERESIS 注释）；
   // null 表示尚未选过台数（本次飞行的第一次 compute() 调用）。
   let prevEngineCount: 1 | 3 | null = null
+  /** 触地关机锁存，见 shouldCutOff 注释。一旦合上本次飞行不再复燃。 */
+  let cutOff = false
 
   function verticalKinematics(derived: DerivedState): VerticalKinematics {
     return {
@@ -1030,6 +1090,36 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       dryMass: ctx.config.dryMass,
       thrustScale: ctx.config.thrustScale,
     })
+
+    // 触地关机（见 shouldCutOff 注释）。必须放在终端模式分支**之前**：那条分支
+    // 的所有出口都会经过 applyThrustConstraints 的 minThrust 地板，`aCmd` 就算
+    // 给成零向量，回来的推力仍是 minThrust——制导层没法用"指令幅值"表达关机，
+    // 只能显式地把 engineCount 发成 0。
+    if (cutOff || shouldCutOff(altitude, vertical.verticalSpeed, gravityMag, floorMargin)) {
+      cutOff = true
+      const ballistic = ballisticTouchdownSpeed(altitude, vertical.verticalSpeed, gravityMag)
+      const reason = `触地关机：最低油门也会在空中停住，自由落体触地速度 ${ballistic.toFixed(2)} m/s`
+      return {
+        phase: state.phase,
+        aCmd: V.zero(),
+        // 关机后推力向量没有意义，姿态指令给"竖直向上"，让姿态回路把箭体扶正——
+        // 触地姿态角本身就是验收判据之一。
+        qCmd: attitudeFromEnuThrustDirection({ x: 0, y: 0, z: 1 }, ctx.targetSite, state.t, ctx.frames),
+        engineCount: 0,
+        throttle: 0,
+        debug: {
+          tGo: NaN,
+          zem: NaN,
+          zev: NaN,
+          ignitionMargin: ignitionMargin(derived),
+          ignitionAltitude: Number.NaN,
+          impactPointError: NaN,
+          saturated: ['engine_cutoff'],
+          iterations: 0,
+          reason,
+        },
+      }
+    }
 
     // 触发条件是**可行带的两端**，中间那段才归 ZEM/ZEV：
     //   floorMargin <= 0 —— 连节流下限都绰绰有余，继续按能量最优走只会把这份

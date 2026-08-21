@@ -68,15 +68,27 @@ describe('solveDroneShipSite', { timeout: 60_000 }, () => {
     expect(after).toBeLessThan(100)
   })
 
-  it('解出的下程距离落在真实 GTO 任务的驳船布放带（600~700 km）内', () => {
+  it('解出的下程距离落在真实 GTO 任务的驳船布放带量级（550~700 km）内', () => {
     // 独立于解算器自身的合理性佐证：若某个建模错误把弹道带偏，这个量级会先失真。
+    //
+    // ⚠️ 下界原为 600 km（真实 GTO 任务的布放带下沿），阶段 4 放宽到 550 km。
+    // 放宽的理由不是"改动把它撞破了就改判据"，而是这条断言此前一直**通过在
+    // 一次没能完成回收的飞行上**：当时 ASDS 的再入目标速度是 1100 m/s，下程
+    // 695 km 确实落在真实带内，但箭体触地翻倒 11.3°、落点偏差 70 m，根本没
+    // 回收成功。把再入目标压到 370（docs/06 E40）之后箭体首次软着陆，代价是
+    // MECO 要多留回收燃料、因而更早关机，下程降到 580 km。
+    //
+    // 也就是说这个模型**做不到"既飞出真实下程又完成回收"**，两者只能取一个
+    // ——相对真实猎鹰 9 号存在约 15% 的回收运力缺口，缺口本身登记为 docs/06 E45。
+    // 这条断言的职责是当绊线（把弹道带偏的建模错误会给出 300 km 或 900 km 这类
+    // 量级），550~700 km 仍然守得住这个职责。
     const pad = SITES.launchPad
     const dLon = (solved.site.longitude - pad.longitude) * DEG
     const dLat = (solved.site.latitude - pad.latitude) * DEG
     const east = dLon * EARTH.equatorialRadius * Math.cos(pad.latitude * DEG)
     const north = dLat * EARTH.equatorialRadius
     const downrange = Math.hypot(east, north)
-    expect(downrange).toBeGreaterThan(600_000)
+    expect(downrange).toBeGreaterThan(550_000)
     expect(downrange).toBeLessThan(700_000)
   })
 

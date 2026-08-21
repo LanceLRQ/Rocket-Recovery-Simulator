@@ -15,6 +15,7 @@ import { FALCON9 } from '@/vehicle/falcon9'
 import { G0 } from '@/core/constants'
 import { massProperties } from '@/physics/rigidbody'
 import { runFlight } from './flightProfile'
+import { solveDroneShipSite } from './droneShipPlacement'
 import type { SimConfig } from '@/types'
 
 function rtlsConfig(): SimConfig {
@@ -142,5 +143,43 @@ describe('阶段 3 · 第 6~10 项：完整回收链路', () => {
     expect(profile.outcome).not.toBeNull()
     const miss = profile.outcome!.targetMiss
     expect(miss, `实测 ${miss.toFixed(0)} m`).toBeLessThan(5)
+  })
+})
+
+// 这组要先解算驳船布放（本身就要跑数次全流程），再跑一次正式飞行，是本文件
+// 最慢的一组。慢的是被测对象：ASDS 的目标点不是固定站点，"落点判据"必须建立
+// 在解出来的驳船位置上，否则量的是布放误差而不是制导精度。
+describe('阶段 4 · ASDS 回收链路（docs/06 E40/E44）', { timeout: 120_000 }, () => {
+  const placement = solveDroneShipSite({ ...defaultSimConfig(), recoveryMode: 'ASDS' })
+  const profile = runFlight({ ...defaultSimConfig(), recoveryMode: 'ASDS', droneShipSite: placement.site })
+
+  it('状态机走完全部回收阶段（ASDS 不做返场燃烧，无 BOOSTBACK）', () => {
+    const required = ['COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'LEG_DEPLOY'] as const
+    const missing = required.filter((p) => !profile.reached.has(p))
+    expect(missing, `未到达：${missing.join(', ')}；停在 ${profile.finalPhase}`).toEqual([])
+  })
+
+  it('★ 触地垂直速度 < 2 m/s', () => {
+    expect(profile.outcome, '未产生终局').not.toBeNull()
+    const vv = Math.abs(profile.outcome!.verticalSpeed)
+    expect(vv, `实测 ${vv.toFixed(2)} m/s，判定 ${profile.outcome!.verdict}`).toBeLessThan(2)
+  })
+
+  it('★ 触地水平偏差 < 5 m', () => {
+    expect(profile.outcome).not.toBeNull()
+    const miss = profile.outcome!.targetMiss
+    expect(miss, `实测 ${miss.toFixed(1)} m`).toBeLessThan(5)
+  })
+
+  it('★ 触地姿态角 < 5°——ASDS 长期卡在这一条，直到补上触地关机通路才通过', () => {
+    expect(profile.outcome).not.toBeNull()
+    const tilt = (profile.outcome!.tiltAngle * 180) / Math.PI
+    expect(tilt, `实测 ${tilt.toFixed(1)}°，判定 ${profile.outcome!.verdict}`).toBeLessThan(5)
+  })
+
+  it('触地时仍有推进剂余量——不是靠烧干换来的软着陆', () => {
+    expect(profile.outcome).not.toBeNull()
+    const left = profile.outcome!.propellantRemaining
+    expect(left, `实测 ${left.toFixed(0)} kg`).toBeGreaterThan(500)
   })
 })

@@ -9,7 +9,7 @@
 
 import type { DerivedState, GuidanceCommand, GuidanceDebug, RecoveryMode, Vec3, VehicleState } from '@/types'
 import { Q, V, clamp } from '@/core/math'
-import { EARTH, G0, PHASE_TRIGGERS } from '@/core/constants'
+import { EARTH, ENTRY_TARGET_SPEED, G0, PHASE_TRIGGERS } from '@/core/constants'
 import { FALCON9, engineThrust } from '@/vehicle/falcon9'
 import type { GuidanceContext } from './predictor'
 
@@ -71,8 +71,6 @@ export const RTLS_PITCH_KICK_SCALE = 0.865
 /** 再入点火高度 (m)，docs/02：h < 70 km 触发。 */
 const ENTRY_BURN_ALTITUDE = 70_000
 
-/** 再入减速的目标速度 (m/s)，与 vehicle/stateMachine.ts 的 V_TARGET_ENTRY 同口径。 */
-const ENTRY_TARGET_SPEED: Record<RecoveryMode, number> = { RTLS: 1_000, ASDS: 1_100 }
 
 /**
  * 再入减速所需 Δv 的在线估算。

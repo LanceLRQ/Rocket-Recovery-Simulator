@@ -219,7 +219,7 @@ describe('PITCH_KICK 退出判据（防回归）', () => {
 describe('ENTRY_BURN 出门判据（防回归）', () => {
   // 进门与出门必须同口径：都比较"投影到 40 km 参考高度的速度"。曾经出门用瞬时
   // 速度，RTLS 因此在 59.8 km 就关机，之后在近真空里又把速度涨回去，整段燃烧白烧。
-  const sm = () => createStateMachine(defaultSimConfig()) // RTLS，V_TARGET_ENTRY = 1000
+  const sm = () => createStateMachine(defaultSimConfig()) // RTLS，ENTRY_TARGET_SPEED.RTLS = 1000
 
   it('★ 高空瞬时速度已达标、但投影到 40km 仍超标时，不得退出 ENTRY_BURN', () => {
     // 60 km 处 984 m/s：瞬时 984 < 1000 看着达标，但投影是

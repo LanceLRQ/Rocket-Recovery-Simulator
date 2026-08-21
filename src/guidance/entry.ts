@@ -5,6 +5,7 @@
 
 import type { DerivedState, GuidanceCommand, GuidanceDebug, RecoveryMode, Vec3, VehicleState } from '@/types'
 import { V, bisect } from '@/core/math'
+import { ENTRY_TARGET_SPEED } from '@/core/constants'
 import { engineIsp, engineThrust, massFlowRate } from '@/vehicle/falcon9'
 import {
   attitudeFromEnuThrustDirection,
@@ -29,7 +30,7 @@ const BURN_EXTENSION_STEP = 2 // s，超过峰值动压保护限值时的延长�
 const MAX_EXTENSION_ATTEMPTS = 5
 
 function targetVelocity(recoveryMode: RecoveryMode): number {
-  return recoveryMode === 'RTLS' ? 1_000 : 1_100
+  return ENTRY_TARGET_SPEED[recoveryMode]
 }
 
 /** 3 台机沿反向速度矢量（retrograde）减速燃烧 burnDuration 秒，返回燃烧结束时的弹道状态。 */

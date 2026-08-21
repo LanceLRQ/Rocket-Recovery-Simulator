@@ -478,6 +478,70 @@ describe('createLandingGuidance.compute', () => {
     expect(margin).toBe(cmd.debug.ignitionMargin)
   })
 
+  // ============================================================
+  // 触地关机（docs/06 E44）
+  // ============================================================
+
+  function cutoffGuidance(): ReturnType<typeof createLandingGuidance> {
+    return createLandingGuidance({
+      env: idealEnvironment(9.81),
+      config: makeConfig(),
+      targetSite: LANDING_SITE,
+      frames: approximateFrames,
+    })
+  }
+
+  /** 贴地慢降：最低油门都会把速度打过零，且此刻自由落体触地也很轻。 */
+  function atContact(): DerivedState {
+    return buildDerived({
+      altitude: 0.03,
+      enuPosition: V.create(0, 0, 0.03),
+      enuVelocity: V.create(0, 0, -1),
+      verticalSpeed: -1,
+      speed: 1,
+      groundSpeed: 1,
+      // 22.0 t 是着陆末段的真实量级（干重 + 残余推进剂）。质量必须给到这个
+      // 档位，判据才成立：单台机节流下限的推重比随质量变化，28.6 t 时净加速度
+      // 只有约 2 m/s²，从 3 cm 高、1 m/s 下降**是落得到地面的**，此时正确动作
+      // 就是不关机。
+      mass: 22_000,
+    })
+  }
+
+  it('贴地且最低油门也会停在空中时关机——minLandingTWR>1 下这是唯一能让重力重新占上风的动作', () => {
+    const cmd = cutoffGuidance().compute(dummyState(), atContact())
+    expect(cmd.engineCount).toBe(0)
+    expect(cmd.throttle).toBe(0)
+    expect(cmd.debug.saturated).toContain('engine_cutoff')
+    expect(cmd.debug.reason).toContain('触地关机')
+  })
+
+  it('关机后上锁：即便随后状态显示又在下降也不复燃（Merlin 不做反复重启）', () => {
+    const guidance = cutoffGuidance()
+    expect(guidance.compute(dummyState(), atContact()).engineCount).toBe(0)
+    // 关机后自由落体，速度重新变大——没有锁存的话这一步会重新点火，
+    // 退化成"刹停→关机→下坠→复燃"的抖振。
+    const falling = buildDerived({
+      altitude: 0.01,
+      enuPosition: V.create(0, 0, 0.01),
+      enuVelocity: V.create(0, 0, -2),
+      verticalSpeed: -2,
+      speed: 2,
+      groundSpeed: 2,
+      mass: 22_000,
+    })
+    expect(guidance.compute(dummyState(), falling).engineCount).toBe(0)
+  })
+
+  it('还高、还快时不关机——关机代价是剩下的高度全靠重力走完，此时自由落体会砸得太重', () => {
+    // 200 m / 60 m/s：自由落体触地约 89 m/s，远超 CUTOFF_MAX_TOUCHDOWN_SPEED。
+    const cmd = cutoffGuidance().compute(
+      dummyState(),
+      buildDerived({ altitude: 200, enuPosition: V.create(0, 0, 200), enuVelocity: V.create(0, 0, -60), verticalSpeed: -60, speed: 60, groundSpeed: 60 }),
+    )
+    expect(cmd.engineCount).toBeGreaterThan(0)
+  })
+
   it('默认 landingEngineCount=1：1 台机物理上不够时自动升到 3 台，而不是像旧实现那样锁死 1 台', () => {
     const guidance = createLandingGuidance({
       env: idealEnvironment(9.81),

@@ -9,9 +9,9 @@
  * 单独可测、可独立跑通全流程。
  */
 
-import type { DerivedState, FlightEvent, Phase, RecoveryMode, SimConfig, TouchdownVerdict, VehicleState } from '@/types'
+import type { DerivedState, FlightEvent, Phase, SimConfig, TouchdownVerdict, VehicleState } from '@/types'
 import { DEG, V, Q } from '@/core/math'
-import { PHASE_TRIGGERS } from '@/core/constants'
+import { ENTRY_TARGET_SPEED, PHASE_TRIGGERS } from '@/core/constants'
 import { FALCON9 } from './falcon9'
 
 export interface StateMachineOptions {
@@ -73,7 +73,6 @@ function speedAtReferenceAltitude(derived: DerivedState): number {
   const dh = derived.altitude - ENTRY_REFERENCE_ALTITUDE
   return Math.sqrt(Math.max(0, derived.speed * derived.speed + 2 * 9.80665 * dh))
 }
-const V_TARGET_ENTRY: Record<RecoveryMode, number> = { RTLS: 1_000, ASDS: 1_100 }
 const ATTITUDE_ERROR_LIMIT = 30 * DEG
 const OMEGA_LIMIT = 5 * DEG
 const SEPARATION_DELAY = 4 // s，固定延时，文档明确允许
@@ -304,9 +303,16 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
           // （docs/06 E29 量到可行窗口仅约 46 m 宽）。真实猎鹰 9 号正是烧到 40 km
           // 才关机、并以单台机着陆。
           //
-          // ASDS 剖面一直正常，是因为它的门限取 1100 更高，实际由 `altitude <
-          // ENTRY_REFERENCE_ALTITUDE` 那一支兜住——同一个缺陷只在 RTLS 上显形。
-          const vTarget = V_TARGET_ENTRY[config.recoveryMode]
+          // ASDS 剖面当时一直正常，是因为它的门限（那时取 1100）更高，实际由
+          // `altitude < ENTRY_REFERENCE_ALTITUDE` 那一支兜住——同一个缺陷只在 RTLS 上显形。
+          //
+          // ⚠️ ASDS 的目标速度后来降到 370（docs/06 E40），于是**两个模式现在都由
+          // 高度那一支兜底**：速度这一支在 ASDS 上从未成立过，实测出口速度比目标高
+          // 约 280 m/s，且该偏差在各档目标值上几乎恒定。这不影响正确性（高度支是
+          // 更强的约束），但意味着 `ENTRY_TARGET_SPEED.ASDS` 的**标称值不等于达成值**，
+          // 它实际是在通过"规划更长的燃烧 + 抬高 MECO 预算"两条通路起作用。
+          // 口径债务已登记，见 docs/06 E40 的"一处已登记的口径偏差"。
+          const vTarget = ENTRY_TARGET_SPEED[config.recoveryMode]
           if (speedAtReferenceAltitude(derived) < vTarget || derived.altitude < ENTRY_REFERENCE_ALTITUDE) {
             return goTo('AERO_DESCENT', 'Aero Descent Start')
           }

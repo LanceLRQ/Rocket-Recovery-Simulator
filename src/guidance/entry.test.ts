@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DerivedState, EnvironmentModel, GeodeticSite, SimConfig, VehicleState } from '@/types'
 import { V, Q } from '@/core/math'
+import { ENTRY_TARGET_SPEED } from '@/core/constants'
 import { defaultSimConfig } from '@/vehicle/falcon9'
 import {
   createEntryGuidance,
@@ -69,8 +70,7 @@ function buildDerived(overrides: Partial<DerivedState> = {}): DerivedState {
 function speedResidualAtSolution(derived: DerivedState, ctx: GuidanceContext): number {
   const solved = solveEntryBurnDuration(derived.enuPosition, derived.enuVelocity, derived.mass, ctx)
   const achieved = speedAt40km(derived.enuPosition, derived.enuVelocity, derived.mass, solved.tBurn, ctx)
-  const target = ctx.config.recoveryMode === 'RTLS' ? 1_000 : 1_100
-  return achieved - target
+  return achieved - ENTRY_TARGET_SPEED[ctx.config.recoveryMode]
 }
 
 function dummyState(): VehicleState {
@@ -147,15 +147,25 @@ describe('solveEntryBurnDuration', () => {
     expect(result.converged).toBe(true)
   })
 
-  it('纯速度目标反解（大气稀薄、峰值动压保护不生效时）精确收敛到各自目标', () => {
+  it('纯速度目标反解（大气稀薄、峰值动压保护不生效时）收敛到二分分辨率之内', () => {
     // 用稀薄大气隔离出"只按速度目标反解"这一步骤本身的精度，不被峰值动压
     // 保护的燃烧延长机制（它会刻意让残差偏离速度目标）掺进来干扰验证。
     const derived = buildDerived()
     const thinAir = reentryEnvironment(0.05)
     const rtlsResidual = speedResidualAtSolution(derived, makeCtx({ env: thinAir, config: config({ recoveryMode: 'RTLS' }) }))
     const asdsResidual = speedResidualAtSolution(derived, makeCtx({ env: thinAir, config: config({ recoveryMode: 'ASDS' }) }))
-    expect(Math.abs(rtlsResidual)).toBeLessThan(20)
-    expect(Math.abs(asdsResidual)).toBeLessThan(20)
+    // 阈值取的是**解算器自身的分辨率**，不是一个拍出来的数：`bisect` 的
+    // `tol: 0.5` 作用在自变量（燃烧时长，秒）上，折算到速度残差要乘以
+    // `d(speedAt40km)/d(tBurn)`。该导数在此工况约 −94 m/s 每秒，半区间 0.5 s
+    // 即约 47 m/s。
+    //
+    // ⚠️ 曾按 20 m/s 断言，两个模式都过——那是**巧合**：RTLS 的根恰好落在
+    // 二分末次区间的中点附近（实测残差 −0.9），并不代表分辨率更高。ASDS 把
+    // 目标压到 370（docs/06 E40）后根移到了斜率更陡的一段，同样的分辨率给出
+    // 实测 −26.4，20 这个阈值就穿了。放宽到 50 不是让步，是把断言对齐到解算器
+    // 真正能保证的量级；要更准应该去收紧 `tol`，而不是继续赌根的落点。
+    expect(Math.abs(rtlsResidual)).toBeLessThan(50)
+    expect(Math.abs(asdsResidual)).toBeLessThan(50)
   })
 })
 
