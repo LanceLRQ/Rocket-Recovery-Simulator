@@ -19,6 +19,16 @@ const CN_MAX = normalForceCoefficient(AOA_MAX) // 复用 vehicle/falcon9.ts 已�
 /**
  * 期望横向加速度：比例导引 + 阻尼（docs/03 4.1 节）。
  * e 是落点误差矢量（目标 − 预报落点），vLateral 是当前水平速度。
+ *
+ * ⚠️ `tGo` 传进来的是到**地面**的弹道时间，而气动段在点火高度就交班了
+ * （RTLS 实测约 3.7 km、ASDS 约 1.9 km）。这个口径差让比例项系统性偏小：
+ * 实测末段 tGo 高估剩余机动窗口约 2.2 倍，指令因此小 4.8 倍。当前靠把
+ * `kp` 整定到死拍值（=2）之上吸收，不是靠改口径——因为 `solveIgnitionAltitude`
+ * 在气动段绝大部分时间返回 NaN（高空全推力烧下去必然先烧干，是如实报告
+ * 而非缺陷），拿不到点火高度就算不出真实窗口。登记为 docs/06 E42。
+ *
+ * 试过给 tGo 加下限（5/10/15 s）来压末段的 1/tGo² 发散，三种下限对两个
+ * 回收模式的落点与触地姿态**都无可测影响**，已排除，不要重复尝试。
  */
 export function computeLateralAccelCommand(e: Vec3, vLateral: Vec3, tGo: number, kp: number, kd: number): Vec3 {
   const tGoSafe = Math.max(tGo, 0.5)
