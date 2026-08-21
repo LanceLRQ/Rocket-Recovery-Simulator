@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three'
 import { PHASES } from '@/types'
 import type { Phase } from '@/types'
-import { trajectoryColorBucket, trajectoryColorForPhase } from './trajectory'
+import { MAX_TRAIL_POINTS, TrajectoryTrail, trajectoryColorBucket, trajectoryColorForPhase } from './trajectory'
 
 describe('trajectoryColorBucket', () => {
   it('覆盖 PHASES 中的全部阶段，不遗漏', () => {
@@ -43,6 +44,51 @@ describe('trajectoryColorBucket', () => {
     expect(bucket).not.toBe('coast')
     expect(bucket).not.toBe('reentry')
     expect(bucket).not.toBe('landing')
+  })
+})
+
+describe('TrajectoryTrail：缓冲区上限', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  /** 沿 +X 方向每次前进 MIN_RECORD_DISTANCE 以上，保证每次采样都被真的记录下来。 */
+  function feed(trail: TrajectoryTrail, count: number): void {
+    for (let i = 0; i < count; i++) {
+      trail.recordSample(new THREE.Vector3(i * 25, 0, 0), 'GRAVITY_TURN')
+    }
+  }
+
+  it('打满缓冲区后警告一次，不再静默丢点', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const trail = new TrajectoryTrail()
+
+    feed(trail, MAX_TRAIL_POINTS)
+    expect(warn).not.toHaveBeenCalled() // 恰好填满还没溢出
+
+    feed(trail, 1)
+    expect(warn).toHaveBeenCalledOnce()
+    expect(warn.mock.calls[0][0]).toContain('上限')
+  })
+
+  it('溢出后持续采样只警告一次，不把控制台刷成噪声', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const trail = new TrajectoryTrail()
+
+    feed(trail, MAX_TRAIL_POINTS + 50)
+
+    expect(warn).toHaveBeenCalledOnce()
+  })
+
+  it('reset 后重新计数，也重新允许警告——重跑是一段新航迹', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const trail = new TrajectoryTrail()
+
+    feed(trail, MAX_TRAIL_POINTS + 1)
+    trail.reset()
+    feed(trail, MAX_TRAIL_POINTS + 1)
+
+    expect(warn).toHaveBeenCalledTimes(2)
   })
 })
 

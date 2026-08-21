@@ -70,7 +70,7 @@ export function trajectoryColorForPhase(phase: Phase): THREE.Color {
  * ASDS 任务下游距离可达 ~650 km（docs/02 第 1 节），加上上升 + 返场的绕行，
  * 取 40,000 点 × 20 m ≈ 800 km 留有余量。
  */
-const MAX_TRAIL_POINTS = 40_000
+export const MAX_TRAIL_POINTS = 40_000
 /** 两个记录点之间的最小间距 (m)，避免高频调用把缓冲区迅速打满。 */
 const MIN_RECORD_DISTANCE = 20
 
@@ -84,6 +84,8 @@ export class TrajectoryTrail {
   private readonly historyLine: THREE.Line
   private pointCount = 0
   private lastRecorded: THREE.Vector3 | null = null
+  /** 缓冲区打满只警告一次，否则每帧一条会把控制台刷成噪声。reset 时清零。 */
+  private overflowWarned = false
 
   private readonly predictedGeometry = new THREE.BufferGeometry()
   private readonly predictedMaterial: THREE.LineDashedMaterial
@@ -135,7 +137,18 @@ export class TrajectoryTrail {
   /** 每个渲染帧调用；内部按最小间距节流，不会让缓冲区无限增长。 */
   recordSample(enuPosition: THREE.Vector3, phase: Phase): void {
     if (this.lastRecorded && this.lastRecorded.distanceTo(enuPosition) < MIN_RECORD_DISTANCE) return
-    if (this.pointCount >= MAX_TRAIL_POINTS) return
+    if (this.pointCount >= MAX_TRAIL_POINTS) {
+      // 静默截断会让"航迹后半段没画出来"看起来像渲染 bug 或飞行提前结束。
+      // 容量预算按 800 km 留了余量，真触顶说明航程超出了设计假设，值得知道。
+      if (!this.overflowWarned) {
+        this.overflowWarned = true
+        console.warn(
+          `[trajectory] 历史航迹已达 ${MAX_TRAIL_POINTS} 点上限` +
+            `（约 ${(MAX_TRAIL_POINTS * MIN_RECORD_DISTANCE) / 1000} km），后续采样不再记录`,
+        )
+      }
+      return
+    }
 
     const i = this.pointCount * 3
     this.historyPositions[i] = enuPosition.x
@@ -155,7 +168,10 @@ export class TrajectoryTrail {
     posAttr.needsUpdate = true
     colorAttr.needsUpdate = true
     this.historyGeometry.setDrawRange(0, this.pointCount)
-    this.historyGeometry.computeBoundingSphere()
+    // 不算包围球：这条线 frustumCulled = false（见构造函数），包围球没有消费者。
+    // 而 computeBoundingSphere 遍历的是 attribute 的完整 count（= MAX_TRAIL_POINTS
+    // 40,000），不是 drawRange，所以每记录一个点都要全量扫两遍——实测每点 0.34 ms，
+    // 与已记录点数无关。上升段每帧能记录好几个点，这是白扔的帧预算。
   }
 
   /** 预测轨迹：外部（guidance/predictor.ts 的调用方）注入 ENU 位置点序列。 */
@@ -183,6 +199,7 @@ export class TrajectoryTrail {
   reset(): void {
     this.pointCount = 0
     this.lastRecorded = null
+    this.overflowWarned = false
     this.historyGeometry.setDrawRange(0, 0)
     this.predictedLine.visible = false
     this.missCircle.visible = false
