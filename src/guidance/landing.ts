@@ -453,11 +453,28 @@ export interface IgnitionAltitudeResult {
  * 表示要求点火时刻就留出这么多减速余量——点火更早、烧得更多，换来的是整段
  * 燃烧都有节流权能。调用方为什么要这个余量、取什么值，见 `ignitionOptions`。
  */
+/**
+ * 热启动搜索半宽 (m)。上一周期解出的点火高度在整段下降里只漂 3 m 量级
+ * （见 `sim/simulation.ts` 点火判据处的实测记录：3486 m → 1265 m 全程漂 3 m），
+ * ±150 m 是这个漂移的五十倍，足够宽；同时把二分的初始区间从数千米收到 300 m，
+ * 省掉四五轮全程积分。
+ *
+ * 不需要担心猜错：`bisect` 在区间两端同号时**立刻**返回 `converged: false`
+ * （只花两次残差求值），随后照常退回全区间求解——热启动只可能更快，不可能更错。
+ */
+const IGNITION_HINT_WINDOW = 150
+
 export function solveIgnitionAltitude(
   current: VerticalKinematics,
   env: EnvironmentModel,
   opts: TouchdownPredictionOptions,
   targetTouchdownVelocity = 0,
+  /**
+   * 上一制导周期解出的点火高度，用作二分的初始区间中心（docs/05 风险表 R5
+   * 给出的既定缓解手段"迭代摊到多周期"）。传 undefined 或非有限值即退化为
+   * 全区间二分。
+   */
+  hint?: number,
 ): IgnitionAltitudeResult {
   const residual = (h: number): number => {
     const vAtH = freeFallVelocityAt(h, current, env)
@@ -497,6 +514,18 @@ export function solveIgnitionAltitude(
   if (atGround < 0) {
     // 兜底：TWR_min > 1 理论上保证贴地点火必然触地过快（残差非负），出现说明参数不自洽
     return { altitude: 0, converged: false, iterations: 0 }
+  }
+
+  // 先在上一周期解的邻域里试一次窄区间；没夹住根就照常全区间求解。
+  if (hint !== undefined && Number.isFinite(hint)) {
+    const lo = Math.max(0, hint - IGNITION_HINT_WINDOW)
+    const up = Math.min(hi, hint + IGNITION_HINT_WINDOW)
+    if (up > lo) {
+      const warm = bisect(residual, lo, up, { tol: 0.05, maxIter: 40 })
+      if (warm.converged) {
+        return { altitude: warm.root, iterations: warm.iterations, converged: true }
+      }
+    }
   }
 
   const result = bisect(residual, 0, hi, { tol: 0.05, maxIter: 40 })
@@ -848,21 +877,80 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
    * 两支各自内部连续，切换只发生在单台机可行性丧失的那一刻，而那一刻箭体
    * 要么早已点火（可行支已经触发过），要么从一开始就在回退支上。
    */
-  function ignitionCriterion(derived: DerivedState): { margin: number; altitude: number } {
+  /**
+   * 判据的**便宜一半**：只回答"现在立即点火会怎样"，不解点火高度。
+   *
+   * 两者的成本差三个数量级：裕度是一趟 `predictTouchdownVelocity`；高度要在
+   * [0, h] 上二分十几轮，每轮又是一趟自由下坠 + 一趟全程燃烧积分（dt=0.02）。
+   * 拆开是因为**大部分调用只要裕度**——见 `ignitionMargin` 与 compute() 内的用法。
+   */
+  let marginCache: {
+    derived: DerivedState
+    margin: number
+    singleUsable: boolean
+    vertical: VerticalKinematics
+  } | null = null
+
+  function ignitionMarginOnly(derived: DerivedState): {
+    margin: number
+    singleUsable: boolean
+    vertical: VerticalKinematics
+  } {
+    if (marginCache !== null && marginCache.derived === derived) return marginCache
+
     const vertical = verticalKinematics(derived)
     const singleMargin =
       predictTouchdownVelocity(vertical, ctx.env, touchdownOptionsFor(1)) - IGNITION_TARGET_MARGIN
     const singleUsable = Number.isFinite(singleMargin) && singleMargin < 0
+    const margin = singleUsable
+      ? singleMargin
+      : predictTouchdownVelocity(vertical, ctx.env, touchdownOptionsFor(3))
 
+    marginCache = { derived, margin, singleUsable, vertical }
+    return marginCache
+  }
+
+  /**
+   * 上一次 `ignitionCriterion` 的入参与结果。
+   *
+   * `aeroDescent.compute()` 每个制导周期都要问同一个 `derived` 两次
+   * （`ignitionMargin` 一次、`ignitionAltitude` 一次），两次各跑一遍十几轮二分，
+   * 一半的时间是白花的。`derived` 由装配层每个物理步重建、在一个制导周期内
+   * 是同一个对象，按**对象引用**做单槽缓存即可命中，既不需要比较内容，也不会
+   * 跨周期误命中（新周期换了新对象）。纯函数缓存，不改变任何行为。
+   */
+  let criterionCache: { derived: DerivedState; margin: number; altitude: number } | null = null
+
+  /** 上一周期解出的点火高度与它所属的判据支路，供二分热启动使用（见 `IGNITION_HINT_WINDOW`）。 */
+  let prevIgnitionAltitude: number | null = null
+  let prevSingleUsable: boolean | null = null
+
+  function ignitionCriterion(derived: DerivedState): { margin: number; altitude: number } {
+    if (criterionCache !== null && criterionCache.derived === derived) return criterionCache
+
+    // 复用裕度那一半的结果：两者共享同一次 `predictTouchdownVelocity`，
+    // 并且**与调用先后无关**——谁先谁后都只算一遍。
+    const { margin, singleUsable, vertical } = ignitionMarginOnly(derived)
     const opts = singleUsable ? touchdownOptionsFor(1) : touchdownOptionsFor(3)
     const target = singleUsable ? IGNITION_TARGET_MARGIN : 0
-    const margin = singleUsable ? singleMargin : predictTouchdownVelocity(vertical, ctx.env, opts)
-    const solved = solveIgnitionAltitude(vertical, ctx.env, opts, target)
-    return { margin, altitude: solved.converged ? solved.altitude : Number.NaN }
+    // 热启动只在**同一条支路**上复用：两段式判据在单台机可行性丧失那一刻会
+    // 换 opts/target，换支路后的根与上一支路无关，拿旧解当中心毫无意义
+    // （夹不住时也只是白花两次残差求值，但语义上不该跨支路传）。
+    const hint = singleUsable === prevSingleUsable && prevIgnitionAltitude !== null ? prevIgnitionAltitude : undefined
+    const solved = solveIgnitionAltitude(vertical, ctx.env, opts, target, hint)
+
+    if (solved.converged && Number.isFinite(solved.altitude)) {
+      prevIgnitionAltitude = solved.altitude
+      prevSingleUsable = singleUsable
+    }
+
+    criterionCache = { derived, margin, altitude: solved.converged ? solved.altitude : Number.NaN }
+    return criterionCache
   }
 
   function ignitionMargin(derived: DerivedState): number {
-    return ignitionCriterion(derived).margin
+    // 走便宜的一半：调用方只要裕度，没有理由为它解一次点火高度。
+    return ignitionMarginOnly(derived).margin
   }
 
   /** 同上，按同一套两段式假设解点火高度；不可解时如实返回 NaN 而不是 0。 */
@@ -900,7 +988,23 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     // 选中的 engineCount，而不是固定 3 台——两者在"选中台数恰好是 3"时
     // 应给出相同的数（landing.test.ts 有条一致性断言守着这一点）。
     const margin = predictTouchdownVelocity(vertical, ctx.env, touchdownOptions)
-    const ignitionResult = solveIgnitionAltitude(vertical, ctx.env, touchdownOptions)
+
+    // ⚠️ 这里**不解点火高度**，那个问题在本函数被调用时已经有答案了。
+    //
+    // compute() 只在 LANDING_BURN / LEG_DEPLOY 被调度（guidance/index.ts 按阶段
+    // 路由），而这两个阶段的前置条件正是装配层的点火锁存已经合上
+    // （sim/simulation.ts 的 `ignitionLatched`，它是 AERO_DESCENT → LANDING_BURN
+    // 的唯一出门条件）。锁存合上之后 `debug.ignitionAltitude` 全项目再无消费者
+    // ——判据本身有 `!ignitionLatched` 守着。
+    //
+    // 代价却极高：`solveIgnitionAltitude` 要在 [0, h] 上二分十几轮，每轮跑一趟
+    // 自由下坠积分加一趟全程燃烧积分（dt = 0.02 s）。实测这一段的制导周期耗时
+    // **24.3 ms**（判据 2 ms），其中绝大部分就花在这里和 `ignitionAltitude()` 上，
+    // 解的是一个已经作废的问题。去掉后 LANDING_BURN 降到 1 ms 量级。
+    //
+    // 顺带修掉一处误导：燃烧途中 `margin < 0` 会让 reason 文本显示"尚有余量…
+    // 预测点火高度约 1889 m"，读起来像还没点火。现在燃烧段直接报余量，不再提
+    // 点火高度。
 
     let aCmd: Vec3
     let zemMag = 0
@@ -1041,7 +1145,6 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       throttle,
       saturated,
       ignitionMargin: criterionMargin,
-      ignitionAltitude: ignitionResult.altitude,
     })
 
     const debug: GuidanceDebug = {
@@ -1049,15 +1152,13 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       zem: zemMag,
       zev: zevMag,
       ignitionMargin: criterionMargin,
-      // 走 ignitionAltitude() 的点火判据口径，而不是上面 ignitionResult 的
-      // 当前台数口径：装配层的点火判据消费这个字段，必须与 aeroDescent 阶段
-      // 报出来的是同一条曲线，否则阶段切换的那一刻会出现台数导致的跳变
-      // （ignitionMargin 的注释记录过这个自指问题，实测能让点火高度从 1.4km
-      // 突跳到 10.1km）。ignitionResult 仍供 reason 文本描述当前构型。
-      ignitionAltitude: ignitionAltitude(derived),
+      // 燃烧已经开始，"该在什么高度点火"不再是待答问题——如实报 NaN，而不是
+      // 每周期花十几轮二分去算一个没有消费者的数（见上方 `margin` 处的说明）。
+      // 装配层的点火判据有 `!ignitionLatched` 守着，读不到这个字段。
+      ignitionAltitude: Number.NaN,
       impactPointError: NaN,
       saturated,
-      iterations: tGoIterations + ignitionResult.iterations,
+      iterations: tGoIterations,
       reason,
     }
 
@@ -1086,17 +1187,18 @@ function buildReason(info: {
   throttle: number
   saturated: string[]
   ignitionMargin: number
-  ignitionAltitude: number
 }): string {
   const satText = info.saturated.length > 0 ? `饱和于 ${info.saturated.join('/')}` : '未饱和'
   const throttlePct = (info.throttle * 100).toFixed(0)
-  // ignitionMargin 由负转正即点火时刻：负值表示"当前立即点火尚有余量"，
-  // 正值表示"当前立即点火已触地过快"，数值本身即预测触地速度
+  // 本函数只服务燃烧中的阶段（LANDING_BURN / LEG_DEPLOY），所以措辞是"减速余量"
+  // 而不是"点火余量"，也不再提点火高度——点火早已发生，那个量在这里没有意义。
+  // ignitionMargin 的口径不变（同 `predictTouchdownVelocity`）：负值表示照当前
+  // 状态立即全推力烧下去仍有富余，正值表示已经来不及、会撞得太快。
   const marginText = Number.isFinite(info.ignitionMargin)
     ? info.ignitionMargin >= 0
-      ? `点火窗口已开启，预测触地速度 +${info.ignitionMargin.toFixed(1)} m/s`
-      : `尚有余量（等效 ${info.ignitionMargin.toFixed(1)} m/s），预测点火高度约 ${info.ignitionAltitude.toFixed(0)} m`
-    : `点火窗口尚未打开，预测点火高度约 ${info.ignitionAltitude.toFixed(0)} m`
+      ? `减速已不足，预测触地速度 +${info.ignitionMargin.toFixed(1)} m/s`
+      : `减速余量 ${info.ignitionMargin.toFixed(1)} m/s`
+    : '减速余量不可解（燃料耗尽或超时）'
 
   if (info.terminalMode) {
     return `高度 ${info.altitude.toFixed(1)}m，进入终端模式抑制横向机动，节流 ${throttlePct}%（${satText}），${marginText}`
