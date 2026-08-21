@@ -14,6 +14,9 @@
 | [06-open-issues.md](./06-open-issues.md) | **当前进度、契约债务、待办、已修正的规格错误** | **活文档 —— 开新会话或接手时先读这一篇** |
 | [07-references.md](./07-references.md) | 外部参考资料索引，含核验状态标注 | 查证某个判断的外部依据；`references/` 存许可证允许再分发的原文 |
 | [08-aero-descent-trim-feedforward.md](./08-aero-descent-trim-feedforward.md) | 气动下降段配平前馈改造方案（**已实施**，见 06 文档 E35） | 落点偏差 1166 → 399 m 的方案与实施记录；含**四处**被实测推翻的原始结论（§7.3 的着陆燃烧假设与 §7.4 的增益取值后来也被 E37/E39 推翻） |
+| [09-ui-redesign-broadcast.md](./09-ui-redesign-broadcast.md) | 新版 UI 方案初版（**已被 11 取代**，保留为过程记录） | 设计令牌、组件规格、落地路径；配套可交互 Demo 见 [`ui-demo/index.html`](./ui-demo/index.html) |
+| [10-ui-design-directions.md](./10-ui-design-directions.md) | UI 设计方向三选一 + "AI 味"成因复盘（**已选定 C · 电影级 FUI**） | 同一时刻的三版满保真静帧对比，见 [`ui-demo/design-demos/`](./ui-demo/design-demos/) |
+| [11-ui-c-deepening.md](./11-ui-c-deepening.md) | C 方案深化：广播层 + 工程抽屉 + **旋转自适应弧形事件轴**（**当前方案**） | 含旋转弧的几何推导与两处自激振荡的踩坑记录；Demo 见 [`ui-demo/index-v2.html`](./ui-demo/index-v2.html) |
 
 ## 项目定位
 

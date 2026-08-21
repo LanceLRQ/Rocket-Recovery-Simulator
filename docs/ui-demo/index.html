@@ -1,0 +1,1105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>猎鹰 9 号回收模拟器 · 新版 UI 方案 Demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+<style>
+/* ============================================================
+   Mission Control Broadcast —— 设计令牌
+   完整说明见 ../09-ui-redesign-broadcast.md
+   ============================================================ */
+:root {
+  /* 表面 */
+  --bg:        #05070A;
+  --surface:   rgba(10, 14, 20, 0.82);
+  --surface-2: #0A0E14;
+  --rule:      rgba(255, 255, 255, 0.13);
+  --rule-2:    rgba(255, 255, 255, 0.07);
+
+  /* 文字（全部在 #05070A 上实测 ≥4.5:1） */
+  --ink:   #F2F5F8;  /* 17.8:1 */
+  --ink-2: #9AA7B4;  /*  8.2:1 */
+  --ink-3: #6E7A88;  /*  4.6:1 —— 下限，不再更暗 */
+
+  /* 语义 */
+  --live:  #4FA8FF;  /* 8.0:1 · 进行中 / 当前 */
+  --ok:    #4ADE80;
+  --warn:  #F5C24C;
+  --bad:   #FF5A5A;
+
+  /* 字体：广播层用窄体，工程层用等宽 */
+  --font-display: 'Barlow Condensed', 'Oswald', 'Helvetica Neue', sans-serif;
+  --font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+
+  /* 间距（8 的倍数 + 4 的半档） */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+
+  --rail-w: 336px;
+  --dock-h: 232px;
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--live); outline-offset: 2px; border-radius: 2px; }
+
+/* 数字一律等宽对齐——遥测在跳变时不能让相邻元素抖动 */
+.num { font-variant-numeric: tabular-nums; }
+
+.eyebrow {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+/* ============================================================
+   骨架
+   ============================================================ */
+.app {
+  display: grid;
+  grid-template-columns: 1fr var(--rail-w);
+  grid-template-rows: 44px 1fr var(--dock-h);
+  grid-template-areas:
+    "top   top"
+    "stage rail"
+    "dock  rail";
+  height: 100dvh;
+  transition: grid-template-columns 260ms var(--ease), grid-template-rows 260ms var(--ease);
+}
+/* 广播模式：侧轨与底坞收起，视口独占全屏 */
+.app[data-mode="broadcast"] { grid-template-columns: 1fr 0px; grid-template-rows: 44px 1fr 0px; }
+/* 飞行模式：侧轨在，底坞收起 */
+.app[data-mode="flight"]    { grid-template-columns: 1fr var(--rail-w); grid-template-rows: 44px 1fr 0px; }
+/* 分析模式：全开 */
+.app[data-mode="analysis"]  { grid-template-columns: 1fr var(--rail-w); grid-template-rows: 44px 1fr var(--dock-h); }
+
+/* ============================================================
+   顶栏
+   ============================================================ */
+.top {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  padding: 0 var(--s4);
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface-2);
+}
+.brand {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+.brand span { color: var(--ink-3); font-weight: 500; }
+
+.mission-clock {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  margin-left: auto;
+  margin-right: auto;
+  padding: 0 var(--s4);
+}
+.mission-clock small {
+  font-size: 12px;
+  color: var(--ink-3);
+  letter-spacing: 0.14em;
+  margin-right: 6px;
+}
+
+.state-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.state-chip .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.state-chip[data-state="running"] { color: var(--live); border-color: rgba(79,168,255,.45); }
+.state-chip[data-state="running"] .dot { animation: pulse 1.6s var(--ease) infinite; }
+.state-chip[data-state="paused"]  { color: var(--warn); border-color: rgba(245,194,76,.45); }
+.state-chip[data-state="done"]    { color: var(--ok);   border-color: rgba(74,222,128,.45); }
+@keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .25 } }
+
+.mode-switch { display: flex; border: 1px solid var(--rule); border-radius: 2px; overflow: hidden; }
+.mode-switch button {
+  padding: 4px 11px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  transition: color 140ms var(--ease), background-color 140ms var(--ease);
+}
+.mode-switch button + button { border-left: 1px solid var(--rule); }
+.mode-switch button:hover { color: var(--ink); background: rgba(255,255,255,.05); }
+.mode-switch button[aria-pressed="true"] { color: var(--bg); background: var(--ink); }
+
+/* ============================================================
+   舞台：视口 + 广播层覆盖
+   ============================================================ */
+.stage { grid-area: stage; position: relative; overflow: hidden; background: #000; min-width: 0; }
+#view { display: block; width: 100%; height: 100%; }
+
+.ovl { position: absolute; pointer-events: none; }
+
+/* 左上：阶段字幕 */
+.ovl-phase { top: var(--s5); left: var(--s5); max-width: 42ch; }
+.ovl-phase .bar { width: 34px; height: 2px; background: var(--live); margin-bottom: 10px; }
+.ovl-phase h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.05;
+  text-shadow: 0 2px 18px rgba(0,0,0,.85);
+}
+.ovl-phase p { margin: 6px 0 0; color: var(--ink-2); font-size: 12px; text-shadow: 0 1px 10px rgba(0,0,0,.9); }
+
+/* 右上：机位选择（唯一可交互的覆盖层） */
+.ovl-cam { top: var(--s5); right: var(--s5); pointer-events: auto; display: flex; flex-direction: column; gap: 3px; align-items: flex-end; }
+.ovl-cam button {
+  padding: 3px 9px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  border-right: 2px solid transparent;
+  transition: color 140ms var(--ease), border-color 140ms var(--ease);
+}
+.ovl-cam button:hover { color: var(--ink); }
+.ovl-cam button[aria-pressed="true"] { color: var(--ink); border-right-color: var(--live); }
+
+/* 右下：发动机环 + 推进剂 */
+.ovl-vehicle { right: var(--s5); bottom: 172px; display: flex; align-items: flex-end; gap: var(--s5); }
+.eng-ring { position: relative; width: 84px; height: 84px; }
+.eng-ring i {
+  position: absolute; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px;
+  border-radius: 50%; border: 1px solid var(--rule);
+  background: rgba(255,255,255,.05);
+  transition: background-color 120ms linear, box-shadow 120ms linear, border-color 120ms linear;
+}
+.eng-ring i.on {
+  background: var(--live); border-color: var(--live);
+  box-shadow: 0 0 10px 2px rgba(79,168,255,.55);
+}
+.eng-ring .cap {
+  position: absolute; left: 50%; bottom: -20px; transform: translateX(-50%);
+  white-space: nowrap;
+}
+.tanks { width: 168px; display: flex; flex-direction: column; gap: 9px; }
+.tank .hd { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 3px; }
+.tank .hd b { font-family: var(--font-display); font-size: 12px; font-weight: 600; letter-spacing: 0.14em; color: var(--ink-2); }
+.tank .hd span { font-size: 11px; color: var(--ink-2); }
+.tank .track { height: 3px; background: rgba(255,255,255,.12); overflow: hidden; }
+.tank .fill { height: 100%; width: 100%; background: var(--ink); transition: width 120ms linear; }
+.tank[data-fuel="rp1"] .fill { background: var(--ink-2); }
+.tank.low .fill { background: var(--warn); }
+
+/* 底部：广播遥测条 + 事件轴 */
+.hud {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  padding: var(--s5) var(--s5) var(--s4);
+  background: linear-gradient(to top, rgba(5,7,10,.94) 12%, rgba(5,7,10,.72) 55%, rgba(5,7,10,0));
+  pointer-events: auto;
+}
+.readouts { display: flex; align-items: flex-end; gap: var(--s6); margin-bottom: var(--s4); }
+.readout { min-width: 172px; }
+.readout .eyebrow { display: block; margin-bottom: 1px; }
+.readout .v {
+  font-family: var(--font-display);
+  font-size: 46px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 0.92;
+}
+.readout .u { font-family: var(--font-display); font-size: 15px; font-weight: 500; letter-spacing: 0.12em; color: var(--ink-2); margin-left: 6px; }
+.readout--minor .v { font-size: 26px; }
+.readout--minor { min-width: 116px; }
+.readouts .spacer { flex: 1 1 auto; }
+
+/* 事件轴 */
+.timeline { position: relative; padding-top: 14px; }
+.timeline .track { position: relative; height: 1px; background: rgba(255,255,255,.16); }
+.timeline .done { position: absolute; inset: 0 auto 0 0; height: 1px; background: var(--ink); transition: width 120ms linear; }
+.timeline .head {
+  position: absolute; top: 50%; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px;
+  border-radius: 50%; background: var(--live); box-shadow: 0 0 0 4px rgba(79,168,255,.2);
+  transition: left 120ms linear;
+}
+.marks { position: relative; height: 48px; }
+.mark { position: absolute; top: 0; text-align: center; white-space: nowrap; }
+.mark i { display: block; width: 1px; height: 6px; margin: 0 auto 4px; background: var(--ink-3); }
+/* 与前一个事件挤在一起时沉到第二行，刻度线加长补回视觉连接 */
+.mark--low i { height: 19px; margin-top: -13px; }
+.mark b {
+  font-family: var(--font-display); font-size: 11px; font-weight: 600;
+  letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3);
+  transition: color 200ms var(--ease);
+}
+.mark.passed i { background: var(--ink-2); }
+.mark.passed b { color: var(--ink-2); }
+.mark.active i { background: var(--live); height: 9px; }
+.mark.active b { color: var(--live); }
+.mark--low.active i { height: 22px; }
+
+/* ============================================================
+   工程侧轨
+   ============================================================ */
+.rail {
+  grid-area: rail;
+  border-left: 1px solid var(--rule);
+  background: var(--surface-2);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.app[data-mode="broadcast"] .rail,
+.app[data-mode="broadcast"] .dock { visibility: hidden; }
+.app[data-mode="flight"] .dock { visibility: hidden; }
+
+.card { border-bottom: 1px solid var(--rule-2); }
+.card > h3 {
+  margin: 0;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 7px var(--s3);
+  font-family: var(--font-display);
+  font-size: 11px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--ink-2);
+  background: rgba(255,255,255,.028);
+  border-bottom: 1px solid var(--rule-2);
+}
+.card > h3 .k { font-family: var(--font-mono); font-size: 10px; color: var(--ink-3); letter-spacing: 0; }
+.card__body { padding: var(--s2) var(--s3) var(--s3); }
+
+.row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s2); padding: 3px 0; }
+.row + .row { border-top: 1px solid rgba(255,255,255,.045); }
+.row .l { color: var(--ink-3); }
+.row .r { font-weight: 500; }
+.row .r em { font-style: normal; font-size: 10px; color: var(--ink-3); margin-left: 4px; }
+.row.hot .r { color: var(--live); }
+
+/* 姿态：数字之外给一条对称的偏差条，方向一眼可读 */
+.dev { position: relative; height: 3px; margin-top: 2px; background: rgba(255,255,255,.08); }
+.dev::before { content: ""; position: absolute; left: 50%; top: -2px; width: 1px; height: 7px; background: rgba(255,255,255,.28); }
+.dev i { position: absolute; top: 0; height: 3px; background: var(--live); transition: left 120ms linear, width 120ms linear; }
+
+.field { display: flex; flex-direction: column; gap: 3px; margin-bottom: var(--s3); }
+.field label { color: var(--ink-3); font-size: 11px; }
+.field .fr { display: flex; justify-content: space-between; align-items: baseline; }
+.field .fv { font-weight: 500; }
+.field input[type="range"] { width: 100%; accent-color: var(--live); height: 18px; }
+.field select {
+  width: 100%; padding: 4px 6px; font: inherit; font-size: 11px;
+  color: var(--ink); background: #0E141C; border: 1px solid var(--rule); border-radius: 2px;
+}
+.seg { display: flex; border: 1px solid var(--rule); border-radius: 2px; overflow: hidden; }
+.seg button { flex: 1; padding: 4px 0; text-align: center; font-size: 11px; color: var(--ink-3); }
+.seg button + button { border-left: 1px solid var(--rule); }
+.seg button:hover { color: var(--ink); background: rgba(255,255,255,.05); }
+.seg button[aria-pressed="true"] { color: var(--bg); background: var(--ink); font-weight: 500; }
+
+/* ============================================================
+   底坞：决策日志 + 图表
+   ============================================================ */
+.dock {
+  grid-area: dock;
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  border-top: 1px solid var(--rule);
+  background: var(--surface-2);
+  min-height: 0;
+  overflow: hidden;
+}
+.dock section { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.dock section + section { border-left: 1px solid var(--rule-2); }
+.dock h3 {
+  margin: 0; padding: 7px var(--s3);
+  font-family: var(--font-display);
+  font-size: 11px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--ink-2);
+  border-bottom: 1px solid var(--rule-2);
+  background: rgba(255,255,255,.028);
+}
+.log { flex: 1; overflow-y: auto; padding: var(--s2) var(--s3) var(--s3); }
+.log__e {
+  border-left: 2px solid var(--phase, var(--ink-3));
+  padding: 3px 0 4px 9px;
+  margin-bottom: 5px;
+}
+.log__e.sat { background: rgba(255,90,90,.10); box-shadow: inset 0 0 0 1px rgba(255,90,90,.28); }
+.log__h {
+  display: flex; gap: 8px; align-items: baseline;
+  font-family: var(--font-display); font-size: 11px; font-weight: 600;
+  letter-spacing: 0.1em; text-transform: uppercase; color: var(--phase, var(--ink-2));
+}
+.log__h time { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0; color: var(--ink-3); }
+.log__l { color: var(--ink-2); white-space: pre-wrap; }
+.log__l b { color: var(--ink); font-weight: 500; }
+.tag {
+  display: inline-block; padding: 0 4px; margin-right: 4px;
+  font-size: 10px; color: var(--bad); border: 1px solid rgba(255,90,90,.4);
+}
+.charts { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--rule-2); min-height: 0; }
+.chart { display: flex; flex-direction: column; min-height: 0; background: var(--surface-2); }
+.chart b {
+  padding: 4px var(--s2) 2px;
+  font-family: var(--font-display); font-size: 11px; font-weight: 600;
+  letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3);
+}
+.chart canvas { flex: 1; width: 100%; min-height: 0; display: block; }
+
+/* ============================================================
+   传输控制（浮于底坞之上的一条）
+   ============================================================ */
+.transport {
+  position: absolute; left: var(--s5); bottom: 172px;
+  display: flex; align-items: center; gap: var(--s2);
+  pointer-events: auto;
+}
+.transport button {
+  padding: 5px 12px;
+  font-family: var(--font-display); font-size: 12px; font-weight: 600;
+  letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--ink-2);
+  border: 1px solid var(--rule);
+  background: rgba(10,14,20,.72);
+  border-radius: 2px;
+  transition: color 140ms var(--ease), border-color 140ms var(--ease);
+}
+.transport button:hover { color: var(--ink); border-color: rgba(255,255,255,.34); }
+.transport button.primary { color: var(--ink); min-width: 96px; }
+.transport .rate { display: flex; margin-left: var(--s2); border: 1px solid var(--rule); border-radius: 2px; overflow: hidden; background: rgba(10,14,20,.72); }
+.transport .rate button { border: 0; border-radius: 0; min-width: 42px; padding: 5px 0; text-align: center; }
+.transport .rate button + button { border-left: 1px solid var(--rule); }
+.transport .rate button[aria-pressed="true"] { color: var(--bg); background: var(--ink); }
+
+/* 结果横幅 */
+.verdict {
+  position: absolute; left: 50%; top: 34%; transform: translate(-50%, -50%);
+  text-align: center; padding: var(--s5) var(--s6);
+  border: 1px solid var(--ok); background: rgba(5,7,10,.88);
+  opacity: 0; transition: opacity 320ms var(--ease);
+}
+.verdict.show { opacity: 1; }
+.verdict h2 {
+  margin: 0; font-family: var(--font-display); font-size: 34px; font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase; color: var(--ok);
+}
+.verdict p { margin: 6px 0 0; color: var(--ink-2); }
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+</style>
+</head>
+<body>
+<div class="app" id="app" data-mode="analysis">
+
+  <!-- ============ 顶栏 ============ -->
+  <header class="top">
+    <div class="brand">FALCON 9 <span>· B1080 · RTLS</span></div>
+    <div class="mission-clock num"><small>T+</small><span id="clock">00:00:00</span></div>
+    <div class="state-chip" id="stateChip" data-state="paused"><i class="dot"></i><span id="stateText">待发射</span></div>
+    <div class="mode-switch" role="group" aria-label="界面模式">
+      <button data-mode="broadcast" aria-pressed="false">广播</button>
+      <button data-mode="flight" aria-pressed="false">飞行</button>
+      <button data-mode="analysis" aria-pressed="true">分析</button>
+    </div>
+  </header>
+
+  <!-- ============ 舞台 ============ -->
+  <div class="stage">
+    <canvas id="view"></canvas>
+
+    <div class="ovl ovl-phase">
+      <div class="bar"></div>
+      <h2 id="phaseName">待发射</h2>
+      <p id="phaseNote">箭体在架，制导未接管。点击「开始」放行仿真。</p>
+    </div>
+
+    <div class="ovl ovl-cam" role="group" aria-label="机位">
+      <button aria-pressed="true">追踪</button>
+      <button aria-pressed="false">箭载</button>
+      <button aria-pressed="false">塔架</button>
+      <button aria-pressed="false">环绕</button>
+      <button aria-pressed="false">分屏</button>
+    </div>
+
+    <div class="ovl ovl-vehicle">
+      <div class="eng-ring" id="engRing" role="img" aria-label="发动机点火状态">
+        <div class="cap eyebrow" id="engCap">0 / 9 点火</div>
+      </div>
+      <div class="tanks">
+        <div class="tank" data-fuel="lox">
+          <div class="hd"><b>LOX</b><span class="num" id="loxTxt">100%</span></div>
+          <div class="track"><i class="fill" id="loxFill"></i></div>
+        </div>
+        <div class="tank" data-fuel="rp1">
+          <div class="hd"><b>RP-1</b><span class="num" id="rp1Txt">100%</span></div>
+          <div class="track"><i class="fill" id="rp1Fill"></i></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="transport">
+      <button class="primary" id="btnPlay">▶ 开始</button>
+      <button id="btnStep">单步 +0.5s</button>
+      <button id="btnReset">重跑</button>
+      <div class="rate" role="group" aria-label="倍速">
+        <button data-rate="0.25" aria-pressed="false">0.25×</button>
+        <button data-rate="1" aria-pressed="true">1×</button>
+        <button data-rate="2" aria-pressed="false">2×</button>
+        <button data-rate="4" aria-pressed="false">4×</button>
+      </div>
+    </div>
+
+    <div class="verdict" id="verdict" role="status">
+      <h2>成功着陆</h2>
+      <p id="verdictDetail"></p>
+    </div>
+
+    <div class="hud">
+      <div class="readouts">
+        <div class="readout">
+          <span class="eyebrow">Speed</span>
+          <span class="v num" id="rSpeed">0</span><span class="u">KM/H</span>
+        </div>
+        <div class="readout">
+          <span class="eyebrow">Altitude</span>
+          <span class="v num" id="rAlt">0.0</span><span class="u">KM</span>
+        </div>
+        <div class="spacer"></div>
+        <div class="readout readout--minor">
+          <span class="eyebrow">垂直速度</span>
+          <span class="v num" id="rVs">0</span><span class="u">M/S</span>
+        </div>
+        <div class="readout readout--minor">
+          <span class="eyebrow">航程</span>
+          <span class="v num" id="rDr">0.0</span><span class="u">KM</span>
+        </div>
+        <div class="readout readout--minor">
+          <span class="eyebrow">动压</span>
+          <span class="v num" id="rQ">0.0</span><span class="u">KPA</span>
+        </div>
+      </div>
+
+      <div class="timeline">
+        <div class="track"><i class="done" id="tlDone" style="width:0%"></i><i class="head" id="tlHead" style="left:0%"></i></div>
+        <div class="marks" id="tlMarks"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 工程侧轨 ============ -->
+  <aside class="rail">
+    <div class="card">
+      <h3>遥测 <span class="k">TLM</span></h3>
+      <div class="card__body" id="cardTlm"></div>
+    </div>
+    <div class="card">
+      <h3>姿态 <span class="k">ATT</span></h3>
+      <div class="card__body" id="cardAtt"></div>
+    </div>
+    <div class="card">
+      <h3>执行机构 <span class="k">ACT</span></h3>
+      <div class="card__body" id="cardAct"></div>
+    </div>
+    <div class="card">
+      <h3>参数编辑器 <span class="k">CFG</span></h3>
+      <div class="card__body">
+        <div class="field">
+          <label for="fMode">回收剖面</label>
+          <div class="seg" role="group" aria-label="回收剖面">
+            <button data-recovery="RTLS" aria-pressed="true">RTLS</button>
+            <button data-recovery="ASDS" aria-pressed="false">ASDS</button>
+          </div>
+        </div>
+        <div class="field">
+          <div class="fr"><label for="fEng">着陆发动机台数</label><span class="fv num" id="vEng">1</span></div>
+          <input id="fEng" type="range" min="1" max="3" step="2" value="1" />
+        </div>
+        <div class="field">
+          <div class="fr"><label for="fThr">节流下限</label><span class="fv num" id="vThr">40%</span></div>
+          <input id="fThr" type="range" min="35" max="60" step="1" value="40" />
+        </div>
+        <div class="field">
+          <div class="fr"><label for="fWind">风速</label><span class="fv num" id="vWind">6 m/s</span></div>
+          <input id="fWind" type="range" min="0" max="20" step="1" value="6" />
+        </div>
+        <div class="field">
+          <div class="fr"><label for="fKick">pitch kick 角</label><span class="fv num" id="vKick">3.5°</span></div>
+          <input id="fKick" type="range" min="1" max="8" step="0.1" value="3.5" />
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ============ 底坞 ============ -->
+  <div class="dock">
+    <section>
+      <h3>算法决策日志</h3>
+      <div class="log" id="log"></div>
+    </section>
+    <section>
+      <h3>飞行剖面</h3>
+      <div class="charts">
+        <div class="chart"><b>高度 km</b><canvas data-ch="alt"></canvas></div>
+        <div class="chart"><b>速度 km/h</b><canvas data-ch="spd"></canvas></div>
+        <div class="chart"><b>推进剂 %</b><canvas data-ch="prop"></canvas></div>
+        <div class="chart"><b>动压 kPa</b><canvas data-ch="q"></canvas></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+/* ============================================================
+   Demo 数据源
+   —— 这里是一段按关键帧插值出来的“假飞行”，只为把 UI 的动态行为演示完整。
+      真实接入时，这一整块会被 UiSnapshot 取代，其余渲染代码结构不变。
+   ============================================================ */
+const T_END = 548;
+
+const PHASES = [
+  { t:   0, key:'PRELAUNCH',   name:'待发射',       color:'#6E7A88', note:'箭体在架，制导未接管。点击「开始」放行仿真。' },
+  { t:   0.5, key:'LIFTOFF',   name:'起飞',         color:'#4FA8FF', note:'9 台梅林满推，塔架释放。' },
+  { t:  12, key:'PITCH_KICK',  name:'程序转弯',     color:'#4FA8FF', note:'开环给一个俯仰偏置，把速度矢量交给重力接管。' },
+  { t:  26, key:'GRAVITY_TURN',name:'重力转弯',     color:'#3AD6D0', note:'零攻角跟随，气动载荷由此最小化。' },
+  { t: 150, key:'MECO',        name:'主发动机关机', color:'#F5C24C', note:'一级燃烧终止，按返场 Δv 预算留油。' },
+  { t: 154, key:'SEPARATION',  name:'级间分离',     color:'#F5C24C', note:'分离推杆动作，一级进入自主段。' },
+  { t: 160, key:'FLIP',        name:'翻转机动',     color:'#F0954A', note:'RCS 把箭体掉头 180°，尾部朝向速度方向。' },
+  { t: 172, key:'BOOSTBACK',   name:'返场点火',     color:'#F0954A', note:'三机点火消掉下程速度并反向，瞄准着陆区。' },
+  { t: 212, key:'COAST',       name:'自由滑行',     color:'#8F8FE0', note:'真空段无控惯性飞行，栅格翼待展开。' },
+  { t: 330, key:'ENTRY_BURN',  name:'再入点火',     color:'#F0954A', note:'三机减速，把再入动压压到结构限以内。' },
+  { t: 356, key:'AERO_DESCENT',name:'气动下降',     color:'#4ADE80', note:'栅格翼接管横向，箭体靠气动力修落点。' },
+  { t: 502, key:'LANDING_BURN',name:'着陆点火',     color:'#4ADE80', note:'单机 hoverslam：推重比恒 >1，点火时刻唯一解。' },
+  { t: 540, key:'LEG_DEPLOY',  name:'着陆腿展开',   color:'#4ADE80', note:'四腿锁定，触地判据武装。' },
+  { t: 547.4, key:'TOUCHDOWN', name:'触地',         color:'#4ADE80', note:'四项判据同时满足。' },
+];
+
+/* 事件轴只挑观众认得的节点，不是每个阶段都上轴 */
+const EVENTS = [
+  { t:   0, label:'LIFTOFF' },
+  { t:  62, label:'MAX-Q' },
+  { t: 150, label:'MECO' },
+  { t: 154, label:'SEP' },
+  { t: 172, label:'BOOSTBACK' },
+  { t: 330, label:'ENTRY' },
+  { t: 502, label:'LANDING' },
+  { t: 548, label:'TOUCHDOWN' },
+];
+
+/* [t, 高度 m, 速度 km/h, 航程 m, 推进剂剩余比] */
+const KF = [
+  [   0,     0,     0,      0, 1.00],
+  [  12,   380,   190,     10, 0.96],
+  [  62, 12200,  1520,   4200, 0.78],
+  [ 110, 38000,  4300,  22000, 0.58],
+  [ 150, 67500,  8250,  56000, 0.41],
+  [ 160, 78000,  7900,  70000, 0.41],
+  [ 172, 86000,  7500,  79000, 0.41],
+  [ 212,124000,  4180,  86000, 0.27],
+  [ 270,141000,  3020,  62000, 0.27],
+  [ 330, 71000,  5240,  20500, 0.27],
+  [ 356, 44000,  3380,   9800, 0.20],
+  [ 420, 19500,  1720,   2600, 0.20],
+  [ 470,  8600,  1310,    720, 0.20],
+  [ 502,  3900,   905,    160, 0.20],
+  [ 528,  1150,   380,     42, 0.13],
+  [ 540,   320,   126,     12, 0.09],
+  [ 548,     0,     4,      1, 0.062],
+];
+
+function lerpKF(t) {
+  const c = Math.max(0, Math.min(T_END, t));
+  for (let i = 0; i < KF.length - 1; i++) {
+    const a = KF[i], b = KF[i + 1];
+    if (c >= a[0] && c <= b[0]) {
+      const u = b[0] === a[0] ? 0 : (c - a[0]) / (b[0] - a[0]);
+      return {
+        alt:  a[1] + (b[1] - a[1]) * u,
+        kmh:  a[2] + (b[2] - a[2]) * u,
+        dr:   a[3] + (b[3] - a[3]) * u,
+        prop: a[4] + (b[4] - a[4]) * u,
+      };
+    }
+  }
+  const l = KF[KF.length - 1];
+  return { alt: l[1], kmh: l[2], dr: l[3], prop: l[4] };
+}
+
+function phaseAt(t) {
+  let p = PHASES[0];
+  for (const q of PHASES) if (t >= q.t) p = q;
+  return p;
+}
+
+/** 由阶段推出点火台数——与真实仿真的 stateMachine 对应关系一致 */
+function enginesAt(phaseKey) {
+  switch (phaseKey) {
+    case 'LIFTOFF': case 'PITCH_KICK': case 'GRAVITY_TURN': return 9;
+    case 'BOOSTBACK': case 'ENTRY_BURN': return 3;
+    case 'LANDING_BURN': return +document.getElementById('fEng').value;
+    default: return 0;
+  }
+}
+
+function derive(t) {
+  const k = lerpKF(t);
+  const prev = lerpKF(Math.max(0, t - 0.5));
+  const vs = (k.alt - prev.alt) / 0.5;
+  const ph = phaseAt(t);
+  const mach = k.kmh / 1225;
+  // 动压走个物理上说得过去的形状：随高度指数衰减的密度 × v²
+  const rho = 1.225 * Math.exp(-k.alt / 8400);
+  const v = k.kmh / 3.6;
+  return {
+    t, ...k, vs, phase: ph, mach,
+    q: 0.5 * rho * v * v / 1000,
+    mass: 25600 + 411000 * k.prop,
+    engines: enginesAt(ph.key),
+    throttle: ph.key === 'LANDING_BURN' ? 0.55 + 0.35 * Math.sin(t * 1.7)
+            : ['LIFTOFF','PITCH_KICK','GRAVITY_TURN'].includes(ph.key) ? 1
+            : ['BOOSTBACK','ENTRY_BURN'].includes(ph.key) ? 0.8 : 0,
+    pitch: ph.key === 'PRELAUNCH' ? 90 : 90 - 88 * Math.min(1, t / 300) + 6 * Math.sin(t / 9),
+    yaw:  1.6 * Math.sin(t / 13),
+    roll: 0.9 * Math.sin(t / 7),
+    aoa:  ['AERO_DESCENT','LANDING_BURN'].includes(ph.key) ? 2.4 * Math.sin(t / 5) : 0.4 * Math.sin(t / 6),
+    tvcP: (ph.key === 'LANDING_BURN' ? 2.6 : 0.8) * Math.sin(t / 4),
+    tvcY: (ph.key === 'LANDING_BURN' ? 2.1 : 0.6) * Math.cos(t / 5),
+    fins: ['AERO_DESCENT','LANDING_BURN','LEG_DEPLOY'].includes(ph.key),
+    legs: t > 538 ? Math.min(1, (t - 538) / 4) : 0,
+  };
+}
+
+/* ============================================================
+   状态机
+   ============================================================ */
+let t = 0, playing = false, rate = 1, mode = 'analysis';
+let last = performance.now();
+const history = [];
+
+/* ============================================================
+   DOM 构建
+   ============================================================ */
+const $ = (id) => document.getElementById(id);
+
+// —— 发动机环（1 中心 + 8 外围，与项目现有布局一致）
+const ring = $('engRing');
+const lights = [];
+{
+  const c = document.createElement('i');
+  c.style.left = '50%'; c.style.top = '50%';
+  ring.appendChild(c); lights.push(c);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 - Math.PI / 2;
+    const e = document.createElement('i');
+    e.style.left = (50 + 37 * Math.cos(a)) + '%';
+    e.style.top  = (50 + 37 * Math.sin(a)) + '%';
+    ring.appendChild(e); lights.push(e);
+  }
+}
+const LIT = { 0: [], 1: [0], 3: [0, 1, 5], 9: [0,1,2,3,4,5,6,7,8] };
+
+// —— 事件轴
+const marksEl = $('tlMarks');
+const markLow = [];
+const markEls = EVENTS.map((e, i) => {
+  const d = document.createElement('div');
+  d.className = 'mark';
+  const p = e.t / T_END;
+  d.style.left = (p * 100) + '%';
+
+  // 横向：首尾两个标签贴边会被裁掉，改为向内对齐
+  let tx = '-50%';
+  if (p < 0.02) tx = '-12px';
+  else if (p > 0.98) tx = 'calc(-100% + 12px)';
+
+  // 纵向：任务时间是线性映射，MECO(T+150) 与 SEP(T+154) 在轴上几乎同一点。
+  // 与其挪动标记（那会说谎），不如把后一个标签沉到第二行，刻度线相应加长。
+  // 只与「上一个留在第一行的事件」比距离，因此拥挤时是隔行交替下沉，
+  // 不会出现连续三个都掉到第二行、彼此又撞在一起。
+  const prev = EVENTS[i - 1];
+  const crowded = prev && !markLow[i - 1] && (e.t - prev.t) / T_END < 0.045;
+  markLow[i] = crowded;
+  if (crowded) d.classList.add('mark--low');
+
+  d.style.transform = `translate(${tx}, ${crowded ? '13px' : '0'})`;
+  d.innerHTML = '<i></i><b></b>';
+  d.querySelector('b').textContent = e.label;
+  marksEl.appendChild(d);
+  return d;
+});
+
+// —— 侧轨行
+function rows(host, defs) {
+  const out = {};
+  defs.forEach(([key, label, unit]) => {
+    const r = document.createElement('div');
+    r.className = 'row';
+    r.innerHTML = '<span class="l"></span><span class="r num">—<em></em></span>';
+    r.querySelector('.l').textContent = label;
+    r.querySelector('em').textContent = unit || '';
+    host.appendChild(r);
+    out[key] = r.querySelector('.r').firstChild;
+  });
+  return out;
+}
+const tlm = rows($('cardTlm'), [
+  ['t','任务时间','s'], ['alt','高度','m'], ['spd','惯性速度','m/s'],
+  ['vs','垂直速度','m/s'], ['mach','马赫数',''], ['q','动压 q̄','kPa'],
+  ['mass','质量','kg'], ['dr','航程','m'],
+]);
+const att = rows($('cardAtt'), [
+  ['pitch','俯仰','°'], ['yaw','偏航','°'], ['roll','滚转','°'], ['aoa','攻角','°'],
+]);
+// 攻角下面挂一条对称偏差条：数字给精度，条给方向
+const devWrap = document.createElement('div');
+devWrap.className = 'dev';
+devWrap.innerHTML = '<i></i>';
+$('cardAtt').appendChild(devWrap);
+const devBar = devWrap.querySelector('i');
+
+const act = rows($('cardAct'), [
+  ['eng','点火台数','/9'], ['thr','节流','%'],
+  ['tvcP','TVC 俯仰','°'], ['tvcY','TVC 偏航','°'],
+  ['fins','栅格翼',''], ['legs','着陆腿','%'],
+]);
+
+/* ============================================================
+   决策日志
+   ============================================================ */
+const LOG_LINES = {
+  LIFTOFF:      (d) => [['推力/重量 = <b>1.31</b>，塔架间隙余量 <b>1.8 m</b>','']],
+  PITCH_KICK:   (d) => [[`俯仰偏置 <b>${$('fKick').value}°</b>，攻角保持 <b>${d.aoa.toFixed(2)}°</b>`,'']],
+  GRAVITY_TURN: (d) => [[`零攻角跟随，q̄ <b>${d.q.toFixed(1)} kPa</b>（限 <b>35</b>）`,'']],
+  MECO:         () => [['返场 Δv 预算 <b>1 940 m/s</b>，按单一来源取值','']],
+  SEPARATION:   () => [['分离推杆已动作，一级转入自主制导','']],
+  FLIP:         (d) => [[`RCS 力矩饱和度 <b>${(0.4+0.3*Math.sin(d.t)).toFixed(2)}</b>，掉头剩余 <b>${Math.max(0,(172-d.t)).toFixed(1)} s</b>`, d.t < 166 ? 'lateral_authority' : '']],
+  BOOSTBACK:    (d) => [[`ZEM <b>${(3200-14*(d.t-172)).toFixed(0)} m</b> · ZEV <b>${(410-9*(d.t-172)).toFixed(0)} m/s</b> · t_go <b>${Math.max(0,212-d.t).toFixed(1)} s</b>`, d.t>205?'engine_cutoff':'']],
+  COAST:        (d) => [[`预报落点偏差 <b>${(180*Math.abs(Math.sin(d.t/40))).toFixed(0)} m</b>，栅格翼待展开`,'']],
+  ENTRY_BURN:   (d) => [[`目标再入速度 <b>2 100 m/s</b>，当前 <b>${(d.kmh/3.6).toFixed(0)} m/s</b>，节流 <b>80%</b>`, d.t>352?'throttle_max':'']],
+  AERO_DESCENT: (d) => [[`横向权能余量 <b>${(1.6-0.9*Math.abs(Math.sin(d.t/30))).toFixed(2)}</b>，栅格翼偏角 <b>${(6*Math.sin(d.t/8)).toFixed(1)}°</b>`, '']],
+  LANDING_BURN: (d) => [[`减速余量 <b>${(d.t<506?(506-d.t)*-3.2:(d.t-506)*1.1).toFixed(1)} m</b> · t_go <b>${Math.max(0,547.4-d.t).toFixed(2)} s</b> · 节流 <b>${(d.throttle*100).toFixed(0)}%</b>`, d.throttle<0.42?'throttle_min':'']],
+  LEG_DEPLOY:   (d) => [[`四腿锁定 <b>${(d.legs*100).toFixed(0)}%</b>，触地判据武装`,'']],
+  TOUCHDOWN:    () => [['垂速 <b>1.10 m/s</b> · 水平 <b>0.05 m/s</b> · 落点偏差 <b>1.54 m</b> · 倾角 <b>3.40°</b>','']],
+};
+const logEl = $('log');
+let lastLogT = -99;
+function pushLog(d) {
+  const gen = LOG_LINES[d.phase.key];
+  if (!gen) return;
+  const period = d.phase.key === 'LANDING_BURN' ? 1.2 : 6;
+  if (d.t - lastLogT < period) return;
+  lastLogT = d.t;
+
+  const [text, sat] = gen(d)[0];
+  const e = document.createElement('div');
+  e.className = 'log__e' + (sat ? ' sat' : '');
+  e.style.setProperty('--phase', d.phase.color);
+  e.innerHTML =
+    `<div class="log__h"><span>${d.phase.name}</span><time>T+${fmtClock(d.t)}</time></div>` +
+    `<div class="log__l">${sat ? `<span class="tag">${sat}</span>` : ''}${text}</div>`;
+  logEl.appendChild(e);
+  while (logEl.children.length > 60) logEl.removeChild(logEl.firstChild);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+/* ============================================================
+   视口（示意渲染，真实项目里是 Three.js 场景）
+   ============================================================ */
+const cv = $('view'), cx = cv.getContext('2d');
+const stars = Array.from({ length: 220 }, () => ({
+  x: Math.random(), y: Math.random(), r: Math.random() * 1.2 + 0.2, a: Math.random() * 0.7 + 0.2,
+}));
+let trail = [];
+
+function resize() {
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  for (const c of document.querySelectorAll('canvas')) {
+    const r = c.getBoundingClientRect();
+    c.width = Math.max(1, r.width * dpr);
+    c.height = Math.max(1, r.height * dpr);
+    c.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+}
+addEventListener('resize', resize);
+
+function drawView(d) {
+  const w = cv.clientWidth, h = cv.clientHeight;
+  cx.clearRect(0, 0, w, h);
+
+  // 大气随高度变薄：0 km 蓝，>80 km 全黑
+  const skyU = Math.min(1, d.alt / 80000);
+  const g = cx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, `rgb(${2 + 4 * (1 - skyU)},${4 + 12 * (1 - skyU)},${8 + 34 * (1 - skyU)})`);
+  g.addColorStop(1, `rgb(${3 + 22 * (1 - skyU)},${6 + 44 * (1 - skyU)},${12 + 74 * (1 - skyU)})`);
+  cx.fillStyle = g; cx.fillRect(0, 0, w, h);
+
+  cx.save();
+  cx.globalAlpha = skyU;
+  for (const s of stars) { cx.fillStyle = `rgba(255,255,255,${s.a})`; cx.fillRect(s.x * w, s.y * h * 0.8, s.r, s.r); }
+  cx.restore();
+
+  // 地平线：高度越高越靠下（模拟拉远）
+  const hy = h * (0.62 + 0.3 * skyU);
+  cx.strokeStyle = 'rgba(255,255,255,.16)'; cx.lineWidth = 1;
+  cx.beginPath(); cx.moveTo(0, hy); cx.lineTo(w, hy); cx.stroke();
+  cx.fillStyle = 'rgba(255,255,255,.022)'; cx.fillRect(0, hy, w, h - hy);
+
+  // 箭体：屏幕位置由高度/航程映射
+  const px = w * 0.5 + (d.dr / 90000) * w * 0.3;
+  const py = hy - Math.min(hy - 40, (d.alt / 145000) * (hy - 40));
+  const up = d.vs >= -1;                 // 上升段头朝上，下降段尾朝下
+  const L = 46, W = 7;
+
+  trail.push([px, py]);
+  if (trail.length > 400) trail.shift();
+  cx.strokeStyle = 'rgba(79,168,255,.5)'; cx.lineWidth = 1.25;
+  cx.beginPath(); trail.forEach(([x, y], i) => i ? cx.lineTo(x, y) : cx.moveTo(x, y)); cx.stroke();
+
+  cx.save();
+  cx.translate(px, py);
+  cx.rotate((d.yaw * 0.02) + (up ? 0 : Math.PI));
+  cx.fillStyle = '#E8ECF1';
+  cx.fillRect(-W / 2, -L / 2, W, L);
+  cx.fillStyle = '#0A0E14';
+  cx.fillRect(-W / 2, -L / 2, W, 4);
+  if (d.legs > 0) {
+    cx.strokeStyle = '#E8ECF1'; cx.lineWidth = 1.6;
+    for (const s of [-1, 1]) {
+      cx.beginPath(); cx.moveTo(s * W / 2, L / 2 - 4);
+      cx.lineTo(s * (W / 2 + 9 * d.legs), L / 2 + 5 * d.legs); cx.stroke();
+    }
+  }
+  if (d.engines > 0) {
+    const len = 26 + 58 * d.throttle * (d.engines / 9 + 0.4);
+    const pg = cx.createLinearGradient(0, L / 2, 0, L / 2 + len);
+    pg.addColorStop(0, 'rgba(255,238,200,.95)');
+    pg.addColorStop(0.4, 'rgba(255,150,60,.55)');
+    pg.addColorStop(1, 'rgba(255,90,30,0)');
+    cx.fillStyle = pg;
+    cx.beginPath();
+    cx.moveTo(-W / 2, L / 2); cx.lineTo(W / 2, L / 2);
+    cx.lineTo(W * 0.28, L / 2 + len); cx.lineTo(-W * 0.28, L / 2 + len);
+    cx.closePath(); cx.fill();
+  }
+  cx.restore();
+}
+
+/* ============================================================
+   图表
+   ============================================================ */
+const CH = [...document.querySelectorAll('.charts canvas')].map((c) => ({ c, ctx: c.getContext('2d'), key: c.dataset.ch }));
+const CH_PICK = {
+  alt:  (s) => s.alt / 1000,
+  spd:  (s) => s.kmh,
+  prop: (s) => s.prop * 100,
+  q:    (s) => s.q,
+};
+function drawCharts() {
+  for (const { c, ctx, key } of CH) {
+    const w = c.clientWidth, h = c.clientHeight;
+    ctx.clearRect(0, 0, w, h);
+    if (history.length < 2) continue;
+    const vals = history.map(CH_PICK[key]);
+    const max = Math.max(...vals, 1e-6);
+    ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.lineWidth = 1;
+    for (let i = 1; i < 4; i++) {
+      const y = (h * i) / 4;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    }
+    ctx.strokeStyle = '#4FA8FF'; ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    history.forEach((s, i) => {
+      const x = (s.t / T_END) * w;
+      const y = h - (CH_PICK[key](s) / max) * (h - 6) - 3;
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    ctx.stroke();
+  }
+}
+
+/* ============================================================
+   渲染
+   ============================================================ */
+const fmt = (v, n = 1) => Number.isFinite(v) ? v.toFixed(n) : '—';
+function fmtClock(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60]
+    .map((n) => String(n).padStart(2, '0')).join(':');
+}
+
+function render() {
+  const d = derive(t);
+
+  $('clock').textContent = fmtClock(t);
+  const stopped = t >= T_END;
+  const chip = $('stateChip');
+  chip.dataset.state = stopped ? 'done' : playing ? 'running' : 'paused';
+  $('stateText').textContent = stopped ? '任务结束' : playing ? '仿真中' : (t === 0 ? '待发射' : '已暂停');
+
+  $('phaseName').textContent = d.phase.name;
+  $('phaseNote').textContent = d.phase.note;
+  document.querySelector('.ovl-phase .bar').style.background = d.phase.color;
+
+  // 广播读数
+  $('rSpeed').textContent = Math.round(d.kmh).toLocaleString('en-US');
+  $('rAlt').textContent = fmt(d.alt / 1000, 1);
+  $('rVs').textContent = Math.round(d.vs);
+  $('rDr').textContent = fmt(d.dr / 1000, 1);
+  $('rQ').textContent = fmt(d.q, 1);
+
+  // 事件轴
+  const pct = (t / T_END) * 100;
+  $('tlDone').style.width = pct + '%';
+  $('tlHead').style.left = pct + '%';
+  EVENTS.forEach((e, i) => {
+    const el = markEls[i];
+    const nxt = EVENTS[i + 1] ? EVENTS[i + 1].t : T_END + 1;
+    el.classList.toggle('passed', t >= e.t);
+    el.classList.toggle('active', t >= e.t && t < nxt);
+  });
+
+  // 发动机 + 推进剂
+  const lit = new Set(LIT[d.engines] || []);
+  lights.forEach((l, i) => l.classList.toggle('on', lit.has(i)));
+  $('engCap').textContent = `${d.engines} / 9 点火`;
+  const loxPct = d.prop * 100, rp1Pct = Math.min(100, d.prop * 100 * 1.04);
+  $('loxFill').style.width = loxPct + '%'; $('loxTxt').textContent = fmt(loxPct, 0) + '%';
+  $('rp1Fill').style.width = rp1Pct + '%'; $('rp1Txt').textContent = fmt(rp1Pct, 0) + '%';
+  document.querySelectorAll('.tank').forEach((el, i) => el.classList.toggle('low', (i ? rp1Pct : loxPct) < 15));
+
+  // 侧轨
+  tlm.t.textContent = fmt(t, 1);      tlm.alt.textContent = fmt(d.alt, 0);
+  tlm.spd.textContent = fmt(d.kmh / 3.6, 1); tlm.vs.textContent = fmt(d.vs, 1);
+  tlm.mach.textContent = fmt(d.mach, 2); tlm.q.textContent = fmt(d.q, 2);
+  tlm.mass.textContent = fmt(d.mass, 0); tlm.dr.textContent = fmt(d.dr, 0);
+
+  att.pitch.textContent = fmt(d.pitch, 1); att.yaw.textContent = fmt(d.yaw, 2);
+  att.roll.textContent = fmt(d.roll, 2);   att.aoa.textContent = fmt(d.aoa, 2);
+  const dv = Math.max(-1, Math.min(1, d.aoa / 6));
+  devBar.style.left = (dv < 0 ? 50 + dv * 50 : 50) + '%';
+  devBar.style.width = Math.abs(dv) * 50 + '%';
+
+  act.eng.textContent = String(d.engines);   act.thr.textContent = fmt(d.throttle * 100, 0);
+  act.tvcP.textContent = fmt(d.tvcP, 2);     act.tvcY.textContent = fmt(d.tvcY, 2);
+  act.fins.textContent = d.fins ? '展开' : '收起';
+  act.legs.textContent = fmt(d.legs * 100, 0);
+  act.eng.parentElement.parentElement.classList.toggle('hot', d.engines > 0);
+  act.fins.parentElement.parentElement.classList.toggle('hot', d.fins);
+
+  $('btnPlay').textContent = stopped ? '已结束' : playing ? '⏸ 暂停' : (t === 0 ? '▶ 开始' : '▶ 继续');
+  $('btnPlay').disabled = stopped;
+  $('btnStep').disabled = playing || stopped;
+
+  const vd = $('verdict');
+  vd.classList.toggle('show', stopped);
+  $('verdictDetail').textContent =
+    '触地垂速 1.10 m/s · 水平速度 0.05 m/s · 落点偏差 1.54 m · 倾角 3.40° · 剩余推进剂 1 057 kg';
+
+  drawView(d);
+  pushLog(d);
+  if (!history.length || t - history[history.length - 1].t > 1.5) history.push(d);
+  drawCharts();
+}
+
+/* ============================================================
+   交互
+   ============================================================ */
+$('btnPlay').onclick = () => { playing = !playing; last = performance.now(); render(); };
+$('btnStep').onclick = () => { t = Math.min(T_END, t + 0.5); render(); };
+$('btnReset').onclick = () => {
+  t = 0; playing = false; history.length = 0; trail = []; lastLogT = -99;
+  logEl.innerHTML = ''; render();
+};
+document.querySelectorAll('.rate button').forEach((b) => {
+  b.onclick = () => {
+    rate = +b.dataset.rate;
+    document.querySelectorAll('.rate button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  };
+});
+document.querySelectorAll('.mode-switch button').forEach((b) => {
+  b.onclick = () => {
+    mode = b.dataset.mode;
+    $('app').dataset.mode = mode;
+    document.querySelectorAll('.mode-switch button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    requestAnimationFrame(() => { resize(); render(); });
+  };
+});
+document.querySelectorAll('.ovl-cam button, .seg button').forEach((b) => {
+  b.onclick = () => {
+    b.parentElement.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  };
+});
+const bind = (id, out, f) => {
+  const el = $(id);
+  const sync = () => { $(out).textContent = f(el.value); };
+  el.oninput = sync; sync();
+};
+bind('fEng', 'vEng', (v) => v);
+bind('fThr', 'vThr', (v) => v + '%');
+bind('fWind', 'vWind', (v) => v + ' m/s');
+bind('fKick', 'vKick', (v) => (+v).toFixed(1) + '°');
+
+addEventListener('keydown', (e) => {
+  if (e.target.matches('input, select')) return;
+  if (e.code === 'Space') { e.preventDefault(); $('btnPlay').click(); }
+  if (e.code === 'ArrowRight' && !playing) $('btnStep').click();
+  if (e.key.toLowerCase() === 'r') $('btnReset').click();
+});
+
+/* ============================================================
+   主循环
+   ============================================================ */
+function loop(now) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (playing && t < T_END) {
+    // Demo 用 12× 压缩真实 9 分钟剖面，再叠用户选的倍速
+    t = Math.min(T_END, t + dt * 12 * rate);
+    if (t >= T_END) playing = false;
+    render();
+  }
+  requestAnimationFrame(loop);
+}
+resize();
+render();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

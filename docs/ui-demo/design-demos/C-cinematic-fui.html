@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>方向 C · 电影级 FUI</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+/* ============================================================
+   方向 C · 电影级 FUI  CINEMATIC FUI
+   逻辑：🧠 最佳设计师 → Territory Studio
+        （《银翼杀手 2049》《火星救援》screen graphics）
+   Territory 的两条原则，直接照搬：
+     1. narrative-driven, not decorative —— 每个图形都为叙事服务，
+        没有一个"转着好看"的圆环。所有标注都是真实工程量。
+     2. physical / analogue over default digital —— 用 CRT 的磷光余晖、
+        扫描线、颗粒感做质感，而不是 CSS 发光。
+   同时严格复刻用户提供的真实叠层语言：
+     · 事件轴是一段**弧**，标签沿弧径向旋转
+     · 速度/高度是**胶囊形描边读数框**（标签在上、单位在下）
+     · **零强调色**，纯白 —— 唯一的暖色只留给约束告警
+     · 黑底带极淡网格纹理，T+ 时钟落在弧心
+   ============================================================ */
+:root{
+  --ink:#FFFFFF;
+  --ink-2:rgba(255,255,255,.62);
+  --ink-3:rgba(255,255,255,.34);
+  --hair:rgba(255,255,255,.22);
+  --alert:#FF8A1E;              /* 唯一暖色，只给约束饱和 */
+  --disp:'Barlow Semi Condensed','Helvetica Neue',Arial,sans-serif;
+  --mono:'JetBrains Mono',ui-monospace,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  background:#000; color:var(--ink);
+  font:400 12px/1.4 var(--mono); font-variant-numeric:tabular-nums;
+  height:100vh; overflow:hidden;
+}
+.stage{position:relative;height:100vh;overflow:hidden}
+
+/* 底衬：极淡网格。参考图里黑场并不是纯平的。 */
+.stage::before{
+  content:'';position:absolute;inset:0;z-index:0;pointer-events:none;
+  background:
+    repeating-linear-gradient(90deg,rgba(255,255,255,.035) 0 1px,transparent 1px 46px),
+    repeating-linear-gradient(0deg,rgba(255,255,255,.035) 0 1px,transparent 1px 46px);
+}
+/* CRT 扫描线 + 颗粒：Territory 的 "screen burn / grain" */
+.stage::after{
+  content:'';position:absolute;inset:0;z-index:40;pointer-events:none;
+  background:repeating-linear-gradient(0deg,rgba(0,0,0,.19) 0 1px,transparent 1px 3px);
+  mix-blend-mode:multiply;
+}
+
+/* ---- 双机位画面：参考图里两路 feed 之间只有一道细缝 ---- */
+.feeds{position:absolute;top:56px;left:56px;right:56px;bottom:214px;display:flex;gap:10px;z-index:1}
+.feed{position:relative;flex:1;overflow:hidden;background:#050505;min-width:0}
+.feed canvas{display:block;width:100%;height:100%}
+.feed__id{
+  position:absolute;top:9px;left:11px;z-index:2;
+  font:600 10px/1 var(--disp);letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3);
+}
+/* 画面四角的取景括号 —— 不是完整边框 */
+.feed b{position:absolute;width:13px;height:13px;border:1px solid var(--hair);z-index:2}
+.feed b:nth-of-type(1){top:0;left:0;border-right:0;border-bottom:0}
+.feed b:nth-of-type(2){top:0;right:0;border-left:0;border-bottom:0}
+.feed b:nth-of-type(3){bottom:0;left:0;border-right:0;border-top:0}
+.feed b:nth-of-type(4){bottom:0;right:0;border-left:0;border-top:0}
+
+/* ---- 顶部：任务标识 + 阶段字幕 ---- */
+.top{position:absolute;top:16px;left:56px;right:56px;z-index:3;display:flex;align-items:baseline;gap:18px}
+.top__m{font:700 12px/1 var(--disp);letter-spacing:.34em;text-transform:uppercase}
+.top__s{font:400 10px/1 var(--mono);color:var(--ink-3);letter-spacing:.08em}
+.top__ph{margin-left:auto;text-align:right}
+.top__ph b{font:600 12px/1 var(--disp);letter-spacing:.24em;text-transform:uppercase}
+.top__ph u{display:block;text-decoration:none;font:400 10px/1 var(--mono);color:var(--ink-3);margin-top:4px}
+
+/* ---- 胶囊读数：参考图的核心组件 ---- */
+.pods{position:absolute;bottom:34px;z-index:5;display:flex;flex-direction:column;align-items:center;gap:9px}
+.pods--l{left:56px}
+.pods--r{right:56px}
+.pods__row{display:flex;gap:11px}
+.pod{
+  width:112px;padding:7px 4px 6px;text-align:center;
+  border:1px solid var(--hair);border-radius:999px;
+  background:rgba(0,0,0,.34);
+}
+.pod u{display:block;text-decoration:none;font:600 9px/1 var(--disp);letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3)}
+.pod b{display:block;font:600 27px/1.05 var(--disp);letter-spacing:.01em;margin:2px 0 0}
+.pod i{display:block;font-style:normal;font:600 9px/1 var(--disp);letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3)}
+.pod--alert{border-color:var(--alert)}
+.pod--alert b,.pod--alert i{color:var(--alert)}
+.pods__cap{font:600 9px/1 var(--disp);letter-spacing:.26em;text-transform:uppercase;color:var(--ink-2)}
+
+/* ---- 弧形事件轴 + 弧心时钟 ---- */
+.arc{position:absolute;left:0;right:0;bottom:0;height:212px;z-index:4;pointer-events:none}
+.arc svg{position:absolute;left:50%;bottom:-4px;transform:translateX(-50%);width:1240px;height:212px;overflow:visible}
+.arc path{fill:none;stroke:rgba(255,255,255,.28);stroke-width:1}
+.arc path.run{stroke:var(--ink);stroke-width:1.5}
+.arc circle{fill:#000;stroke:rgba(255,255,255,.5);stroke-width:1}
+.arc circle.done{fill:var(--ink);stroke:var(--ink)}
+.arc circle.now{fill:var(--alert);stroke:var(--alert);}
+.arc text{
+  font:600 9.5px/1 var(--disp);letter-spacing:.16em;text-transform:uppercase;
+  fill:var(--ink-3);text-anchor:middle;
+}
+.arc text.done{fill:var(--ink-2)}
+.arc text.now{fill:var(--alert)}
+.clock{
+  position:absolute;left:50%;bottom:44px;transform:translateX(-50%);z-index:6;text-align:center;
+}
+.clock b{display:block;font:500 40px/1 var(--disp);letter-spacing:.05em}
+.clock u{display:block;text-decoration:none;font:600 10px/1 var(--disp);letter-spacing:.36em;text-transform:uppercase;color:var(--ink-3);margin-top:7px}
+
+/* ---- 右下事件说明（参考图的 caption box） ---- */
+.caption{position:absolute;right:56px;bottom:214px;z-index:5;max-width:346px;text-align:right;padding-bottom:14px}
+.caption b{display:block;font:700 17px/1 var(--disp);letter-spacing:.2em;text-transform:uppercase}
+.caption p{margin-top:6px;font:400 11px/1.55 var(--mono);color:var(--ink-2)}
+.caption .flag{
+  display:inline-block;margin-top:8px;padding:2px 7px;border:1px solid var(--alert);color:var(--alert);
+  font:600 9px/1.5 var(--disp);letter-spacing:.16em;text-transform:uppercase;
+}
+
+/* ---- 左侧工程标注栏：Territory 的 "annotation layer" ---- */
+.annot{position:absolute;left:56px;top:96px;z-index:5;width:236px;padding-left:11px;border-left:1px solid var(--hair)}
+.annot h4{font:600 9px/1 var(--disp);letter-spacing:.22em;text-transform:uppercase;color:var(--ink-3);margin-bottom:7px}
+.annot dl{display:grid;grid-template-columns:1fr auto;gap:1px 10px;margin-bottom:13px}
+.annot dt{font-size:10.5px;color:var(--ink-3);white-space:nowrap}
+.annot dd{font:500 11px/1.5 var(--mono);text-align:right}
+.annot dd.a{color:var(--alert)}
+</style>
+</head>
+<body>
+<div class="stage">
+
+  <div class="top">
+    <span class="top__m">Falcon 9 · Booster Recovery</span>
+    <span class="top__s">B1080 · RTLS · 确定性重放</span>
+    <span class="top__ph"><b>Phase 12 / 14</b><u>着陆点火 LANDING BURN</u></span>
+  </div>
+
+  <div class="feeds">
+    <div class="feed">
+      <b></b><b></b><b></b><b></b>
+      <span class="feed__id">Cam 01 — 追踪</span>
+      <canvas id="c1"></canvas>
+    </div>
+    <div class="feed">
+      <b></b><b></b><b></b><b></b>
+      <span class="feed__id">Cam 02 — 箭载下视</span>
+      <canvas id="c2"></canvas>
+    </div>
+  </div>
+
+  <div class="annot">
+    <h4>Guidance — ZEM/ZEV</h4>
+    <dl>
+      <dt>t_go</dt><dd>2.40 s</dd>
+      <dt>ZEM</dt><dd>38 m</dd>
+      <dt>ZEV</dt><dd>24 m/s</dd>
+      <dt>减速余量</dt><dd class="a">−12.4 m</dd>
+      <dt>指令节流</dt><dd class="a">36% → 40%</dd>
+    </dl>
+    <h4>Attitude</h4>
+    <dl>
+      <dt>俯仰 / 攻角</dt><dd>+6.2 / +2.1°</dd>
+      <dt>偏航 / 滚转</dt><dd>−1.3 / +0.4°</dd>
+      <dt>TVC 俯仰 / 偏航</dt><dd>−2.31 / +1.04°</dd>
+    </dl>
+    <h4>Vehicle</h4>
+    <dl>
+      <dt>点火</dt><dd>1 / 9 台</dd>
+      <dt>质量</dt><dd>47 800 kg</dd>
+      <dt>推进剂</dt><dd>20.0 %</dd>
+      <dt>动压 q̄</dt><dd>22.0 kPa</dd>
+    </dl>
+  </div>
+
+  <div class="caption">
+    <b>Landing Burn</b>
+    <p>单机 hoverslam。推重比恒大于 1，不存在悬停下降——点火时刻存在唯一解，早一秒会被自己推着爬升到燃料耗尽。</p>
+    <span class="flag">Throttle_min · 指令已夹到下限</span>
+  </div>
+
+  <div class="pods pods--l">
+    <div class="pods__row">
+      <div class="pod"><u>Speed</u><b>905</b><i>km/h</i></div>
+      <div class="pod"><u>Altitude</u><b>3.9</b><i>km</i></div>
+    </div>
+    <span class="pods__cap">Stage 1 Telemetry</span>
+  </div>
+
+  <div class="pods pods--r">
+    <div class="pods__row">
+      <div class="pod pod--alert"><u>Descent</u><b>106</b><i>m/s</i></div>
+      <div class="pod"><u>Miss</u><b>1.5</b><i>m 预报</i></div>
+    </div>
+    <span class="pods__cap">Landing Solution</span>
+  </div>
+
+  <div class="clock">
+    <b>T+ 00:08:25</b>
+    <u>Falcon 9 · Recovery</u>
+  </div>
+
+  <div class="arc"><svg id="arc" viewBox="0 0 1240 212"></svg></div>
+</div>
+
+<script>
+/* ============================================================
+   弧形事件轴。真实叠层里它是一段大半径圆弧，标签沿径向旋转。
+   ============================================================ */
+const EVENTS=[
+  {t:0,  l:'Liftoff'},   {t:62, l:'Max-Q'},      {t:150,l:'MECO'},
+  {t:154,l:'Sep'},       {t:172,l:'Boostback'},  {t:330,l:'Entry Burn'},
+  {t:502,l:'Landing Burn'}, {t:548,l:'Touchdown'},
+];
+const T_END=548, NOW=505;
+/*
+ * 弧的几何按参考图反解：弦长 ≈ 880（约屏宽 55%），拱高 ≈ 50px。
+ * R = c²/(8s) + s/2 = 880²/400 + 25 ≈ 1960；半张角 = asin(440/1960) ≈ 0.226 rad。
+ * 早先取 R=1080 / SPAN=0.54，弧太弯，首尾两个事件被压出画面。
+ */
+const CX=620, R=1960, CY=120+R, SPAN=0.226;
+
+const ns='http://www.w3.org/2000/svg';
+const svg=document.getElementById('arc');
+const pt=(th)=>[CX+R*Math.sin(th), CY-R*Math.cos(th)];
+const thOf=(t)=>(-SPAN)+(t/T_END)*(2*SPAN);
+const arcPath=(t0,t1)=>{
+  const [x0,y0]=pt(thOf(t0)), [x1,y1]=pt(thOf(t1));
+  return `M ${x0} ${y0} A ${R} ${R} 0 0 1 ${x1} ${y1}`;
+};
+
+function add(tag,attrs,text){
+  const e=document.createElementNS(ns,tag);
+  for(const k in attrs) e.setAttribute(k,attrs[k]);
+  if(text!==undefined) e.textContent=text;
+  svg.appendChild(e); return e;
+}
+
+add('path',{d:arcPath(0,T_END)});                       // 全程
+add('path',{d:arcPath(0,NOW),class:'run'});             // 已飞
+
+/*
+ * 事件标签在弧上的排布。
+ *
+ * 密集处（MECO T+150 / SEP T+154 / BOOSTBACK T+172，以及末段 LANDING BURN /
+ * TOUCHDOWN）标签必然相撞。不挪标记位置——挪了就在说谎——改为把撞上的标签
+ * 推到外一层环。
+ *
+ * 判据必须按**标签实际宽度**算，不能用固定的时间间隔：BOOSTBACK 有 9 个字符、
+ * SEP 只有 3 个，同样的时间间隔一个撞一个不撞。先前用固定 0.03 阈值，
+ * MECO↔BOOSTBACK 间隔 0.04 判为"不挤"，实测仍然叠在一起。
+ */
+const ARC_PX_PER_S = (2*R*Math.sin(SPAN)) / T_END;   // 弧上每秒任务时间对应的像素
+const CHAR_PX = 6.2;                                  // 9.5px Barlow Semi Condensed + .16em 字距
+const LABEL_PAD = 10;
+const rings = [];                                     // rings[k] = {t, w} 该环最后放的标签
+
+function ringFor(t, w){
+  for(let k=0;k<3;k++){
+    const prev = rings[k];
+    if(!prev || (t-prev.t)*ARC_PX_PER_S >= (prev.w+w)/2 + LABEL_PAD){
+      rings[k]={t,w}; return k;
+    }
+  }
+  rings[2]={t,w}; return 2;
+}
+
+EVENTS.forEach((e,i)=>{
+  const th=thOf(e.t), [x,y]=pt(th);
+  const nxt=EVENTS[i+1]?EVENTS[i+1].t:T_END+1;
+  const state = NOW>=e.t && NOW<nxt ? 'now' : (NOW>=e.t ? 'done' : '');
+  add('circle',{cx:x,cy:y,r:state==='now'?4.6:3.2,class:state});
+
+  const label=e.l.toUpperCase();
+  const ring=ringFor(e.t, label.length*CHAR_PX);
+  const rr = R + 22 + ring*15;
+
+  // 标签沿径向外推，并旋转到与弧相切 —— 参考图里就是这么排的
+  const [lx,ly]=[CX+rr*Math.sin(th), CY-rr*Math.cos(th)];
+  const deg=th*180/Math.PI;
+  add('text',{x:lx,y:ly,class:state,transform:`rotate(${deg} ${lx} ${ly})`},label);
+  if(ring>0){                               // 外层标签用一根短引线接回弧上
+    const [ax,ay]=pt(th);
+    const [bx,by]=[CX+(rr-9)*Math.sin(th),CY-(rr-9)*Math.cos(th)];
+    add('path',{d:`M ${ax} ${ay} L ${bx} ${by}`,style:'stroke:rgba(255,255,255,.2);stroke-width:1'});
+  }
+});
+
+/* ============================================================
+   两路画面。纯白线 + 一抹告警橙，没有第三个颜色。
+   ============================================================ */
+function grain(x,w,h){                       // Territory 的颗粒感：稀疏随机点
+  x.save(); x.globalAlpha=.055; x.fillStyle='#fff';
+  let s=20250417;
+  for(let i=0;i<w*h/900;i++){
+    s=(s*1103515245+12345)&0x7fffffff;       // 确定性伪随机，重绘不闪
+    x.fillRect((s>>7)%w,(s>>16)%h,1,1);
+  }
+  x.restore();
+}
+
+/* Cam 01 · 侧视追踪 */
+(function(){
+  const c=document.getElementById('c1'),x=c.getContext('2d');
+  function draw(){
+    const d=Math.min(2,devicePixelRatio||1),w=c.clientWidth,h=c.clientHeight;
+    c.width=w*d;c.height=h*d;x.setTransform(d,0,0,d,0,0);
+    const sky=x.createLinearGradient(0,0,0,h);
+    sky.addColorStop(0,'#05070B'); sky.addColorStop(1,'#0D1420');
+    x.fillStyle=sky;x.fillRect(0,0,w,h);
+
+    const gy=h*.84, px=w*.56, py=h*.46;
+    x.strokeStyle='rgba(255,255,255,.34)';x.lineWidth=1;
+    x.beginPath();x.moveTo(0,gy+.5);x.lineTo(w,gy+.5);x.stroke();
+    x.fillStyle='rgba(255,255,255,.028)';x.fillRect(0,gy,w,h-gy);
+    x.strokeStyle='#FF8A1E';x.lineWidth=1.5;
+    x.beginPath();x.moveTo(px-26,gy);x.lineTo(px+26,gy);x.stroke();
+
+    x.strokeStyle='rgba(255,255,255,.3)';x.setLineDash([3,4]);
+    x.beginPath();x.moveTo(px+180,10);x.bezierCurveTo(px+140,130,px+45,250,px,py);x.stroke();
+    x.setLineDash([]);
+
+    x.save();x.translate(px,py);
+    x.fillStyle='#F2F2F0';x.fillRect(-6.5,-50,13,100);
+    x.fillStyle='#0A0A0A';x.fillRect(-6.5,-50,13,5);
+    // 着陆腿收起时的四条折线轮廓
+    x.strokeStyle='rgba(255,255,255,.5)';x.lineWidth=1;
+    x.beginPath();x.moveTo(-6.5,26);x.lineTo(-6.5,50);x.moveTo(6.5,26);x.lineTo(6.5,50);x.stroke();
+    const g=x.createLinearGradient(0,50,0,124);
+    g.addColorStop(0,'rgba(255,247,228,.95)');g.addColorStop(.38,'rgba(255,150,60,.4)');g.addColorStop(1,'rgba(255,110,30,0)');
+    x.fillStyle=g;x.beginPath();x.moveTo(-5,50);x.lineTo(5,50);x.lineTo(1.8,124);x.lineTo(-1.8,124);x.closePath();x.fill();
+    x.restore();
+
+    // 取景括号（跟随目标）
+    const b=46;x.strokeStyle='rgba(255,255,255,.55)';x.lineWidth=1;
+    [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([sx,sy])=>{
+      x.beginPath();x.moveTo(px+sx*b-sx*9,py+sy*b);x.lineTo(px+sx*b,py+sy*b);x.lineTo(px+sx*b,py+sy*b-sy*9);x.stroke();
+    });
+    // 引线标注（工程制图的做法）
+    x.beginPath();x.moveTo(px+b,py-b);x.lineTo(px+b+34,py-b-26);x.lineTo(px+b+128,py-b-26);x.stroke();
+    x.font='500 10px "JetBrains Mono",monospace';x.fillStyle='rgba(255,255,255,.72)';
+    x.fillText('h 3 900 m · ḣ −106 m/s', px+b+38, py-b-31);
+    grain(x,w,h);
+  }
+  draw();addEventListener('resize',draw);
+})();
+
+/* Cam 02 · 箭载下视，看着陆区 */
+(function(){
+  const c=document.getElementById('c2'),x=c.getContext('2d');
+  function draw(){
+    const d=Math.min(2,devicePixelRatio||1),w=c.clientWidth,h=c.clientHeight;
+    c.width=w*d;c.height=h*d;x.setTransform(d,0,0,d,0,0);
+    x.fillStyle='#0A0C10';x.fillRect(0,0,w,h);
+
+    const cx=w*.40,cy=h*.44;
+    // 地面透视网格 —— 越近越疏，给出高度感
+    x.strokeStyle='rgba(255,255,255,.13)';x.lineWidth=1;
+    for(let i=1;i<=7;i++){
+      const r=i*i*5.2;
+      x.beginPath();x.arc(cx,cy,r,0,Math.PI*2);x.stroke();
+    }
+    for(let i=0;i<12;i++){
+      const a=i/12*Math.PI*2;
+      x.beginPath();x.moveTo(cx+8*Math.cos(a),cy+8*Math.sin(a));
+      x.lineTo(cx+250*Math.cos(a),cy+250*Math.sin(a));x.stroke();
+    }
+    // 着陆区
+    x.strokeStyle='#FF8A1E';x.lineWidth=1.5;
+    x.beginPath();x.arc(cx,cy,26,0,Math.PI*2);x.stroke();
+    x.setLineDash([3,4]);x.strokeStyle='rgba(255,138,30,.55)';
+    x.beginPath();x.arc(cx,cy,52,0,Math.PI*2);x.stroke();x.setLineDash([]);
+    // 预报落点（偏 1.5 m）
+    const ix=cx+9,iy=cy-5;
+    x.strokeStyle='#fff';x.lineWidth=1;
+    x.beginPath();x.moveTo(ix-7,iy);x.lineTo(ix+7,iy);x.moveTo(ix,iy-7);x.lineTo(ix,iy+7);x.stroke();
+    x.font='500 10px "JetBrains Mono",monospace';x.fillStyle='rgba(255,255,255,.72)';
+    x.fillText('IMPACT PREDICT  1.5 m', ix+12, iy-6);
+    // 四角刻度
+    x.strokeStyle='rgba(255,255,255,.3)';
+    for(let i=0;i<4;i++){
+      const a=i/4*Math.PI*2+Math.PI/4;
+      x.beginPath();x.moveTo(cx+96*Math.cos(a),cy+96*Math.sin(a));
+      x.lineTo(cx+112*Math.cos(a),cy+112*Math.sin(a));x.stroke();
+    }
+    grain(x,w,h);
+  }
+  draw();addEventListener('resize',draw);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,944 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>猎鹰 9 号回收模拟器 · C 方案深化 Demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+/* ============================================================
+   C 方案深化 · Cinematic FUI + Engineering Drawer
+   设计说明见 ../10-ui-design-directions.md 与 ../11-ui-c-deepening.md
+   ============================================================ */
+:root{
+  --ink:#FFFFFF;
+  --ink-2:rgba(255,255,255,.64);
+  --ink-3:rgba(255,255,255,.38);
+  --ink-4:rgba(255,255,255,.22);
+  --hair:rgba(255,255,255,.20);
+  --hair-2:rgba(255,255,255,.10);
+  --alert:#FF8A1E;                 /* 全页唯一暖色，只给约束饱和与目标 */
+  --scrim:rgba(6,7,9,.82);
+  --disp:'Barlow Semi Condensed','Helvetica Neue',Arial,sans-serif;
+  --mono:'JetBrains Mono',ui-monospace,Menlo,monospace;
+  --drawer-w:344px;
+  --arc-h:190px;
+  --ease:cubic-bezier(.22,.61,.36,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  background:#000;color:var(--ink);
+  font:400 12px/1.45 var(--mono);font-variant-numeric:tabular-nums;
+  overflow:hidden;-webkit-font-smoothing:antialiased;
+}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+:focus-visible{outline:1.5px solid var(--alert);outline-offset:2px}
+.eyebrow{font:600 9px/1 var(--disp);letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3)}
+
+.app{position:relative;height:100dvh;overflow:hidden}
+/* 底衬网格：参考图里黑场不是纯平的 */
+.app::before{
+  content:'';position:absolute;inset:0;z-index:1;pointer-events:none;
+  background:
+    repeating-linear-gradient(90deg,rgba(255,255,255,.03) 0 1px,transparent 1px 48px),
+    repeating-linear-gradient(0deg,rgba(255,255,255,.03) 0 1px,transparent 1px 48px);
+}
+/* CRT 扫描线 */
+.app::after{
+  content:'';position:absolute;inset:0;z-index:60;pointer-events:none;
+  background:repeating-linear-gradient(0deg,rgba(0,0,0,.17) 0 1px,transparent 1px 3px);
+  mix-blend-mode:multiply;
+}
+#view{position:absolute;inset:0;z-index:0;display:block;width:100%;height:100%}
+
+/* ---- 箭载 PiP ---- */
+.pip{
+  position:absolute;top:64px;z-index:12;width:232px;height:158px;background:#05060A;
+  right:calc(var(--drawer-w) + 28px);
+  transition:right 300ms var(--ease);
+  box-shadow:0 0 0 1px var(--hair);
+}
+.app[data-drawer="closed"] .pip{right:64px}
+.pip canvas{display:block;width:100%;height:100%}
+.pip span{position:absolute;top:7px;left:9px;font:600 9px/1 var(--disp);letter-spacing:.18em;text-transform:uppercase;color:var(--ink-3)}
+
+/* ---- 顶栏 ---- */
+/* 顶栏与弧条都要让出抽屉宽度，否则右端内容被抽屉盖住
+   （实测：弧 span 180–1740，抽屉自 1576 起，右端 164px 不可见） */
+.top{position:absolute;top:0;left:0;right:0;z-index:20;display:flex;align-items:center;gap:18px;padding:15px 28px 0;
+     transition:right 300ms var(--ease)}
+.app[data-drawer="open"] .top{right:var(--drawer-w)}
+.top__m{font:700 12px/1 var(--disp);letter-spacing:.32em;text-transform:uppercase}
+.top__s{font:400 10px/1 var(--mono);color:var(--ink-3);letter-spacing:.06em}
+.top__ph{margin-left:auto;text-align:right;padding-right:14px}
+.top__ph b{font:600 11px/1 var(--disp);letter-spacing:.22em;text-transform:uppercase;display:block}
+.top__ph u{display:block;text-decoration:none;font:400 10px/1 var(--mono);color:var(--ink-3);margin-top:4px}
+.chip{
+  display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border:1px solid var(--hair);
+  font:600 9px/1 var(--disp);letter-spacing:.16em;text-transform:uppercase;color:var(--ink-2);
+}
+.chip i{width:5px;height:5px;border-radius:50%;background:currentColor}
+.chip[data-s="run"]{color:var(--ink);border-color:var(--ink-4)}
+.chip[data-s="run"] i{animation:bl 1.6s var(--ease) infinite}
+.chip[data-s="done"]{color:var(--alert);border-color:var(--alert)}
+@keyframes bl{0%,100%{opacity:1}50%{opacity:.2}}
+
+/* ---- 左浮层：制导 + 剖面图 ---- */
+.left{position:absolute;left:28px;top:64px;z-index:15;width:250px}
+.left__blk{padding-left:11px;border-left:1px solid var(--hair);margin-bottom:16px}
+.left h4{font:600 9px/1 var(--disp);letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3);margin-bottom:7px}
+.left dl{display:grid;grid-template-columns:1fr auto;gap:1px 10px}
+.left dt{font-size:10.5px;color:var(--ink-3);white-space:nowrap}
+.left dd{font:500 11px/1.55 var(--mono);text-align:right}
+.left dd.a{color:var(--alert)}
+/* 画面内的迷你剖面图：无框、单线、当前点，Territory 的标注语言而不是 dashboard 卡片 */
+.spark{margin-bottom:9px}
+.spark__hd{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:1px}
+.spark__hd u{text-decoration:none;font:600 9px/1 var(--disp);letter-spacing:.16em;text-transform:uppercase;color:var(--ink-3)}
+.spark__hd b{font:600 13px/1 var(--disp);letter-spacing:.02em}
+.spark__hd b i{font-style:normal;font-size:9px;font-weight:500;color:var(--ink-3);margin-left:3px}
+.spark canvas{display:block;width:100%;height:34px}
+
+/* ---- 胶囊读数 ---- */
+.pods{position:absolute;z-index:22;display:flex;flex-direction:column;align-items:center;gap:8px;transition:bottom 300ms var(--ease)}
+.pods--l{left:28px;bottom:calc(var(--arc-h) - 148px)}
+.pods--r{right:28px;bottom:calc(var(--arc-h) - 148px);transition:bottom 300ms var(--ease),right 300ms var(--ease)}
+.app[data-drawer="open"] .pods--r{right:calc(var(--drawer-w) + 28px)}
+.app[data-arc="closed"] .pods--l,.app[data-arc="closed"] .pods--r{bottom:26px}
+.pods__row{display:flex;gap:10px}
+.pod{width:110px;padding:7px 4px 6px;text-align:center;border:1px solid var(--hair);border-radius:999px;background:rgba(0,0,0,.38)}
+.pod u{display:block;text-decoration:none;font:600 9px/1 var(--disp);letter-spacing:.18em;text-transform:uppercase;color:var(--ink-3)}
+.pod b{display:block;font:600 26px/1.06 var(--disp);margin-top:2px}
+.pod i{display:block;font-style:normal;font:600 9px/1 var(--disp);letter-spacing:.18em;text-transform:uppercase;color:var(--ink-3)}
+.pod--a{border-color:var(--alert)}
+.pod--a b,.pod--a i{color:var(--alert)}
+.pods__cap{font:600 9px/1 var(--disp);letter-spacing:.24em;text-transform:uppercase;color:var(--ink-2)}
+
+/* ---- 事件说明 ---- */
+.cap{position:absolute;right:28px;z-index:18;max-width:330px;text-align:right;bottom:calc(var(--arc-h) + 34px);transition:bottom 300ms var(--ease),right 300ms var(--ease)}
+.app[data-drawer="open"] .cap{right:calc(var(--drawer-w) + 28px)}
+.app[data-arc="closed"] .cap{bottom:110px}
+.cap b{display:block;font:700 16px/1 var(--disp);letter-spacing:.18em;text-transform:uppercase}
+.cap p{margin-top:6px;font:400 11px/1.55 var(--mono);color:var(--ink-2)}
+.cap .flag{display:inline-block;margin-top:8px;padding:2px 7px;border:1px solid var(--alert);color:var(--alert);font:600 9px/1.5 var(--disp);letter-spacing:.14em;text-transform:uppercase}
+
+/* ============================================================
+   底部弧形条 —— 可折叠
+   ============================================================ */
+.arcbar{
+  position:absolute;left:0;right:0;bottom:0;height:var(--arc-h);z-index:21;
+  transition:transform 320ms var(--ease),right 300ms var(--ease);
+}
+.app[data-drawer="open"] .arcbar{right:var(--drawer-w)}
+.app[data-arc="closed"] .arcbar{transform:translateY(calc(var(--arc-h) - 44px))}
+.arcbar__toggle{
+  position:absolute;left:50%;top:-1px;transform:translateX(-50%);z-index:3;
+  display:flex;align-items:center;gap:7px;padding:3px 13px 4px;
+  border:1px solid var(--hair);border-bottom:0;background:rgba(6,7,9,.86);
+  font:600 9px/1 var(--disp);letter-spacing:.18em;text-transform:uppercase;color:var(--ink-3);
+}
+.arcbar__toggle:hover{color:var(--ink)}
+.arcbar__toggle s{text-decoration:none;font-size:11px;line-height:1;transition:transform 320ms var(--ease);display:block}
+.app[data-arc="closed"] .arcbar__toggle s{transform:rotate(180deg)}
+.arcbar__svg{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:1560px;height:var(--arc-h);overflow:visible}
+.arcbar__svg .base{fill:none;stroke:rgba(255,255,255,.24);stroke-width:1}
+.arcbar__svg .run{fill:none;stroke:var(--ink);stroke-width:1.5}
+.arcbar__svg circle{fill:#000;stroke:rgba(255,255,255,.5);stroke-width:1}
+.arcbar__svg circle.done{fill:var(--ink);stroke:var(--ink)}
+.arcbar__svg text{font:600 9.5px/1 var(--disp);letter-spacing:.15em;text-transform:uppercase;fill:var(--ink-3);text-anchor:middle}
+.arcbar__svg text.done{fill:var(--ink-2)}
+.arcbar__svg .cursor{stroke:var(--alert);stroke-width:1.5}
+.arcbar__svg .cursorDot{fill:var(--alert);stroke:var(--alert)}
+.clock{position:absolute;left:50%;bottom:30px;transform:translateX(-50%);z-index:4;text-align:center;pointer-events:none}
+.clock b{display:block;font:500 38px/1 var(--disp);letter-spacing:.05em}
+.clock u{display:block;text-decoration:none;font:600 9px/1 var(--disp);letter-spacing:.32em;text-transform:uppercase;color:var(--ink-3);margin-top:7px}
+.clock em{display:block;font-style:normal;font:400 9px/1 var(--mono);color:var(--ink-4);margin-top:5px;letter-spacing:.04em}
+/* 折叠态：弧沉下去，露出一条线性微进度 */
+.mini{position:absolute;left:50%;top:14px;transform:translateX(-50%);width:520px;height:2px;background:var(--hair-2);opacity:0;transition:opacity 240ms var(--ease);z-index:2}
+.mini i{display:block;height:100%;background:var(--ink)}
+.app[data-arc="closed"] .mini{opacity:1}
+.app[data-arc="closed"] .clock{bottom:auto;top:-40px;transform:translateX(-50%) scale(.62);transform-origin:top center}
+
+/* ---- 传输控制 ---- */
+.transport{position:absolute;left:28px;z-index:23;display:flex;align-items:center;gap:6px;bottom:calc(var(--arc-h) + 34px);transition:bottom 300ms var(--ease)}
+.app[data-arc="closed"] .transport{bottom:110px}
+.transport button{padding:5px 12px;border:1px solid var(--hair);background:rgba(6,7,9,.7);font:600 10px/1 var(--disp);letter-spacing:.14em;text-transform:uppercase;color:var(--ink-2)}
+.transport button:hover:not(:disabled){color:var(--ink);border-color:var(--ink-4)}
+.transport button:disabled{opacity:.4;cursor:not-allowed}
+.transport button.pri{color:var(--ink);min-width:88px}
+.transport .rate{display:flex;margin-left:6px}
+.transport .rate button{border-left-width:0}
+.transport .rate button:first-child{border-left-width:1px}
+.transport .rate button[aria-pressed="true"]{background:var(--ink);color:#000;border-color:var(--ink)}
+
+/* ============================================================
+   右侧工程抽屉
+   ============================================================ */
+.drawer{
+  position:absolute;top:0;right:0;bottom:0;width:var(--drawer-w);z-index:30;
+  background:var(--scrim);border-left:1px solid var(--hair);
+  display:flex;flex-direction:column;
+  transition:transform 300ms var(--ease);
+}
+.app[data-drawer="closed"] .drawer{transform:translateX(100%)}
+.drawer__handle{
+  position:absolute;left:-27px;top:50%;transform:translateY(-50%);
+  width:26px;padding:14px 0;border:1px solid var(--hair);border-right:0;background:var(--scrim);
+  writing-mode:vertical-rl;font:600 9px/1 var(--disp);letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3);
+}
+.drawer__handle:hover{color:var(--ink)}
+.tabs{display:flex;border-bottom:1px solid var(--hair);flex:0 0 auto}
+.tabs button{flex:1;padding:11px 0 10px;font:600 10px/1 var(--disp);letter-spacing:.16em;text-transform:uppercase;color:var(--ink-3);border-bottom:1.5px solid transparent;margin-bottom:-1px}
+.tabs button:hover{color:var(--ink-2)}
+.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--alert)}
+.pane{flex:1 1 auto;overflow-y:auto;padding:14px 18px 22px;display:none}
+.pane[data-on="1"]{display:block}
+.pane::-webkit-scrollbar{width:6px}
+.pane::-webkit-scrollbar-thumb{background:var(--hair)}
+
+.sec{margin-bottom:18px}
+.sec>h4{display:flex;justify-content:space-between;align-items:baseline;font:600 9px/1 var(--disp);letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3);padding-bottom:5px;border-bottom:1px solid var(--hair-2);margin-bottom:6px}
+.sec>h4 span{font:400 9px/1 var(--mono);letter-spacing:0;color:var(--ink-4)}
+.r{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:2.5px 0}
+.r+.r{border-top:1px solid rgba(255,255,255,.05)}
+.r__k{font-size:10.5px;color:var(--ink-3)}
+.r__v{font:500 12px/1.3 var(--mono)}
+.r__v em{font-style:normal;font-size:9px;color:var(--ink-4);margin-left:3px}
+.r.a .r__v{color:var(--alert)}
+
+/* 刻度标尺 —— 从 A 方案移植：数字给精度，刻度给方向与限值 */
+.g{padding:7px 0 9px;border-bottom:1px solid rgba(255,255,255,.05)}
+.g__hd{display:flex;justify-content:space-between;align-items:baseline;font-size:10.5px;color:var(--ink-3);margin-bottom:5px}
+.g__hd b{font:600 12px/1 var(--disp);color:var(--ink)}
+.sc{position:relative;height:20px;border-bottom:1px solid var(--hair)}
+.sc i{position:absolute;bottom:0;width:1px;height:4px;background:var(--ink-4)}
+.sc i.m{height:8px;background:var(--ink-3)}
+.sc u{position:absolute;bottom:-1px;width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-bottom:7px solid var(--ink);transition:left 90ms linear}
+.sc u.a{border-bottom-color:var(--alert)}
+.sc .lim{position:absolute;bottom:0;height:4px;background:repeating-linear-gradient(45deg,rgba(255,138,30,.42) 0 3px,transparent 3px 6px)}
+.sc .limT{position:absolute;bottom:10px;font:600 8px/1 var(--disp);letter-spacing:.08em;color:var(--alert);transform:translateX(-50%);white-space:nowrap}
+
+/* 抽屉里的图表 */
+.ch{margin-bottom:13px}
+.ch__hd{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:2px}
+.ch__hd u{text-decoration:none;font:600 9px/1 var(--disp);letter-spacing:.16em;text-transform:uppercase;color:var(--ink-3)}
+.ch__hd b{font:600 13px/1 var(--disp)}
+.ch__hd b i{font-style:normal;font-size:9px;font-weight:500;color:var(--ink-4);margin-left:3px}
+.ch canvas{display:block;width:100%;height:56px}
+
+/* 设置控件 */
+.f{margin-bottom:12px}
+.f__hd{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:3px}
+.f__hd label{font-size:10.5px;color:var(--ink-3)}
+.f__hd b{font:500 11px/1 var(--mono)}
+.f input[type=range]{width:100%;height:16px;accent-color:var(--alert);background:transparent}
+.seg{display:flex;border:1px solid var(--hair)}
+.seg button{flex:1;padding:5px 0;font:600 10px/1 var(--disp);letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3)}
+.seg button+button{border-left:1px solid var(--hair)}
+.seg button:hover{color:var(--ink-2)}
+.seg button[aria-pressed="true"]{background:var(--ink);color:#000}
+.note{font:400 10px/1.6 var(--mono);color:var(--ink-4);margin-top:-4px;margin-bottom:12px}
+
+/* 决策日志 */
+.log{max-height:236px;overflow-y:auto}
+.log__e{border-left:1.5px solid var(--hair);padding:3px 0 4px 9px;margin-bottom:5px}
+.log__e.s{border-left-color:var(--alert);background:rgba(255,138,30,.07)}
+.log__h{display:flex;gap:8px;align-items:baseline;font:600 9px/1 var(--disp);letter-spacing:.14em;text-transform:uppercase;color:var(--ink-2)}
+.log__h time{font:400 9px/1 var(--mono);letter-spacing:0;color:var(--ink-4)}
+.log__l{font-size:10.5px;color:var(--ink-3);margin-top:2px}
+.log__l b{color:var(--ink-2);font-weight:500}
+.log__l s{text-decoration:none;color:var(--alert)}
+
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+</style>
+</head>
+<body>
+<div class="app" id="app" data-arc="open" data-drawer="open">
+  <canvas id="view"></canvas>
+
+  <div class="pip"><span>Cam 02 — 箭载下视</span><canvas id="pip"></canvas></div>
+
+  <header class="top">
+    <span class="top__m">Falcon 9 · Booster Recovery</span>
+    <span class="top__s">B1080 · <span id="tMode">RTLS</span> · 确定性重放</span>
+    <span class="chip" id="chip" data-s="idle"><i></i><span id="chipT">待发射</span></span>
+    <span class="top__ph"><b id="tPh">Phase 1 / 14</b><u id="tPhN">待发射 PRELAUNCH</u></span>
+  </header>
+
+  <aside class="left">
+    <div class="left__blk">
+      <h4>Guidance — ZEM/ZEV</h4>
+      <dl>
+        <dt>t_go</dt><dd id="gTgo">—</dd>
+        <dt>ZEM</dt><dd id="gZem">—</dd>
+        <dt>ZEV</dt><dd id="gZev">—</dd>
+        <dt>减速余量</dt><dd id="gMar">—</dd>
+        <dt>预报落点偏差</dt><dd id="gMiss">—</dd>
+      </dl>
+    </div>
+    <div class="left__blk">
+      <h4>Flight Profile</h4>
+      <div class="spark"><div class="spark__hd"><u>Altitude</u><b id="sAltV">—<i>km</i></b></div><canvas data-sp="alt"></canvas></div>
+      <div class="spark"><div class="spark__hd"><u>Velocity</u><b id="sSpdV">—<i>km/h</i></b></div><canvas data-sp="spd"></canvas></div>
+      <div class="spark"><div class="spark__hd"><u>Propellant</u><b id="sPrpV">—<i>%</i></b></div><canvas data-sp="prop"></canvas></div>
+    </div>
+  </aside>
+
+  <div class="cap">
+    <b id="cTitle">待发射</b>
+    <p id="cBody">箭体在架，制导未接管。</p>
+    <span class="flag" id="cFlag" style="display:none"></span>
+  </div>
+
+  <div class="pods pods--l">
+    <div class="pods__row">
+      <div class="pod"><u>Speed</u><b id="pSpd">0</b><i>km/h</i></div>
+      <div class="pod"><u>Altitude</u><b id="pAlt">0.0</b><i>km</i></div>
+    </div>
+    <span class="pods__cap">Stage 1 Telemetry</span>
+  </div>
+
+  <div class="pods pods--r">
+    <div class="pods__row">
+      <div class="pod" id="pDescPod"><u>Descent</u><b id="pDesc">0</b><i>m/s</i></div>
+      <div class="pod"><u>Downrange</u><b id="pDr">0.0</b><i>km</i></div>
+    </div>
+    <span class="pods__cap">Landing Solution</span>
+  </div>
+
+  <div class="transport">
+    <button class="pri" id="bPlay">▶ 开始</button>
+    <button id="bStep">单步 +0.5s</button>
+    <button id="bReset">重跑</button>
+    <div class="rate" role="group" aria-label="倍速">
+      <button data-r="0.25" aria-pressed="false">0.25×</button>
+      <button data-r="1" aria-pressed="true">1×</button>
+      <button data-r="2" aria-pressed="false">2×</button>
+      <button data-r="4" aria-pressed="false">4×</button>
+    </div>
+  </div>
+
+  <footer class="arcbar">
+    <button class="arcbar__toggle" id="bArc" aria-expanded="true"><s>▾</s><span>Sequence</span></button>
+    <div class="mini"><i id="miniFill" style="width:0%"></i></div>
+    <svg class="arcbar__svg" id="arc" viewBox="0 0 1560 190"></svg>
+    <div class="clock"><b id="clk">T+ 00:00:00</b><u>Falcon 9 · Recovery</u><em id="clkWin">窗口 ±—</em></div>
+  </footer>
+
+  <section class="drawer">
+    <button class="drawer__handle" id="bDrawer" aria-expanded="true">Engineering</button>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-p="charts" aria-selected="true">图表</button>
+      <button role="tab" data-p="params" aria-selected="false">参数</button>
+      <button role="tab" data-p="config" aria-selected="false">设置</button>
+    </div>
+
+    <div class="pane" data-pane="charts" data-on="1">
+      <div class="ch"><div class="ch__hd"><u>高度</u><b id="cvAlt">—<i>km</i></b></div><canvas data-ch="alt"></canvas></div>
+      <div class="ch"><div class="ch__hd"><u>惯性速度</u><b id="cvSpd">—<i>m/s</i></b></div><canvas data-ch="spd"></canvas></div>
+      <div class="ch"><div class="ch__hd"><u>垂直速度</u><b id="cvVs">—<i>m/s</i></b></div><canvas data-ch="vs"></canvas></div>
+      <div class="ch"><div class="ch__hd"><u>动压 q̄</u><b id="cvQ">—<i>kPa</i></b></div><canvas data-ch="q"></canvas></div>
+      <div class="ch"><div class="ch__hd"><u>推进剂</u><b id="cvPrp">—<i>%</i></b></div><canvas data-ch="prop"></canvas></div>
+      <div class="ch"><div class="ch__hd"><u>节流</u><b id="cvThr">—<i>%</i></b></div><canvas data-ch="thr"></canvas></div>
+      <div class="sec"><h4>决策日志 <span>20 Hz</span></h4><div class="log" id="log"></div></div>
+    </div>
+
+    <div class="pane" data-pane="params">
+      <div class="sec"><h4>遥测 <span>TLM</span></h4><div id="pTlm"></div></div>
+      <div class="sec">
+        <h4>姿态 <span>ATT</span></h4>
+        <div class="g"><div class="g__hd"><span>俯仰 PITCH</span><b id="ggPitchV">—</b></div><div class="sc" id="ggPitch"></div></div>
+        <div class="g"><div class="g__hd"><span>攻角 AOA</span><b id="ggAoaV">—</b></div><div class="sc" id="ggAoa"></div></div>
+        <div id="pAtt"></div>
+      </div>
+      <div class="sec">
+        <h4>执行机构 <span>ACT</span></h4>
+        <div class="g"><div class="g__hd"><span>节流 THROTTLE</span><b id="ggThrV">—</b></div><div class="sc" id="ggThr"></div></div>
+        <div id="pAct"></div>
+      </div>
+    </div>
+
+    <div class="pane" data-pane="config">
+      <div class="sec">
+        <h4>剖面 <span>PROFILE</span></h4>
+        <div class="f"><div class="f__hd"><label>回收剖面</label></div>
+          <div class="seg" id="fMode"><button data-v="RTLS" aria-pressed="true">RTLS</button><button data-v="ASDS" aria-pressed="false">ASDS</button></div></div>
+        <p class="note">切换会重置仿真。ASDS 需先解算驳船布放位置。</p>
+        <div class="f"><div class="f__hd"><label>着陆发动机台数</label><b id="vEng">1</b></div><input id="fEng" type="range" min="1" max="3" step="2" value="1"></div>
+        <div class="f"><div class="f__hd"><label>载荷质量</label><b id="vPay">15 600 kg</b></div><input id="fPay" type="range" min="8000" max="22000" step="100" value="15600"></div>
+        <div class="f"><div class="f__hd"><label>发射方位角</label><b id="vAz">45.0°</b></div><input id="fAz" type="range" min="0" max="180" step="0.5" value="45"></div>
+      </div>
+      <div class="sec">
+        <h4>载具 <span>VEHICLE</span></h4>
+        <div class="f"><div class="f__hd"><label>节流下限</label><b id="vThr">40%</b></div><input id="fThr" type="range" min="35" max="60" step="1" value="40"></div>
+        <div class="f"><div class="f__hd"><label>一级干质量</label><b id="vDry">25 600 kg</b></div><input id="fDry" type="range" min="20000" max="32000" step="100" value="25600"></div>
+        <div class="f"><div class="f__hd"><label>推力标定</label><b id="vTh">1.000</b></div><input id="fTh" type="range" min="0.9" max="1.1" step="0.005" value="1"></div>
+      </div>
+      <div class="sec">
+        <h4>制导与环境 <span>GNC / ENV</span></h4>
+        <div class="f"><div class="f__hd"><label>pitch kick 角</label><b id="vKick">3.5°</b></div><input id="fKick" type="range" min="1" max="8" step="0.1" value="3.5"></div>
+        <div class="f"><div class="f__hd"><label>姿态环增益 Kp</label><b id="vKp">4.20</b></div><input id="fKp" type="range" min="1" max="9" step="0.05" value="4.2"></div>
+        <div class="f"><div class="f__hd"><label>横向增益</label><b id="vKl">1.10</b></div><input id="fKl" type="range" min="0.2" max="3" step="0.02" value="1.1"></div>
+        <div class="f"><div class="f__hd"><label>风速</label><b id="vWind">6 m/s</b></div><input id="fWind" type="range" min="0" max="20" step="1" value="6"></div>
+      </div>
+      <div class="sec">
+        <h4>视图 <span>VIEW</span></h4>
+        <div class="f"><div class="f__hd"><label>机位</label></div>
+          <div class="seg" id="fCam"><button aria-pressed="true">追踪</button><button aria-pressed="false">箭载</button><button aria-pressed="false">塔架</button><button aria-pressed="false">环绕</button></div></div>
+        <div class="f"><div class="f__hd"><label>事件轴窗口</label><b id="vWin">自适应</b></div>
+          <div class="seg" id="fWin"><button data-v="auto" aria-pressed="true">自适应</button><button data-v="120" aria-pressed="false">±60s</button><button data-v="full" aria-pressed="false">全程</button></div></div>
+        <p class="note">自适应：临近密集事件时自动缩小窗口（放大弧），把节点拉开。</p>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+/* ============================================================
+   Demo 数据源 —— 按关键帧插值的假飞行。
+   真实接入时这一整块由 UiSnapshot 取代，渲染层结构不变。
+   ============================================================ */
+const T_END=548;
+const PHASES=[
+  {t:0,    k:'PRELAUNCH',   n:'待发射',       e:'PRELAUNCH',    d:'箭体在架，制导未接管。'},
+  {t:0.5,  k:'LIFTOFF',     n:'起飞',         e:'LIFTOFF',      d:'9 台梅林满推，塔架释放。'},
+  {t:12,   k:'PITCH_KICK',  n:'程序转弯',     e:'PITCH KICK',   d:'开环给一个俯仰偏置，把速度矢量交给重力接管。'},
+  {t:26,   k:'GRAVITY_TURN',n:'重力转弯',     e:'GRAVITY TURN', d:'零攻角跟随，气动载荷由此最小化。'},
+  {t:150,  k:'MECO',        n:'主发动机关机', e:'MECO',         d:'一级燃烧终止，按返场 Δv 预算留油。'},
+  {t:154,  k:'SEPARATION',  n:'级间分离',     e:'SEPARATION',   d:'分离推杆动作，一级进入自主段。'},
+  {t:160,  k:'FLIP',        n:'翻转机动',     e:'FLIP',         d:'RCS 把箭体掉头 180°，尾部朝向速度方向。'},
+  {t:172,  k:'BOOSTBACK',   n:'返场点火',     e:'BOOSTBACK',    d:'三机点火消掉下程速度并反向，瞄准着陆区。'},
+  {t:212,  k:'COAST',       n:'自由滑行',     e:'COAST',        d:'真空段无控惯性飞行，栅格翼待展开。'},
+  {t:330,  k:'ENTRY_BURN',  n:'再入点火',     e:'ENTRY BURN',   d:'三机减速，把再入动压压到结构限以内。'},
+  {t:356,  k:'AERO_DESCENT',n:'气动下降',     e:'AERO DESCENT', d:'栅格翼接管横向，箭体靠气动力修落点。'},
+  {t:502,  k:'LANDING_BURN',n:'着陆点火',     e:'LANDING BURN', d:'单机 hoverslam。推重比恒大于 1，不存在悬停下降——点火时刻存在唯一解，早一秒会被自己推着爬升到燃料耗尽。'},
+  {t:540,  k:'LEG_DEPLOY',  n:'着陆腿展开',   e:'LEG DEPLOY',   d:'四腿锁定，触地判据武装。'},
+  {t:547.4,k:'TOUCHDOWN',   n:'触地',         e:'TOUCHDOWN',    d:'四项判据同时满足：垂速 1.10 m/s · 水平 0.05 m/s · 落点偏差 1.54 m · 倾角 3.40°。'},
+];
+/* 事件轴节点：只上观众认得的节点，从属动作（FLIP / LEG_DEPLOY）不上轴 */
+const EVENTS=[
+  {t:0,l:'Liftoff'},{t:62,l:'Max-Q'},{t:150,l:'MECO'},{t:154,l:'Sep'},
+  {t:172,l:'Boostback'},{t:330,l:'Entry Burn'},{t:502,l:'Landing Burn'},{t:548,l:'Touchdown'},
+];
+/* [t, 高度 m, 速度 km/h, 航程 m, 推进剂剩余比] */
+const KF=[[0,0,0,0,1],[12,380,190,10,.96],[62,12200,1520,4200,.78],[110,38000,4300,22000,.58],
+  [150,67500,8250,56000,.41],[160,78000,7900,70000,.41],[172,86000,7500,79000,.41],
+  [212,124000,4180,86000,.27],[270,141000,3020,62000,.27],[330,71000,5240,20500,.27],
+  [356,44000,3380,9800,.20],[420,19500,1720,2600,.20],[470,8600,1310,720,.20],
+  [502,3900,905,160,.20],[528,1150,380,42,.13],[540,320,126,12,.09],[548,0,4,1,.062]];
+
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+function kf(t){
+  const c=clamp(t,0,T_END);
+  for(let i=0;i<KF.length-1;i++){
+    const a=KF[i],b=KF[i+1];
+    if(c>=a[0]&&c<=b[0]){
+      const u=b[0]===a[0]?0:(c-a[0])/(b[0]-a[0]);
+      return {alt:a[1]+(b[1]-a[1])*u,kmh:a[2]+(b[2]-a[2])*u,dr:a[3]+(b[3]-a[3])*u,prop:a[4]+(b[4]-a[4])*u};
+    }
+  }
+  const l=KF[KF.length-1];return {alt:l[1],kmh:l[2],dr:l[3],prop:l[4]};
+}
+function phaseAt(t){let p=PHASES[0];for(const q of PHASES) if(t>=q.t) p=q;return p;}
+function phaseIdx(t){let i=0;PHASES.forEach((q,j)=>{if(t>=q.t)i=j});return i;}
+
+const CFG={engines:1,throttleMin:.40,dry:25600,thrust:1,kick:3.5,kp:4.2,kl:1.1,wind:6,payload:15600,az:45,mode:'RTLS'};
+
+function enginesAt(k){
+  if(['LIFTOFF','PITCH_KICK','GRAVITY_TURN'].includes(k)) return 9;
+  if(['BOOSTBACK','ENTRY_BURN'].includes(k)) return 3;
+  if(k==='LANDING_BURN') return CFG.engines;
+  return 0;
+}
+function derive(t){
+  const k=kf(t), prev=kf(Math.max(0,t-.5)), ph=phaseAt(t);
+  const vs=(k.alt-prev.alt)/.5, v=k.kmh/3.6;
+  const rho=1.225*Math.exp(-k.alt/8400);
+  const eng=enginesAt(ph.k);
+  let thr=0;
+  if(['LIFTOFF','PITCH_KICK','GRAVITY_TURN'].includes(ph.k)) thr=1;
+  else if(['BOOSTBACK','ENTRY_BURN'].includes(ph.k)) thr=.8;
+  else if(ph.k==='LANDING_BURN') thr=clamp(.55+.35*Math.sin(t*1.7),CFG.throttleMin,1);
+  const thrCmd=ph.k==='LANDING_BURN'?.55+.35*Math.sin(t*1.7):thr;
+  const tgo=ph.k==='LANDING_BURN'?Math.max(0,547.4-t):null;
+  return {
+    t,...k,vs,ph,phIdx:phaseIdx(t),mach:k.kmh/1225,q:.5*rho*v*v/1000,
+    mass:CFG.dry+411000*k.prop,eng,thr,thrCmd,thrSat:thrCmd<CFG.throttleMin-1e-9,
+    pitch:ph.k==='PRELAUNCH'?90:90-88*Math.min(1,t/300)+6*Math.sin(t/9),
+    yaw:1.6*Math.sin(t/13),roll:.9*Math.sin(t/7),
+    aoa:['AERO_DESCENT','LANDING_BURN'].includes(ph.k)?2.4*Math.sin(t/5):.4*Math.sin(t/6),
+    wq:-1.8*Math.cos(t/6),
+    tvcP:(ph.k==='LANDING_BURN'?2.6:.8)*Math.sin(t/4),
+    tvcY:(ph.k==='LANDING_BURN'?2.1:.6)*Math.cos(t/5),
+    fins:['AERO_DESCENT','LANDING_BURN','LEG_DEPLOY','TOUCHDOWN'].includes(ph.k),
+    legs:t>538?Math.min(1,(t-538)/4):0,
+    tgo, zem:tgo!==null?38+16*tgo:null, zev:tgo!==null?24+3*tgo:null,
+    margin:tgo!==null?(t<506?(506-t)*-3.2:(t-506)*1.1):null,
+    miss:1.5+18*Math.abs(Math.sin(t/40))*(1-clamp((t-460)/88,0,1)),
+  };
+}
+
+/* ============================================================ 状态 */
+let t=0,playing=false,rate=1;
+const hist=[];
+const $=id=>document.getElementById(id);
+const fmt=(v,n=1)=>Number.isFinite(v)?v.toFixed(n):'—';
+const grp=v=>Math.round(v).toLocaleString('en-US').replace(/,/g,' ');
+function clock(s){const x=Math.max(0,Math.floor(s));
+  return [Math.floor(x/3600),Math.floor(x/60)%60,x%60].map(n=>String(n).padStart(2,'0')).join(':');}
+
+/* ============================================================
+   弧形事件轴
+   —— 真实叠层里当前时刻锚在弧顶，整条弧随进度逆时针旋转。
+      节点因此自动拉开，不需要把标签分层堆叠。
+   ============================================================ */
+const ARC={CX:780, R:3000, TOP:96, HALF:0.235};   // 半张角 0.235 rad ≈ 13.5°
+ARC.CY=ARC.TOP+ARC.R;
+ARC.PX=2*ARC.R*Math.sin(ARC.HALF);                // 可视弧的弦长像素 ≈ 1396
+const MIN_LABEL_PX=118;                           // 相邻标签要求的最小间距
+let winSec, winMode='auto';   // 初值在 targetWindow 定义后按 t=0 算，避免开场有一段无意义的收敛动画
+
+/**
+ * 自适应窗口：找当前时刻附近相邻事件的最小间隔，令它在屏幕上不小于
+ * MIN_LABEL_PX。间隔越小 → 窗口越小 → 弧被放大 → 节点拉开。
+ *
+ * 判据用**固定前瞻窗**（区间 [a,b] 与 [t-60, t+60] 相交），不能用"与当前
+ * 窗口的距离"：后者会自激振荡——窗口大 → 把远处的 MECO/SEP 密集对算进来
+ * → 缩小 → 密集对又出了窗口 → 放大 → 无限往复。固定前瞻还有一个好处：
+ * 临近密集段前就开始放大，而不是等撞上了才反应。
+ */
+/*
+ * 前瞻窗必须 ≤ 最小窗口的半宽（70/2 = 35 s）。取 60 时实测在 t=108 就收到
+ * ±36 s，而触发缩放的 MECO(T+150) 此刻根本不在可视范围内——为一个看不见的
+ * 事件提前放大了。取 30：t=120 触发，缩放后可视 85–155 s，MECO 与 SEP 都在画面里。
+ */
+const LOOKAHEAD=30;
+function targetWindow(tNow){
+  if(winMode==='full') return T_END*1.06;
+  if(winMode!=='auto') return +winMode;
+  const lo=tNow-LOOKAHEAD, hi=tNow+LOOKAHEAD;
+  let minGap=Infinity;
+  for(let i=1;i<EVENTS.length;i++){
+    const a=EVENTS[i-1].t,b=EVENTS[i].t;
+    if(b>=lo&&a<=hi) minGap=Math.min(minGap,b-a);   // 区间相交
+  }
+  if(!Number.isFinite(minGap)) minGap=160;
+  return clamp(minGap*ARC.PX/MIN_LABEL_PX, 70, 460);
+}
+
+winSec=targetWindow(0);
+
+const ns='http://www.w3.org/2000/svg';
+const svg=$('arc');
+const el=(tag,at,tx)=>{const e=document.createElementNS(ns,tag);
+  for(const k in at) e.setAttribute(k,at[k]); if(tx!==undefined) e.textContent=tx; svg.appendChild(e); return e;};
+const P=th=>[ARC.CX+ARC.R*Math.sin(th), ARC.CY-ARC.R*Math.cos(th)];
+const seg=(t0,t1)=>{const[a,b]=[P(t0),P(t1)];return `M ${a[0]} ${a[1]} A ${ARC.R} ${ARC.R} 0 0 1 ${b[0]} ${b[1]}`;};
+
+const arcBase=el('path',{class:'base'});
+const arcRun=el('path',{class:'run'});
+const cursor=el('path',{class:'cursor'});
+const cursorDot=el('circle',{class:'cursorDot',r:4.6});
+const nodes=EVENTS.map(e=>({e, dot:el('circle',{r:3.2}), txt:el('text',{},e.l.toUpperCase()), w:0}));
+// 标签宽度实测一次（等字体到位），避让判据用真实宽度而不是按字符数估
+function measureLabels(){ for(const n of nodes){ try{ n.w=n.txt.getComputedTextLength(); }catch(_){} } }
+if(document.fonts&&document.fonts.ready) document.fonts.ready.then(()=>{measureLabels();drawArc(t);});
+
+function drawArc(tNow){
+  winSec += (targetWindow(tNow)-winSec)*0.06;        // 低通
+  const rad=th=>clamp(th,-ARC.HALF,ARC.HALF);
+  const thOf=x=>((x-tNow)/(winSec/2))*ARC.HALF;      // 当前时刻 → θ=0（弧顶）
+
+  arcBase.setAttribute('d', seg(rad(thOf(0)), rad(thOf(T_END))));
+  arcRun.setAttribute('d',  seg(rad(thOf(0)), rad(thOf(Math.min(tNow,T_END)))));
+  arcRun.style.display = tNow>0 ? '' : 'none';
+
+  const [hx,hy]=P(0);
+  cursor.setAttribute('d',`M ${hx} ${hy-9} L ${hx} ${hy+9}`);
+  cursorDot.setAttribute('cx',hx); cursorDot.setAttribute('cy',hy);
+
+  /*
+   * 标签避让。
+   *
+   * 不把撞上的标签堆到第二层——那是上一版的补丁，且在旋转弧上会让读者
+   * 误以为节点位置不同。这里的规则是：**点永远画在真实位置**，标签在会
+   * 碰撞时让位；离当前时刻越近的优先保留。弧一放大，让位的标签自己回来。
+   */
+  const shown=[];
+  const cand=nodes
+    .map(n=>({n, th:thOf(n.e.t)}))
+    .filter(o=>Math.abs(o.th)<=ARC.HALF*1.02)
+    .sort((a,b)=>Math.abs(a.th)-Math.abs(b.th));   // 近者优先
+
+  for(const n of nodes){ n.dot.style.opacity=0; n.txt.style.opacity=0; }
+
+  for(const {n,th} of cand){
+    const o=clamp((ARC.HALF*1.02-Math.abs(th))/(ARC.HALF*.24),0,1);  // 边缘淡出
+    const [x,y]=P(th);
+    n.dot.setAttribute('cx',x); n.dot.setAttribute('cy',y);
+    n.dot.classList.toggle('done', tNow>=n.e.t);
+    n.dot.style.opacity=o;
+
+    const half=(n.w||n.e.l.length*6.4)/2;
+    if(shown.some(s=>Math.abs(s.x-x) < s.half+half+9)) continue;   // 让位
+    shown.push({x,half});
+
+    const [lx,ly]=[ARC.CX+(ARC.R+21)*Math.sin(th), ARC.CY-(ARC.R+21)*Math.cos(th)];
+    n.txt.setAttribute('x',lx); n.txt.setAttribute('y',ly);
+    n.txt.setAttribute('transform',`rotate(${th*180/Math.PI} ${lx} ${ly})`);
+    n.txt.classList.toggle('done', tNow>=n.e.t);
+    n.txt.style.opacity=o;
+  }
+  $('clkWin').textContent = winMode==='full' ? '窗口 全程 548 s'
+    : `窗口 ±${(winSec/2).toFixed(0)} s · 弧 ${(2*ARC.HALF*180/Math.PI).toFixed(0)}°`;
+}
+
+/* ============================================================ 图表 */
+function line(cv,vals,{fill=false,zero=false}={}){
+  const x=cv.getContext('2d'), d=Math.min(2,devicePixelRatio||1);
+  const w=cv.clientWidth,h=cv.clientHeight;
+  if(!w||!h) return;
+  cv.width=w*d; cv.height=h*d; x.setTransform(d,0,0,d,0,0);
+  x.clearRect(0,0,w,h);
+  x.strokeStyle='rgba(255,255,255,.07)';x.lineWidth=1;
+  for(let i=1;i<3;i++){const y=h*i/3;x.beginPath();x.moveTo(0,y+.5);x.lineTo(w,y+.5);x.stroke();}
+  if(vals.length<2) return;
+  let mx=-Infinity,mn=Infinity;
+  for(const v of vals){if(v>mx)mx=v;if(v<mn)mn=v;}
+  if(zero){mn=Math.min(mn,0);mx=Math.max(mx,0);}
+  if(mx-mn<1e-9) mx=mn+1;
+  const px=i=>i/(vals.length-1)*w, py=v=>h-3-((v-mn)/(mx-mn))*(h-6);
+  if(zero&&mn<0&&mx>0){
+    x.strokeStyle='rgba(255,255,255,.16)';
+    x.beginPath();x.moveTo(0,py(0)+.5);x.lineTo(w,py(0)+.5);x.stroke();
+  }
+  if(fill){
+    const g=x.createLinearGradient(0,0,0,h);
+    g.addColorStop(0,'rgba(255,255,255,.14)');g.addColorStop(1,'rgba(255,255,255,0)');
+    x.fillStyle=g;x.beginPath();x.moveTo(0,h);
+    vals.forEach((v,i)=>x.lineTo(px(i),py(v)));x.lineTo(w,h);x.closePath();x.fill();
+  }
+  x.strokeStyle='#fff';x.lineWidth=1.2;x.beginPath();
+  vals.forEach((v,i)=>i?x.lineTo(px(i),py(v)):x.moveTo(px(i),py(v)));x.stroke();
+  x.fillStyle='#FF8A1E';
+  x.beginPath();x.arc(px(vals.length-1),py(vals[vals.length-1]),2.4,0,7);x.fill();
+}
+const PICK={alt:s=>s.alt/1000,spd:s=>s.kmh/3.6,vs:s=>s.vs,q:s=>s.q,prop:s=>s.prop*100,thr:s=>s.thr*100};
+const CHARTS=[...document.querySelectorAll('[data-ch]')].map(c=>({c,k:c.dataset.ch}));
+const SPARKS=[...document.querySelectorAll('[data-sp]')].map(c=>({c,k:c.dataset.sp}));
+const SPARK_PICK={alt:s=>s.alt/1000,spd:s=>s.kmh,prop:s=>s.prop*100};
+
+/* ============================================================ 参数行 / 标尺 */
+function rows(host,defs){
+  const o={};
+  for(const [k,label,unit] of defs){
+    const r=document.createElement('div');r.className='r';
+    r.innerHTML='<span class="r__k"></span><span class="r__v">—<em></em></span>';
+    r.querySelector('.r__k').textContent=label;
+    r.querySelector('em').textContent=unit||'';
+    host.appendChild(r);
+    o[k]={node:r.querySelector('.r__v').firstChild,row:r};
+  }
+  return o;
+}
+const TLM=rows($('pTlm'),[['t','任务时间','s'],['alt','高度','m'],['spd','惯性速度','m/s'],
+  ['vs','垂直速度','m/s'],['gs','对地速度','m/s'],['mach','马赫数',''],['q','动压 q̄','kPa'],
+  ['nz','轴向过载','g'],['mass','质量','kg'],['dr','航程','m']]);
+const ATT=rows($('pAtt'),[['yaw','偏航','°'],['roll','滚转','°'],['wq','俯仰角速度','°/s']]);
+const ACT=rows($('pAct'),[['eng','点火台数','/9'],['tvcP','TVC 俯仰','°'],['tvcY','TVC 偏航','°'],
+  ['fins','栅格翼',''],['legs','着陆腿','%'],['prop','推进剂剩余','%']]);
+
+function buildScale(host,{min,max,limit,limitLabel}){
+  for(let i=0;i<=20;i++){const s=document.createElement('i');
+    if(i%5===0)s.className='m';s.style.left=i/20*100+'%';host.appendChild(s);}
+  if(limit!==undefined){
+    const lp=(limit-min)/(max-min)*100;
+    const band=document.createElement('span');band.className='lim';
+    band.style.left='0';band.style.width=lp+'%';host.appendChild(band);
+    const lt=document.createElement('span');lt.className='limT';lt.style.left=lp+'%';
+    lt.textContent=limitLabel;host.appendChild(lt);
+  }
+  const u=document.createElement('u');host.appendChild(u);
+  return {u,min,max,limit};
+}
+const scPitch=buildScale($('ggPitch'),{min:-20,max:100});
+const scAoa=buildScale($('ggAoa'),{min:-10,max:10});
+let scThr=buildScale($('ggThr'),{min:0,max:100,limit:CFG.throttleMin*100,limitLabel:`MIN ${(CFG.throttleMin*100).toFixed(0)}`});
+function setScale(s,v,alert){
+  const p=clamp((v-s.min)/(s.max-s.min),0,1)*100;
+  s.u.style.left=`calc(${p}% - 4px)`;
+  s.u.classList.toggle('a',!!alert);
+}
+
+/* ============================================================ 决策日志 */
+const LOG={
+  LIFTOFF:d=>['推力/重量 <b>1.31</b>，塔架间隙余量 <b>1.8 m</b>',null],
+  PITCH_KICK:d=>[`俯仰偏置 <b>${CFG.kick.toFixed(1)}°</b>，攻角 <b>${fmt(d.aoa,2)}°</b>`,null],
+  GRAVITY_TURN:d=>[`零攻角跟随，q̄ <b>${fmt(d.q,1)} kPa</b>（限 35）`,null],
+  MECO:d=>['返场 Δv 预算 <b>1 940 m/s</b>，按单一来源取值',null],
+  SEPARATION:d=>['分离推杆已动作，一级转入自主制导',null],
+  FLIP:d=>[`RCS 掉头剩余 <b>${fmt(Math.max(0,172-d.t),1)} s</b>`, d.t<166?'lateral_authority':null],
+  BOOSTBACK:d=>[`ZEM <b>${grp(3200-14*(d.t-172))} m</b> · ZEV <b>${grp(410-9*(d.t-172))} m/s</b> · t_go <b>${fmt(Math.max(0,212-d.t),1)} s</b>`, d.t>205?'engine_cutoff':null],
+  COAST:d=>[`预报落点偏差 <b>${fmt(d.miss,0)} m</b>，栅格翼待展开`,null],
+  ENTRY_BURN:d=>[`目标再入速度 <b>2 100 m/s</b>，当前 <b>${grp(d.kmh/3.6)} m/s</b>`, d.t>352?'throttle_max':null],
+  AERO_DESCENT:d=>[`横向权能余量 <b>${fmt(1.6-.9*Math.abs(Math.sin(d.t/30)),2)}</b> · 栅格翼 <b>${fmt(6*Math.sin(d.t/8),1)}°</b>`,null],
+  LANDING_BURN:d=>[`ZEM <b>${fmt(d.zem,0)} m</b> · ZEV <b>${fmt(d.zev,0)} m/s</b> · t_go <b>${fmt(d.tgo,2)} s</b> · 减速余量 <b>${fmt(d.margin,1)} m</b>`, d.thrSat?'throttle_min':null],
+  LEG_DEPLOY:d=>[`四腿锁定 <b>${fmt(d.legs*100,0)}%</b>，触地判据武装`,null],
+  TOUCHDOWN:d=>['垂速 <b>1.10 m/s</b> · 落点偏差 <b>1.54 m</b> · 倾角 <b>3.40°</b>',null],
+};
+let lastLog=-99;
+function pushLog(d){
+  const gen=LOG[d.ph.k]; if(!gen) return;
+  const period=d.ph.k==='LANDING_BURN'?1.2:6;
+  if(d.t-lastLog<period) return;
+  lastLog=d.t;
+  const [text,sat]=gen(d);
+  const e=document.createElement('div');
+  e.className='log__e'+(sat?' s':'');
+  e.innerHTML=`<div class="log__h"><span>${d.ph.n}</span><time>T+${clock(d.t)}</time></div>`+
+    `<div class="log__l">${sat?`<s>[${sat}] </s>`:''}${text}</div>`;
+  const box=$('log'); box.appendChild(e);
+  while(box.children.length>50) box.removeChild(box.firstChild);
+  box.scrollTop=box.scrollHeight;
+}
+
+/* ============================================================ 画面 */
+let trail=[];
+function grain(x,w,h,seed){
+  x.save();x.globalAlpha=.05;x.fillStyle='#fff';let s=seed;
+  for(let i=0;i<w*h/1100;i++){s=(s*1103515245+12345)&0x7fffffff;x.fillRect((s>>7)%w,(s>>16)%h,1,1);}
+  x.restore();
+}
+const view=$('view'), vx=view.getContext('2d');
+function drawView(d){
+  const dp=Math.min(2,devicePixelRatio||1), w=view.clientWidth, h=view.clientHeight;
+  if(!w||!h) return;
+  view.width=w*dp; view.height=h*dp; vx.setTransform(dp,0,0,dp,0,0);
+  const u=Math.min(1,d.alt/80000);
+  const g=vx.createLinearGradient(0,0,0,h);
+  g.addColorStop(0,`rgb(${3+3*(1-u)},${5+10*(1-u)},${9+26*(1-u)})`);
+  g.addColorStop(1,`rgb(${4+16*(1-u)},${7+34*(1-u)},${13+58*(1-u)})`);
+  vx.fillStyle=g; vx.fillRect(0,0,w,h);
+
+  const gy=h*.84, px=w*.5+clamp(d.dr/90000,0,1)*w*.22, py=gy-clamp(d.alt/145000,0,1)*(gy-70);
+  vx.strokeStyle='rgba(255,255,255,.3)';vx.lineWidth=1;
+  vx.beginPath();vx.moveTo(0,gy+.5);vx.lineTo(w,gy+.5);vx.stroke();
+  vx.fillStyle='rgba(255,255,255,.025)';vx.fillRect(0,gy,w,h-gy);
+  vx.strokeStyle='#FF8A1E';vx.lineWidth=1.5;
+  vx.beginPath();vx.moveTo(w*.5-26,gy);vx.lineTo(w*.5+26,gy);vx.stroke();
+
+  trail.push([px,py]); if(trail.length>500) trail.shift();
+  vx.strokeStyle='rgba(255,255,255,.3)';vx.lineWidth=1;vx.setLineDash([3,4]);
+  vx.beginPath();trail.forEach(([a,b],i)=>i?vx.lineTo(a,b):vx.moveTo(a,b));vx.stroke();vx.setLineDash([]);
+
+  const up=d.vs>=-1;
+  vx.save();vx.translate(px,py);vx.rotate(up?0:Math.PI);
+  vx.fillStyle='#F2F2F0';vx.fillRect(-6,-46,12,92);
+  vx.fillStyle='#08090C';vx.fillRect(-6,-46,12,5);
+  if(d.legs>0){vx.strokeStyle='#F2F2F0';vx.lineWidth=1.6;
+    for(const s of[-1,1]){vx.beginPath();vx.moveTo(s*6,40);vx.lineTo(s*(6+13*d.legs),50+7*d.legs);vx.stroke();}}
+  if(d.eng>0){
+    const L=34+72*d.thr*(d.eng/9+.42);
+    const pg=vx.createLinearGradient(0,46,0,46+L);
+    pg.addColorStop(0,'rgba(255,247,228,.95)');pg.addColorStop(.4,'rgba(255,150,60,.42)');pg.addColorStop(1,'rgba(255,110,30,0)');
+    vx.fillStyle=pg;vx.beginPath();vx.moveTo(-5,46);vx.lineTo(5,46);vx.lineTo(1.8,46+L);vx.lineTo(-1.8,46+L);vx.closePath();vx.fill();
+  }
+  vx.restore();
+
+  const b=44;vx.strokeStyle='rgba(255,255,255,.5)';vx.lineWidth=1;
+  for(const [sx,sy] of [[-1,-1],[1,-1],[-1,1],[1,1]]){
+    vx.beginPath();vx.moveTo(px+sx*b-sx*11,py+sy*b);vx.lineTo(px+sx*b,py+sy*b);vx.lineTo(px+sx*b,py+sy*b-sy*11);vx.stroke();
+  }
+  vx.beginPath();vx.moveTo(px+b,py-b);vx.lineTo(px+b+30,py-b-24);vx.lineTo(px+b+150,py-b-24);vx.stroke();
+  vx.font='500 10px "JetBrains Mono",monospace';vx.fillStyle='rgba(255,255,255,.7)';
+  vx.fillText(`h ${grp(d.alt)} m · ḣ ${fmt(d.vs,0)} m/s`, px+b+34, py-b-29);
+
+  // 高度标尺
+  vx.strokeStyle='rgba(255,255,255,.28)';
+  vx.beginPath();vx.moveTo(w-.5-74,70);vx.lineTo(w-.5-74,gy);vx.stroke();
+  vx.font='500 9px "JetBrains Mono",monospace';
+  for(let k=0;k<=5;k++){
+    const yy=gy-(gy-70)*k/5;
+    vx.beginPath();vx.moveTo(w-74,yy);vx.lineTo(w-68,yy);vx.stroke();
+    vx.fillStyle='rgba(255,255,255,.42)';vx.fillText((k*29).toFixed(0)+' km',w-64,yy+3);
+  }
+  vx.fillStyle='#FF8A1E';vx.fillRect(w-80,py-1.5,13,3);
+  grain(vx,w,h,20260821);
+}
+
+const pip=$('pip'), pxc=pip.getContext('2d');
+function drawPip(d){
+  const dp=Math.min(2,devicePixelRatio||1),w=pip.clientWidth,h=pip.clientHeight;
+  if(!w||!h) return;
+  pip.width=w*dp;pip.height=h*dp;pxc.setTransform(dp,0,0,dp,0,0);
+  pxc.fillStyle='#05060A';pxc.fillRect(0,0,w,h);
+  const cx=w*.5,cy=h*.5;
+  pxc.strokeStyle='rgba(255,255,255,.12)';pxc.lineWidth=1;
+  for(let i=1;i<=5;i++){pxc.beginPath();pxc.arc(cx,cy,i*i*2.6,0,7);pxc.stroke();}
+  for(let i=0;i<12;i++){const a=i/12*7;pxc.beginPath();
+    pxc.moveTo(cx+6*Math.cos(a),cy+6*Math.sin(a));pxc.lineTo(cx+90*Math.cos(a),cy+90*Math.sin(a));pxc.stroke();}
+  pxc.strokeStyle='#FF8A1E';pxc.lineWidth=1.4;
+  pxc.beginPath();pxc.arc(cx,cy,15,0,7);pxc.stroke();
+  const s=clamp(d.miss/60,0,1), ix=cx+s*34, iy=cy-s*20;
+  pxc.strokeStyle='#fff';pxc.lineWidth=1;
+  pxc.beginPath();pxc.moveTo(ix-6,iy);pxc.lineTo(ix+6,iy);pxc.moveTo(ix,iy-6);pxc.lineTo(ix,iy+6);pxc.stroke();
+  pxc.font='500 9px "JetBrains Mono",monospace';pxc.fillStyle='rgba(255,255,255,.68)';
+  pxc.fillText(`PREDICT ${fmt(d.miss,1)} m`,10,h-10);
+  grain(pxc,w,h,7771);
+}
+
+/* ============================================================ 渲染 */
+function render(){
+  const d=derive(t), stopped=t>=T_END;
+
+  $('clk').textContent='T+ '+clock(t);
+  $('miniFill').style.width=(t/T_END*100)+'%';
+  $('chip').dataset.s=stopped?'done':playing?'run':'idle';
+  $('chipT').textContent=stopped?'任务结束':playing?'仿真中':(t===0?'待发射':'已暂停');
+  $('tPh').textContent=`Phase ${d.phIdx+1} / 14`;
+  $('tPhN').textContent=`${d.ph.n} ${d.ph.e}`;
+
+  $('pSpd').textContent=grp(d.kmh);
+  $('pAlt').textContent=fmt(d.alt/1000,1);
+  $('pDesc').textContent=fmt(Math.abs(d.vs),0);
+  $('pDescPod').classList.toggle('pod--a', d.vs<-60);
+  $('pDr').textContent=fmt(d.dr/1000,2);
+
+  $('gTgo').textContent=d.tgo!==null?fmt(d.tgo,2)+' s':'—';
+  $('gZem').textContent=d.zem!==null?fmt(d.zem,0)+' m':'—';
+  $('gZev').textContent=d.zev!==null?fmt(d.zev,0)+' m/s':'—';
+  $('gMar').textContent=d.margin!==null?fmt(d.margin,1)+' m':'—';
+  $('gMar').className=d.margin!==null&&d.margin<0?'a':'';
+  $('gMiss').textContent=fmt(d.miss,1)+' m';
+
+  $('cTitle').textContent=d.ph.e;
+  $('cBody').textContent=d.ph.d;
+  const flag=$('cFlag');
+  if(d.thrSat){flag.style.display='';flag.textContent='Throttle_min · 指令已夹到下限';}
+  else flag.style.display='none';
+
+  TLM.t.node.textContent=fmt(t,1);          TLM.alt.node.textContent=grp(d.alt);
+  TLM.spd.node.textContent=fmt(d.kmh/3.6,1);TLM.vs.node.textContent=fmt(d.vs,1);
+  TLM.gs.node.textContent=fmt(Math.abs(d.dr>0?3.1:0),1);
+  TLM.mach.node.textContent=fmt(d.mach,2);  TLM.q.node.textContent=fmt(d.q,2);
+  TLM.nz.node.textContent=fmt(d.thr*2.6+.4,2);
+  TLM.mass.node.textContent=grp(d.mass);    TLM.dr.node.textContent=grp(d.dr);
+  ATT.yaw.node.textContent=fmt(d.yaw,2);    ATT.roll.node.textContent=fmt(d.roll,2);
+  ATT.wq.node.textContent=fmt(d.wq,2);
+  ACT.eng.node.textContent=String(d.eng);   ACT.tvcP.node.textContent=fmt(d.tvcP,2);
+  ACT.tvcY.node.textContent=fmt(d.tvcY,2);  ACT.fins.node.textContent=d.fins?'展开':'收起';
+  ACT.legs.node.textContent=fmt(d.legs*100,0);ACT.prop.node.textContent=fmt(d.prop*100,1);
+  ACT.eng.row.classList.toggle('a',d.eng>0);
+
+  $('ggPitchV').textContent=fmt(d.pitch,1)+'°'; setScale(scPitch,d.pitch);
+  $('ggAoaV').textContent=fmt(d.aoa,2)+'°';     setScale(scAoa,d.aoa);
+  $('ggThrV').textContent=fmt(d.thr*100,0)+'%'; setScale(scThr,d.thr*100,d.thrSat);
+
+  $('sAltV').innerHTML=fmt(d.alt/1000,1)+'<i>km</i>';
+  $('sSpdV').innerHTML=grp(d.kmh)+'<i>km/h</i>';
+  $('sPrpV').innerHTML=fmt(d.prop*100,1)+'<i>%</i>';
+  $('cvAlt').innerHTML=fmt(d.alt/1000,1)+'<i>km</i>';
+  $('cvSpd').innerHTML=fmt(d.kmh/3.6,0)+'<i>m/s</i>';
+  $('cvVs').innerHTML=fmt(d.vs,0)+'<i>m/s</i>';
+  $('cvQ').innerHTML=fmt(d.q,1)+'<i>kPa</i>';
+  $('cvPrp').innerHTML=fmt(d.prop*100,1)+'<i>%</i>';
+  $('cvThr').innerHTML=fmt(d.thr*100,0)+'<i>%</i>';
+
+  $('bPlay').textContent=stopped?'已结束':playing?'⏸ 暂停':(t===0?'▶ 开始':'▶ 继续');
+  $('bPlay').disabled=stopped; $('bStep').disabled=playing||stopped;
+
+  if(!hist.length||t-hist[hist.length-1].t>1.2) hist.push(d);
+  for(const {c,k} of CHARTS) line(c,hist.map(PICK[k]),{fill:k==='alt'||k==='prop',zero:k==='vs'});
+  for(const {c,k} of SPARKS) line(c,hist.map(SPARK_PICK[k]),{fill:true});
+
+  drawArc(t); drawView(d); drawPip(d); pushLog(d);
+}
+
+/* ============================================================ 交互 */
+$('bPlay').onclick=()=>{playing=!playing;last=performance.now();render();};
+$('bStep').onclick=()=>{t=Math.min(T_END,t+.5);render();};
+$('bReset').onclick=()=>{t=0;playing=false;hist.length=0;trail=[];lastLog=-99;winSec=targetWindow(0);$('log').innerHTML='';render();};
+document.querySelectorAll('.rate button').forEach(b=>b.onclick=()=>{
+  rate=+b.dataset.r;
+  document.querySelectorAll('.rate button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));});
+
+$('bArc').onclick=()=>{
+  const open=$('app').dataset.arc==='open';
+  $('app').dataset.arc=open?'closed':'open';
+  $('bArc').setAttribute('aria-expanded',String(!open));
+};
+$('bDrawer').onclick=()=>{
+  const open=$('app').dataset.drawer==='open';
+  $('app').dataset.drawer=open?'closed':'open';
+  $('bDrawer').setAttribute('aria-expanded',String(!open));
+  requestAnimationFrame(render);
+};
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-selected',String(x===b)));
+  document.querySelectorAll('.pane').forEach(p=>p.dataset.on=p.dataset.pane===b.dataset.p?'1':'');
+  requestAnimationFrame(render);
+});
+function segBind(id,fn){
+  const host=$(id);
+  host.querySelectorAll('button').forEach(b=>b.onclick=()=>{
+    host.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+    fn&&fn(b.dataset.v,b.textContent);
+  });
+}
+segBind('fCam');
+segBind('fMode',v=>{CFG.mode=v;$('tMode').textContent=v;$('bReset').click();});
+segBind('fWin',(v,label)=>{winMode=v;$('vWin').textContent=label;});
+
+const bind=(id,out,key,f,parse=Number)=>{
+  const e=$(id), o=$(out);
+  const sync=()=>{const v=parse(e.value);CFG[key]=v;o.textContent=f(v);};
+  e.oninput=()=>{sync();
+    if(key==='throttleMin'){
+      $('ggThr').innerHTML='';
+      scThr=buildScale($('ggThr'),{min:0,max:100,limit:CFG.throttleMin*100,limitLabel:`MIN ${(CFG.throttleMin*100).toFixed(0)}`});
+    }
+    render();};
+  sync();
+};
+bind('fEng','vEng','engines',v=>String(v));
+bind('fPay','vPay','payload',v=>grp(v)+' kg');
+bind('fAz','vAz','az',v=>v.toFixed(1)+'°');
+bind('fThr','vThr','throttleMin',v=>(v*100).toFixed(0)+'%',v=>+v/100);
+bind('fDry','vDry','dry',v=>grp(v)+' kg');
+bind('fTh','vTh','thrust',v=>v.toFixed(3));
+bind('fKick','vKick','kick',v=>v.toFixed(1)+'°');
+bind('fKp','vKp','kp',v=>v.toFixed(2));
+bind('fKl','vKl','kl',v=>v.toFixed(2));
+bind('fWind','vWind','wind',v=>v.toFixed(0)+' m/s');
+
+addEventListener('keydown',e=>{
+  if(e.target.matches('input,select,button')) return;
+  if(e.code==='Space'){e.preventDefault();$('bPlay').click();}
+  if(e.code==='ArrowRight'&&!playing)$('bStep').click();
+  if(e.key.toLowerCase()==='r')$('bReset').click();
+  if(e.key.toLowerCase()==='e')$('bDrawer').click();
+  if(e.key.toLowerCase()==='s')$('bArc').click();
+});
+addEventListener('resize',()=>requestAnimationFrame(render));
+
+/* ============================================================ 主循环 */
+let last=performance.now();
+function loop(now){
+  const dt=Math.min(.1,(now-last)/1000); last=now;
+  if(playing&&t<T_END){
+    t=Math.min(T_END,t+dt*12*rate);       // Demo 把 9 分钟压缩到约 45 s
+    if(t>=T_END) playing=false;
+    render();
+  } else if(winMode==='auto'&&Math.abs(targetWindow(t)-winSec)>0.5){
+    drawArc(t);                            // 暂停时也让弧平滑收敛到目标窗口
+  }
+  requestAnimationFrame(loop);
+}
+render();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
