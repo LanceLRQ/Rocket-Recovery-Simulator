@@ -257,4 +257,23 @@ describe('阶段 4 · 风扰下的返场与落点', { timeout: 120_000 }, () => 
       `装订准确 ${accurate.toFixed(1)} m vs 装订偏低 ${underestimated.toFixed(1)} m——若两者相当，说明装订值根本没被消费`,
     ).toBeGreaterThan(accurate * 1.5)
   })
+
+  it('倾角 5~17° 的软着陆判为硬着陆而非倾覆，且不因此变成 SUCCESS（E48 回归）', () => {
+    // 这条守住 tipsOver 改动的**两个方向**，缺一不可：
+    //
+    // 往回看：10 m/s 风下触地倾角 6.45°、水平速度 0.43 m/s。裸 5° 阈值把它判成
+    // 「倾覆」——在严重度阶梯上排到脱靶和硬着陆之上。而按几何+能量实算，此姿态下
+    // 的临界横速是 2.9 m/s，实际横速只有它的 1/7，箭体根本翻不过去。
+    //
+    // 往前看：它同样**不是**成功着陆。docs/02 的成功判据要求倾角 < 5°，那是质量
+    // 指标，改动一个字都没动它。若这条断言哪天变成 SUCCESS，说明有人为了让风扰
+    // 达标去松成功判据——那正是本次改动刻意避开的做法。
+    const sim = createSimulation(windy(10))
+    for (let i = 0; i < 400_000 && sim.stopReason === null; i++) sim.step()
+    const o = sim.outcome!
+    const tiltDeg = (o.tiltAngle * 180) / Math.PI
+    expect(tiltDeg, `实测倾角 ${tiltDeg.toFixed(2)}°`).toBeGreaterThan(5)
+    expect(tiltDeg, `实测倾角 ${tiltDeg.toFixed(2)}°——已越过静态倾覆角，判倾覆才是对的`).toBeLessThan(17)
+    expect(o.verdict, `实测 ${o.verdict}，倾角 ${tiltDeg.toFixed(2)}°`).toBe('HARD_LANDING')
+  })
 })

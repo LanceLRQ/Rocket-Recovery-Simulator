@@ -196,6 +196,110 @@ export function minLandingTWR(options?: {
 }
 
 // ============================================================
+// 触地倾覆
+// ============================================================
+
+/**
+ * 最不利倾覆轴到箭体纵轴的距离 (m)。
+ *
+ * 4 条腿呈方阵、跨度 18 m 指的是**对角尖到尖**，所以腿位于半径 9 m 的圆周上。
+ * 支撑多边形是以这 4 点为顶点的正方形，最容易翻过去的不是"朝着某条腿"的方向
+ * （力臂 9 m），而是"朝着相邻两腿连线的中点"（力臂 9/√2 = 6.36 m）。差 1.41 倍，
+ * 取小的那个才是安全侧。
+ *
+ * 这个取法有两处外部印证（docs/07 §4）：NASA SP-2013-605 对登月舱的定义原话是
+ * "the minimum overturning radius is a line perpendicular to a line connecting two
+ * adjacent footpads and the center of mass"；Kim 等 2021 实算四腿着陆器两种构型的
+ * 倾覆角为 41.8°（绕相邻两腿连线）与 51.7°（绕单腿方向），比值
+ * `tan51.7/tan41.8 = 1.416`，即 √2。
+ */
+const TIP_OVER_HALF_WIDTH = FALCON9.landingLegs.span / 2 / Math.SQRT2
+
+/**
+ * 静态倾覆角 (rad)：质心铅垂线正好落在最不利倾覆轴上的临界倾角。
+ * 超过它，重力本身就构成翻倒力矩，与速度无关。
+ */
+export function staticTipOverAngle(comHeight: number): number {
+  return Math.atan2(TIP_OVER_HALF_WIDTH, Math.max(comHeight, 1e-6))
+}
+
+export interface TipOverInput {
+  /** 触地瞬间总质量 (kg) */
+  mass: number
+  /** 质心距箭底高度 (m)，取 DerivedState.comOffset */
+  comHeight: number
+  /** 绕横轴的转动惯量 (kg·m²)，取 DerivedState.inertia.y */
+  transverseInertia: number
+  /** 触地倾斜角 (rad)，箭体纵轴与当地铅垂线的夹角 */
+  tiltAngle: number
+  /** 触地水平速度大小 (m/s) */
+  horizontalSpeed: number
+}
+
+/**
+ * 触地是否倾覆。对应 docs/02 第 6 节"或触地后倾覆力矩超限"那一句。
+ *
+ * ## 为什么不能用裸倾角阈值
+ *
+ * 文献里的倾覆判据一律是"几何角 + 水平速度"的耦合形式，横向速度是主导输入
+ * （docs/07 阿波罗登月舱那条给的就是一条下沉速度—横速的耦合包线）。单看角度会
+ * 在两头同时出错：小角度大横速判不出来，大角度零横速又误杀。
+ *
+ * ## 判据本身
+ *
+ * 两条，任一成立即倾覆：
+ *
+ * 1. **静态**：`tilt ≥ staticTipOverAngle(h)`，质心铅垂线已在支撑多边形之外。
+ * 2. **能量**：把触地当作绕倾覆轴的刚性碰撞，对该轴的角动量 `L = m·v_h·h` 守恒，
+ *    得转动动能 `L²/(2·I_pivot)`；把质心抬过支点需要的势垒是
+ *    `m·g·R·(1 − cos(φ₀ − tilt))`，其中 `R = √(b²+h²)`、`φ₀ = atan(b/h)`。
+ *    动能大于势垒即翻过去。
+ *
+ * `I_pivot` 用平行轴定理从横向惯量搬到倾覆轴：`I_com + m·(b² + h²)`。
+ *
+ * ## 三处刻意取的保守侧
+ *
+ * - 倾覆轴取相邻两腿连线（`TIP_OVER_HALF_WIDTH`），不取朝腿方向。
+ * - 假定倾斜方向与水平速度方向一致，即两者的翻倒效应完全叠加。
+ * - 不计着陆腿压溃芯（crush core）吸能与触地摩擦滑移耗散——真实箭体这两条都会
+ *   吃掉一部分动能，所以本判据给出的临界横速偏小。
+ *
+ * ## 一处已知局限（不是保守侧）
+ *
+ * 本判据把箭体当作绕固定轴翻倒的刚体，四条腿同时接触。NASA SP-2013-605 的落震
+ * 试验数据明确指出**最小倾覆半径方向并不等于最不利倾覆方向**——真实最不利工况
+ * 牵涉各腿触地次序与压溃行程，纯几何推不出来。所以本判据在非平面触地构型下
+ * **可能偏乐观**。要覆盖它需要建模四条腿的独立接触，见 docs/06 E48。
+ *
+ * ## 与本项目参数的实际标定值（余料 1 t，质心高 20.63 m）
+ *
+ * 静态倾覆角 **17.1°**（朝腿方向 23.6°）；临界水平速度：倾角 0° 时 5.25 m/s，
+ * 5° 时 3.73 m/s，10° 时 2.20 m/s，16° 时 0.35 m/s。
+ *
+ * ⚠️ 制导推力锥上限是 20°，**已经超过**静态倾覆角 17.1°。对照 arXiv:2604.23013 的
+ * 月面着陆器：倾覆角 52°、制导倾角上限 29°，刻意让制导限落在倾覆角以内。
+ * 我们这里是反的，登记在 docs/06 E48。
+ */
+export function tipsOver(input: TipOverInput): boolean {
+  const { mass, transverseInertia, tiltAngle } = input
+  const b = TIP_OVER_HALF_WIDTH
+  const h = Math.max(input.comHeight, 1e-6)
+  const vh = Math.abs(input.horizontalSpeed)
+
+  const phi0 = staticTipOverAngle(h)
+  if (tiltAngle >= phi0) return true
+
+  const radius = Math.hypot(b, h)
+  const barrier = mass * G0 * radius * (1 - Math.cos(phi0 - tiltAngle))
+  const iPivot = transverseInertia + mass * (b * b + h * h)
+  if (iPivot <= 0) return false
+
+  const angularMomentum = mass * vh * h
+  const rotationalEnergy = (angularMomentum * angularMomentum) / (2 * iPivot)
+  return rotationalEnergy > barrier
+}
+
+// ============================================================
 // 默认配置
 // ============================================================
 

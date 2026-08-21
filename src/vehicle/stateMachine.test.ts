@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { DerivedState, VehicleState, SimConfig } from '@/types'
 import { DEG, Q, V } from '@/core/math'
-import { defaultSimConfig } from './falcon9'
+import { defaultSimConfig, staticTipOverAngle, tipsOver } from './falcon9'
 import { createStateMachine, evaluateTouchdown } from './stateMachine'
 
 function makeState(overrides: Partial<VehicleState> = {}): VehicleState {
@@ -44,14 +44,23 @@ function makeDerived(overrides: Partial<DerivedState> = {}): DerivedState {
 }
 
 describe('触地结局判定 evaluateTouchdown', () => {
-  const nominal = { verticalSpeed: -1, horizontalSpeed: 0.5, miss: 1, mProp: 1000 }
+  const nominal = { verticalSpeed: -1, horizontalSpeed: 0.5, miss: 1, mProp: 1000, tiltDeg: 0 }
   function scenario(o: Partial<typeof nominal>) {
     const s = { ...nominal, ...o }
-    const state = makeState({ mProp: s.mProp, q: Q.identity() })
+    const state = makeState({
+      mProp: s.mProp,
+      q: s.tiltDeg === 0 ? Q.identity() : Q.fromAxisAngle({ x: 0, y: 1, z: 0 }, s.tiltDeg * DEG),
+    })
     const derived = makeDerived({
       verticalSpeed: s.verticalSpeed,
       enuVelocity: { x: s.horizontalSpeed, y: 0, z: 0 },
       enuPosition: { x: s.miss, y: 0, z: 0 },
+      // 触地时刻的质量特性——makeDerived 的默认值是满载量级，倾覆判据要读
+      // mass/comOffset/inertia，用满载值会把临界横速算错。取余料 1 t 的实算值
+      // （见 physics/rigidbody.ts massProperties）。
+      mass: 26_600,
+      comOffset: 20.63,
+      inertia: { x: 45_500, y: 4_220_000, z: 4_220_000 },
     })
     return evaluateTouchdown(state, derived)
   }
@@ -76,10 +85,64 @@ describe('触地结局判定 evaluateTouchdown', () => {
     expect(scenario({ mProp: 0 })).toBe('OUT_OF_FUEL')
   })
 
-  it('触地倾斜角超限 → TIPPED_OVER', () => {
-    const state = makeState({ mProp: 1000, q: Q.fromAxisAngle({ x: 0, y: 1, z: 0 }, 10 * DEG) })
-    const derived = makeDerived({ verticalSpeed: -1, enuVelocity: { x: 0.5, y: 0, z: 0 }, enuPosition: { x: 1, y: 0, z: 0 } })
-    expect(evaluateTouchdown(state, derived)).toBe('TIPPED_OVER')
+  it('倾角越过静态倾覆角 → TIPPED_OVER（质心铅垂线出支撑多边形）', () => {
+    expect(scenario({ tiltDeg: 20 })).toBe('TIPPED_OVER')
+  })
+
+  it('倾角 10° 但横速很小 → 不倾覆，落到 HARD_LANDING', () => {
+    // 10° 时临界横速 2.20 m/s，0.5 m/s 远在其下。真实箭体不会因为斜 10° 就翻倒，
+    // 但它也不算"落得端正"，所以既不是 TIPPED_OVER 也不是 SUCCESS。
+    expect(scenario({ tiltDeg: 10, horizontalSpeed: 0.5 })).toBe('HARD_LANDING')
+  })
+
+  it('倾角 10° 且横速越过临界 → TIPPED_OVER', () => {
+    expect(scenario({ tiltDeg: 10, horizontalSpeed: 3 })).toBe('TIPPED_OVER')
+  })
+
+  it('姿态端正但横速极大 → TIPPED_OVER（裸倾角判据抓不到这一类）', () => {
+    // 倾角 0° 时临界横速 5.25 m/s。旧判据只看角度，6 m/s 横速会被判成 HARD_LANDING。
+    expect(scenario({ horizontalSpeed: 6 })).toBe('TIPPED_OVER')
+  })
+
+  it('倾角超过 5° 质量线但未倾覆 → 不算 SUCCESS', () => {
+    expect(scenario({ tiltDeg: 6 })).toBe('HARD_LANDING')
+  })
+})
+
+describe('倾覆判据 tipsOver', () => {
+  const touchdown = { mass: 26_600, comHeight: 20.63, transverseInertia: 4_220_000 }
+
+  it('静态倾覆角按最不利倾覆轴（相邻两腿连线）算得 17.1°', () => {
+    expect((staticTipOverAngle(20.63) * 180) / Math.PI).toBeCloseTo(17.14, 1)
+    // 若误用"朝腿方向"的力臂 9 m，会得到 23.6°，偏危险侧 1.4 倍。
+    expect((Math.atan2(9, 20.63) * 180) / Math.PI).toBeCloseTo(23.57, 1)
+  })
+
+  it('临界水平速度随倾角单调下降', () => {
+    const criticalSpeed = (tiltDeg: number): number => {
+      let lo = 0
+      let hi = 20
+      for (let i = 0; i < 60; i += 1) {
+        const mid = (lo + hi) / 2
+        if (tipsOver({ ...touchdown, tiltAngle: tiltDeg * DEG, horizontalSpeed: mid })) hi = mid
+        else lo = mid
+      }
+      return (lo + hi) / 2
+    }
+    expect(criticalSpeed(0)).toBeCloseTo(5.25, 1)
+    expect(criticalSpeed(5)).toBeCloseTo(3.73, 1)
+    expect(criticalSpeed(10)).toBeCloseTo(2.2, 1)
+    expect(criticalSpeed(16)).toBeCloseTo(0.35, 1)
+  })
+
+  it('余料越多质心越低，越不容易倾覆', () => {
+    // 余料 5 t：质心 18.43 m，静态倾覆角 19.05°，均优于 1 t 的 20.63 m / 17.14°。
+    const heavy = { mass: 30_600, comHeight: 18.43, transverseInertia: 5_210_000 }
+    expect(staticTipOverAngle(heavy.comHeight)).toBeGreaterThan(staticTipOverAngle(touchdown.comHeight))
+    // 17.5° 落在两者的静态倾覆角之间（1 t 为 17.14°，5 t 为 19.05°）
+    const arg = { tiltAngle: 17.5 * DEG, horizontalSpeed: 0 }
+    expect(tipsOver({ ...touchdown, ...arg })).toBe(true)
+    expect(tipsOver({ ...heavy, ...arg })).toBe(false)
   })
 })
 
