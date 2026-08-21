@@ -53,6 +53,71 @@ export function suicideBurnSpeed(
   return Math.sqrt(2 * netDecel * altitude)
 }
 
+/** 速度-高度图的两条序列，**数据坐标**（未映射到像素）。 */
+export interface SpeedAltitudeSeries {
+  /** 实际弹道，速度取对地速度 */
+  trajectory: Array<{ altitude: number; speed: number }>
+  /** suicide burn 边界，沿高度域等距采样；净减速度无解的高度已剔除 */
+  boundary: Array<{ altitude: number; speed: number }>
+  /** 绘图用的高度域（含留白） */
+  altitudeDomain: [number, number]
+  /** 绘图用的速度域（含留白） */
+  speedDomain: [number, number]
+}
+
+/**
+ * 组装速度-高度图的两条序列。
+ *
+ * 抽成纯函数是为了**可测**：jsdom 没有 2D 画布后端，`drawSpeedAltitudeChart`
+ * 里的绘制整体是 no-op，"把哪一路数据画上去"这件事在画布层测不出来——本模块
+ * 的参考系错误正是因此活了下来（docs/06 D12）。
+ *
+ * ⚠️ 弹道一侧必须取 `groundSpeed`（对地速度）而**不是** `speed`（ECI 惯性速度）。
+ * `suicideBurnSpeed` 解的是 `v = sqrt(2·a·h)`，一个当地的、以地面为零点的一维
+ * 能量关系；ECI 速度含地球自转牵连（卡纳维拉尔角约 409 m/s），箭体停在发射台
+ * 上时它就是 408.6 m/s，触地停稳时仍是 409.1 m/s。两者不同参考系，画在同一根
+ * y 轴上时边界曲线永远够不着弹道，这张图也就丢掉了它唯一的信息量。
+ *
+ * 边界用**最新样本的质量**：这条曲线表达的是"以此刻的箭体质量，在各高度上还
+ * 剩多少减速余量"，是一条随飞行推进而下移的动态边界，不是一条固定曲线。
+ * ⚠️ 由此带来一个读图陷阱：**只有弹道最前端那一点与边界同时刻**，其余各点都是
+ * "过去的箭体"撞上"现在的边界"，它们的交点没有物理含义。实测标称 RTLS 的全局
+ * 最小间隙出现在 h≈30 km 的气动下降段中途，而真正的切触发生在 h≈1 km
+ * （docs/06 E54）。
+ *
+ * ⚠️ 切点也**不是**点火时刻。本边界无阻力、等质量，真实点火判据
+ * （`predictTouchdownVelocity`）带阻力；点火瞬间阻力减速度实测 4.54 g，比单台
+ * 梅林的推力加速度还大，所以真实点火必然落在这条边界上方（实测高 179.6 m/s），
+ * 要等 h≈1 km 阻力衰减殆尽，弹道才压到边界上。
+ */
+export function speedAltitudeSeries(
+  samples: readonly TelemetrySample[],
+  landingEngineCount: 1 | 3,
+  boundarySteps = 48,
+): SpeedAltitudeSeries {
+  const trajectory = samples.map((s) => ({
+    altitude: s.derived.altitude,
+    speed: s.derived.groundSpeed,
+  }))
+  const altitudes = trajectory.map((p) => p.altitude)
+  const speeds = trajectory.map((p) => p.speed)
+  const altitudeDomain = niceDomain(Math.min(...altitudes, 0), Math.max(...altitudes))
+  const speedDomain = niceDomain(Math.min(...speeds, 0), Math.max(...speeds))
+
+  const latestMass = samples[samples.length - 1]?.derived.mass ?? NaN
+  const [aMin, aMax] = altitudeDomain
+  const boundary: Array<{ altitude: number; speed: number }> = []
+  for (let i = 0; i <= boundarySteps; i++) {
+    const altitude = aMin + ((aMax - aMin) * i) / boundarySteps
+    if (altitude < 0) continue
+    const speed = suicideBurnSpeed(altitude, latestMass, landingEngineCount)
+    if (!Number.isFinite(speed)) continue
+    boundary.push({ altitude, speed })
+  }
+
+  return { trajectory, boundary, altitudeDomain, speedDomain }
+}
+
 // ============================================================
 // 通用绘制辅助
 // ============================================================
@@ -239,31 +304,18 @@ export function createChartsPanel(): ChartsPanel {
     const { width, height } = syncCanvasSize(speedAltitudeChart.canvas, ctx)
     const { plotLeft, plotTop, plotWidth, plotHeight } = clearAndFrame(ctx, width, height)
 
-    const alts = samples.map((s) => s.derived.altitude)
-    const speeds = samples.map((s) => s.derived.speed)
-    const [aMin, aMax] = niceDomain(Math.min(...alts, 0), Math.max(...alts))
-    const [vMin, vMax] = niceDomain(Math.min(...speeds, 0), Math.max(...speeds))
+    const series = speedAltitudeSeries(samples, landingEngineCount)
+    const [aMin, aMax] = series.altitudeDomain
+    const [vMin, vMax] = series.speedDomain
     const scaleX = makeScale(aMin, aMax, plotLeft, plotLeft + plotWidth)
     const scaleY = makeScale(vMin, vMax, plotTop + plotHeight, plotTop)
 
-    // suicide burn 边界曲线：用最新样本的质量，沿高度域采样绘制。
-    const latestMass = samples[samples.length - 1]!.derived.mass
-    const boundaryPoints: Array<{ x: number; y: number }> = []
-    const steps = 48
-    for (let i = 0; i <= steps; i++) {
-      const altitude = aMin + ((aMax - aMin) * i) / steps
-      if (altitude < 0) continue
-      const speed = suicideBurnSpeed(altitude, latestMass, landingEngineCount)
-      if (!Number.isFinite(speed)) continue
-      boundaryPoints.push({ x: scaleX(altitude), y: scaleY(speed) })
-    }
-    drawPolyline(ctx, boundaryPoints, '#ff9f45', 1.5, [5, 4])
-
-    const trajectoryPoints = samples.map((s) => ({
-      x: scaleX(s.derived.altitude),
-      y: scaleY(s.derived.speed),
-    }))
-    drawPolyline(ctx, trajectoryPoints, '#3ad6d0')
+    const toPixels = (p: { altitude: number; speed: number }) => ({
+      x: scaleX(p.altitude),
+      y: scaleY(p.speed),
+    })
+    drawPolyline(ctx, series.boundary.map(toPixels), '#ff9f45', 1.5, [5, 4])
+    drawPolyline(ctx, series.trajectory.map(toPixels), '#3ad6d0')
     drawAxisLabels(ctx, plotLeft, plotTop, plotHeight, vMin, vMax, (v) => `${Math.round(v)}m/s`)
   }
 

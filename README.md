@@ -52,7 +52,8 @@ pnpm dev          # → http://localhost:5180
 - **算法决策日志** —— 每个制导周期一行：`t_go`、ZEM/ZEV 幅值、点火余量、
   约束饱和标记（`thrust_cone` / `throttle_max` / `lateral_authority` / `engine_cutoff`…），
   以及一句人话写的决策理由。**箭体为什么在这一刻做这个动作，这里有答案**
-- **四联图表** —— 高度/速度/推进剂/动压随时间
+- **四联图表** —— 高度剖面、节流历史、动压随时间，外加一张**速度-高度图叠加
+  suicide burn 边界**：弹道从上方压向边界、相切、再贴着它走完最后 1 km
 
 **右栏**
 
@@ -172,7 +173,7 @@ ui/         panels · decisionLog · charts · paramEditor
 
 ```bash
 pnpm dev          # 开发服务器
-pnpm test         # 534 项单元测试
+pnpm test         # 538 项单元测试
 pnpm typecheck    # tsc --noEmit
 pnpm build        # typecheck + 产物构建
 pnpm preview      # 预览构建产物
@@ -191,4 +192,4 @@ pnpm preview      # 预览构建产物
 设计与调研文档在 [`docs/`](./docs/README.md)，01~05 在编码前完成，是实现阶段的唯一事实来源。
 
 **接手或开新会话，先读 [docs/06-open-issues.md](./docs/06-open-issues.md)**——活文档，
-记录当前进度、契约债务、每一处被实测推翻的结论，以及 77 条踩坑经验。
+记录当前进度、契约债务、每一处被实测推翻的结论，以及 80 条踩坑经验。

@@ -9,7 +9,7 @@ import type {
   VehicleState,
 } from '@/types'
 import type { DecisionEntry, TelemetryView } from '@/sim/telemetry'
-import { createChartsPanel, suicideBurnSpeed } from './charts'
+import { createChartsPanel, speedAltitudeSeries, suicideBurnSpeed } from './charts'
 
 // ============================================================
 // suicideBurnSpeed：期望值用独立算式手算（非直接复用被测函数），
@@ -49,6 +49,60 @@ describe('suicideBurnSpeed', () => {
     expect(Number.isNaN(suicideBurnSpeed(200, 0, 1))).toBe(true)
     expect(Number.isNaN(suicideBurnSpeed(200, NaN, 1))).toBe(true)
     expect(Number.isNaN(suicideBurnSpeed(NaN, 30_000, 1))).toBe(true)
+  })
+})
+
+// ============================================================
+// speedAltitudeSeries：参考系与切触关系
+//
+// 这两条测试守的是 docs/06 D12：弹道一侧曾误用 `derived.speed`（ECI 惯性
+// 速度）去对 `suicideBurnSpeed` 解出的当地速度，两者不同参考系。它没被任何
+// 既有测试拦住，因为 jsdom 无 2D 画布后端、绘制整体是 no-op——所以断言必须
+// 落在纯函数返回的数据序列上，而不是画布上。
+// ============================================================
+
+describe('speedAltitudeSeries', () => {
+  it('弹道取对地速度而非 ECI 惯性速度', () => {
+    // 两者差 400 m/s，量级远大于任何数值噪声：误用 ECI 会立刻被测出。
+    const samples = [
+      makeSample(0, { altitude: 1_000, speed: 600, groundSpeed: 200 }),
+      makeSample(1, { altitude: 500, speed: 550, groundSpeed: 150 }),
+    ]
+    const series = speedAltitudeSeries(samples, 1)
+    expect(series.trajectory.map((p) => p.speed)).toEqual([200, 150])
+  })
+
+  it('速度域按对地速度定标，不被 ECI 速度撑大', () => {
+    const samples = [makeSample(0, { altitude: 1_000, speed: 2_000, groundSpeed: 100 })]
+    const [, vMax] = speedAltitudeSeries(samples, 1).speedDomain
+    expect(vMax).toBeLessThan(200)
+  })
+
+  it('边界曲线沿高度域采样，且落在净减速度有解的高度上', () => {
+    const samples = [makeSample(0, { altitude: 2_000, groundSpeed: 300 })]
+    const series = speedAltitudeSeries(samples, 1, 8)
+    expect(series.boundary.length).toBeGreaterThan(0)
+    for (const p of series.boundary) {
+      expect(p.altitude).toBeGreaterThanOrEqual(0)
+      expect(Number.isFinite(p.speed)).toBe(true)
+      expect(p.speed).toBeCloseTo(suicideBurnSpeed(p.altitude, 30_000, 1), 6)
+    }
+  })
+
+  it('恒推力减速的理想 hoverslam 弹道与边界处处重合（切触关系成立）', () => {
+    // 构造一条正好贴着边界的下降：v(h) = sqrt(2·a_net·h)，a_net 用与
+    // suicideBurnSpeed 相同的净减速度定义。质量固定，避免边界随质量漂移。
+    const mass = 30_000
+    const thrustAccel = (845_000 * 1 * 1.0) / mass
+    const netDecel = thrustAccel - 9.80665
+    const samples = [2_000, 1_500, 1_000, 500, 100, 0].map((h, i) =>
+      makeSample(i, { altitude: h, groundSpeed: Math.sqrt(2 * netDecel * h), mass }),
+    )
+    const series = speedAltitudeSeries(samples, 1)
+    for (const p of series.trajectory) {
+      const boundary = suicideBurnSpeed(p.altitude, mass, 1)
+      expect(Math.abs(p.speed - boundary)).toBeLessThan(1e-6)
+    }
   })
 })
 
@@ -119,6 +173,17 @@ const FAKE_DEBUG: GuidanceDebug = {
   saturated: [],
   iterations: 3,
   reason: '测试样本',
+}
+
+/** 单个遥测样本，只关心 derived 里的几个字段，其余走默认值。 */
+function makeSample(t: number, derived: Partial<DerivedState>): TelemetrySample {
+  return {
+    t,
+    state: makeVehicleState(t),
+    derived: makeDerivedState(derived),
+    actuator: makeActuatorState(),
+    debug: FAKE_DEBUG,
+  }
 }
 
 function makeSamples(count: number): TelemetrySample[] {
