@@ -145,6 +145,31 @@ describe('阶段 3 · 第 6~10 项：完整回收链路', () => {
     const miss = profile.outcome!.targetMiss
     expect(miss, `实测 ${miss.toFixed(0)} m`).toBeLessThan(5)
   })
+
+  it('★ 触地姿态角 < 5°', () => {
+    expect(profile.outcome).not.toBeNull()
+    const tilt = (profile.outcome!.tiltAngle * 180) / Math.PI
+    expect(tilt, `实测 ${tilt.toFixed(2)}°，判定 ${profile.outcome!.verdict}`).toBeLessThan(5)
+  })
+
+  /**
+   * RTLS 标称长期卡在 `vh < 1` 这一条上（横速 1.18 m/s），直到修正 D8 才通过。
+   *
+   * 根因不是整定不到位：旧实现里 TVC 的侧向推力与箭体倾倒方向同号，抹掉了
+   * 真实火箭的非最小相位特性，横向环因此被整定到了一个在正确动力学下过快的
+   * 带宽（kp=1.5，τ=0.67 s，比姿态环还快 3.8 倍）。符号修正后按串级原则把它
+   * 放慢到 kp=0.6（τ=1.67 s），横速一次性从 1.18 掉到 0.05。
+   */
+  it('★ 判决为 SUCCESS——四项判据同时满足，不是"差一条"', () => {
+    expect(profile.outcome).not.toBeNull()
+    const o = profile.outcome!
+    expect(
+      o.verdict,
+      `实测 ${o.verdict}：落点 ${o.targetMiss.toFixed(2)} m、` +
+        `倾角 ${((o.tiltAngle * 180) / Math.PI).toFixed(2)}°、` +
+        `竖速 ${o.verticalSpeed.toFixed(2)}、横速 ${o.horizontalSpeed.toFixed(2)} m/s`,
+    ).toBe('SUCCESS')
+  })
 })
 
 // 这组要先解算驳船布放（本身就要跑数次全流程），再跑一次正式飞行，是本文件
@@ -176,6 +201,17 @@ describe('阶段 4 · ASDS 回收链路（docs/06 E40/E44）', { timeout: 120_00
     expect(profile.outcome).not.toBeNull()
     const tilt = (profile.outcome!.tiltAngle * 180) / Math.PI
     expect(tilt, `实测 ${tilt.toFixed(1)}°，判定 ${profile.outcome!.verdict}`).toBeLessThan(5)
+  })
+
+  it('★ 判决为 SUCCESS', () => {
+    expect(profile.outcome).not.toBeNull()
+    const o = profile.outcome!
+    expect(
+      o.verdict,
+      `实测 ${o.verdict}：落点 ${o.targetMiss.toFixed(2)} m、` +
+        `倾角 ${((o.tiltAngle * 180) / Math.PI).toFixed(2)}°、` +
+        `竖速 ${o.verticalSpeed.toFixed(2)}、横速 ${o.horizontalSpeed.toFixed(2)} m/s`,
+    ).toBe('SUCCESS')
   })
 
   it('触地时仍有推进剂余量——不是靠烧干换来的软着陆', () => {
@@ -258,22 +294,38 @@ describe('阶段 4 · 风扰下的返场与落点', { timeout: 120_000 }, () => 
     ).toBeGreaterThan(accurate * 1.5)
   })
 
-  it('倾角 5~17° 的软着陆判为硬着陆而非倾覆，且不因此变成 SUCCESS（E48 回归）', () => {
+  it('倾角 5~17° 的软着陆不判倾覆，也不因此变成 SUCCESS（E48 回归）', () => {
     // 这条守住 tipsOver 改动的**两个方向**，缺一不可：
     //
-    // 往回看：10 m/s 风下触地倾角 6.45°、水平速度 0.43 m/s。裸 5° 阈值把它判成
-    // 「倾覆」——在严重度阶梯上排到脱靶和硬着陆之上。而按几何+能量实算，此姿态下
-    // 的临界横速是 2.9 m/s，实际横速只有它的 1/7，箭体根本翻不过去。
+    // 往回看：裸 5° 阈值会把这类触地判成「倾覆」——在严重度阶梯上排到脱靶和
+    // 硬着陆之上。而按几何+能量实算，静态倾覆角是 17.1°，此姿态下临界横速
+    // 数倍于实际横速，箭体根本翻不过去。
     //
-    // 往前看：它同样**不是**成功着陆。docs/02 的成功判据要求倾角 < 5°，那是质量
-    // 指标，改动一个字都没动它。若这条断言哪天变成 SUCCESS，说明有人为了让风扰
-    // 达标去松成功判据——那正是本次改动刻意避开的做法。
-    const sim = createSimulation(windy(10))
+    // 往前看：它同样**不是**成功着陆。docs/02 的成功判据要求倾角 < 5°，那是
+    // 质量指标，倾覆判据改动一个字都没动它。若这条断言哪天变成 SUCCESS，
+    // 说明有人为了让风扰达标去松成功判据——那正是当时刻意避开的做法。
+    //
+    // ⚠️ 载体工况会随整定漂移，本条已经因此换过一次载体：原本绑 RTLS 风 10
+    // （倾角 6.45°），修正 D8 后该工况倾角降到 1.37°，落出被测区间。现改用
+    // ASDS 风 5。判据本身的数值边界由 stateMachine.test.ts 的 tipsOver 用例
+    // 覆盖，这里只负责证明**真实弹道里确实存在这样的触地状态且没被误判**——
+    // 若将来它再次漂出区间，换一个仍落在 5~17° 的工况即可，不要放宽区间。
+    const placement = solveDroneShipSite({ ...defaultSimConfig(), recoveryMode: 'ASDS' })
+    const sim = createSimulation({
+      ...defaultSimConfig(),
+      recoveryMode: 'ASDS',
+      droneShipSite: placement.site,
+      windEnabled: true,
+      windSpeed: 5,
+    })
     for (let i = 0; i < 400_000 && sim.stopReason === null; i++) sim.step()
     const o = sim.outcome!
     const tiltDeg = (o.tiltAngle * 180) / Math.PI
-    expect(tiltDeg, `实测倾角 ${tiltDeg.toFixed(2)}°`).toBeGreaterThan(5)
+
+    expect(tiltDeg, `实测倾角 ${tiltDeg.toFixed(2)}°——已落出 5~17°，该换载体工况了`).toBeGreaterThan(5)
     expect(tiltDeg, `实测倾角 ${tiltDeg.toFixed(2)}°——已越过静态倾覆角，判倾覆才是对的`).toBeLessThan(17)
-    expect(o.verdict, `实测 ${o.verdict}，倾角 ${tiltDeg.toFixed(2)}°`).toBe('HARD_LANDING')
+    // 不绑定具体是 HARD_LANDING 还是 MISSED_TARGET：那取决于落点，与倾覆判据无关
+    expect(o.verdict, `实测 ${o.verdict}，倾角 ${tiltDeg.toFixed(2)}°`).not.toBe('TIPPED_OVER')
+    expect(o.verdict, `实测 ${o.verdict}，倾角 ${tiltDeg.toFixed(2)}°`).not.toBe('SUCCESS')
   })
 })

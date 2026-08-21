@@ -3,14 +3,31 @@
  * 三步走：姿态 PD（attitude.ts）→ 三级分配（allocation.ts）→ 节流反解（throttle.ts）。
  */
 
-import type { ActuatorCommand, DerivedState, GuidanceCommand, Phase, SimConfig, VehicleState } from '@/types'
+import type {
+  ActuatorCommand,
+  ActuatorState,
+  DerivedState,
+  GuidanceCommand,
+  Phase,
+  SimConfig,
+  VehicleState,
+} from '@/types'
 import { computeAttitudeTorque } from './attitude'
 import { allocateControl } from './allocation'
 import { computeThrottle } from './throttle'
 import { FALCON9 } from '@/vehicle/falcon9'
 
 export interface Controller {
-  compute(state: VehicleState, derived: DerivedState, cmd: GuidanceCommand): ActuatorCommand
+  /**
+   * @param actuator 执行机构**当前实际状态**。分配层需要它才能知道栅格翼真实
+   *   展开了多少——只看阶段会把"正在展开的 2 秒"当成已经 100% 可用（D7）。
+   */
+  compute(
+    state: VehicleState,
+    derived: DerivedState,
+    cmd: GuidanceCommand,
+    actuator: ActuatorState,
+  ): ActuatorCommand
 }
 
 /** 栅格翼在级间分离后展开，此前（上升段）不可用（docs/02 第 5 节：分离后立即展开）。 */
@@ -88,7 +105,12 @@ function combineGridfinCommand(
 }
 
 export function createController(config: SimConfig): Controller {
-  function compute(state: VehicleState, derived: DerivedState, cmd: GuidanceCommand): ActuatorCommand {
+  function compute(
+    state: VehicleState,
+    derived: DerivedState,
+    cmd: GuidanceCommand,
+    actuator: ActuatorState,
+  ): ActuatorCommand {
     const attitude = computeAttitudeTorque({
       qCurrent: state.q,
       qCmd: cmd.qCmd,
@@ -99,6 +121,9 @@ export function createController(config: SimConfig): Controller {
       maxAngularAccel: availableAngularAccel(derived, cmd, config),
     })
 
+    // 指令层面的"该不该展开"仍按阶段判定，但分配层要用的是**实际展开进度**：
+    // 展开要花 2 秒，期间偏角锁死。只看阶段会让分配层把力矩记作"栅格翼已达成"
+    // 并从残差里扣掉，而栅格翼纹丝不动，控制力矩凭空丢失（D7）。
     const gridfinDeployed = GRIDFIN_DEPLOYED_PHASES.has(cmd.phase)
 
     const allocation = allocateControl({
@@ -111,7 +136,7 @@ export function createController(config: SimConfig): Controller {
       // 这里只是估计分配时"这一级有多少力可用"，量级正确即可，不追求逐比特一致
       throttle: cmd.throttle,
       thrustScale: config.thrustScale,
-      gridfinDeployed,
+      gridfinDeployRatio: gridfinDeployed ? actuator.gridfinDeployRatio : 0,
     })
 
     const throttleResult = computeThrottle({

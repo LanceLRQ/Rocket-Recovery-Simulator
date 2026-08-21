@@ -28,8 +28,14 @@ export interface AllocationInput {
   /** 当前节流 [0,1] */
   throttle: number
   thrustScale: number
-  /** 栅格翼是否已展开（分离前恒为 false） */
-  gridfinDeployed: boolean
+  /**
+   * 栅格翼**实际展开比例** [0,1]，来自 `ActuatorState.gridfinDeployRatio`。
+   *
+   * 不是布尔量：展开要花 2 秒，期间偏角锁死（`effectiveRate = 0`）。用布尔量
+   * 会让这 2 秒里的分配把力矩当成"已达成"从残差里扣掉，而栅格翼纹丝不动，
+   * 后级也就不会去补这份缺口（D7）。分离前调用方传 0。
+   */
+  gridfinDeployRatio: number
 }
 
 export interface AllocationResult {
@@ -43,7 +49,19 @@ export interface AllocationResult {
   achievedTorque: Vec3
 }
 
-/** TVC 单轴力矩换算：力臂用调用方传入的真实质心-箭底距离（万向节在箭底）。 */
+/**
+ * TVC 单轴力矩换算：力臂用调用方传入的真实质心-箭底距离（万向节在箭底）。
+ *
+ * **摆角与力矩反号**，两轴皆然，这不是笔误：
+ * - 俯仰：绕 +Y 摆 θ 使推力方向变成 (cosθ, 0, −sinθ)，即 `F_z = −F·sinθ`，
+ *   而 `τ_y = +arm·F_z`（见 `physics/rigidbody.ts` 的推导），合起来
+ *   `τ_y = −arm·F·sinθ`
+ * - 偏航：绕 +Z 摆 ψ 得 `F_y = +F·sinψ`，而 `τ_z = −arm·F_y`，
+ *   同样得到 `τ_z = −arm·F·sinψ`
+ *
+ * 所以要达成 τ 需要 `angle = −asin(τ / (F·arm))`。曾经这里与物理层各带一个
+ * 反号、互相抵消，闭环照样收敛，只有渲染出来的喷管往反方向摆（D8）。
+ */
 function tvcAxis(
   torqueComponent: number,
   thrust: number,
@@ -51,21 +69,15 @@ function tvcAxis(
 ): { angle: number; achieved: number; saturated: boolean } {
   if (thrust <= 1e-6 || armLength <= 1e-6) return { angle: 0, achieved: 0, saturated: false }
   const ratio = clamp(torqueComponent / (thrust * armLength), -1, 1)
-  const rawAngle = Math.asin(ratio)
+  const rawAngle = -Math.asin(ratio)
   const gimbalMax = FALCON9.stage1.gimbalMax
   const angle = clamp(rawAngle, -gimbalMax, gimbalMax)
   const saturated = Math.abs(rawAngle) > gimbalMax + 1e-9
-  return { angle, achieved: thrust * armLength * Math.sin(angle), saturated }
+  return { angle, achieved: -thrust * armLength * Math.sin(angle), saturated }
 }
 
 const GRIDFIN_Q_LOW = 1_000 // Pa，docs/03 4.3 & 7 节
 const GRIDFIN_Q_HIGH = 5_000
-
-/**
- * 栅格翼展开比例：控制层看不到真实的展开进度（登记为 D7），只能按"已展开完成"
- * 处理。`gridfinDeployed` 为 false 时权重本就是 0，不会走到这里。
- */
-const GRIDFIN_DEPLOY_RATIO = 1
 
 /**
  * 栅格翼分配：力矩指令经 `gridfinDeflectionsForMoment` 反解成 4 片偏角，
@@ -80,11 +92,14 @@ function gridfinAllocate(
   residual: Vec3,
   weight: number,
   dynamicPressure: number,
+  deployRatio: number,
 ): { deflections: [number, number, number, number]; achieved: Vec3; saturated: boolean } {
-  if (weight <= 1e-6) return { deflections: [0, 0, 0, 0], achieved: V.zero(), saturated: false }
+  if (weight <= 1e-6 || deployRatio <= 1e-6) {
+    return { deflections: [0, 0, 0, 0], achieved: V.zero(), saturated: false }
+  }
 
   const desired = V.scale(residual, weight)
-  const raw = gridfinDeflectionsForMoment(desired, dynamicPressure, GRIDFIN_DEPLOY_RATIO)
+  const raw = gridfinDeflectionsForMoment(desired, dynamicPressure, deployRatio)
 
   const maxDeflect = FALCON9.gridFin.maxDeflect
   const maxAbs = Math.max(Math.abs(raw[0]), Math.abs(raw[1]), Math.abs(raw[2]), Math.abs(raw[3]))
@@ -94,7 +109,7 @@ function gridfinAllocate(
 
   return {
     deflections,
-    achieved: gridfinMoment(deflections, dynamicPressure, GRIDFIN_DEPLOY_RATIO),
+    achieved: gridfinMoment(deflections, dynamicPressure, deployRatio),
     saturated,
   }
 }
@@ -123,7 +138,8 @@ export function allocateControl(input: AllocationInput): AllocationResult {
 
   const engineOn = input.engineCount > 0 && input.throttle > 0
   const wTvc = engineOn ? 1 : 0
-  const wGridfin = input.gridfinDeployed ? smoothstep(GRIDFIN_Q_LOW, GRIDFIN_Q_HIGH, input.dynamicPressure) : 0
+  const wGridfin =
+    input.gridfinDeployRatio > 0 ? smoothstep(GRIDFIN_Q_LOW, GRIDFIN_Q_HIGH, input.dynamicPressure) : 0
 
   // ---- 第一级：TVC（只能控制俯仰/偏航，滚转分量原样传给下一级） ----
   const thrust = input.engineCount * FALCON9.stage1.thrustSeaLevel * input.throttle * input.thrustScale
@@ -135,7 +151,7 @@ export function allocateControl(input: AllocationInput): AllocationResult {
   let residual = V.sub(torqueCmd, tvcAchieved)
 
   // ---- 第二级：栅格翼 ----
-  const gridfinResult = gridfinAllocate(residual, wGridfin, input.dynamicPressure)
+  const gridfinResult = gridfinAllocate(residual, wGridfin, input.dynamicPressure, input.gridfinDeployRatio)
   if (gridfinResult.saturated) saturated.push('gridfin_limit')
   residual = V.sub(residual, gridfinResult.achieved)
 

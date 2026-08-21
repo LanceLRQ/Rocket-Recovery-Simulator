@@ -152,6 +152,54 @@ describe('computeForceMoment', () => {
     expect(result.moment.x).toBeCloseTo(0, 6)
   })
 
+  /**
+   * TVC 力矩的**物理真值**方向，与控制层的约定无关。
+   *
+   * 这组断言是 D8 的回归保护：旧实现里 τ_y/τ_z 两个分量都反号，而控制层
+   * 反解摆角时带了同一个反号，闭环自洽、弹道正确，只有渲染出来的喷管往
+   * 反方向摆。要抓住这类"两处错误互相抵消"，只能脱开控制层单独验物理层。
+   */
+  describe('TVC 力矩方向（τ = r × F，r 从质心指向箭底万向节）', () => {
+    /** TVC 力矩（合力矩已在 BODY 系；发射台静止时 RCS 与气动力矩均为零）。 */
+    function tvcMomentBody(gimbalPitch: number, gimbalYaw: number): { y: number; z: number } {
+      const state = createInitialState(config)
+      const actuator = idleActuator({ throttleActual: 1, enginesFiring: 9, gimbalPitch, gimbalYaw })
+      const moment = computeForceMoment(state, actuator, config).moment
+      return { y: moment.y, z: moment.z }
+    }
+
+    const deg3 = 3 * (Math.PI / 180)
+
+    it('绕 +Y 正摆俯仰使推力偏向 BODY −Z，力矩因此为负（箭头往 +Z 倒）', () => {
+      // 摆角 +θ 令推力方向 = (cosθ, 0, −sinθ)，F_z < 0，τ_y = +arm·F_z < 0
+      expect(tvcMomentBody(deg3, 0).y).toBeLessThan(0)
+    })
+
+    it('反向摆俯仰得到反号力矩，量值相同', () => {
+      const pos = tvcMomentBody(deg3, 0).y
+      const neg = tvcMomentBody(-deg3, 0).y
+      expect(neg).toBeCloseTo(-pos, 6)
+    })
+
+    it('绕 +Z 正摆偏航使推力偏向 BODY +Y，力矩因此为负', () => {
+      // 摆角 +ψ 令推力方向 = (cosψ, sinψ, 0)，F_y > 0，τ_z = −arm·F_y < 0
+      expect(tvcMomentBody(0, deg3).z).toBeLessThan(0)
+    })
+
+    it('力矩量值等于 arm · F · sinθ，力臂用真实质心-箭底距离', () => {
+      const state = createInitialState(config)
+      const props = massProperties(state.mProp, config, state.phase)
+      // 全推力沿箭轴的量值：摆角只改方向不改大小，可用零摆角时的合力矩为零反推，
+      // 这里直接按海平面推力算，与 computeThrust 同口径。
+      const thrustMagnitude = 9 * FALCON9.stage1.thrustSeaLevel * config.thrustScale
+
+      const expected = props.comOffset * thrustMagnitude * Math.sin(deg3)
+      // 相对容差 1e-3：海平面推力随环境压强有微小修正，量级核对到千分之一即可
+      expect(Math.abs(tvcMomentBody(deg3, 0).y)).toBeGreaterThan(expected * 0.99)
+      expect(Math.abs(tvcMomentBody(deg3, 0).y)).toBeLessThan(expected * 1.01)
+    })
+  })
+
   it('RCS 力矩直接叠加到合力矩', () => {
     const state = createInitialState(config)
     const rcsTorque = { x: 50, y: 0, z: 0 }

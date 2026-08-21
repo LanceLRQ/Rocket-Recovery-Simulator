@@ -214,10 +214,17 @@ function stateDynamics(state: VehicleState, actuator: ActuatorState, config: Sim
   const thrust = computeThrust(state, actuator, config, atmosphere.pressure)
   const thrustForceEci = Q.rotate(state.q, thrust.forceBody)
   // 万向节力臂沿箭体纵轴，r × F 结构上不可能产生滚转分量（docs/03 第 7 节）。
+  //
+  // 力臂从质心指向箭底万向节，即 r = (−comOffset, 0, 0)，展开 τ = r × F：
+  //   τ_x = r_y·F_z − r_z·F_y = 0
+  //   τ_y = r_z·F_x − r_x·F_z = +comOffset·F_z
+  //   τ_z = r_x·F_y − r_y·F_x = −comOffset·F_y
+  // 物理核对：箭体竖直、推力偏向 BODY +Z → 箭底被推向 +Z → 箭头往 −Z 倒 →
+  // 绕 +Y 轴转，τ_y > 0，与 +comOffset·F_z 一致。
   const tvcMoment: Vec3 = {
     x: 0,
-    y: -massProps.comOffset * thrust.forceBody.z,
-    z: massProps.comOffset * thrust.forceBody.y,
+    y: massProps.comOffset * thrust.forceBody.z,
+    z: -massProps.comOffset * thrust.forceBody.y,
   }
 
   const windEci = windEciAt(state.r, altitude, config)

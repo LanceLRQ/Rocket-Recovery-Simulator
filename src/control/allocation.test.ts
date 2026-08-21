@@ -16,7 +16,7 @@ function baseInput(overrides: Partial<AllocationInput> = {}): AllocationInput {
     engineCount: 9,
     throttle: 1.0,
     thrustScale: 1.0,
-    gridfinDeployed: false,
+    gridfinDeployRatio: 0,
     ...overrides,
   }
 }
@@ -38,7 +38,7 @@ describe('allocateControl', () => {
   })
 
   it('滚转分量 TVC 完全无法承担，恒定原样传给后级', () => {
-    const input = baseInput({ angularAccelCmd: V.create(0.02, 0, 0), gridfinDeployed: false })
+    const input = baseInput({ angularAccelCmd: V.create(0.02, 0, 0), gridfinDeployRatio: 0 })
     const result = allocateControl(input)
     // 未展开栅格翼、动压为零：滚转力矩只能靠 RCS 兜底
     expect(result.gimbalPitch).toBeCloseTo(0, 9)
@@ -48,7 +48,7 @@ describe('allocateControl', () => {
 
   it('俯仰指令超出 TVC ±5° 能力时饱和，残差由后级（RCS）补偿', () => {
     // 极大角加速度指令，折算力矩远超 TVC 满摆角上限
-    const input = baseInput({ angularAccelCmd: V.create(0, 5, 0), gridfinDeployed: false })
+    const input = baseInput({ angularAccelCmd: V.create(0, 5, 0), gridfinDeployRatio: 0 })
     const result = allocateControl(input)
 
     expect(result.saturated).toContain('gimbal_limit')
@@ -63,9 +63,9 @@ describe('allocateControl', () => {
   })
 
   it('栅格翼权重随动压平滑上升，且仅在已展开时生效', () => {
-    const lowQ = allocateControl(baseInput({ angularAccelCmd: V.create(0.02, 0, 0), gridfinDeployed: true, dynamicPressure: 500 }))
-    const highQ = allocateControl(baseInput({ angularAccelCmd: V.create(0.02, 0, 0), gridfinDeployed: true, dynamicPressure: 8000 }))
-    const notDeployed = allocateControl(baseInput({ angularAccelCmd: V.create(0.02, 0, 0), gridfinDeployed: false, dynamicPressure: 8000 }))
+    const lowQ = allocateControl(baseInput({ angularAccelCmd: V.create(0.02, 0, 0), gridfinDeployRatio: 1, dynamicPressure: 500 }))
+    const highQ = allocateControl(baseInput({ angularAccelCmd: V.create(0.02, 0, 0), gridfinDeployRatio: 1, dynamicPressure: 8000 }))
+    const notDeployed = allocateControl(baseInput({ angularAccelCmd: V.create(0.02, 0, 0), gridfinDeployRatio: 0, dynamicPressure: 8000 }))
 
     const gridfinMag = (r: ReturnType<typeof allocateControl>) => Math.max(...r.gridfin.map(Math.abs))
     expect(gridfinMag(highQ)).toBeGreaterThan(gridfinMag(lowQ))
@@ -130,7 +130,7 @@ describe('栅格翼分配与物理力矩模型同口径', () => {
         dynamicPressure,
         engineCount: 0,
         throttle: 0,
-        gridfinDeployed: true,
+        gridfinDeployRatio: 1,
       }),
     )
   }
