@@ -177,7 +177,10 @@ function tiltAngleOf(state: VehicleState): number {
 }
 
 export function createSimulation(config: SimConfig): Simulation {
-  const env = createEnvironmentModel()
+  // ⚠️ `env` 必须随配置重建，不能像以前那样建一次用到底：它的 `wind` 这一项
+  // 要读 `windSpeed` / `windEnabled` / `windEstimateScale`，飞行中改这几项时
+  // 制导装订的风廓线必须跟着变（见 physics/index.ts createEnvironmentModel）。
+  let env = createEnvironmentModel(config)
 
   // 下列变量在 initFlight / rebuildAlgorithms 中被(重新)赋值；本函数入口处
   // 紧接着就会调用 initFlight(config) 完成首次初始化，closures（step/advance/
@@ -295,6 +298,7 @@ export function createSimulation(config: SimConfig): Simulation {
 
   /** 用当前 cfg 重建制导/控制算法实例，不触碰飞行状态——供在飞行中调参使用。 */
   function rebuildAlgorithms(): void {
+    env = createEnvironmentModel(cfg)
     ctx = { env, config: cfg, targetSite, frames: createGuidanceFrames() }
     guidance = createGuidance(ctx)
     controller = createController(cfg)

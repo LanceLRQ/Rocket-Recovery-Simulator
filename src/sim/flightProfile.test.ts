@@ -15,6 +15,7 @@ import { FALCON9 } from '@/vehicle/falcon9'
 import { G0 } from '@/core/constants'
 import { massProperties } from '@/physics/rigidbody'
 import { runFlight } from './flightProfile'
+import { createSimulation } from './simulation'
 import { solveDroneShipSite } from './droneShipPlacement'
 import type { SimConfig } from '@/types'
 
@@ -181,5 +182,79 @@ describe('阶段 4 · ASDS 回收链路（docs/06 E40/E44）', { timeout: 120_00
     expect(profile.outcome).not.toBeNull()
     const left = profile.outcome!.propellantRemaining
     expect(left, `实测 ${left.toFixed(0)} kg`).toBeGreaterThan(500)
+  })
+})
+
+// ============================================================
+// 阶段 4 · 风扰鲁棒性（docs/05 §4.2；docs/06 E46 / E47）
+// ============================================================
+
+describe('阶段 4 · 风扰下的返场与落点', { timeout: 120_000 }, () => {
+  function windy(speed: number, estimateScale = 1): SimConfig {
+    return { ...rtlsConfig(), windEnabled: true, windSpeed: speed, windEstimateScale: estimateScale }
+  }
+
+  it('★ 地面风 5 m/s 不再把 boostback 烧到燃料闸（E46 回归）', () => {
+    // ⚠️ 这条守的是一个**单点**失效，不是渐变。关机判据曾是
+    // `tBurn 触底 && residual < 500` 的合取；两个量在末段都在动，于是关不关得成
+    // 变成一场竞赛。4.5 m/s 时 tBurn 先触底、正常关机（余料 16.7 t）；仅仅提到
+    // 5 m/s，residual 抢先越过阈值，合取从此永不成立、节流恒为 1.0，多烧 6 t
+    // 一路撞上装配层的燃料闸（余料 10.8 t），下游 entry/landing 被饿死，
+    // 落点 125,749 m、坠毁 −195 m/s。
+    //
+    // 断言选"离开 BOOSTBACK 时的余料"而不是最终落点：余料才是这个缺陷的**直接
+    // 指纹**（撞闸 vs 正常收敛差了 6 t），落点只是它传导下来的后果，用后果做断言
+    // 会把别的原因也一起吞进来。
+    const sim = createSimulation(windy(5))
+    let propAtBoostbackEnd = Number.NaN
+    let prev = sim.state.phase
+    for (let i = 0; i < 400_000 && sim.stopReason === null; i++) {
+      sim.step()
+      if (sim.state.phase !== prev) {
+        if (prev === 'BOOSTBACK') propAtBoostbackEnd = sim.state.mProp
+        prev = sim.state.phase
+      }
+    }
+    expect(propAtBoostbackEnd, 'BOOSTBACK 未发生').not.toBeNaN()
+    expect(
+      propAtBoostbackEnd / 1000,
+      `离开 BOOSTBACK 时余料 ${(propAtBoostbackEnd / 1000).toFixed(2)} t——低于 14 t 说明又烧到燃料闸了`,
+    ).toBeGreaterThan(14)
+
+    const o = sim.outcome
+    expect(o).not.toBeNull()
+    expect(o!.verdict, `实测 ${o!.verdict}`).not.toBe('CRASH')
+    expect(o!.verdict, `实测 ${o!.verdict}`).not.toBe('OUT_OF_FUEL')
+  })
+
+  it('★ 制导装订风廓线后，地面风 15 m/s 的落点回到几十米以内（E47 回归）', () => {
+    // 补上 EnvironmentModel.wind 之前，制导预报器完全不建模风，闭环消不掉这个
+    // 偏置：15 m/s 实测落点 115 m。补上后（装订准确）实测 7.1 m。
+    // 阈值取 50 m 留足余量——本用例要守的是"偏置已被消掉"这个数量级事实，
+    // 不是把当前实现的具体数字固化成断言。
+    const sim = createSimulation(windy(15))
+    for (let i = 0; i < 400_000 && sim.stopReason === null; i++) sim.step()
+    const o = sim.outcome
+    expect(o).not.toBeNull()
+    expect(o!.targetMiss, `实测 ${o!.targetMiss.toFixed(1)} m`).toBeLessThan(50)
+    expect(Math.abs(o!.verticalSpeed), `实测 ${o!.verticalSpeed.toFixed(2)} m/s`).toBeLessThan(2)
+  })
+
+  it('装订误差会实打实地变差——鲁棒性数字必须用非 1.0 的装订倍率去读', () => {
+    // ⚠️ 这条不是性能断言，是**方法论断言**：如果制导拿到的风与真值完全一致，
+    // "风扰 15 m/s 达标"只证明了实现自洽。这里验证 windEstimateScale 确实在
+    // 起作用（装订偏低 30% 时落点明显变差），从而保证上一条用例里的 ×1
+    // 不是唯一被测过的工况。实测 ×1 → 7.1 m，×0.7 → 31.0 m。
+    const run = (scale: number): number => {
+      const sim = createSimulation(windy(15, scale))
+      for (let i = 0; i < 400_000 && sim.stopReason === null; i++) sim.step()
+      return sim.outcome!.targetMiss
+    }
+    const accurate = run(1)
+    const underestimated = run(0.7)
+    expect(
+      underestimated,
+      `装订准确 ${accurate.toFixed(1)} m vs 装订偏低 ${underestimated.toFixed(1)} m——若两者相当，说明装订值根本没被消费`,
+    ).toBeGreaterThan(accurate * 1.5)
   })
 })

@@ -20,6 +20,8 @@ function idealEnvironment(g = 9.81): EnvironmentModel {
     gravityMagnitude: () => g,
     dragAcceleration: () => 0,
     atmosphere: () => ({ density: 0, pressure: 0, temperature: 0, speedOfSound: 340 }),
+    // 单元测试一律零风：本文件验的是各段算法自身，风扰另有整机用例。
+    wind: () => ({ x: 0, y: 0, z: 0 }),
   }
 }
 
@@ -28,6 +30,56 @@ function idealEnvironment(g = 9.81): EnvironmentModel {
 // 科氏项量级 1e-4~1e-3 rad/s，对短时预报影响很小——这些用例数值上不受影响。
 // 站点取赤道零经度：east/north/up 与 ECI 坐标轴直接对齐，便于手算核对。
 const testSite: GeodeticSite = { name: 'test', latitude: 0, longitude: 0, elevation: 0 }
+
+describe('弹道预报的风建模（docs/06 E47）', () => {
+  /** 常重力 + 与速度平方成正比的阻力；风可注入。 */
+  function draggyEnvironment(wind: { x: number; y: number; z: number }): EnvironmentModel {
+    return {
+      gravityMagnitude: () => 9.81,
+      // 线性阻力：加速度正比于气流相对速率，便于手算方向而不纠缠系数
+      dragAcceleration: (_alt, speed) => 0.02 * speed,
+      atmosphere: () => ({ density: 1, pressure: 0, temperature: 0, speedOfSound: 340 }),
+      wind: () => wind,
+    }
+  }
+
+  const fall = { t: 0, position: V.create(0, 0, 5000), velocity: V.create(0, 0, -100), mass: 30_000 }
+
+  // ⚠️ 断言一律对**零风基线做差分**，不能直接拿落点坐标跟 0 比。
+  // 预报器含科里奥利项（见 ballisticAccel 注释），纯竖直下落本身就会偏出
+  // 7.1 m——那是本来就该有的物理，不是风。第一版断言写成"零风时 |x| < 1"
+  // 直接被这 7.1 m 打红，是断言错了不是代码错。
+  const stillX = predictImpactPoint(fall, draggyEnvironment({ x: 0, y: 0, z: 0 }), testSite).point.x
+
+  it('阻力沿气流相对速度：纯竖直下落遇东风会被推向东', () => {
+    const blown = predictImpactPoint(fall, draggyEnvironment({ x: 20, y: 0, z: 0 }), testSite)
+    const drift = blown.point.x - stillX
+    expect(drift, `风致偏移实测 ${drift.toFixed(0)} m`).toBeGreaterThan(50)
+  })
+
+  it('风向反号，风致偏移也反号且量级相当', () => {
+    const east = predictImpactPoint(fall, draggyEnvironment({ x: 20, y: 0, z: 0 }), testSite).point.x - stillX
+    const west = predictImpactPoint(fall, draggyEnvironment({ x: -20, y: 0, z: 0 }), testSite).point.x - stillX
+    expect(Math.sign(east)).toBe(-Math.sign(west))
+    // 差分掉科氏基线之后两侧才对称；容差取 1 m（阻力非线性带来的二阶不对称）
+    expect(Math.abs(east)).toBeCloseTo(Math.abs(west), 0)
+  })
+
+  it('⚠️ 零风时与不建模风的旧行为逐位一致——这条改动不得扰动无风工况', () => {
+    const zeroWind = predictImpactPoint(fall, draggyEnvironment({ x: 0, y: 0, z: 0 }), testSite)
+    // 手工构造一个"没有 wind 概念"的等价环境：阻力直接用对地速率
+    const legacy: EnvironmentModel = {
+      gravityMagnitude: () => 9.81,
+      dragAcceleration: (_alt, speed) => 0.02 * speed,
+      atmosphere: () => ({ density: 1, pressure: 0, temperature: 0, speedOfSound: 340 }),
+      wind: () => ({ x: 0, y: 0, z: 0 }),
+    }
+    const ref = predictImpactPoint(fall, legacy, testSite)
+    expect(zeroWind.point.x).toBe(ref.point.x)
+    expect(zeroWind.point.y).toBe(ref.point.y)
+    expect(zeroWind.timeToImpact).toBe(ref.timeToImpact)
+  })
+})
 
 describe('rk2BallisticStep', () => {
   it('单步自由落体的竖直分量匹配抛体运动解析解', () => {

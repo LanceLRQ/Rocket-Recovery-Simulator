@@ -282,6 +282,9 @@ export function defaultSimConfig(): SimConfig {
     thrustScale: 1.0,
     windEnabled: false,
     windSpeed: 0,
+    // 1.0 = 制导装订的风廓线与真值一致。鲁棒性验收要显式改成非 1.0，
+    // 否则等于让制导开天眼，见 SimConfig.windEstimateScale 注释。
+    windEstimateScale: 1,
     j2Enabled: false,
     pitchKickAngle: PHASE_TRIGGERS.pitchKickAngle,
     // 正东，即引入本参数之前写死的方向。注意 Math.cos(Math.PI/2)=6.1e-17 而非 0，

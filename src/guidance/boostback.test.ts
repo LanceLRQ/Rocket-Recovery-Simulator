@@ -11,6 +11,8 @@ function idealEnvironment(g = 9.81): EnvironmentModel {
     dragAcceleration: () => 0,
     // 高空段：压强取 0，engineThrust/engineIsp 按真空值计算
     atmosphere: () => ({ density: 0.05, pressure: 0, temperature: 220, speedOfSound: 300 }),
+    // 单元测试一律零风：本文件验的是各段算法自身，风扰另有整机用例。
+    wind: () => ({ x: 0, y: 0, z: 0 }),
   }
 }
 

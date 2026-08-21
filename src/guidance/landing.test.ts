@@ -18,6 +18,8 @@ function idealEnvironment(g = 9.81, pressure = 101_325): EnvironmentModel {
     gravityMagnitude: () => g,
     dragAcceleration: () => 0,
     atmosphere: () => ({ density: 1.225, pressure, temperature: 288, speedOfSound: 340 }),
+    // 单元测试一律零风：本文件验的是各段算法自身，风扰另有整机用例。
+    wind: () => ({ x: 0, y: 0, z: 0 }),
   }
 }
 

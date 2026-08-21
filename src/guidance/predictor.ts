@@ -76,9 +76,18 @@ export interface BallisticState {
 function ballisticAccel(state: BallisticState, env: EnvironmentModel, site: GeodeticSite): Vec3 {
   const altitude = Math.max(0, state.position.z)
   const g = env.gravityMagnitude(altitude)
-  const speed = V.length(state.velocity)
-  const dragMag = env.dragAcceleration(altitude, speed, state.mass)
-  const dragAccel = speed > 1e-9 ? V.scale(V.normalize(state.velocity), -dragMag) : V.zero()
+  // 阻力沿**气流相对速度**，不是对地速度。ENU 是随地球自转的站心系，
+  // `state.velocity` 已是对地速度，减去风矢量即得气流相对速度。
+  //
+  // ⚠️ 补这一项之前预报器完全不建模风，后果是闭环消不掉的**偏置**而不是精度
+  // 略差：箭体被风推着走，预报器却按对地速度算阻力，同样的误差每周期重新产生，
+  // 反馈只能追不能消。实测地面风 15 m/s 时点火时刻制导"以为"落点误差 59 m、
+  // 实际 115 m（比值 1.96，且 8/10/15 m/s 三档比值稳定在 1.5~2.0）。
+  // 见 docs/06 E47 与 `EnvironmentModel.wind` 的契约注释。
+  const vAir = V.sub(state.velocity, env.wind(altitude))
+  const airSpeed = V.length(vAir)
+  const dragMag = env.dragAcceleration(altitude, airSpeed, state.mass)
+  const dragAccel = airSpeed > 1e-9 ? V.scale(V.normalize(vAir), -dragMag) : V.zero()
 
   // (a) 重力指向地心，而非恒为 -z。ENU 原点在着陆点地表，地心在 ENU 系下
   // 位于 (0, 0, -R)：箭体偏离着陆点上空越远，重力的水平分量越明显，

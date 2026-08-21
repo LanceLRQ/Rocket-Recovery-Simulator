@@ -120,7 +120,10 @@ ui/         panels · decisionLog · charts · paramEditor
   ASDS 下程 695 km（落在真实 GTO 布放带内）时箭体翻倒；能软着陆时下程只有 580 km（E45）
 - **ASDS 的推力裕度只有 ±2%**（RTLS 是推力 ±3% 叠加干重 ±5%）。这部分是剖面本身的
   性质——真实的 ASDS 任务正是运力吃紧到做不了 RTLS 才走海上回收
-- **风扰动未验收**。判据要求 15 m/s 风扰下仍成功，两种模式都还没测
+- **风扰动未达标**。判据要求 15 m/s 风扰下仍成功。已修掉一处单点坠毁（5 m/s 时
+  boostback 关机判据的合取变成竞赛，多烧 6 t 撞燃料闸，落点 125 km），并给制导预报器
+  补上了风建模（落点 115 → 7 m）；但**触地倾角仍超 5° 判据**，两个模式都判翻倒。
+  ⚠️ 该 5° 判据在设计文档里找不到出处，按腿展几何估算静态倾覆角约 21°——待查证
 - **`BOOSTBACK` 的制导周期 5.3 ms**，超 2 ms 判据。再压必须改预报器步长、会扰动弹道，
   而落点余量只有 4.58/5.00，且帧率已有富余——**故意不动**
 - **ASDS 的落点精度现在受限于驳船布放解算器的收敛精度**（E38），不是受限于制导
@@ -131,7 +134,7 @@ ui/         panels · decisionLog · charts · paramEditor
 
 ```bash
 pnpm dev          # 开发服务器
-pnpm test         # 490 项单元测试
+pnpm test         # 496 项单元测试
 pnpm typecheck    # tsc --noEmit
 pnpm build        # typecheck + 产物构建
 pnpm preview      # 预览构建产物

@@ -29,6 +29,8 @@ function reentryEnvironment(densityScale = 1): EnvironmentModel {
       temperature: 220,
       speedOfSound: 300,
     }),
+    // 单元测试一律零风：本文件验的是各段算法自身，风扰另有整机用例。
+    wind: () => ({ x: 0, y: 0, z: 0 }),
   }
 }
 
@@ -137,6 +139,7 @@ describe('solveEntryBurnDuration', () => {
         temperature: 220,
         speedOfSound: 300,
       }),
+      wind: () => ({ x: 0, y: 0, z: 0 }),
     }
     const ctx = makeCtx({ env: denseFloorEnv })
     // 当前速度已低于目标值：不点火本就是正确解，本测试只验证这个正确解

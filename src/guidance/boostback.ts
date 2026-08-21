@@ -118,9 +118,13 @@ function simulateBoostbackBurn(
     const thrust = ENGINE_COUNT * engineThrust(pressure, ctx.config.thrustScale)
     const isp = engineIsp(pressure)
     const g = ctx.env.gravityMagnitude(altitude)
-    const speed = V.length(vel)
-    const dragMag = ctx.env.dragAcceleration(altitude, speed, m)
-    const dragAccel = speed > 1e-6 ? V.scale(V.normalize(vel), -dragMag) : V.zero()
+    // 阻力沿气流相对速度（见 predictor.ts ballisticAccel 的说明）。返场燃烧
+    // 发生在 60~130 km，风在此高度已衰减到接近零，这一项对返场解影响甚微；
+    // 补上是为了口径统一——同一条弹道的燃烧段与滑行段不该用两套阻力模型。
+    const vAir = V.sub(vel, ctx.env.wind(altitude))
+    const airSpeed = V.length(vAir)
+    const dragMag = ctx.env.dragAcceleration(altitude, airSpeed, m)
+    const dragAccel = airSpeed > 1e-6 ? V.scale(V.normalize(vAir), -dragMag) : V.zero()
     const accel = V.add(V.add(V.scale(dir, thrust / m), V.create(0, 0, -g)), dragAccel)
 
     vel = V.add(vel, V.scale(accel, dt))
@@ -302,7 +306,33 @@ export function createBoostbackGuidance(ctx: GuidanceContext): BoostbackGuidance
       solution = step.next
     }
 
-    const burnComplete = solution.tBurn <= T_BURN_MIN + 1e-6 && residual < CONVERGE_THRESHOLD
+    // 关机判据只看"还需不需要继续烧"，**不再合取残差**。
+    //
+    // ⚠️ 这里曾经是 `tBurn 触底 && residual < 500`，两个条件缺一不可。看起来稳妥，
+    // 实际上把关机变成了一场**竞赛**——两个量在燃烧末段都在动：
+    //   · `tBurn` 单调递减到 `T_BURN_MIN` 后被下限钉死，从此不再提供信息；
+    //   · `residual` 在继续燃烧中**本来就会爬升**（烧过了最优点就是会越过头）。
+    // 于是关不关得成，取决于"tBurn 先触底"还是"residual 先越过 500"。实测
+    // 地面风 4.5 m/s 时残差爬到 456 时 tBurn 先触底、正常关机；仅仅提高到
+    // 5 m/s，残差抢先越过阈值，合取从此**永远不可能成立**，而箭体没有第二个
+    // 出口——节流恒为 1.0，一路烧到装配层的燃料闸（多烧 6 t），下游 entry 与
+    // landing 被饿死，落点 125 km、坠毁 −195 m/s。
+    //
+    // 更要命的是这期间牛顿迭代的表现：`tBurn` 已被钉死、改不动，它只能把
+    // θ_bb 与 ψ_bb 推到边界（−20° / +60°）去追一个够不到的残差，姿态因此完全
+    // 跑偏，残差反而线性飙升到 127 km。**求解器本身没有发散**——同一次飞行
+    // T+154 时残差已经收敛到 19 m，是这条判据把它逼到了边界上。
+    //
+    // `tBurn <= T_BURN_MIN` 的语义就是求解器在说"再烧零点几秒即可，或者根本
+    // 不用再烧"。此刻继续燃烧只会离解更远（上面的残差爬升就是证据），停火
+    // 至少保住下游预算。装配层的燃料闸保留，作为兜底而非主判据。
+    //
+    // ⚠️ 不要把残差判据挪回来当**唯一**条件——那是另一个已经修过的错误：
+    // 残差小只说明"存在一个能命中的解"，不说明"这个解已经执行完了"，
+    // 求解器给的是"再烧 t_burn 秒即可命中"，t_burn 还没烧掉时残差就已经小了
+    // （详见 sim/simulation.ts `boostbackConverged` 的注释）。两个方向都错过，
+    // 正确的量是且只是 `tBurn`。
+    const burnComplete = solution.tBurn <= T_BURN_MIN + 1e-6
     const dir = thrustDirection(r, solution.thetaBb, solution.psiBb)
     const throttle = burnComplete ? 0 : 1.0
     const qCmd = attitudeFromEnuThrustDirection(dir, ctx.targetSite, state.t, ctx.frames)

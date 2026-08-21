@@ -341,6 +341,22 @@ export interface EnvironmentModel {
   dragAcceleration(altitude: number, speed: number, mass: number): number
   /** 给定海拔的大气状态 */
   atmosphere(altitude: number): AtmosphereState
+  /**
+   * 给定海拔的风矢量 (m/s，ENU 系)。无风时返回零矢量。
+   *
+   * ⚠️ **这是制导层"装订"的风廓线，不是真值。** `EnvironmentModel` 的唯一消费者
+   * 是制导层（物理层的 `makeDerivativeFn` 直接从 `SimConfig` 取真风），这个分离
+   * 是刻意的：真实的猎鹰 9 号靠发射前的探空气球测风并装订进制导，装订值与实际
+   * 风场之间必然有偏差，`SimConfig.windEstimateScale` 就是用来注入这个偏差的。
+   * 让制导直接读真值会把鲁棒性验收变成自证。
+   *
+   * ⚠️ 补上这一项之前，制导预报器**完全不建模风**，后果不是精度略差而是**闭环
+   * 消不掉的偏置**：预报器按惯性速度算阻力，实际箭体却被风推着走，误差每周期
+   * 重新产生。实测地面风 15 m/s 时点火时刻制导"以为"落点误差 59 m、实际 115 m，
+   * 比值在 8~15 m/s 各档稳定在 1.5~2.0——这个稳定的比值正是未建模偏置的指纹，
+   * 而不是控制增益没整定好。详见 docs/06 E47。
+   */
+  wind(altitude: number): Vec3
 }
 
 /** 大气状态。 */
@@ -385,8 +401,20 @@ export interface SimConfig {
   thrustScale: number
   /** 是否启用风场扰动 */
   windEnabled: boolean
-  /** 地面风速 (m/s) */
+  /** 地面风速 (m/s)。这是**真值**，物理层直接消费 */
   windSpeed: number
+  /**
+   * 制导装订的风廓线相对真值的倍率，标称 1.0（装订准确）。
+   *
+   * 真实的猎鹰 9 号靠发射前探空气球测风并装订进制导，装订值与飞行时的实际
+   * 风场之间必然有偏差。这个系数就是那份偏差：物理层永远按 `windSpeed` 施加
+   * 真风，制导层的 `EnvironmentModel.wind` 拿到的是 `windSpeed × 本系数`。
+   *
+   * ⚠️ **鲁棒性验收必须用非 1.0 的值跑一遍**。取 1.0 等于让制导开天眼——
+   * 那样测出来的"风扰 15 m/s 达标"只证明了实现自洽，没证明抗扰能力。
+   * 0 表示制导完全不知道有风（补这条通路之前的行为）。
+   */
+  windEstimateScale: number
   /** 是否启用 J2 摄动 */
   j2Enabled: boolean
   /**

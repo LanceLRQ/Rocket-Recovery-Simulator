@@ -4,11 +4,12 @@
  * 制导层只通过 EnvironmentModel 访问物理环境，不直接 import 具体实现——
  * 这样制导算法可以在理想环境（无阻力、常重力）下用解析解做单元测试。
  *
- * ⚠️ createEnvironmentModel 的函数体由阶段 1A 填充，签名已锁定。
+ * ⚠️ createEnvironmentModel 的签名在阶段 4 增加了 config 入参——`wind` 这一项
+ *    要按 `windEstimateScale` 缩放，见该函数注释。
  */
 
-import type { EnvironmentModel } from '@/types'
-import { atmosphereAt } from './atmosphere'
+import type { EnvironmentModel, SimConfig } from '@/types'
+import { atmosphereAt, windAt } from './atmosphere'
 import { gravityMagnitude } from './gravity'
 import { dragAcceleration } from './aerodynamics'
 import { enuVectorToEci, eciVectorToEnu } from './frames'
@@ -19,12 +20,28 @@ export * from './gravity'
 export * from './aerodynamics'
 export * from './rigidbody'
 
-/** 生产环境的真实物理模型，直接转发到各子模块。 */
-export function createEnvironmentModel(): EnvironmentModel {
+/**
+ * 制导层用的环境模型，转发到各子模块。
+ *
+ * ⚠️ **风这一项给的是装订值不是真值**：按 `config.windEstimateScale` 缩放。
+ * 物理层（`makeDerivativeFn` → `stateDynamics`）从不经过本模型，它直接用
+ * `windAt(altitude, config)` 取真风。这个分离是 `EnvironmentModel.wind` 契约
+ * 的核心，改动前先读那段注释。
+ *
+ * 因为要读 `config`，本函数**必须在配置变化时重建**（`sim/simulation.ts` 的
+ * `rebuildAlgorithms`），不能像以前那样在飞行开始时建一次就一直用。
+ */
+export function createEnvironmentModel(config: SimConfig): EnvironmentModel {
   return {
     gravityMagnitude,
     dragAcceleration,
     atmosphere: atmosphereAt,
+    wind: (altitude) => {
+      const scale = config.windEstimateScale
+      if (scale === 0) return { x: 0, y: 0, z: 0 }
+      const w = windAt(altitude, config)
+      return scale === 1 ? w : { x: w.x * scale, y: w.y * scale, z: w.z * scale }
+    },
   }
 }
 

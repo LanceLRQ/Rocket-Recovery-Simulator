@@ -55,9 +55,15 @@ function simulateEntryBurn(
     const thrust = ENGINE_COUNT * engineThrust(pressure, ctx.config.thrustScale)
     const isp = engineIsp(pressure)
     const g = ctx.env.gravityMagnitude(altitude)
+    // 阻力沿气流相对速度（见 predictor.ts ballisticAccel 的说明）。
+    // ⚠️ 推力方向仍取**对地速度**的反向：再入燃烧是 retrograde 减速，
+    // 要抵消的是箭体相对地面的速度，不是相对气团的速度。这两个量在这里
+    // 必须分开，混用会让姿态指令随风偏转。
     const speed = V.length(vel)
-    const dragMag = ctx.env.dragAcceleration(altitude, speed, m)
-    const dragAccel = speed > 1e-6 ? V.scale(V.normalize(vel), -dragMag) : V.zero()
+    const vAir = V.sub(vel, ctx.env.wind(altitude))
+    const airSpeed = V.length(vAir)
+    const dragMag = ctx.env.dragAcceleration(altitude, airSpeed, m)
+    const dragAccel = airSpeed > 1e-6 ? V.scale(V.normalize(vAir), -dragMag) : V.zero()
     const thrustDir = speed > 1e-6 ? V.normalize(V.negate(vel)) : V.create(0, 0, 1)
     const accel = V.add(V.add(V.scale(thrustDir, thrust / m), V.create(0, 0, -g)), dragAccel)
 

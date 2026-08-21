@@ -145,7 +145,11 @@ export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuid
     const aoaCmd = angleOfAttackForLateralAccel(V.length(aLatCmd), mass, q, refArea)
     const bankAngle = Math.atan2(aLatCmd.x, aLatCmd.y) // atan2(east, north)，docs/03 4.1 节
 
-    const velDir = V.length(v) > 1e-6 ? V.normalize(v) : V.create(0, 0, -1)
+    // 姿态参考取**气流相对速度**而非对地速度：攻角、法向力、配平力矩全都
+    // 作用在气流上，箭体要压住的是相对气团的姿态。零风时 vAir 与 v 逐位相同，
+    // 因此这一改动不扰动无风工况。见 EnvironmentModel.wind 契约注释。
+    const vAir = V.sub(v, ctx.env.wind(Math.max(derived.altitude, 0)))
+    const velDir = V.length(vAir) > 1e-6 ? V.normalize(vAir) : V.create(0, 0, -1)
     const retroDir = V.negate(velDir)
     const bankAxis = V.create(Math.sin(bankAngle), Math.cos(bankAngle), 0)
     const bankAxisPerp = V.normalize(V.rejectFrom(bankAxis, velDir))
@@ -160,10 +164,14 @@ export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuid
     const qCmd = attitudeFromEnuThrustDirection(thrustDirEnu, ctx.targetSite, state.t, ctx.frames)
 
     // 配平前馈在**指令姿态**下求解：把 vAir 转进 qCmd 的体轴系，解出稳住这个
-    // 姿态所需的偏角。derived.enuVelocity 已扣除地球自转牵连，等于零风条件下的
-    // vAir（physics/rigidbody.ts 与 frames.airRelativeVelocity 同源），制导层
-    // 与预报器一样不建模风。
-    const vAirBodyCmd = Q.rotateInverse(qCmd, ctx.frames.enuVectorToEci(v, ctx.targetSite, state.t))
+    // 姿态所需的偏角。`derived.enuVelocity` 已扣除地球自转牵连，再减去制导
+    // 装订的风廓线即得 vAir（与 physics/rigidbody.ts 的 `airRelativeVelocity`
+    // 同源，差别只在这里用的是装订值、那里用的是真值）。
+    //
+    // ⚠️ 这里原先直接用 `v`，注释写着"制导层与预报器一样不建模风"——那是
+    // 阶段 4 之前的事实。补上 `EnvironmentModel.wind` 之后两处一并改掉了；
+    // 若再看到哪里拿对地速度当 vAir 用，那就是漏改。
+    const vAirBodyCmd = Q.rotateInverse(qCmd, ctx.frames.enuVectorToEci(vAir, ctx.targetSite, state.t))
     const allocation = trimGridfinDeflections(vAirBodyCmd, derived.mach, derived.comOffset)
     if (allocation.saturated) saturated.push('gridfin_limit')
 
