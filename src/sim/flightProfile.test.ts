@@ -203,6 +203,17 @@ describe('阶段 4 · ASDS 回收链路（docs/06 E40/E44）', { timeout: 120_00
     expect(tilt, `实测 ${tilt.toFixed(1)}°，判定 ${profile.outcome!.verdict}`).toBeLessThan(5)
   })
 
+  /**
+   * ⚠️ **这条断言守着一个余量很薄的量，红了先看横速。**
+   *
+   * ASDS 触地横速 0.58 m/s，判据是 < 1——余量只有 0.42。实测把驳船站点平移
+   * ±10 m 就足以让判决在 SUCCESS 与 HARD_LANDING 之间翻转（横速 0.54 ↔ 1.08），
+   * 见 docs/06 E53。四项判据里其余三项余量都很足（落点 3.83/5、倾角 3.68/5、
+   * 竖速 0.96/2），软着陆**质量本身**是稳健的，脆的只有横速这一条。
+   *
+   * 所以这条红了不等于回归：先看是不是横速刚过 1。真正的回归信号是竖速、倾角
+   * 或落点跟着一起变差。
+   */
   it('★ 判决为 SUCCESS', () => {
     expect(profile.outcome).not.toBeNull()
     const o = profile.outcome!
@@ -210,7 +221,8 @@ describe('阶段 4 · ASDS 回收链路（docs/06 E40/E44）', { timeout: 120_00
       o.verdict,
       `实测 ${o.verdict}：落点 ${o.targetMiss.toFixed(2)} m、` +
         `倾角 ${((o.tiltAngle * 180) / Math.PI).toFixed(2)}°、` +
-        `竖速 ${o.verticalSpeed.toFixed(2)}、横速 ${o.horizontalSpeed.toFixed(2)} m/s`,
+        `竖速 ${o.verticalSpeed.toFixed(2)}、横速 ${o.horizontalSpeed.toFixed(2)} m/s` +
+        `（横速判据 < 1，余量最薄的一项）`,
     ).toBe('SUCCESS')
   })
 
