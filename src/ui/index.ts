@@ -20,6 +20,7 @@ import type { TelemetryView } from '@/sim/telemetry'
 import type { StopReason } from '@/sim/simulation'
 import type { DroneShipPlacementResult } from '@/sim/droneShipPlacement'
 import { createAttitudePanel, createEnginePanel, createStatusBar, createTelemetryPanel } from './panels'
+import { createControlBar } from './controlBar'
 import { createDecisionLogPanel } from './decisionLog'
 import { createChartsPanel } from './charts'
 import { createParamEditorPanel } from './paramEditor'
@@ -51,6 +52,8 @@ export interface UiCallbacks {
   onConfigChange(patch: Partial<SimConfig>): void
   onReset(): void
   onTogglePause(): void
+  /** 单步推进一小段仿真时间（controlBar.STEP_SECONDS）。仅在暂停时可触发。 */
+  onStep(): void
   onCameraChange(mode: CameraMode): void
   /**
    * 按当前配置解算 ASDS 驳船布放位置，应用到仿真，并把结果回传给面板显示。
@@ -89,9 +92,12 @@ export function createUi(
   root.className = 'ui-root'
   container.appendChild(root)
 
-  // ---- 顶部状态条 ----
+  // ---- 顶部状态条 + 飞行控制栏 ----
   const statusBar = createStatusBar()
   root.appendChild(statusBar.element)
+
+  const controlBar = createControlBar(callbacks)
+  root.appendChild(controlBar.element)
 
   // ---- 主体：左列（视口 / 决策日志 / 图表） + 右列（三面板 + 参数编辑器） ----
   const main = document.createElement('div')
@@ -129,19 +135,29 @@ export function createUi(
   rightColumn.appendChild(paramEditorPanel.element)
 
   function update(snapshot: UiSnapshot): void {
+    // "尚未起跑"是派生的，不是仿真层的状态位：还在发射台上且仿真时间为零。
+    // 单步过一次之后 t > 0，此后就是"已暂停"而非"待发射"。
+    const atStart = snapshot.state.phase === 'PRELAUNCH' && snapshot.state.t === 0
+
     statusBar.update({
       phase: snapshot.state.phase,
       recoveryMode: snapshot.config.recoveryMode,
       paused: snapshot.paused,
       outcome: snapshot.outcome,
       stopReason: snapshot.stopReason,
+      atStart,
+    })
+    controlBar.update({
+      paused: snapshot.paused,
+      atStart,
+      stopped: snapshot.stopReason !== null,
+      timeScale: snapshot.config.timeScale,
     })
     telemetryPanel.update(snapshot.state, snapshot.derived)
     attitudePanel.update(snapshot.state, snapshot.derived)
     enginePanel.update(snapshot.actuator)
     decisionLogPanel.update(snapshot.telemetry.decisions())
     chartsPanel.update(snapshot.telemetry, snapshot.config.landingEngineCount)
-    paramEditorPanel.update(snapshot.paused)
   }
 
   function dispose(): void {

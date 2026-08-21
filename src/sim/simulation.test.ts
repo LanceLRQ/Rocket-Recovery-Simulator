@@ -41,6 +41,42 @@ describe('createSimulation：advance 截断与倍速', () => {
   })
 })
 
+describe('createSimulation：stepBy 单步', () => {
+  it('按仿真时间推进，暂停时照样生效——单步就是给暂停态用的', () => {
+    const sim = createSimulation(defaultSimConfig())
+    sim.setPaused(true)
+
+    const steps = sim.stepBy(0.5)
+
+    expect(steps).toBe(Math.round(0.5 / TIMING.physicsDt))
+    expect(sim.state.t).toBeCloseTo(0.5, 9)
+  })
+
+  it('不乘 timeScale——单步的语义是"往前走这么多仿真秒"，与播放速度无关', () => {
+    const sim = createSimulation({ ...defaultSimConfig(), timeScale: 4 })
+    sim.stepBy(0.5)
+    expect(sim.state.t).toBeCloseTo(0.5, 9)
+  })
+
+  it('不污染 advance 的累加器：单步之后一次 advance 推进的步数与没单步过时相同', () => {
+    const withStep = createSimulation(defaultSimConfig())
+    withStep.stepBy(0.5)
+    const stepsAfter = withStep.advance(0.05)
+
+    const clean = createSimulation(defaultSimConfig())
+    const stepsClean = clean.advance(0.05)
+
+    expect(stepsAfter).toBe(stepsClean)
+  })
+
+  it('推进量不足一个物理步时不推进，也不把余量攒起来', () => {
+    const sim = createSimulation(defaultSimConfig())
+    const steps = sim.stepBy(TIMING.physicsDt / 2)
+    expect(steps).toBe(0)
+    expect(sim.state.t).toBe(0)
+  })
+})
+
 describe('createSimulation：分频正确性', () => {
   it('跑 1 秒仿真（200 个物理步）时，制导恰好被调用 10 次', () => {
     const sim = createSimulation(defaultSimConfig())

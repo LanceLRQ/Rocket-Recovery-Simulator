@@ -67,6 +67,17 @@ export interface Simulation {
    */
   advance(wallDtSeconds: number): number
 
+  /**
+   * 按**仿真时间**推进一段，供暂停状态下的单步观察使用。
+   *
+   * 与 advance 的区别有三：不看 paused（暂停时单步才有意义）、不乘 timeScale
+   * （单步的语义是"往前走这么多仿真秒"，不是"走这么多墙钟秒"）、不碰 advance
+   * 的累加器。已停机时为空操作。
+   *
+   * @returns 本次实际推进的物理步数
+   */
+  stepBy(seconds: number): number
+
   /** 暂停/恢复。暂停时 advance 不消费累加器。 */
   setPaused(paused: boolean): void
   readonly paused: boolean
@@ -333,7 +344,7 @@ export function createSimulation(config: SimConfig): Simulation {
     // 分频计数器要到 tick 达到各自周期才会重算，第一批物理步之前必须
     // 已经有一份合理的初始指令。
     command = guidance.compute(state, derived)
-    actuatorCmd = controller.compute(state, derived, command)
+    actuatorCmd = controller.compute(state, derived, command, actuator)
   }
 
   initFlight(config)
@@ -376,7 +387,7 @@ export function createSimulation(config: SimConfig): Simulation {
     }
 
     if (tick % CONTROL_STEP_INTERVAL === 0) {
-      actuatorCmd = controller.compute(state, derived, command)
+      actuatorCmd = controller.compute(state, derived, command, actuator)
     }
 
     actuator = updateActuator(actuator, actuatorCmd, TIMING.physicsDt, cfg, state.mRcs)
@@ -434,6 +445,19 @@ export function createSimulation(config: SimConfig): Simulation {
     return steps
   }
 
+  function stepBy(seconds: number): number {
+    // 用局部余量而非共享的 accumulator：单步是"按仿真时间推进一段"，与 advance
+    // 的墙钟累加器是两套时基，混用会让暂停期间的单步偷偷改变恢复播放后的相位。
+    let remaining = seconds
+    let steps = 0
+    while (remaining >= TIMING.physicsDt - ACCUMULATOR_EPSILON && stopReason === null) {
+      step()
+      remaining -= TIMING.physicsDt
+      steps++
+    }
+    return steps
+  }
+
   return {
     get state() {
       return state
@@ -460,6 +484,7 @@ export function createSimulation(config: SimConfig): Simulation {
 
     step,
     advance,
+    stepBy,
 
     setPaused(p: boolean) {
       paused = p

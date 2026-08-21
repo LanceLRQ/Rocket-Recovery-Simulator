@@ -13,8 +13,6 @@ import { DEG } from '@/core/math'
 
 export interface ParamEditorPanel {
   element: HTMLElement
-  /** 每帧调用，用于同步暂停/继续按钮文案等随仿真状态变化的展示。 */
-  update(paused: boolean): void
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -217,12 +215,8 @@ export function createParamEditorPanel(
     emit({ j2Enabled: checked })
   })
 
-  addRange(
-    body,
-    '仿真倍速',
-    { min: 0.25, max: 4, step: 0.25, initial: config.timeScale, format: (v) => `${v.toFixed(2)}x` },
-    (value) => emit({ timeScale: value }),
-  )
+  // 倍速与飞行控制（开始/暂停/单步/重跑）都在顶部控制栏，此处不再重复放一份——
+  // 同一个量两处控件各持一份镜像，改其中一个另一个就显示错值。
 
   // ---- 任务剖面 ----
   // 决定"往哪飞、带多重"，与下面"上升段弹道整定"决定的"飞多平"正交。
@@ -340,23 +334,5 @@ export function createParamEditorPanel(
     callbacks.onCameraChange(value)
   })
 
-  const actions = el('div', 'ui-paramEditor__actions')
-  const resetButton = el('button', 'ui-button', '重跑')
-  resetButton.type = 'button'
-  resetButton.addEventListener('click', () => callbacks.onReset())
-
-  const pauseButton = el('button', 'ui-button ui-button--primary', '暂停')
-  pauseButton.type = 'button'
-  pauseButton.addEventListener('click', () => callbacks.onTogglePause())
-
-  actions.appendChild(resetButton)
-  actions.appendChild(pauseButton)
-  body.appendChild(actions)
-
-  function update(paused: boolean): void {
-    pauseButton.textContent = paused ? '继续' : '暂停'
-    pauseButton.classList.toggle('ui-button--active', paused)
-  }
-
-  return { element, update }
+  return { element }
 }

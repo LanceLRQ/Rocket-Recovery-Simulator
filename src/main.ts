@@ -14,6 +14,7 @@ import { solveDroneShipSite } from '@/sim/droneShipPlacement'
 import { createRenderer } from '@/render'
 import type { Renderer } from '@/render'
 import { createUi } from '@/ui'
+import { STEP_SECONDS } from '@/ui/controlBar'
 import { defaultSimConfig } from '@/vehicle/falcon9'
 import type { SimConfig } from '@/types'
 
@@ -24,6 +25,13 @@ if (!app) throw new Error('缺少挂载点 #app')
 // 但驳船布放解算需要"当前完整配置"作为输入，所以这里必须同步维护。
 let config: SimConfig = defaultSimConfig()
 const simulation = createSimulation(config)
+
+// 页面加载后不自动起跑，等用户在控制栏按"开始"。
+//
+// 这个策略放在装配层而不是 Simulation 内部：仿真层的 paused 默认值是"构造出来
+// 就能推进"，测试与整定驱动器都依赖这一点；"要不要自动播放"是界面的事，不该
+// 反过来改变仿真层的默认语义。
+simulation.setPaused(true)
 
 // renderer 需要 UI 布局出来的视口容器，而 UI 的回调又需要操作 renderer，
 // 两者互为前置。用延迟绑定打破：回调触发时 renderer 必定已完成构造。
@@ -47,10 +55,16 @@ const ui = createUi(app, config, {
   },
   onReset() {
     simulation.reset()
+    // 重跑回到"待发射"而不是立刻开跑：与首次加载保持同一个起点，
+    // 用户改完参数按重跑后还有机会再确认一遍再放行。
+    simulation.setPaused(true)
     renderer?.resetTrajectory()
   },
   onTogglePause() {
     simulation.setPaused(!simulation.paused)
+  },
+  onStep() {
+    simulation.stepBy(STEP_SECONDS)
   },
   onCameraChange(mode) {
     renderer?.setCameraMode(mode)

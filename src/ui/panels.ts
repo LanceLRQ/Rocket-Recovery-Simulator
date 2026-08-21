@@ -323,6 +323,8 @@ export interface StatusBarUpdate {
   phase: Phase
   recoveryMode: RecoveryMode
   paused: boolean
+  /** 尚未起跑。暂停徽标据此在"待发射"与"已暂停"之间切换。 */
+  atStart: boolean
   outcome: FlightOutcome | null
   stopReason: StopReason
 }
@@ -358,6 +360,9 @@ export function createStatusBar(): StatusBarPanel {
   function update(data: StatusBarUpdate): void {
     phase.textContent = `阶段：${PHASE_LABELS[data.phase] ?? data.phase}`
     recoveryMode.textContent = RECOVERY_LABELS[data.recoveryMode] ?? data.recoveryMode
+    // 加载后仿真默认暂停，此时写"已暂停"会读成"有人把它停下了"。分开表述：
+    // 还没动过的叫"待发射"，动过之后停下的才叫"已暂停"。
+    pausedBadge.textContent = data.atStart ? '待发射' : '已暂停'
     pausedBadge.style.display = data.paused ? '' : 'none'
 
     if (data.stopReason && data.stopReason !== 'TOUCHDOWN') {

@@ -196,7 +196,14 @@ describe('发动机面板', () => {
 describe('状态条', () => {
   it('outcome 为 null 时不显示终局横幅', () => {
     const bar = createStatusBar()
-    bar.update({ phase: 'GRAVITY_TURN', recoveryMode: 'RTLS', paused: false, outcome: null, stopReason: null })
+    bar.update({
+      phase: 'GRAVITY_TURN',
+      recoveryMode: 'RTLS',
+      paused: false,
+      atStart: false,
+      outcome: null,
+      stopReason: null,
+    })
     const banner = bar.element.querySelector('.ui-verdict') as HTMLElement
     expect(banner.style.display).toBe('none')
   })
@@ -207,6 +214,7 @@ describe('状态条', () => {
       phase: 'TOUCHDOWN',
       recoveryMode: 'ASDS',
       paused: false,
+      atStart: false,
       outcome: makeOutcome({ verdict: 'SUCCESS' }),
       stopReason: 'TOUCHDOWN',
     })
@@ -218,8 +226,31 @@ describe('状态条', () => {
 
   it('暂停状态显示徽标', () => {
     const bar = createStatusBar()
-    bar.update({ phase: 'COAST', recoveryMode: 'RTLS', paused: true, outcome: null, stopReason: null })
+    bar.update({
+      phase: 'COAST',
+      recoveryMode: 'RTLS',
+      paused: true,
+      atStart: false,
+      outcome: null,
+      stopReason: null,
+    })
     const badge = bar.element.querySelector('.ui-statusbar__badge--paused') as HTMLElement
     expect(badge.style.display).not.toBe('none')
+    expect(badge.textContent).toBe('已暂停')
+  })
+
+  it('尚未起跑时徽标写「待发射」——页面加载即暂停，写"已暂停"会读成有人把它停了', () => {
+    const bar = createStatusBar()
+    bar.update({
+      phase: 'PRELAUNCH',
+      recoveryMode: 'RTLS',
+      paused: true,
+      atStart: true,
+      outcome: null,
+      stopReason: null,
+    })
+    const badge = bar.element.querySelector('.ui-statusbar__badge--paused') as HTMLElement
+    expect(badge.style.display).not.toBe('none')
+    expect(badge.textContent).toBe('待发射')
   })
 })

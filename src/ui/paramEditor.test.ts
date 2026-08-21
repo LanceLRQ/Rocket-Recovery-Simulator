@@ -20,6 +20,7 @@ function makeCallbacks(overrides: Partial<UiCallbacks> = {}): UiCallbacks {
     onConfigChange: vi.fn(),
     onReset: vi.fn(),
     onTogglePause: vi.fn(),
+    onStep: vi.fn(),
     onCameraChange: vi.fn(),
     onSolveDroneShipPlacement: vi.fn(() => ({
       site: SOLVED_SITE,
