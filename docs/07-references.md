@@ -3,8 +3,8 @@
 > 调试过程中查到的公开资料索引。**不是文献综述**——只收录与本项目某个具体判断
 > 直接相关的条目，并写明它印证了什么、没能回答什么。
 >
-> 原文存放在 [`docs/references/`](./references/)。⚠️ **本仓库是私有仓库**，其中一篇
-> 仅限个人使用、不可再分发——逐篇许可证与「公开前必须删除」的清单见 [§6](#6-再分发说明)。
+> 原文存放在 [`docs/references/`](./references/)。⚠️ **入库前先核许可证**——
+> 不可再分发的原文不进 git（只留链接与摘录），逐篇清单见 [§6](#6-再分发说明)。
 
 ---
 
@@ -164,10 +164,10 @@ Guidance of Reusable Rockets*，DOI [10.2514/1.G009289](https://doi.org/10.2514/
 `tipsOver`；起因是 [06 文档 E48](./06-open-issues.md)——原判据是裸倾角 `> 5°`，
 与真实倾覆角差 3.4 倍。
 
-### Aklan 等 · *Integrated Lander-Propulsion-GNC Framework for Autonomous Lunar Powered Descent* **[已读原文]** · 📄 **本地有存（仅个人使用）**
+### Aklan 等 · *Integrated Lander-Propulsion-GNC Framework for Autonomous Lunar Powered Descent* **[已读原文]** · 🚫 **不入库**
 
 arXiv [2604.23013](https://arxiv.org/abs/2604.23013)（HTML 全文：<https://arxiv.org/html/2604.23013v1>）
-本地副本：[`references/arXiv-2604.23013-lander-propulsion-gnc-framework.pdf`](./references/arXiv-2604.23013-lander-propulsion-gnc-framework.pdf)
+**本篇不入库**（见下方许可证说明），需自行从上面的链接下载。
 作者：Emre Aklan、Fatih Seker、Bekir Gencalioglu、Mehmet Batuhan Kaya、Yigit Serceoglu、
 Furkan Yavuz、Omer Burak Iskender、Burak Yaglioglu。已录用于 IEEE RAST 2026。
 
@@ -195,9 +195,9 @@ Furkan Yavuz、Omer Burak Iskender、Burak Yaglioglu。已录用于 IEEE RAST 20
 最不利方向是相邻两腿连线，力臂要再除 √2——这一步由下面 Kim 等与 NASA SP-2013-605
 两篇补上，不是我们自己拍的。
 
-> ⚠️ **本篇是 `docs/references/` 里唯一不可再分发的**：arXiv 非独占许可叠加
-> "© 2026 IEEE. Personal use permitted; other uses require IEEE permission"。
-> 存在私有仓库里自查属于个人使用；**仓库若要公开，必须先删这个文件**。见 §6。
+> ⚠️ **本篇不可再分发**：arXiv 非独占许可叠加 "© 2026 IEEE. Personal use permitted;
+> other uses require IEEE permission"。放进私有仓库本不违规，但**一旦进了 git 历史，
+> 日后要开源就得重写历史**——已列入 `.gitignore`，正文摘录留在上面就够用了。见 §6。
 
 ### Zupp · *NASA SP-2013-605 · Apollo Program — Lunar Module Touchdown Dynamics* **[已读原文]** · 📄 **本地有存**
 
@@ -334,24 +334,33 @@ used as a reference point for the landing"），6-DOF 非线性模型 + TVC，�
 
 ## 6. 再分发说明
 
-> ⚠️ **本仓库是私有仓库**（`LanceLRQ/falcon9-returning-simulator`，已核 `isPrivate: true`）。
-> `docs/references/` 下的原文仅供本项目自查，**不对外分发**。下表逐篇标注许可证——
-> **若本仓库将来要公开，标记为「仅个人使用」的文件必须先删除**。
+**只有许可证允许再分发的原文进 git。** 逐篇：
 
-| 文件 | 出处 | 许可证 | 公开时 |
+| 文件 | 出处 | 许可证 | 入库 |
 |---|---|---|---|
-| `arXiv-2504.11894-…-dispersion-control.pdf` | arXiv:2504.11894，Chen / Zhang / Li | **CC BY 4.0** | ✅ 可留 |
-| `MDPI-aerospace-08-00380-…-stability-…pdf` | *Aerospace* 8(12):380，Kim 等 | **CC BY 4.0** | ✅ 可留 |
-| `MDPI-processes-14-02458-…-lqr.pdf` | *Processes* 14(15):2458，Tariq 等 | **CC BY 4.0** | ✅ 可留 |
-| `NASA-SP-2013-605-…-apollo-…pdf` | NASA/SP-2013-605，Zupp | **美国政府作品，公有领域** | ✅ 可留 |
-| `arXiv-2604.23013-…-gnc-framework.pdf` | arXiv:2604.23013，Aklan 等 | arXiv 非独占 + © 2026 IEEE，**仅个人使用** | ❌ **必须删** |
+| `arXiv-2504.11894-…-dispersion-control.pdf` | arXiv:2504.11894，Chen / Zhang / Li | **CC BY 4.0** | ✅ |
+| `MDPI-aerospace-08-00380-…-stability-…pdf` | *Aerospace* 8(12):380，Kim 等 | **CC BY 4.0** | ✅ |
+| `MDPI-processes-14-02458-…-lqr.pdf` | *Processes* 14(15):2458，Tariq 等 | **CC BY 4.0** | ✅ |
+| `NASA-SP-2013-605-…-apollo-…pdf` | NASA/SP-2013-605，Zupp | **美国政府作品，公有领域** | ✅ |
+| `arXiv-2604.23013-…-gnc-framework.pdf` | arXiv:2604.23013，Aklan 等 | arXiv 非独占 + © 2026 IEEE，**仅个人使用** | 🚫 `.gitignore` |
 
-付费墙文章与机构库的作者接受稿仍然不入库——前者无权分发，后者的绿色开放获取授权
+**为什么最后一篇不入库**：本仓库目前是私有的（已核 `isPrivate: true`），放进去本不
+违规——IEEE 那句 "Personal use permitted" 覆盖这种用法。不入库是因为**不可逆**：
+一旦进了 git 历史，日后要开源就得 `git filter-repo` 重写历史 + 强推，所有克隆作废；
+而 `.gitignore` 是零成本的。它只有 2.2 MB，省不了空间，却是唯一会造成这个后果的
+文件，而正文该引的已逐句摘录在 §4。**"能放"和"该放"是两回事，判断依据是可逆性。**
+
+体积不是约束：GitHub 单文件 50 MiB 警告 / 100 MiB 阻断、仓库推荐 < 1 GB，私有仓库
+不另设更严限制。入库 4 篇后仓库约 29 MB，占推荐上限 3%，**不需要 Git LFS**——
+LFS 反而要求 clone 端装客户端、CI 额外配置，为 29 MB 付这个代价不划算。
+PDF 是已压缩二进制、git 做不了 delta，但归档件写一次不再改，是一次性开销。
+
+付费墙文章与机构库的作者接受稿同样不入库——前者无权分发，后者的绿色开放获取授权
 通常只覆盖作者机构自己托管。
 
 > ⚠️ **"在 arXiv 上"不等于"可以再分发"。** arXiv 默认的
 > [非独占许可](http://arxiv.org/licenses/nonexclusive-distrib/1.0/)只授权 arXiv 自己
 > 分发，作者保留其余权利；被期刊/会议录用后往往还叠加出版方的版权声明。
 > arXiv:2604.23013 就是这种情况（附 "© 2026 IEEE. Personal use permitted; other uses
-> require IEEE permission"）——**存入前逐篇核 abs 页底部的许可证，别看域名**。
+> require IEEE permission"）——**入库前逐篇核 abs 页底部的许可证，别看域名**。
 > 反过来，MDPI 与 NASA STI 的东西默认是可以留的，不必一刀切地拒绝入库。

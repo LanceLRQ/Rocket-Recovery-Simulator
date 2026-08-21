@@ -32,3 +32,17 @@ Thumbs.db
 # 测试
 coverage/
 *.local
+
+# 不可再分发的参考文献原文
+#
+# docs/references/ 下的原文按许可证分两类：CC BY 与美国政府公有领域的直接入库，
+# 而下面这篇是 arXiv 非独占许可叠加 "© 2026 IEEE. Personal use permitted; other
+# uses require IEEE permission"——只允许个人使用。
+#
+# 本仓库当前是私有的，放进去本不违规；不入库是因为**不可逆**：一旦进了 git 历史，
+# 日后要开源就得 git filter-repo 重写历史 + 强推，所有克隆作废。而它只有 2.2 MB，
+# 省不了空间，却是唯一会造成这个后果的文件。正文该引的已逐句摘录在 docs/07 §4，
+# PDF 留在本地自查即可。
+#
+# ⚠️ 再往 docs/references/ 加原文前，先核 abs 页底部的许可证（docs/07 §6 有清单）。
+docs/references/arXiv-2604.23013-lander-propulsion-gnc-framework.pdf
