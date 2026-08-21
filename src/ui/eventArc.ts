@@ -1,0 +1,351 @@
+/**
+ * 旋转自适应弧形事件轴。
+ *
+ * 几何与自适应窗口的推导、以及两处实测踩过的自激振荡坑，见
+ * docs/11-ui-c-deepening.md §3；本文件照抄 docs/ui-demo/index-v2.html 的
+ * `drawArc` / `targetWindow` / `measureLabels` / `clock` 实现，不重新推导。
+ *
+ * 当前时刻恒定锚在弧顶（θ=0），整条弧随任务时间推进"旋转"——节点因此在屏幕
+ * 上自动被拉开，不需要把标签分两层堆叠。
+ */
+
+import type { FlightEvent, Phase, RecoveryMode } from '@/types'
+import { ARC_PHASES, mergeTimeline, type ArcNode } from './nominalTimeline'
+import './eventArc.css'
+
+export interface EventArcPanel {
+  element: HTMLElement
+  /** 每帧调用。t 为任务时间 T+ (s) */
+  update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode): void
+  /** 折叠态下弧要停止自适应缩放（省算力），由外壳调用 */
+  setCollapsed(collapsed: boolean): void
+  dispose(): void
+}
+
+// ============================================================
+// 几何常量（契约 §5，数值与推导过程照抄，不得重新推导）
+// ============================================================
+
+const ARC = { CX: 780, R: 3000, TOP: 96, HALF: 0.235 } as const
+const ARC_CY = ARC.TOP + ARC.R
+/** 可视弧的弦长像素，约 1396 */
+const ARC_PX = 2 * ARC.R * Math.sin(ARC.HALF)
+/** 相邻标签要求的最小间距（像素） */
+const MIN_LABEL_PX = 118
+/**
+ * 前瞻窗半宽 (s)。必须 ≤ 最小窗口半宽 35 s（clamp 下限 70/2）——取 60 时
+ * 实测 t=108 就为一个画面外的 MECO(150) 提前放大，取 30 才对齐"事件进入
+ * 前瞻窗才触发放大"的语义。
+ */
+const LOOKAHEAD = 30
+const WINDOW_MIN = 70
+const WINDOW_MAX = 460
+/** 无相邻事件对可参考时的兜底间隔 (s)，与 demo 保持一致 */
+const FALLBACK_GAP = 160
+/** 低通滤波系数，避免窗口跳变 */
+const LOWPASS_ALPHA = 0.06
+/** 标签让位时两个标签中心之间的额外留白 (px) */
+const LABEL_GAP = 9
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+// ============================================================
+// 纯函数：自适应窗口
+// ============================================================
+
+/**
+ * 前瞻窗内相邻事件的最小间隔 (s)。
+ *
+ * ⚠️ 判据必须用**固定前瞻窗** `[tNow-LOOKAHEAD, tNow+LOOKAHEAD]` 与相邻事件
+ * 区间 `[times[i-1], times[i]]` 求交，绝不能用"与当前窗口的距离"——那会
+ * 自激振荡：窗口大 → 把远处密集对算进来 → 缩小 → 密集对又出了窗口 → 放大
+ * → 无限往复。固定前瞻窗只依赖 `tNow` 这一个自变量，天然无状态、无历史
+ * 依赖，不存在振荡的输入条件。
+ */
+export function computeMinGap(
+  times: readonly number[],
+  tNow: number,
+  lookahead: number = LOOKAHEAD,
+): number {
+  const lo = tNow - lookahead
+  const hi = tNow + lookahead
+  let minGap = Infinity
+  const sorted = [...times].sort((a, b) => a - b)
+  for (let i = 1; i < sorted.length; i++) {
+    const a = sorted[i - 1]!
+    const b = sorted[i]!
+    if (b >= lo && a <= hi) minGap = Math.min(minGap, b - a)
+  }
+  return Number.isFinite(minGap) ? minGap : FALLBACK_GAP
+}
+
+/** 由最小间隔换算出目标窗口宽度 (s)，让该间隔在屏幕上不小于 MIN_LABEL_PX。 */
+export function computeTargetWindow(
+  minGap: number,
+  arcPx: number = ARC_PX,
+  minLabelPx: number = MIN_LABEL_PX,
+): number {
+  return clamp((minGap * arcPx) / minLabelPx, WINDOW_MIN, WINDOW_MAX)
+}
+
+/** 一阶低通：让窗口宽度平滑趋近目标值，避免逐帧跳变。 */
+export function lowPassStep(current: number, target: number, alpha: number = LOWPASS_ALPHA): number {
+  return current + (target - current) * alpha
+}
+
+/** 当前时刻恒在弧顶（θ=0），事件时刻按窗口线性映射到角度。 */
+export function thetaOf(t: number, tNow: number, winSec: number, half: number = ARC.HALF): number {
+  return ((t - tNow) / (winSec / 2)) * half
+}
+
+/** 极坐标（角度 θ，弧心在上方 ARC.CY 处）转 SVG 像素坐标。 */
+export function arcPoint(theta: number, r: number = ARC.R, cx: number = ARC.CX, cy: number = ARC_CY): {
+  x: number
+  y: number
+} {
+  return { x: cx + r * Math.sin(theta), y: cy - r * Math.cos(theta) }
+}
+
+// ============================================================
+// 纯函数：标签让位
+// ============================================================
+
+export interface LabelCandidate {
+  id: string
+  /** 距当前时刻的角度，用于按"近者优先"排序 */
+  theta: number
+  /** 标签在屏幕上的像素 x 坐标 */
+  x: number
+  /** 标签半宽（像素） */
+  halfWidth: number
+}
+
+/**
+ * 标签避让：点永远画在真实位置，标签碰撞时让位，离当前时刻越近的优先保留。
+ * 不做分环堆叠——旋转弧上分两层会让读者误以为第二层的点不在同一条弧上。
+ */
+export function pickShownLabels(
+  candidates: readonly LabelCandidate[],
+  gap: number = LABEL_GAP,
+): Set<string> {
+  const ordered = [...candidates].sort((a, b) => Math.abs(a.theta) - Math.abs(b.theta))
+  const shown: Array<{ x: number; halfWidth: number }> = []
+  const result = new Set<string>()
+  for (const cand of ordered) {
+    const collides = shown.some((s) => Math.abs(s.x - cand.x) < s.halfWidth + cand.halfWidth + gap)
+    if (collides) continue
+    shown.push({ x: cand.x, halfWidth: cand.halfWidth })
+    result.add(cand.id)
+  }
+  return result
+}
+
+// ============================================================
+// 弧心时钟
+// ============================================================
+
+/** T+HH:MM:SS，负数与非法值一律钉在 0（demo 的 clock()）。 */
+export function formatClock(seconds: number): string {
+  const s = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0
+  const hh = Math.floor(s / 3600)
+  const mm = Math.floor(s / 60) % 60
+  const ss = s % 60
+  return [hh, mm, ss].map((n) => String(n).padStart(2, '0')).join(':')
+}
+
+/** 当前任务名小字：最后一个已经过去的节点标签，尚未起飞时用第一个节点。 */
+function currentTaskLabel(nodes: readonly ArcNode[], tNow: number): string {
+  let label = nodes[0]?.label ?? ''
+  for (const node of nodes) {
+    if (node.t <= tNow) label = node.label
+  }
+  return label
+}
+
+// ============================================================
+// DOM 工厂
+// ============================================================
+
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
+function svgEl<K extends keyof SVGElementTagNameMap>(
+  parent: SVGElement,
+  tag: K,
+  className?: string,
+): SVGElementTagNameMap[K] {
+  const node = document.createElementNS(SVG_NS, tag) as SVGElementTagNameMap[K]
+  if (className) node.setAttribute('class', className)
+  parent.appendChild(node)
+  return node
+}
+
+/** 两点间沿 ARC.R 的圆弧路径（SVG arc 命令），角度先钉到可视范围内。 */
+function arcSegmentPath(theta0: number, theta1: number): string {
+  const a = arcPoint(clamp(theta0, -ARC.HALF, ARC.HALF))
+  const b = arcPoint(clamp(theta1, -ARC.HALF, ARC.HALF))
+  return `M ${a.x} ${a.y} A ${ARC.R} ${ARC.R} 0 0 1 ${b.x} ${b.y}`
+}
+
+interface NodeVisual {
+  phase: Phase
+  dot: SVGCircleElement
+  text: SVGTextElement
+  /** 标签实测像素宽度，未测出前为 0（回退按字符数估算） */
+  width: number
+}
+
+export function createEventArc(): EventArcPanel {
+  const element = document.createElement('div')
+  element.className = 'ui-arc'
+
+  const svg = document.createElementNS(SVG_NS, 'svg')
+  svg.setAttribute('class', 'ui-arc__svg')
+  svg.setAttribute('viewBox', `0 ${ARC.TOP - 40} 1560 160`)
+  svg.setAttribute('preserveAspectRatio', 'xMidYMin meet')
+  element.appendChild(svg)
+
+  const arcBase = svgEl(svg, 'path', 'ui-arc__base')
+  const arcRun = svgEl(svg, 'path', 'ui-arc__run')
+  const cursor = svgEl(svg, 'path', 'ui-arc__cursor')
+  const cursorDot = svgEl(svg, 'circle', 'ui-arc__cursor-dot')
+  cursorDot.setAttribute('r', '4.6')
+
+  const nodes: NodeVisual[] = ARC_PHASES.map((phase) => {
+    const dot = svgEl(svg, 'circle', 'ui-arc__dot')
+    dot.setAttribute('r', '3.2')
+    const text = svgEl(svg, 'text', 'ui-arc__label')
+    return { phase, dot, text, width: 0 }
+  })
+
+  const clock = document.createElement('div')
+  clock.className = 'ui-arc__clock'
+  const clockTime = document.createElement('div')
+  clockTime.className = 'ui-arc__clock-time'
+  clockTime.textContent = 'T+00:00:00'
+  const clockTask = document.createElement('div')
+  clockTask.className = 'ui-arc__clock-task'
+  clock.appendChild(clockTime)
+  clock.appendChild(clockTask)
+  element.appendChild(clock)
+
+  let collapsed = false
+  let winSec = computeTargetWindow(computeMinGap([], 0))
+  let labelsMeasured = false
+  // 记录上一次真正推进过窗口平滑的时刻。低通滤波每调用一次就朝目标值挪一步，
+  // 若不加这道门，同一个 t 被连续 update() 两次（幂等性断言正是这么测的）
+  // winSec 会继续往目标滑，第二次渲染结果就会和第一次不一样——这不是画面
+  // 意义上的"动画"，只是滤波器还没收敛，必须按 t 是否真的前进来门控。
+  let lastWindowT: number | null = null
+
+  /**
+   * 标签宽度实测一次（等字体到位后再测，避免用系统默认字体的宽度）。
+   * jsdom 没有 `getComputedTextLength`，退回按字符数估算——与 demo 同一常数。
+   */
+  function measureLabels(): void {
+    for (const node of nodes) {
+      const label = node.text.textContent ?? ''
+      try {
+        node.width = node.text.getComputedTextLength()
+      } catch {
+        node.width = label.length * 6.4
+      }
+    }
+    labelsMeasured = true
+  }
+
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    document.fonts.ready.then(() => measureLabels()).catch(() => measureLabels())
+  }
+
+  function updateClock(t: number, arcNodes: readonly ArcNode[]): void {
+    clockTime.textContent = `T+${formatClock(t)}`
+    clockTask.textContent = currentTaskLabel(arcNodes, t)
+  }
+
+  function update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode): void {
+    const arcNodes = mergeTimeline(events, recoveryMode)
+    const byPhase = new Map(arcNodes.map((n) => [n.phase, n] as const))
+
+    // 折叠态停止自适应缩放：不重算窗口、不重画节点/标签，只保留时钟——
+    // 这是折叠态"省算力"的全部内容，弧本身在折叠时也不可见。
+    if (collapsed) {
+      updateClock(t, arcNodes)
+      return
+    }
+
+    if (!labelsMeasured) {
+      // 字体尚未就绪时先用字符数估算兜底，字体到位后 document.fonts.ready
+      // 的回调会重测一次并覆盖。
+      for (const node of nodes) node.width = (byPhase.get(node.phase)?.label.length ?? 0) * 6.4
+    }
+    for (const node of nodes) {
+      node.text.textContent = byPhase.get(node.phase)?.label ?? node.phase
+    }
+
+    if (t !== lastWindowT) {
+      const times = arcNodes.map((n) => n.t)
+      const target = computeTargetWindow(computeMinGap(times, t))
+      winSec = lowPassStep(winSec, target)
+      lastWindowT = t
+    }
+
+    const touchdown = byPhase.get('TOUCHDOWN')?.t ?? 0
+    arcBase.setAttribute('d', arcSegmentPath(thetaOf(0, t, winSec), thetaOf(touchdown, t, winSec)))
+    const runEnd = Math.min(t, touchdown)
+    arcRun.setAttribute('d', arcSegmentPath(thetaOf(0, t, winSec), thetaOf(runEnd, t, winSec)))
+    arcRun.style.display = t > 0 ? '' : 'none'
+
+    const head = arcPoint(0)
+    cursor.setAttribute('d', `M ${head.x} ${head.y - 9} L ${head.x} ${head.y + 9}`)
+    cursorDot.setAttribute('cx', String(head.x))
+    cursorDot.setAttribute('cy', String(head.y))
+
+    const candidates: LabelCandidate[] = []
+    const thetaByPhase = new Map<Phase, number>()
+    for (const node of nodes) {
+      const theta = thetaOf(byPhase.get(node.phase)?.t ?? 0, t, winSec)
+      thetaByPhase.set(node.phase, theta)
+      if (Math.abs(theta) > ARC.HALF * 1.02) continue
+      const half = (node.width || node.text.textContent!.length * 6.4) / 2
+      const { x } = arcPoint(theta, ARC.R + 21)
+      candidates.push({ id: node.phase, theta, x, halfWidth: half })
+    }
+    const shown = pickShownLabels(candidates)
+
+    for (const node of nodes) {
+      const arcNode = byPhase.get(node.phase)
+      const theta = thetaByPhase.get(node.phase) ?? 0
+      const withinArc = Math.abs(theta) <= ARC.HALF * 1.02
+      const fade = withinArc ? clamp((ARC.HALF * 1.02 - Math.abs(theta)) / (ARC.HALF * 0.24), 0, 1) : 0
+      const dotPoint = arcPoint(theta)
+
+      node.dot.setAttribute('cx', String(dotPoint.x))
+      node.dot.setAttribute('cy', String(dotPoint.y))
+      node.dot.classList.toggle('ui-arc__dot--actual', Boolean(arcNode?.actual))
+      node.dot.classList.toggle('ui-arc__dot--done', t >= (arcNode?.t ?? Infinity))
+      node.dot.style.opacity = withinArc ? String(fade) : '0'
+
+      const labelPoint = arcPoint(theta, ARC.R + 21)
+      node.text.setAttribute('x', String(labelPoint.x))
+      node.text.setAttribute('y', String(labelPoint.y))
+      node.text.setAttribute('transform', `rotate(${(theta * 180) / Math.PI} ${labelPoint.x} ${labelPoint.y})`)
+      node.text.classList.toggle('ui-arc__label--done', t >= (arcNode?.t ?? Infinity))
+      node.text.style.opacity = withinArc && shown.has(node.phase) ? String(fade) : '0'
+    }
+
+    updateClock(t, arcNodes)
+  }
+
+  function setCollapsed(next: boolean): void {
+    collapsed = next
+    element.classList.toggle('ui-arc--collapsed', next)
+  }
+
+  function dispose(): void {
+    element.remove()
+  }
+
+  return { element, update, setCollapsed, dispose }
+}

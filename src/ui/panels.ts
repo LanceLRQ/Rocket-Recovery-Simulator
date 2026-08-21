@@ -16,6 +16,8 @@ import type {
 } from '@/types'
 import type { StopReason } from '@/sim/simulation'
 import { RAD } from '@/core/math'
+import { createTickScale, type TickScale } from './gauges'
+import './readouts.css'
 
 const PLACEHOLDER = '—'
 
@@ -50,23 +52,30 @@ export const PHASE_LABELS: Record<Phase, string> = {
   FAILED: '失败',
 }
 
-/** 阶段配色，供决策日志着色、图表阶段分界线共用。深色主题下需保证可读对比度。 */
+/**
+ * 阶段配色，供决策日志着色、图表阶段分界线共用。
+ *
+ * **是一条从暗到亮的单色阶梯，不是彩虹**：全页零强调色，橙只留给异常，所以阶段
+ * 进展用明度而非色相表达——越接近触地越亮，`FAILED` 是唯一的橙。此前每个阶段
+ * 各占一个色相（蓝/青/黄/绿/紫），那套值经由决策日志与图表分界线两条路把旧主题
+ * 漏进画面，实测图表 canvas 里采到 `#4F9DFF` 等四种旧色。
+ */
 export const PHASE_COLORS: Record<Phase, string> = {
-  PRELAUNCH: '#6b7684',
-  LIFTOFF: '#4f9dff',
-  PITCH_KICK: '#4f9dff',
-  GRAVITY_TURN: '#3ad6d0',
-  MECO: '#e8c34a',
-  SEPARATION: '#e8c34a',
-  FLIP: '#f0954a',
-  BOOSTBACK: '#f0954a',
-  COAST: '#8f8fe0',
-  ENTRY_BURN: '#f0954a',
-  AERO_DESCENT: '#5ad86b',
-  LANDING_BURN: '#5ad86b',
-  LEG_DEPLOY: '#5ad86b',
-  TOUCHDOWN: '#5ad86b',
-  FAILED: '#ff5c5c',
+  PRELAUNCH: '#4a545f',
+  LIFTOFF: '#6e7a88',
+  PITCH_KICK: '#6e7a88',
+  GRAVITY_TURN: '#828d99',
+  MECO: '#96a0aa',
+  SEPARATION: '#96a0aa',
+  FLIP: '#a5aeb7',
+  BOOSTBACK: '#a5aeb7',
+  COAST: '#b9c0c7',
+  ENTRY_BURN: '#c8ced4',
+  AERO_DESCENT: '#d7dbe0',
+  LANDING_BURN: '#e6e9ec',
+  LEG_DEPLOY: '#f2f4f5',
+  TOUCHDOWN: '#ffffff',
+  FAILED: '#ff8a1e',
 }
 
 const VERDICT_LABELS: Record<TouchdownVerdict, string> = {
@@ -170,7 +179,13 @@ export interface AttitudePanel {
 export function createAttitudePanel(): AttitudePanel {
   const { element, body } = section('姿态')
 
-  const pitch = valueRow(body, '俯仰', '°')
+  // 俯仰 / 攻角是姿态里最需要"一眼看出偏离量级"的两项，doc 10 §1 症状 3
+  // 点名的正是这里——纯文本行给不出量程感，改用带 tick 的标尺。
+  const pitch = createTickScale({ label: '俯仰', min: -90, max: 90, unit: '°' })
+  body.appendChild(pitch.element)
+  const aoa = createTickScale({ label: '攻角', min: -20, max: 20, unit: '°' })
+  body.appendChild(aoa.element)
+
   const yaw = valueRow(body, '偏航', '°')
   const roll = valueRow(body, '滚转', '°')
   // 体轴约定（docs/03 第 2 节）：+X 沿箭体轴指向头部即滚转轴；
@@ -178,16 +193,18 @@ export function createAttitudePanel(): AttitudePanel {
   const wRoll = valueRow(body, '滚转角速度', '°/s')
   const wPitch = valueRow(body, '俯仰角速度', '°/s')
   const wYaw = valueRow(body, '偏航角速度', '°/s')
-  const aoa = valueRow(body, '攻角', '°')
 
   function update(state: VehicleState, derived: DerivedState): void {
-    pitch.textContent = formatDegrees(derived.pitch, 1)
+    const pitchDeg = derived.pitch * RAD
+    pitch.set(Number.isFinite(pitchDeg) ? pitchDeg : NaN)
+    const aoaDeg = derived.aoa * RAD
+    aoa.set(Number.isFinite(aoaDeg) ? aoaDeg : NaN)
+
     yaw.textContent = formatDegrees(derived.yaw, 1)
     roll.textContent = formatDegrees(derived.roll, 1)
     wRoll.textContent = formatDegrees(state.w.x, 1)
     wPitch.textContent = formatDegrees(state.w.y, 1)
     wYaw.textContent = formatDegrees(state.w.z, 1)
-    aoa.textContent = formatDegrees(derived.aoa, 2)
   }
 
   return { element, update }
@@ -200,6 +217,8 @@ export function createAttitudePanel(): AttitudePanel {
 export interface EnginePanel {
   element: HTMLElement
   update(actuator: ActuatorState): void
+  /** 节流标尺的限值刻度可由用户改的节流下限（SimConfig.throttleMin）重建。 */
+  setThrottleLimit(limitPct: number | null): void
 }
 
 /**
@@ -263,7 +282,12 @@ export function createEnginePanel(): EnginePanel {
   const enginesFiringText = el('div', 'ui-engine-count', PLACEHOLDER)
   body.appendChild(enginesFiringText)
 
-  const throttle = progressBar(body, '节流')
+  // 节流标尺：斜线禁区标出 throttleMin，指令被夹到下限时指针转橙——
+  // 这是"约束饱和"这个全局唯一橙色用途在发动机面板上的落地。
+  const throttle: TickScale = createTickScale({ label: '节流', min: 0, max: 100, unit: '%' })
+  body.appendChild(throttle.element)
+  let throttleLimitPct: number | null = null
+
   const gimbalPitch = valueRow(body, 'TVC 俯仰', '°')
   const gimbalYaw = valueRow(body, 'TVC 偏航', '°')
 
@@ -289,8 +313,10 @@ export function createEnginePanel(): EnginePanel {
     enginesFiringText.textContent = `点火 ${actuator.enginesFiring} / 9 台`
 
     const throttlePct = Number.isFinite(actuator.throttleActual) ? actuator.throttleActual * 100 : NaN
-    throttle.fill.style.width = `${Number.isFinite(throttlePct) ? Math.max(0, Math.min(100, throttlePct)) : 0}%`
-    throttle.text.textContent = `${formatNumber(throttlePct, 0)}%`
+    // 指令被夹到下限的判据：实际节流已经压在限值上（留 0.1% 的浮点容差）。
+    const pinnedToFloor =
+      throttleLimitPct !== null && Number.isFinite(throttlePct) && throttlePct <= throttleLimitPct + 0.1
+    throttle.set(throttlePct, pinnedToFloor)
 
     gimbalPitch.textContent = formatDegrees(actuator.gimbalPitch, 2)
     gimbalYaw.textContent = formatDegrees(actuator.gimbalYaw, 2)
@@ -312,7 +338,12 @@ export function createEnginePanel(): EnginePanel {
     gridfinDeploy.text.textContent = `${formatNumber(finPct, 0)}%`
   }
 
-  return { element, update }
+  function setThrottleLimit(limitPct: number | null): void {
+    throttleLimitPct = limitPct
+    throttle.setLimit(limitPct)
+  }
+
+  return { element, update, setThrottleLimit }
 }
 
 // ============================================================

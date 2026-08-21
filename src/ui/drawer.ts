@@ -1,0 +1,123 @@
+/**
+ * 工程抽屉：图表 / 参数 / 设置 三个 Tab。
+ *
+ * 抽屉本身不产生新的展示逻辑——三个 Tab 分别原样承载别的模块已经测试过的实现：
+ * 图表（charts.ts）+ 决策日志（decisionLog.ts）、遥测/姿态/发动机三面板
+ * （panels.ts，姿态与节流的刻度标尺已由 panels.ts 内部接到 gauges.ts）、
+ * 参数编辑器（paramEditor.ts，含驳船布放解算按钮）。本文件只做两件事：
+ * 把这些模块的 DOM 挂进对应 Tab，以及在 update() 里把快照转发给它们。
+ *
+ * Tab 切换是纯 CSS 显隐（`ui-drawer__pane--active`），三个 Tab 的 DOM 全程都在，
+ * 不会重建——重建会打断 charts 的 canvas 与决策日志的滚动位置。
+ */
+
+import type { SimConfig } from '@/types'
+import type { UiCallbacks, UiSnapshot } from './index'
+import { createChartsPanel } from './charts'
+import { createDecisionLogPanel } from './decisionLog'
+import { createParamEditorPanel } from './paramEditor'
+import { createAttitudePanel, createEnginePanel, createTelemetryPanel } from './panels'
+import './drawer.css'
+
+export interface DrawerPanel {
+  element: HTMLElement
+  update(snapshot: UiSnapshot): void
+  dispose(): void
+}
+
+type TabId = 'charts' | 'params' | 'settings'
+
+const TAB_DEFS: ReadonlyArray<{ id: TabId; label: string }> = [
+  { id: 'charts', label: '01 图表' },
+  { id: 'params', label: '02 参数' },
+  { id: 'settings', label: '03 设置' },
+]
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag)
+  if (className) node.className = className
+  return node
+}
+
+export function createDrawer(initialConfig: SimConfig, callbacks: UiCallbacks): DrawerPanel {
+  // 这一层是 aside.ui-drawer（外壳的定位/宽度/折叠动画由装配层的 ui.css 负责）
+  // 的内容容器，填满外壳，自己只管 Tab 布局。
+  const element = el('div', 'ui-drawer__panel')
+
+  const tabsBar = el('div', 'ui-drawer__tabs')
+  element.appendChild(tabsBar)
+
+  const panes = el('div', 'ui-drawer__panes')
+  element.appendChild(panes)
+
+  const tabButtons = new Map<TabId, HTMLButtonElement>()
+  const paneEls = new Map<TabId, HTMLElement>()
+
+  function setActive(tab: TabId): void {
+    for (const [id, btn] of tabButtons) btn.classList.toggle('ui-drawer__tab--active', id === tab)
+    for (const [id, pane] of paneEls) pane.classList.toggle('ui-drawer__pane--active', id === tab)
+  }
+
+  for (const def of TAB_DEFS) {
+    const btn = el('button', 'ui-drawer__tab')
+    btn.type = 'button'
+    btn.textContent = def.label
+    btn.addEventListener('click', () => setActive(def.id))
+    tabsBar.appendChild(btn)
+    tabButtons.set(def.id, btn)
+
+    const pane = el('div', 'ui-drawer__pane')
+    panes.appendChild(pane)
+    paneEls.set(def.id, pane)
+  }
+
+  setActive('charts')
+
+  // ---- 01 图表：原样承载 charts + 决策日志 ----
+  const chartsPane = paneEls.get('charts')!
+  const chartsPanel = createChartsPanel()
+  const decisionLogPanel = createDecisionLogPanel()
+  chartsPane.appendChild(chartsPanel.element)
+  chartsPane.appendChild(decisionLogPanel.element)
+
+  // ---- 02 参数：密集读数行。三面板已经是"遥测 10 项 + 姿态 + 执行机构"的
+  // 现成实现，姿态/节流的刻度标尺是 panels.ts 内部接的 gauges.ts——本模块
+  // 不直接消费 gauges.ts，避免和左浮层的标尺抢同一处实现。----
+  const paramsPane = paneEls.get('params')!
+  const telemetryPanel = createTelemetryPanel()
+  const attitudePanel = createAttitudePanel()
+  const enginePanel = createEnginePanel()
+  paramsPane.appendChild(telemetryPanel.element)
+  paramsPane.appendChild(attitudePanel.element)
+  paramsPane.appendChild(enginePanel.element)
+
+  // 节流限值刻度只在真的变化时重建（EnginePanel.setThrottleLimit 内部会拆装
+  // DOM），不能每帧都调——否则 60 fps 下的重建违背"update() 不重建 DOM"的铁律。
+  let lastThrottleLimitPct: number | null = null
+
+  // ---- 03 设置：原样承载参数编辑器（含驳船布放解算按钮） ----
+  const settingsPane = paneEls.get('settings')!
+  const paramEditorPanel = createParamEditorPanel(initialConfig, callbacks)
+  settingsPane.appendChild(paramEditorPanel.element)
+
+  function update(snapshot: UiSnapshot): void {
+    chartsPanel.update(snapshot.telemetry, snapshot.config.landingEngineCount)
+    decisionLogPanel.update(snapshot.telemetry.decisions())
+
+    telemetryPanel.update(snapshot.state, snapshot.derived)
+    attitudePanel.update(snapshot.state, snapshot.derived)
+    enginePanel.update(snapshot.actuator)
+
+    const throttleLimitPct = snapshot.config.throttleMin * 100
+    if (lastThrottleLimitPct === null || Math.abs(lastThrottleLimitPct - throttleLimitPct) > 1e-9) {
+      enginePanel.setThrottleLimit(throttleLimitPct)
+      lastThrottleLimitPct = throttleLimitPct
+    }
+  }
+
+  function dispose(): void {
+    chartsPanel.dispose()
+  }
+
+  return { element, update, dispose }
+}

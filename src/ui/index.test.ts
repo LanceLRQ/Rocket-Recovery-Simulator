@@ -151,7 +151,11 @@ describe('createUi', () => {
     const ui = createUi(container, defaultSimConfig(), makeCallbacks())
 
     expect(container.contains(ui.viewportElement)).toBe(true)
-    expect(container.querySelector('.ui-statusbar')).not.toBeNull()
+    // 顶栏容器改名为 .ui-top（原 .ui-statusbar 现在是挂在顶栏里的子元素，
+    // 承接原有的终局横幅/徽标逻辑，见 index.ts 的 createStatusBar 调用处）。
+    expect(container.querySelector('.ui-top')).not.toBeNull()
+    // 四张图表现在挂在工程抽屉的"图表"Tab 里（drawer.ts，D 负责），
+    // 类名契约锁定不许改，跨模块合流后才能实际渲染出来。
     expect(container.querySelectorAll('.ui-chart__canvas').length).toBe(4)
   })
 

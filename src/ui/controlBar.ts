@@ -55,13 +55,19 @@ function button(className: string, text: string): HTMLButtonElement {
 export function createControlBar(callbacks: UiCallbacks): ControlBarPanel {
   const element = el('div', 'ui-controlbar')
 
+  // 角标（data-hint，CSS ::after 渲染）标出对应的键盘快捷键，对齐仪器面板
+  // "按键刻字"的语言（drawer.css）。放进 data 属性而非按钮文案，是因为
+  // controlBar.test.ts 对按钮文案有逐字断言，混进文案会踩碎那些断言。
   const playButton = button('ui-button ui-button--primary ui-controlbar__play', '▶ 开始')
+  playButton.dataset.hint = 'SPACE'
   playButton.addEventListener('click', () => callbacks.onTogglePause())
 
   const stepButton = button('ui-button', `单步 +${STEP_SECONDS}s`)
+  stepButton.dataset.hint = '→'
   stepButton.addEventListener('click', () => callbacks.onStep())
 
   const resetButton = button('ui-button', '重跑')
+  resetButton.dataset.hint = 'R'
   resetButton.addEventListener('click', () => callbacks.onReset())
 
   element.appendChild(playButton)

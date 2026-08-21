@@ -1,0 +1,240 @@
+/*
+ * 左浮层制导四项 + 剖面 sparkline + 底部胶囊读数 + gauges.ts 的标尺样式。
+ * 消费 .ui-root 上由外壳定义的 CSS 变量，不在此定义新变量、不引入新强调色。
+ *
+ * panels.ts 那几个面板（.ui-panel / .ui-row / .ui-engine-* / .ui-progress-*）
+ * 的样式**不在这里**，在 drawer.css：它们只渲染在抽屉里，样式跟着渲染位置走。
+ * 两处各写一份会因打包顺序决定谁生效，取值又不一致——本文件曾经重复定义过
+ * 这 20 个选择器，已删除。
+ */
+
+.ui-readouts-left {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  pointer-events: none; /* 浮层不挡取景与鼠标交互 */
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+}
+
+/* ---- 制导四项 ---- */
+
+.ui-guidance {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ui-guidance__row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 1px 0;
+  border-top: 1px solid var(--hair-3, rgba(255, 255, 255, 0.04));
+}
+
+.ui-guidance__row:first-child {
+  border-top: none;
+}
+
+.ui-guidance__label {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2, #b9c0c7);
+  min-width: 64px;
+}
+
+.ui-guidance__value {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink, #fff);
+}
+
+.ui-guidance__unit {
+  font-size: 9px;
+  color: var(--ink-3, #6e7a88);
+}
+
+/* 约束饱和：唯一橙色用途之一。 */
+.ui-guidance__row--alert .ui-guidance__value {
+  color: var(--alert, #ff8a1e);
+}
+
+/* ---- 剖面 sparkline ---- */
+
+.ui-sparklines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ui-sparkline {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ui-sparkline__label {
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3, #6e7a88);
+}
+
+.ui-sparkline__canvas {
+  width: 180px;
+  height: 28px;
+  display: block;
+}
+
+/* ---- 胶囊读数 ---- */
+
+.ui-capsules {
+  display: flex;
+  gap: 12px;
+  pointer-events: none;
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+}
+
+/* 无填充、无圆角卡片、无阴影——只有 1px 描边，对齐实拍直播叠层。 */
+.ui-capsule {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 18px;
+  border: 1px solid var(--hair, rgba(255, 255, 255, 0.16));
+  border-radius: 999px;
+  background: transparent;
+}
+
+.ui-capsule__label {
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  color: var(--ink-2, #b9c0c7);
+}
+
+.ui-capsule__value {
+  font-size: 26px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink, #fff);
+  line-height: 1.1;
+}
+
+.ui-capsule__unit {
+  font-size: 9px;
+  color: var(--ink-3, #6e7a88);
+}
+
+/* ============================================================
+ * gauges.ts：带 tick 的标尺
+ * ============================================================ */
+
+.ui-gauge {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+}
+
+.ui-gauge__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.ui-gauge__label {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2, #b9c0c7);
+}
+
+.ui-gauge__value {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink, #fff);
+}
+
+.ui-gauge__value--alert {
+  color: var(--alert, #ff8a1e);
+}
+
+.ui-gauge__track {
+  position: relative;
+  height: 16px;
+  border-top: 1px solid var(--hair, rgba(255, 255, 255, 0.16));
+  border-bottom: 1px solid var(--hair, rgba(255, 255, 255, 0.16));
+}
+
+.ui-gauge__tick {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 4px;
+  background: var(--hair-2, rgba(255, 255, 255, 0.08));
+  transform: translateX(-0.5px);
+}
+
+.ui-gauge__tick--major {
+  height: 7px;
+  background: var(--hair, rgba(255, 255, 255, 0.16));
+}
+
+.ui-gauge__endlabel {
+  position: absolute;
+  bottom: -12px;
+  font-size: 8px;
+  color: var(--ink-3, #6e7a88);
+  transform: translateX(-50%);
+}
+
+.ui-gauge__endlabel--min {
+  left: 0;
+  transform: none;
+}
+
+.ui-gauge__endlabel--max {
+  right: 0;
+  left: auto;
+  transform: none;
+}
+
+/* 限值禁区：斜线阴影带，节流下限一类不可用区间。 */
+.ui-gauge__limit-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--hair-2, rgba(255, 255, 255, 0.08)) 0,
+    var(--hair-2, rgba(255, 255, 255, 0.08)) 2px,
+    transparent 2px,
+    transparent 6px
+  );
+  pointer-events: none;
+}
+
+.ui-gauge__limit-label {
+  position: absolute;
+  top: -13px;
+  font-size: 8px;
+  color: var(--alert, #ff8a1e);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.ui-gauge__needle {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  background: var(--ink, #fff);
+  transform: translateX(-1px);
+  transition: left 60ms linear;
+}
+
+.ui-gauge__needle--alert {
+  background: var(--alert, #ff8a1e);
+}

@@ -185,13 +185,13 @@ function clearAndFrame(
   height: number,
 ): { plotLeft: number; plotTop: number; plotWidth: number; plotHeight: number } {
   ctx.clearRect(0, 0, width, height)
-  ctx.fillStyle = '#0c1118'
+  ctx.fillStyle = '#000000'
   ctx.fillRect(0, 0, width, height)
   const plotLeft = MARGIN.left
   const plotTop = MARGIN.top
   const plotWidth = Math.max(1, width - MARGIN.left - MARGIN.right)
   const plotHeight = Math.max(1, height - MARGIN.top - MARGIN.bottom)
-  ctx.strokeStyle = '#26313f'
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)'
   ctx.lineWidth = 1
   ctx.strokeRect(plotLeft + 0.5, plotTop + 0.5, plotWidth, plotHeight)
   return { plotLeft, plotTop, plotWidth, plotHeight }
@@ -206,7 +206,7 @@ function drawAxisLabels(
   yMax: number,
   formatY: (v: number) => string,
 ): void {
-  ctx.fillStyle = '#7d8894'
+  ctx.fillStyle = '#6e7a88'
   ctx.font = '9px "JetBrains Mono", "Cascadia Code", Consolas, monospace'
   ctx.textAlign = 'right'
   ctx.textBaseline = 'middle'
@@ -280,7 +280,7 @@ export function createChartsPanel(): ChartsPanel {
     for (const event of events) {
       const x = scaleX(event.t)
       ctx.save()
-      ctx.strokeStyle = PHASE_COLORS[event.phase] ?? '#556'
+      ctx.strokeStyle = PHASE_COLORS[event.phase] ?? 'rgba(255, 255, 255, 0.16)'
       ctx.globalAlpha = 0.6
       ctx.setLineDash([2, 3])
       ctx.beginPath()
@@ -291,7 +291,7 @@ export function createChartsPanel(): ChartsPanel {
     }
 
     const points = samples.map((s) => ({ x: scaleX(s.t), y: scaleY(s.derived.altitude) }))
-    drawPolyline(ctx, points, '#4f9dff')
+    drawPolyline(ctx, points, '#ffffff')
     drawAxisLabels(ctx, plotLeft, plotTop, plotHeight, aMin, aMax, (v) => `${Math.round(v)}m`)
   }
 
@@ -314,8 +314,8 @@ export function createChartsPanel(): ChartsPanel {
       x: scaleX(p.altitude),
       y: scaleY(p.speed),
     })
-    drawPolyline(ctx, series.boundary.map(toPixels), '#ff9f45', 1.5, [5, 4])
-    drawPolyline(ctx, series.trajectory.map(toPixels), '#3ad6d0')
+    drawPolyline(ctx, series.boundary.map(toPixels), '#ff8a1e', 1.5, [5, 4])
+    drawPolyline(ctx, series.trajectory.map(toPixels), '#ffffff')
     drawAxisLabels(ctx, plotLeft, plotTop, plotHeight, vMin, vMax, (v) => `${Math.round(v)}m/s`)
   }
 
@@ -335,7 +335,7 @@ export function createChartsPanel(): ChartsPanel {
     for (const pct of [throttleMinPct, throttleMaxPct]) {
       const y = scaleY(pct)
       ctx.save()
-      ctx.strokeStyle = '#556'
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)'
       ctx.globalAlpha = 0.7
       ctx.setLineDash([3, 3])
       ctx.beginPath()
@@ -349,7 +349,7 @@ export function createChartsPanel(): ChartsPanel {
       x: scaleX(s.t),
       y: scaleY(s.actuator.throttleActual * 100),
     }))
-    drawPolyline(ctx, points, '#5ad86b')
+    drawPolyline(ctx, points, '#ffffff')
     drawAxisLabels(ctx, plotLeft, plotTop, plotHeight, 0, 100, (v) => `${Math.round(v)}%`)
   }
 
@@ -370,7 +370,7 @@ export function createChartsPanel(): ChartsPanel {
       x: scaleX(s.t),
       y: scaleY(s.derived.dynamicPressure / 1000),
     }))
-    drawPolyline(ctx, points, '#e8c34a')
+    drawPolyline(ctx, points, '#ffffff')
 
     let maxIndex = 0
     for (let i = 1; i < qs.length; i++) {
@@ -381,7 +381,7 @@ export function createChartsPanel(): ChartsPanel {
       const x = scaleX(maxQSample.t)
       const y = scaleY(qs[maxIndex]!)
       ctx.save()
-      ctx.fillStyle = '#ff5c5c'
+      ctx.fillStyle = '#ff8a1e'
       ctx.beginPath()
       ctx.arc(x, y, 2.5, 0, Math.PI * 2)
       ctx.fill()

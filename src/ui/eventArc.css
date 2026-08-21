@@ -1,0 +1,112 @@
+/**
+ * 弧形事件轴样式。只消费 ui.css 定义在 .ui-root 上的设计令牌，不在这里
+ * 重新定义颜色/字体变量（契约 §2）。全页只有白 + 单一橙，橙只用于当前
+ * 时刻游标——弧线、节点、标签一律用白色的不同透明度分层。
+ */
+
+.ui-arc {
+  position: relative;
+  width: 100%;
+  height: var(--arc-h, 190px);
+  overflow: hidden;
+  transition: height 0.25s var(--ease, ease);
+}
+
+.ui-arc--collapsed {
+  height: var(--arc-h-collapsed, 44px);
+}
+
+.ui-arc__svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+.ui-arc__base {
+  fill: none;
+  stroke: var(--hair, rgba(255, 255, 255, 0.16));
+  stroke-width: 1;
+}
+
+.ui-arc__run {
+  fill: none;
+  stroke: var(--ink-2, #b9c0c7);
+  stroke-width: 1.4;
+}
+
+.ui-arc__cursor {
+  stroke: var(--alert, #ff8a1e);
+  stroke-width: 2;
+}
+
+.ui-arc__cursor-dot {
+  fill: var(--alert, #ff8a1e);
+}
+
+.ui-arc__dot {
+  fill: none;
+  stroke: var(--ink-2, #b9c0c7);
+  stroke-width: 1.4;
+}
+
+/* 已发生的实测节点：实心点 */
+.ui-arc__dot--actual {
+  fill: var(--ink, #fff);
+  stroke: var(--ink, #fff);
+}
+
+/* 已经过去但仍是标称值（预估）的节点：保留空心，只是不再是"未来" */
+.ui-arc__dot--done:not(.ui-arc__dot--actual) {
+  stroke: var(--ink, #fff);
+}
+
+.ui-arc__label {
+  font-family: var(--font-display);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  fill: var(--ink-3, #6e7a88);
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+
+.ui-arc__label--done {
+  fill: var(--ink-2, #b9c0c7);
+}
+
+.ui-arc__clock {
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  transform: translateX(-50%);
+  text-align: center;
+  pointer-events: none;
+  transition:
+    transform 0.25s var(--ease, ease),
+    bottom 0.25s var(--ease, ease);
+}
+
+.ui-arc__clock-time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 26px;
+  color: var(--ink, #fff);
+  line-height: 1;
+}
+
+.ui-arc__clock-task {
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--ink-3, #6e7a88);
+  margin-top: 2px;
+}
+
+/* 折叠态：时钟缩到 0.62 倍并上移，弧本身不再显示（外壳负责隐藏 svg 高度） */
+.ui-arc--collapsed .ui-arc__clock {
+  transform: translateX(-50%) scale(0.62);
+  bottom: 50%;
+  margin-bottom: -11px;
+}

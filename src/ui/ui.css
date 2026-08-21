@@ -1,520 +1,393 @@
-/* 猎鹰 9 号一级回收模拟器 —— 地面站风格深色 UI */
-
-/*
- * UiRoot 负责整页布局，因此需要清掉 body 的默认外边距——否则 .ui-root 占满
- * 视口高度后会被这 8px 顶出去，产生一条无意义的滚动条。
+/* 猎鹰 9 号一级回收模拟器 —— 广播风格全屏叠层 UI
+ *
+ * 设计基线：docs/11-ui-c-deepening.md；参考实现：docs/ui-demo/index-v2.html。
+ * 核心约束：零强调色（只有白 + 单一橙），零卡片（无圆角/阴影/渐变），
+ * 全屏画面在最底层，其余控件都是浮层，不占据独立的页面空间。
  */
+
+html,
 body {
+  height: 100%;
   margin: 0;
 }
 
-.ui-root {
-  --ui-bg: #05070a;
-  --ui-panel-bg: #0d131c;
-  --ui-panel-bg-alt: #0c1118;
-  --ui-border: #1c2733;
-  --ui-text: #d6dde5;
-  --ui-text-dim: #7d8894;
-  --ui-accent: #3ad6d0;
-  --ui-accent-2: #4f9dff;
-  --ui-warn: #e8c34a;
-  --ui-danger: #ff5c5c;
-  --ui-success: #5ad86b;
-  --ui-font: 'JetBrains Mono', 'Cascadia Code', Consolas, 'SFMono-Regular', monospace;
+body {
+  background: #000;
+  overflow: hidden;
+}
 
-  display: flex;
-  flex-direction: column;
+.ui-root {
+  /* ---- 色：只有这些，不许新增 ---- */
+  --ink: #ffffff; /* 主文字 */
+  --ink-2: #b9c0c7; /* 次级文字 */
+  --ink-3: #6e7a88; /* 三级文字，对比度下限 4.6:1，不得再暗 */
+  --alert: #ff8a1e; /* 全页唯一暖色 */
+  --bg: #000000;
+  --hair: rgba(255, 255, 255, 0.16); /* 主发丝线 */
+  --hair-2: rgba(255, 255, 255, 0.08); /* 次级发丝线，线要有层级 */
+  --hair-3: rgba(255, 255, 255, 0.04); /* 网格底衬 */
+  --scrim: rgba(0, 0, 0, 0.62); /* 抽屉/浮层遮罩 */
+
+  /* ---- 字体 ---- */
+  --font-display: 'Barlow Semi Condensed', 'Archivo Narrow', 'Roboto Condensed', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+
+  /* ---- 字号：5 档以上，中间不断层 ---- */
+  --fs-xxs: 9px;
+  --fs-xs: 10px;
+  --fs-sm: 11px;
+  --fs-md: 13px;
+  --fs-lg: 17px;
+  --fs-xl: 26px;
+  --fs-xxl: 46px;
+
+  /* ---- 尺寸 ---- */
+  --drawer-w: 344px;
+  --arc-h: 190px; /* 弧条展开高度 */
+  --arc-h-collapsed: 44px;
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+
+  position: relative;
   width: 100%;
-  /*
-   * 用视口单位而非 height:100%。百分比高度要求父链上每一级都有确定高度，
-   * 而 createUi 的挂载容器（默认 #app）与 body/html 都没有设——那样 100%
-   * 会退化成 auto，整页只撑到内容自然高度，3D 视口与图表被压扁到几十像素。
-   * dvh 在后，支持的浏览器会覆盖 vh，顺带处理移动端地址栏收放。
-   */
   height: 100vh;
   height: 100dvh;
-  min-height: 0;
-  background: var(--ui-bg);
-  color: var(--ui-text);
-  font-family: var(--ui-font);
-  font-size: 12px;
-  line-height: 1.4;
-  box-sizing: border-box;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 12px/1.45 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
 }
 
 .ui-root * {
   box-sizing: border-box;
 }
 
-.ui-main {
-  flex: 1 1 auto;
-  display: flex;
-  min-height: 0;
+.ui-root button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
 }
 
-.ui-column {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
+.ui-root :focus-visible {
+  outline: 1.5px solid var(--alert);
+  outline-offset: 2px;
 }
 
-.ui-column--left {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.ui-column--right {
-  flex: 0 0 380px;
-  width: 380px;
-  border-left: 1px solid var(--ui-border);
-  overflow-y: auto;
-}
+/* ============================================================
+   全屏底层：3D 视口 + 材质底衬
+   ============================================================ */
 
 .ui-viewport {
-  flex: 3 1 0;
-  min-height: 220px;
-  position: relative;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
   background: #000;
 }
+
+.ui-viewport canvas {
+  display: block;
+}
+
+/* 网格 + 扫描线 + 颗粒都画在这张 canvas 里（backdrop.ts），纯装饰、
+   不接收交互，绝不能挡住视口下方的点击/拖拽（若有）。 */
+.ui-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* ============================================================
+   顶栏
+   ============================================================ */
+
+.ui-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 15px 28px 0;
+  transition: right 300ms var(--ease);
+}
+
+/* 抽屉展开时顶栏必须让出抽屉宽度，否则右端内容会被抽屉盖住（实测遮住 164px）。 */
+.ui-root[data-drawer='open'] .ui-top {
+  right: var(--drawer-w);
+}
+
+.ui-top__mission {
+  font: 700 var(--fs-sm) / 1 var(--font-display);
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+}
+
+.ui-top__count {
+  margin-left: auto;
+  font: 600 var(--fs-xs) / 1 var(--font-display);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+/* ---- 原状态条：现在挂在顶栏里，视觉重做，逻辑（含终局横幅）不动 ---- */
 
 .ui-statusbar {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   flex-wrap: wrap;
-  padding: 6px 12px;
-  background: var(--ui-panel-bg);
-  border-bottom: 1px solid var(--ui-border);
 }
 
 .ui-statusbar__phase {
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font: 600 var(--fs-xs) / 1 var(--font-display);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-2);
 }
 
 .ui-statusbar__recovery {
-  color: var(--ui-text-dim);
+  font: 400 var(--fs-xs) / 1 var(--font-mono);
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
 }
 
 .ui-statusbar__badge {
-  padding: 2px 8px;
-  border-radius: 3px;
-  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid var(--hair);
+  font: 600 var(--fs-xxs) / 1 var(--font-display);
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  color: var(--ink-2);
 }
 
 .ui-statusbar__badge--paused {
-  background: rgba(232, 195, 74, 0.18);
-  color: var(--ui-warn);
-  border: 1px solid var(--ui-warn);
+  color: var(--ink);
+  border-color: var(--ink-3);
 }
 
 .ui-statusbar__badge--stop {
-  background: rgba(255, 92, 92, 0.18);
-  color: var(--ui-danger);
-  border: 1px solid var(--ui-danger);
+  color: var(--alert);
+  border-color: var(--alert);
 }
+
+/* ---- 终局横幅：全页唯一允许"醒目"的地方，仍然只用橙/白，不引入第二色 ---- */
+
+.ui-verdict {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--hair);
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.ui-verdict--fail {
+  border-color: var(--alert);
+}
+
+.ui-verdict__title {
+  font: 700 var(--fs-md) / 1 var(--font-display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.ui-verdict--fail .ui-verdict__title {
+  color: var(--alert);
+}
+
+.ui-verdict__detail {
+  margin-top: 4px;
+  font: 400 var(--fs-xs) / 1.5 var(--font-mono);
+  color: var(--ink-2);
+}
+
+/* ============================================================
+   左浮层（C：制导四项 + 剖面 sparkline）
+   ============================================================ */
+
+.ui-overlay-left {
+  position: absolute;
+  left: 28px;
+  top: 64px;
+  z-index: 15;
+  width: 250px;
+}
+
+/* ============================================================
+   底部浮层（C：胶囊读数 / D：传输控制）
+   ============================================================ */
+
+.ui-overlay-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 22;
+  bottom: calc(var(--arc-h) + 34px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding: 0 28px;
+  transition: bottom 300ms var(--ease), right 300ms var(--ease);
+  pointer-events: none;
+}
+
+.ui-overlay-bottom > * {
+  pointer-events: auto;
+}
+
+.ui-root[data-arc='closed'] .ui-overlay-bottom {
+  bottom: 26px;
+}
+
+/*
+ * 底部浮层与顶栏、弧条一样要让出抽屉宽度。漏掉这条时实测：四个胶囊读数里
+ * ALTITUDE / DESCENT / DOWNRANGE 整体落在抽屉背后（抽屉 z-index 30 > 本层 22，
+ * 底色 rgba(0,0,0,.62)），SPEED 被切掉 9px——右侧三个读数等于不存在。
+ */
+.ui-root[data-drawer='open'] .ui-overlay-bottom {
+  right: var(--drawer-w);
+}
+
+/* ---- 传输控制栏：方形基座按键，无卡片 ---- */
 
 .ui-controlbar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
-  padding: 6px 12px;
-  background: var(--ui-panel-bg);
-  border-bottom: 1px solid var(--ui-border);
 }
 
-/* 控制栏里的按钮按内容排布，不像面板里那样等分拉伸 */
 .ui-controlbar .ui-button {
   flex: 0 0 auto;
-}
-
-.ui-controlbar__play {
-  min-width: 88px;
 }
 
 .ui-controlbar__scales {
   display: flex;
   align-items: center;
   gap: 4px;
-  margin-left: auto;
+  margin-left: 10px;
 }
 
 .ui-controlbar__label {
-  color: var(--ui-text-dim);
-  font-size: 11px;
-}
-
-.ui-button--scale {
-  min-width: 42px;
-  text-align: center;
-}
-
-.ui-button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.ui-button:disabled:hover {
-  border-color: var(--ui-border);
-}
-
-.ui-verdict {
-  width: 100%;
-  margin-top: 4px;
-  padding: 8px 10px;
-  border-radius: 4px;
-  border: 1px solid var(--ui-border);
-}
-
-.ui-verdict--success {
-  border-color: var(--ui-success);
-  background: rgba(90, 216, 107, 0.1);
-}
-
-.ui-verdict--fail {
-  border-color: var(--ui-danger);
-  background: rgba(255, 92, 92, 0.1);
-}
-
-.ui-verdict__title {
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-}
-
-.ui-verdict--success .ui-verdict__title {
-  color: var(--ui-success);
-}
-
-.ui-verdict--fail .ui-verdict__title {
-  color: var(--ui-danger);
-}
-
-.ui-verdict__detail {
-  margin-top: 2px;
-  color: var(--ui-text-dim);
-  font-size: 11px;
-}
-
-/* ---- 通用面板 ---- */
-
-.ui-panel {
-  border-bottom: 1px solid var(--ui-border);
-  background: var(--ui-panel-bg);
-}
-
-/*
- * 右列面板按各自内容高度排布，整列滚动——不要等分高度。
- * 四个面板的行数差异很大（遥测 9 行、姿态 7 行、发动机含 9 台矩阵、参数编辑器
- * 十余个控件），等分会让行数多的面板把末尾几行切掉，而那几行恰恰是轴向过载、
- * 点火台数这类要盯的量。
- */
-.ui-column--right {
-  overflow-y: auto;
-}
-
-.ui-column--right .ui-panel {
-  flex: 0 0 auto;
-  min-height: 0;
-}
-
-.ui-panel__title {
-  margin: 0;
-  padding: 6px 10px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: var(--ui-accent);
-  border-bottom: 1px solid var(--ui-border);
-  background: var(--ui-panel-bg-alt);
-}
-
-.ui-panel__body {
-  padding: 6px 10px 10px;
-}
-
-.ui-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 2px 0;
-  border-bottom: 1px dashed rgba(124, 138, 154, 0.15);
-}
-
-.ui-row__label {
-  color: var(--ui-text-dim);
-}
-
-.ui-row__value {
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-
-.ui-row__value--active {
-  color: var(--ui-accent);
-}
-
-.ui-row__unit {
-  color: var(--ui-text-dim);
-  font-size: 10px;
-}
-
-/* ---- 发动机面板 ---- */
-
-.ui-engine-matrix {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 1;
-  max-height: 140px;
-  margin: 4px auto 8px;
-}
-
-.ui-engine-light {
-  position: absolute;
-  width: 14%;
-  height: 14%;
-  transform: translate(-50%, -50%);
-  border-radius: 50%;
-  background: #232f3b;
-  border: 1px solid var(--ui-border);
-  transition: background-color 0.1s linear, box-shadow 0.1s linear;
-}
-
-.ui-engine-light--center {
-  width: 16%;
-  height: 16%;
-}
-
-.ui-engine-light--on {
-  background: var(--ui-success);
-  box-shadow: 0 0 6px 1px rgba(90, 216, 107, 0.7);
-}
-
-.ui-engine-count {
-  text-align: center;
-  color: var(--ui-text-dim);
-  margin-bottom: 6px;
-}
-
-.ui-progress {
-  margin: 6px 0;
-}
-
-.ui-progress__header {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: 2px;
-  color: var(--ui-text-dim);
-}
-
-.ui-progress__value {
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-text);
-}
-
-.ui-progress__track {
-  height: 6px;
-  background: #1a232e;
-  border-radius: 3px;
-  overflow: hidden;
-}
-
-.ui-progress__fill {
-  height: 100%;
-  width: 0%;
-  background: linear-gradient(90deg, var(--ui-accent-2), var(--ui-accent));
-}
-
-.ui-gridfin-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 0;
-}
-
-.ui-gridfin-value {
-  font-variant-numeric: tabular-nums;
-  padding: 1px 4px;
-  background: #1a232e;
-  border-radius: 3px;
-}
-
-/* ---- 决策日志 ---- */
-
-.ui-decisionlog {
-  flex: 1 1 0;
-  min-height: 120px;
-  display: flex;
-  flex-direction: column;
-}
-
-.ui-decisionlog__scroller {
-  flex: 1 1 auto;
-  overflow-y: auto;
-  padding: 4px 10px 8px;
-}
-
-.ui-decisionlog__entry {
-  border-left: 3px solid var(--phase-color, #556);
-  padding: 3px 6px;
-  margin-bottom: 3px;
-  background: rgba(255, 255, 255, 0.02);
-}
-
-.ui-decisionlog__entry--saturated {
-  background: rgba(255, 92, 92, 0.12);
-  box-shadow: inset 0 0 0 1px rgba(255, 92, 92, 0.4);
-}
-
-.ui-decisionlog__phase {
-  color: var(--phase-color, var(--ui-accent));
-  font-weight: 700;
-  font-size: 10px;
-  letter-spacing: 0.03em;
-  margin-bottom: 1px;
-}
-
-.ui-decisionlog__line {
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-/* ---- 图表 ---- */
-
-/*
- * 图表区占比高于决策日志：四联图表是 2×2 网格，每个小图还要扣掉标题行，
- * 与日志等分高度时单图只剩几十像素，曲线形状读不出来。
- */
-.ui-charts {
-  flex: 1.6 1 0;
-  min-height: 220px;
-  display: flex;
-  flex-direction: column;
-}
-
-.ui-charts__grid {
-  flex: 1 1 auto;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: 1fr 1fr;
-  gap: 4px;
-  padding: 4px;
-  min-height: 0;
-}
-
-.ui-chart {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  background: var(--ui-panel-bg-alt);
-  border: 1px solid var(--ui-border);
-  border-radius: 3px;
-  overflow: hidden;
-}
-
-.ui-chart__title {
-  padding: 2px 6px;
-  font-size: 10px;
-  color: var(--ui-text-dim);
-  border-bottom: 1px solid var(--ui-border);
-}
-
-.ui-chart__canvas {
-  flex: 1 1 auto;
-  width: 100%;
-  min-height: 0;
-  display: block;
-}
-
-/* ---- 参数编辑器 ---- */
-
-.ui-paramEditor__body {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ui-paramEditor__subheading {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--ui-border);
-  color: var(--ui-accent);
-  font-size: 10px;
-  letter-spacing: 0.03em;
-}
-
-.ui-field {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.ui-field--checkbox {
-  flex-direction: row;
-}
-
-.ui-field__label {
-  color: var(--ui-text-dim);
-  font-size: 11px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.ui-field__row {
-  display: flex;
-  justify-content: space-between;
-}
-
-.ui-field__value {
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-text);
-}
-
-.ui-field__select,
-.ui-field__number {
-  background: #0f151d;
-  color: var(--ui-text);
-  border: 1px solid var(--ui-border);
-  border-radius: 3px;
-  padding: 3px 6px;
-  font-family: inherit;
-  font-size: 11px;
-}
-
-.ui-field__range {
-  width: 100%;
-  accent-color: var(--ui-accent);
+  font: 600 var(--fs-xxs) / 1 var(--font-display);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-3);
 }
 
 .ui-button {
-  flex: 1 1 0;
-  padding: 6px 10px;
-  background: #131b25;
-  color: var(--ui-text);
-  border: 1px solid var(--ui-border);
-  border-radius: 3px;
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 11px;
-  letter-spacing: 0.03em;
+  padding: 5px 12px;
+  border: 1px solid var(--hair);
+  background: rgba(6, 7, 9, 0.7);
+  font: 600 var(--fs-xs) / 1 var(--font-display);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-2);
 }
 
-.ui-button:hover {
-  border-color: var(--ui-accent);
+.ui-button:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--ink-3);
+}
+
+.ui-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .ui-button--primary {
-  color: var(--ui-accent);
+  color: var(--ink);
+  min-width: 88px;
 }
 
 .ui-button--active {
-  background: rgba(232, 195, 74, 0.15);
-  border-color: var(--ui-warn);
-  color: var(--ui-warn);
+  background: var(--ink);
+  color: #000;
+  border-color: var(--ink);
+}
+
+.ui-button--scale {
+  min-width: 40px;
+  text-align: center;
+}
+
+/* ============================================================
+   弧形事件轴（B）
+   ============================================================ */
+
+.ui-arcbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 21;
+  height: var(--arc-h);
+  transition: transform 320ms var(--ease), right 300ms var(--ease);
+}
+
+.ui-root[data-drawer='open'] .ui-arcbar {
+  right: var(--drawer-w);
+}
+
+.ui-root[data-arc='closed'] .ui-arcbar {
+  transform: translateY(calc(var(--arc-h) - var(--arc-h-collapsed)));
+}
+
+/* ============================================================
+   工程抽屉（D）
+   ============================================================ */
+
+.ui-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  width: var(--drawer-w);
+  background: var(--scrim);
+  border-left: 1px solid var(--hair);
+  transition: transform 300ms var(--ease);
+}
+
+.ui-root[data-drawer='closed'] .ui-drawer {
+  transform: translateX(100%);
+}
+
+/* ============================================================
+   响应式：桌面优先，单断点
+   ============================================================ */
+
+@media (max-width: 1440px) {
+  .ui-root {
+    --drawer-w: 300px;
+    --arc-h: 150px;
+  }
+
+  /* 窄屏下左浮层的 sparkline 收起，只留制导四项——由 readouts.ts 按
+     容器尺寸自行判断是否渲染 sparkline，这里只负责给出更窄的可用宽度。 */
+  .ui-overlay-left {
+    width: 210px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-root * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

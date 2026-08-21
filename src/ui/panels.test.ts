@@ -16,6 +16,13 @@ function readRowValue(root: HTMLElement, label: string): string | null | undefin
   return match?.querySelector('.ui-row__value')?.textContent
 }
 
+/** 读取带 tick 标尺（gauges.ts createTickScale）按标签匹配后的数值文本。 */
+function readGaugeValue(root: HTMLElement, label: string): string | null | undefined {
+  const gauges = Array.from(root.querySelectorAll('.ui-gauge'))
+  const match = gauges.find((g) => g.querySelector('.ui-gauge__label')?.textContent === label)
+  return match?.querySelector('.ui-gauge__value')?.textContent
+}
+
 function makeVehicleState(overrides: Partial<VehicleState> = {}): VehicleState {
   return {
     t: 123.4,
@@ -138,10 +145,16 @@ describe('遥测面板', () => {
 })
 
 describe('姿态面板', () => {
-  it('俯仰角以角度制显示', () => {
+  it('俯仰角用带 tick 的标尺显示（doc 10 症状 3 的正解），不再是纯文本行', () => {
     const panel = createAttitudePanel()
     panel.update(makeVehicleState(), makeDerivedState({ pitch: Math.PI / 2 }))
-    expect(readRowValue(panel.element, '俯仰')).toBe('90.0')
+    expect(readGaugeValue(panel.element, '俯仰')).toBe('90.0°')
+  })
+
+  it('攻角同样用带 tick 的标尺显示', () => {
+    const panel = createAttitudePanel()
+    panel.update(makeVehicleState(), makeDerivedState({ aoa: 0.1 }))
+    expect(readGaugeValue(panel.element, '攻角')).toContain('5.7')
   })
 
   it('体轴角速度按度/秒显示', () => {
@@ -168,11 +181,21 @@ describe('发动机面板', () => {
     expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(9)
   })
 
-  it('节流条宽度反映 throttleActual', () => {
+  it('节流用带 tick 的标尺显示 throttleActual（百分比）', () => {
     const panel = createEnginePanel()
     panel.update(makeActuatorState({ throttleActual: 0.4 }))
-    const fill = panel.element.querySelector('.ui-progress__fill') as HTMLElement
-    expect(fill.style.width).toBe('40%')
+    expect(readGaugeValue(panel.element, '节流')).toBe('40.0%')
+  })
+
+  it('节流被夹到下限时指针转橙', () => {
+    const panel = createEnginePanel()
+    panel.setThrottleLimit(40)
+    panel.update(makeActuatorState({ throttleActual: 0.4 }))
+    const needle = panel.element.querySelector('.ui-gauge__needle') as HTMLElement
+    expect(needle.classList.contains('ui-gauge__needle--alert')).toBe(true)
+
+    panel.update(makeActuatorState({ throttleActual: 0.8 }))
+    expect(needle.classList.contains('ui-gauge__needle--alert')).toBe(false)
   })
 
   it('RCS 喷气状态切换文本', () => {
