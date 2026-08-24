@@ -256,3 +256,59 @@ describe('RocketModel 箭体锚点', () => {
     expect(() => rocket.dispose()).not.toThrow()
   })
 })
+
+describe('RocketModel 机载相机安装点与瞄准点', () => {
+  /**
+   * 这两个 getter 的返回值是**相对 getBodyPosition()（几何中心）** 的偏移——
+   * cameras.ts 正是把它们加在 CameraTarget.position（即几何中心）上。
+   * 只断言「返回值等于某个常量」抓不住参照系写错（旧实现按箭底系写、按中心系用，
+   * 整体高出 21.3 m 却一路绿灯），所以这里一律换算到**世界坐标**再断言构图。
+   */
+  function onboardWorldPoints(rocket: RocketModel) {
+    const center = rocket.getBodyPosition().clone()
+    const q = rocket.getBodyQuaternion()
+    return {
+      center,
+      base: rocket.getBasePosition().clone(),
+      mount: rocket.getOnboardCameraOffset().applyQuaternion(q).add(center),
+      aim: rocket.getOnboardCameraAim().applyQuaternion(q).add(center),
+    }
+  }
+
+  it('竖直姿态下，安装点在箭顶之上 15.4 m、离轴线 8 m，瞄准点就是几何中心', () => {
+    const rocket = new RocketModel()
+    rocket.update(
+      makeVehicleState(),
+      makeDerivedState({ enuPosition: { x: 0, y: 0, z: 0 }, pitch: Math.PI / 2 }),
+      makeActuatorState(),
+      0.01,
+    )
+    const { center, base, mount, aim } = onboardWorldPoints(rocket)
+    const noseY = base.y + STAGE1_LENGTH
+
+    expect(mount.y - noseY).toBeCloseTo(15.4, 6)
+    // 离轴线的水平距离必须远大于箭体半径 1.83 m，否则又会像旧方案那样贴着
+    // 箭体外壁、被栅格翼扫穿。
+    expect(Math.hypot(mount.x - center.x, mount.z - center.z)).toBeCloseTo(8, 6)
+    expect(aim.distanceTo(center)).toBeCloseTo(0, 6)
+    expect(mount.distanceTo(center)).toBeCloseTo(Math.hypot(8, 36.7), 6)
+  })
+
+  it('姿态旋转后，安装点与瞄准点随箭体一起转，且相对几何中心的距离不变', () => {
+    const rocket = new RocketModel()
+    // pitch=0, yaw=90° -> 箭体水平躺倒指向东，local +Y（机头）对齐 world +X
+    rocket.update(
+      makeVehicleState(),
+      makeDerivedState({ enuPosition: { x: 0, y: 0, z: -17.22 }, pitch: 0, yaw: Math.PI / 2 }),
+      makeActuatorState(),
+      0.01,
+    )
+    const { center, mount, aim } = onboardWorldPoints(rocket)
+
+    // 躺倒指东后，原本沿机头方向的那 36.7 m 偏移应主要落在 world +X 上。
+    expect(mount.x - center.x).toBeCloseTo(36.7, 4)
+    expect(aim.distanceTo(center)).toBeCloseTo(0, 6)
+    // 刚体旋转不改变距离——这条锁死「偏移被当成世界系常量」之类的回归。
+    expect(mount.distanceTo(center)).toBeCloseTo(Math.hypot(8, 36.7), 4)
+  })
+})

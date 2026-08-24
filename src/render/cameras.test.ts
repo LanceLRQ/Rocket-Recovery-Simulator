@@ -7,7 +7,9 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import { attitudeToThreeQuaternion } from './adapters'
+import { RocketModel } from './rocket'
 import { CameraRig, padStandoffDirection } from './cameras'
+import type { CameraTarget } from './cameras'
 import {
   applyExponentialZoom,
   chaseOrbitOffset,
@@ -19,16 +21,38 @@ import {
   clampOrbitDistance,
   clampPadFov,
   clampWheelStepPixels,
+  dampAngleShortestPath,
+  computeChaseHeading,
   computeDynamicNear,
   dampedSlerpFactor,
   expDamp,
   expDampVec3,
   headingRelativeOffset,
   normalizeWheelDeltaToPixels,
+  offsetAtHeading,
   onboardLookDirection,
+  onboardUpVector,
   selectPadSite,
   WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL,
 } from './cameras'
+
+/** CameraRig.update() 的 target 参数在测试里反复用到，统一一个构造帮手。 */
+/** 只用来读取机载相机安装点/瞄准点的真实取值，不参与渲染。 */
+const ONBOARD_PROBE_ROCKET = new RocketModel()
+
+function makeCameraTarget(overrides: Partial<CameraTarget> = {}): CameraTarget {
+  return {
+    position: new THREE.Vector3(0, 0, 0),
+    quaternion: attitudeToThreeQuaternion(Math.PI / 2, 0, 0),
+    velocity: new THREE.Vector3(0, 0, 0),
+    // 从真实的 RocketModel 取值，不写死字面量：这两项的参照系（几何中心而非
+    // 箭底）曾经在 rocket.ts 与 cameras.ts 之间对不上，而夹具里抄一份常量恰好
+    // 让两边各自绿灯、缺陷整体高出 21.3 m 却无人发现。接真模型才测得到接缝。
+    onboardLocalOffset: ONBOARD_PROBE_ROCKET.getOnboardCameraOffset(),
+    onboardLocalAim: ONBOARD_PROBE_ROCKET.getOnboardCameraAim(),
+    ...overrides,
+  }
+}
 
 describe('expDamp', () => {
   it('dt <= 0 时保持当前值不变', () => {
@@ -403,11 +427,7 @@ describe('ORBIT 相机随箭体平移', () => {
   }
 
   function makeTarget(position: THREE.Vector3) {
-    return {
-      position,
-      quaternion: attitudeToThreeQuaternion(Math.PI / 2, 0, 0),
-      onboardLocalOffset: new THREE.Vector3(3, 20, 0),
-    }
+    return makeCameraTarget({ position, onboardLocalOffset: new THREE.Vector3(3, 20, 0) })
   }
 
   it('箭体飞出 100 km 后，ORBIT 相机与箭体的距离保持不变', () => {
@@ -467,5 +487,317 @@ describe('padStandoffDirection 地面机位横向站位', () => {
     const dir = padStandoffDirection(target, target.clone())
     expect(dir.x).toBe(1)
     expect(Number.isNaN(dir.z)).toBe(false)
+  })
+})
+
+describe('offsetAtHeading', () => {
+  const reference = new THREE.Vector3(0, 40, 100) // “后方”分量放在 +Z
+
+  it('航向 0 时原样返回', () => {
+    const offset = offsetAtHeading(0, reference)
+    expect(offset.x).toBeCloseTo(reference.x, 6)
+    expect(offset.y).toBeCloseTo(reference.y, 6)
+    expect(offset.z).toBeCloseTo(reference.z, 6)
+  })
+
+  it('航向 90°（指东）时，“后方”转到西侧（-X）', () => {
+    const offset = offsetAtHeading(Math.PI / 2, reference)
+    expect(offset.x).toBeCloseTo(-100, 5)
+    expect(offset.z).toBeCloseTo(0, 5)
+    expect(offset.y).toBeCloseTo(reference.y, 6)
+  })
+
+  it('航向 180°（指南）时，“后方”转到北侧（+Z 变 -Z）', () => {
+    const offset = offsetAtHeading(Math.PI, reference)
+    expect(offset.z).toBeCloseTo(-100, 5)
+    expect(offset.x).toBeCloseTo(0, 5)
+  })
+
+  it('headingRelativeOffset 与「先算航向再调 offsetAtHeading」等价', () => {
+    const q = attitudeToThreeQuaternion(0, 1.234, 0)
+    const nose = new THREE.Vector3(0, 1, 0).applyQuaternion(q)
+    const heading = Math.atan2(nose.x, -nose.z)
+    const direct = offsetAtHeading(heading, reference)
+    const viaQuaternion = headingRelativeOffset(q, reference)
+    expect(direct.x).toBeCloseTo(viaQuaternion.x, 10)
+    expect(direct.y).toBeCloseTo(viaQuaternion.y, 10)
+    expect(direct.z).toBeCloseTo(viaQuaternion.z, 10)
+  })
+})
+
+describe('computeChaseHeading', () => {
+  it('水平速率高于阈值时，取速度方向的航向（KSP Chase 的定义）', () => {
+    // 朝东匀速运动：ENU east -> Three +X，heading(东) = 90°
+    const eastVelocity = new THREE.Vector3(50, 0, 0)
+    const heading = computeChaseHeading(eastVelocity, 0)
+    expect(heading).toBeCloseTo(Math.PI / 2, 6)
+  })
+
+  it('水平速率低于阈值（悬停/待发射）时，沿用上一次航向（粘滞，避免起飞瞬间乱转）', () => {
+    const almostStill = new THREE.Vector3(0.5, 0, 0.2)
+    const previousHeading = 1.7
+    expect(computeChaseHeading(almostStill, previousHeading)).toBe(previousHeading)
+  })
+
+  it('垂直速度不影响航向判定（只看水平分量）', () => {
+    const fastVerticalOnly = new THREE.Vector3(0, 500, 0)
+    const previousHeading = 0.42
+    expect(computeChaseHeading(fastVerticalOnly, previousHeading)).toBe(previousHeading)
+  })
+})
+
+describe('onboardUpVector', () => {
+  it('forward 与 bodyAxis 正交时，up 就是 bodyAxis 本身', () => {
+    const bodyAxis = new THREE.Vector3(0, 1, 0)
+    const forward = new THREE.Vector3(1, 0, 0)
+    const up = onboardUpVector(bodyAxis, forward)
+    expect(up.x).toBeCloseTo(0, 6)
+    expect(up.y).toBeCloseTo(1, 6)
+    expect(up.z).toBeCloseTo(0, 6)
+  })
+
+  it('up 与 forward 恒正交（点积为 0）', () => {
+    const bodyAxis = new THREE.Vector3(0, 1, 0)
+    const forward = new THREE.Vector3(-0.2126, -0.9771, 0).normalize()
+    const up = onboardUpVector(bodyAxis, forward)
+    expect(up.dot(forward)).toBeCloseTo(0, 6)
+    expect(up.length()).toBeCloseTo(1, 6)
+  })
+
+  it('bodyAxis 在 up 上的投影为正（机头朝上构图）', () => {
+    const bodyAxis = new THREE.Vector3(0, 1, 0)
+    const forward = new THREE.Vector3(-0.2126, -0.9771, 0).normalize()
+    const up = onboardUpVector(bodyAxis, forward)
+    expect(bodyAxis.dot(up)).toBeGreaterThan(0)
+  })
+
+  it('forward 与 bodyAxis 平行时退化但不产生 NaN', () => {
+    const bodyAxis = new THREE.Vector3(0, 1, 0)
+    const forward = new THREE.Vector3(0, 1, 0)
+    const up = onboardUpVector(bodyAxis, forward)
+    expect(Number.isNaN(up.x) || Number.isNaN(up.y) || Number.isNaN(up.z)).toBe(false)
+    expect(up.length()).toBeCloseTo(1, 6)
+  })
+})
+
+describe('CameraRig CHASE：距离不随速度漂移（KSP 对齐）', () => {
+  function makeRig(): CameraRig {
+    const dom = document.createElement('div')
+    return new CameraRig(dom, new THREE.Vector3(14_850, -17.3, 0), new THREE.Vector3(0, 0, 0))
+  }
+
+  /** 让箭体沿 +X（水平朝东）以恒定速度匀速运动 durationS 秒，每帧 1/60 s，
+   *  返回最终相机到箭体的距离。 */
+  function chaseDistanceAtConstantSpeed(speedMs: number, durationS = 6): number {
+    const rig = makeRig()
+    rig.setMode('CHASE')
+    const quaternion = attitudeToThreeQuaternion(0, Math.PI / 2, 0) // 指东，水平姿态
+    const dt = 1 / 60
+    const steps = Math.round(durationS / dt)
+    let position = new THREE.Vector3(0, 100, 0)
+    let camera: THREE.PerspectiveCamera | null = null
+    for (let i = 0; i < steps; i++) {
+      position = position.clone().addScaledVector(new THREE.Vector3(1, 0, 0), speedMs * dt)
+      const velocity = new THREE.Vector3(speedMs, 0, 0)
+      rig.update(dt, makeCameraTarget({ position, quaternion, velocity }))
+      camera = rig.getActiveCameras()[0]!.camera
+    }
+    const distance = camera!.position.distanceTo(position)
+    rig.dispose()
+    return distance
+  }
+
+  it('0 / 500 / 2000 m/s 三档匀速运动，相机到箭体的距离互相之差小于 1 m', () => {
+    const d0 = chaseDistanceAtConstantSpeed(0)
+    const d500 = chaseDistanceAtConstantSpeed(500)
+    const d2000 = chaseDistanceAtConstantSpeed(2000)
+    expect(Math.abs(d500 - d0)).toBeLessThan(1)
+    expect(Math.abs(d2000 - d0)).toBeLessThan(1)
+    expect(Math.abs(d2000 - d500)).toBeLessThan(1)
+  })
+
+  it('低速兜底：高速建立航向后速度归零，相机方位不发生跳变', () => {
+    const rig = makeRig()
+    rig.setMode('CHASE')
+    const quaternion = attitudeToThreeQuaternion(0, Math.PI / 2, 0)
+    const dt = 1 / 60
+    let position = new THREE.Vector3(0, 100, 0)
+
+    // 先以朝东高速运动建立航向（水平速率远高于 CHASE_HEADING_MIN_SPEED）
+    for (let i = 0; i < 300; i++) {
+      position = position.clone().addScaledVector(new THREE.Vector3(1, 0, 0), 300 * dt)
+      rig.update(dt, makeCameraTarget({ position, quaternion, velocity: new THREE.Vector3(300, 0, 0) }))
+    }
+    const camBefore = rig.getActiveCameras()[0]!.camera.position.clone()
+    const offsetBefore = camBefore.clone().sub(position)
+
+    // 速度骤降为 0（触地/悬停），姿态不变
+    for (let i = 0; i < 5; i++) {
+      rig.update(dt, makeCameraTarget({ position, quaternion, velocity: new THREE.Vector3(0, 0, 0) }))
+    }
+    const camAfter = rig.getActiveCameras()[0]!.camera.position.clone()
+    const offsetAfter = camAfter.clone().sub(position)
+
+    // 允许阻尼在几帧内继续小幅收敛，但方位不应发生突变（角度差应很小）
+    const angle = offsetBefore.angleTo(offsetAfter)
+    expect(angle).toBeLessThan(0.05)
+
+    rig.dispose()
+  })
+})
+
+describe('CameraRig ONBOARD：箭顶外侧回望箭尾，消除穿模', () => {
+  function makeRig(): CameraRig {
+    const dom = document.createElement('div')
+    return new CameraRig(dom, new THREE.Vector3(14_850, -17.3, 0), new THREE.Vector3(0, 0, 0))
+  }
+
+  it('相机到箭体轴线的水平距离 > 箭体半径（不穿模）；机头在画面上方；up 与视线正交', () => {
+    const rig = makeRig()
+    rig.setMode('ONBOARD')
+    const bodyPosition = new THREE.Vector3(0, 21.3, 0) // 一级几何中心（世界坐标）
+    const quaternion = attitudeToThreeQuaternion(Math.PI / 2, 0, 0) // 竖直向上，机头朝天
+    const target = makeCameraTarget({ position: bodyPosition, quaternion })
+
+    rig.update(0, target)
+    const camera = rig.getActiveCameras()[0]!.camera
+
+    // 箭体轴线在世界系下沿 Y 轴（穿过 bodyPosition 在 x=0,z=0 的竖直线）
+    const horizontalDistance = Math.hypot(camera.position.x - 0, camera.position.z - 0)
+    const BODY_RADIUS = 1.83
+    expect(horizontalDistance).toBeGreaterThan(BODY_RADIUS)
+
+    const forward = new THREE.Vector3()
+    camera.getWorldDirection(forward)
+    const noseWorld = new THREE.Vector3(0, 1, 0).applyQuaternion(quaternion)
+    expect(noseWorld.dot(camera.up)).toBeGreaterThan(0)
+    expect(camera.up.dot(forward)).toBeCloseTo(0, 2)
+
+    rig.dispose()
+  })
+
+  it('视线穿过箭体轴线的位置正是几何中心，且相机高出箭顶 15.4 m', () => {
+    const rig = makeRig()
+    rig.setMode('ONBOARD')
+    // 箭底放在世界原点，机头朝天 —— 于是几何中心在 y=21.3、箭顶在 y=42.6。
+    const bodyPosition = new THREE.Vector3(0, 21.3, 0)
+    const quaternion = attitudeToThreeQuaternion(Math.PI / 2, 0, 0)
+    rig.update(0, makeCameraTarget({ position: bodyPosition, quaternion }))
+    const camera = rig.getActiveCameras()[0]!.camera
+
+    expect(camera.position.y - 42.6).toBeCloseTo(15.4, 4)
+
+    // 沿视线走到箭体轴线（x=0）那一点，它的高度应当就是几何中心 21.3——
+    // 这条是参照系的判据：安装点/瞄准点若按箭底系写、按几何中心系用，这里会
+    // 落在箭顶 42.6 上（实测过的旧行为），差整整一个 STAGE1_HALF。
+    const forward = new THREE.Vector3()
+    camera.getWorldDirection(forward)
+    const stepsToAxis = -camera.position.x / forward.x
+    expect(camera.position.y + stepsToAxis * forward.y).toBeCloseTo(21.3, 4)
+
+    rig.dispose()
+  })
+})
+
+describe('CameraRig 右键拖拽：对齐 KSP 用右键转视角', () => {
+  function makeRig(): CameraRig {
+    const dom = document.createElement('div')
+    // jsdom 不实现 setPointerCapture/releasePointerCapture（见 jsdom#2527），
+    // 生产环境的真实浏览器都支持，这里只是测试环境垫片，不代表实现依赖它。
+    if (!dom.setPointerCapture) {
+      Object.assign(dom, { setPointerCapture: () => {}, releasePointerCapture: () => {} })
+    }
+    document.body.appendChild(dom)
+    return new CameraRig(dom, new THREE.Vector3(14_850, -17.3, 0), new THREE.Vector3(0, 0, 0))
+  }
+
+  function dispatchPointer(dom: HTMLElement, type: string, opts: Partial<PointerEventInit> & { button?: number }) {
+    const event = new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, ...opts })
+    dom.dispatchEvent(event)
+  }
+
+  it('右键（button=2）按下拖拽能改变 CHASE 方位', () => {
+    const rig = makeRig()
+    rig.setMode('CHASE')
+    const dom = (rig as unknown as { domElement: HTMLElement }).domElement
+
+    const target = makeCameraTarget({ position: new THREE.Vector3(0, 100, 0) })
+    rig.update(0, target)
+    const before = rig.getActiveCameras()[0]!.camera.position.clone()
+
+    dispatchPointer(dom, 'pointerdown', { button: 2, clientX: 100, clientY: 100 })
+    dispatchPointer(dom, 'pointermove', { button: 2, clientX: 160, clientY: 100 })
+    dispatchPointer(dom, 'pointerup', { button: 2, clientX: 160, clientY: 100 })
+
+    // 偏移是阻尼状态（见 CHASE_POSITION_TAU），dt=0 时 expDamp 依约定保持不变
+    // （这是设计行为，不是 bug），所以这里要用 dt>0 才能观测到拖拽生效。
+    rig.update(1, target)
+    const after = rig.getActiveCameras()[0]!.camera.position.clone()
+    expect(after.distanceTo(before)).toBeGreaterThan(0)
+
+    rig.dispose()
+  })
+
+  it('中键（button=1）按下拖拽不改变 CHASE 方位', () => {
+    const rig = makeRig()
+    rig.setMode('CHASE')
+    const dom = (rig as unknown as { domElement: HTMLElement }).domElement
+
+    const target = makeCameraTarget({ position: new THREE.Vector3(0, 100, 0) })
+    rig.update(0, target)
+    const before = rig.getActiveCameras()[0]!.camera.position.clone()
+
+    dispatchPointer(dom, 'pointerdown', { button: 1, clientX: 100, clientY: 100 })
+    dispatchPointer(dom, 'pointermove', { button: 1, clientX: 160, clientY: 100 })
+    dispatchPointer(dom, 'pointerup', { button: 1, clientX: 160, clientY: 100 })
+
+    rig.update(1, target)
+    const after = rig.getActiveCameras()[0]!.camera.position.clone()
+    expect(after.distanceTo(before)).toBeCloseTo(0, 6)
+
+    rig.dispose()
+  })
+})
+
+describe('dampAngleShortestPath 航向角阻尼', () => {
+  it('沿最短角路径收敛，不绕远路（359° → 1° 走 +2°）', () => {
+    const from = (359 * Math.PI) / 180
+    const to = (1 * Math.PI) / 180
+    const next = dampAngleShortestPath(from, to, 1, 0.0001) // tau 极小≈一步到位
+    // 归一化到 [0,2π) 后应落在 1° 附近，而不是绕回 180° 那一侧
+    const normalized = ((next % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)
+    expect(Math.min(normalized, Math.PI * 2 - normalized)).toBeCloseTo(to, 6)
+  })
+
+  it('dt <= 0 保持不变，与 expDamp 约定一致', () => {
+    expect(dampAngleShortestPath(1, 2, 0, 0.5)).toBe(1)
+    expect(dampAngleShortestPath(1, 2, -1, 0.5)).toBe(1)
+  })
+})
+
+describe('CHASE 航向 180° 反向（返场点火）时不朝箭体俯冲', () => {
+  it('反向过程中相机与箭体的最近距离不低于稳态距离的 80%', () => {
+    const dom = document.createElement('div')
+    Object.assign(dom, { setPointerCapture: () => {}, releasePointerCapture: () => {} })
+    const rig = new CameraRig(dom, new THREE.Vector3(14_850, -17.3, 0), new THREE.Vector3(0, 0, 0))
+    rig.setMode('CHASE')
+    const position = new THREE.Vector3(0, 5000, 0)
+    const at = (vx: number) => makeCameraTarget({ position, velocity: new THREE.Vector3(vx, 0, 0) })
+
+    for (let i = 0; i < 600; i++) rig.update(1 / 60, at(500))
+    const camera = rig.getActiveCameras()[0]!.camera
+    const steady = camera.position.distanceTo(position)
+
+    let minimum = Infinity
+    for (let i = 0; i < 900; i++) {
+      rig.update(1 / 60, at(-500))
+      minimum = Math.min(minimum, camera.position.distanceTo(position))
+    }
+
+    // 若航向在笛卡尔空间插值（走弦不走弧），这里实测会掉到 40.1 m ≈ 稳态的 36%。
+    expect(minimum).toBeGreaterThan(steady * 0.8)
+    expect(camera.position.distanceTo(position)).toBeCloseTo(steady, 4)
+
+    rig.dispose()
   })
 })

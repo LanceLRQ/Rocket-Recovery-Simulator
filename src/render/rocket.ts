@@ -280,12 +280,33 @@ export class RocketModel {
   }
 
   /**
-   * 机载相机安装点（局部坐标系，随箭体固连）。
-   * 这是 `stage1`（箭底原点）局部系下的坐标，`GRIDFIN_MOUNT_Y` 本身仍是相对
-   * `hull`（几何中心）定义的旧常量，故需加回 `STAGE1_HALF` 换算到箭底原点。
+   * 机载相机安装点，**相对 `getBodyPosition()`（一级几何中心）** 的箭体固连偏移。
+   *
+   * ⚠️ 参照系必须是几何中心，不是箭底：`cameras.ts` 拿到的 `CameraTarget.position`
+   * 就是 `getBodyPosition()`，它把本方法的返回值直接加在那上面。旧实现这里写的是
+   * 箭底系坐标（`STAGE1_HALF + GRIDFIN_MOUNT_Y + 1.5`）却被加到中心上，实测整体
+   * 高出设计值 21.3 m（= STAGE1_HALF），相机跑到箭顶上方十几米朝外看，画面里根本
+   * 没有箭体——两处参照系混用是这个缺陷的全部成因，所以本方法与 getOnboardCameraAim
+   * 一律用中心系表述，箭底系的量在这里显式减掉 STAGE1_HALF。
+   *
+   * 取值意图是「箭顶外侧回望箭尾」：横向 8 m、箭底以上 58 m（即箭顶 42.6 m 之上
+   * 15.4 m）。旧方案贴箭体外壁只有 1.2 m，而栅格翼弦长 1.2 m、展长 1.5 m 就装在
+   * 同一高度，扫过来必然穿模；退到 8 m 外、抬到箭顶之上，远离栅格翼/着陆腿/发动机
+   * 等一切活动部件。此时相机到几何中心 37.6 m，70° FOV 下可见高度 52.7 m，42.6 m
+   * 全箭完整入画且四周留边。
    */
   getOnboardCameraOffset(): THREE.Vector3 {
-    return new THREE.Vector3(BODY_RADIUS + 1.2, STAGE1_HALF + GRIDFIN_MOUNT_Y + 1.5, 0)
+    return new THREE.Vector3(8, 58 - STAGE1_HALF, 0)
+  }
+
+  /**
+   * 机载相机的瞄准点：一级几何中心本身，故在中心系里是原点（参照系的理由同
+   * `getOnboardCameraOffset`）。与安装点一起决定默认观察方向
+   * （`(aim - offset).normalize()`，见 cameras.ts），构图上让箭体竖直居中、
+   * 机头朝上、箭尾朝下——即「稍微倾斜地向尾端拍摄」。
+   */
+  getOnboardCameraAim(): THREE.Vector3 {
+    return new THREE.Vector3(0, 0, 0)
   }
 
   /** 供 PlumeSystem 挂载羽流网格；index 0 = 中心机，1~8 = 外圈八台。 */

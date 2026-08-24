@@ -104,7 +104,9 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
     cameraRig.update(cameraDt, {
       position: rocket.getBodyPosition(),
       quaternion: rocket.getBodyQuaternion(),
+      velocity: enuToThreeVector3(derived.enuVelocity),
       onboardLocalOffset: rocket.getOnboardCameraOffset(),
+      onboardLocalAim: rocket.getOnboardCameraAim(),
     })
 
     render()

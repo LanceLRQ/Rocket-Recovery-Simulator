@@ -45,17 +45,70 @@ export function dampedSlerpFactor(dt: number, tau: number): number {
 }
 
 /**
- * 把“箭体朝北时定义好的偏移”按箭体当前水平航向重新定向，只随航向旋转，
- * 不随俯仰/滚转变化（避免箭体倒转、垂直俯冲时跟随相机跟着一起翻转）。
+ * 把“航向为 0（朝北）时定义好的偏移”按给定航向重新定向，只随航向（水平面内
+ * 的方位角）旋转，不涉及俯仰/滚转。
  *
  * 航向按罗盘习惯（从北顺时针，0=北/-Z，90°=东/+X）计算；而 Three.js 绕 +Y
  * 的旋转是右手定则（从 +Y 往下看是逆时针），二者转向相反，所以旋转时取
  * 负的航向角。
  */
+export function offsetAtHeading(heading: number, offsetAtHeadingZero: THREE.Vector3): THREE.Vector3 {
+  return offsetAtHeadingZero.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), -heading)
+}
+
+/**
+ * 把“箭体朝北时定义好的偏移”按箭体当前水平航向（取机头指向）重新定向，不随
+ * 俯仰/滚转变化（避免箭体倒转、垂直俯冲时跟随相机跟着一起翻转）。
+ *
+ * 保留给 PAD/ORBIT 等仍以“机头指向”为航向定义的调用方；CHASE 已改用
+ * `computeChaseHeading`（KSP Chase 的定义：航向取地表速度矢量，见下）。
+ */
 export function headingRelativeOffset(quaternion: THREE.Quaternion, offsetAtHeadingZero: THREE.Vector3): THREE.Vector3 {
   const nose = new THREE.Vector3(0, 1, 0).applyQuaternion(quaternion)
   const heading = Math.atan2(nose.x, -nose.z)
-  return offsetAtHeadingZero.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), -heading)
+  return offsetAtHeading(heading, offsetAtHeadingZero)
+}
+
+/**
+ * CHASE 的水平速率低于此阈值（待发射、悬停、触地）时，速度方向在数值上不再
+ * 有意义（噪声主导），此时沿用上一次航向（粘滞），否则起飞瞬间速度从 0 突增
+ * 会让相机方位跟着乱转。
+ */
+const CHASE_HEADING_MIN_SPEED = 5
+
+/**
+ * CHASE 的航向基准：地表速度矢量的水平分量（KSP Chase 模式的定义），而不是
+ * 机头指向——机头会在再入翻转、栅格翼配平等动作中大幅摆动，若跟着机头转，
+ * 相机会跟着抽风；速度方向则始终指向“箭体正在去哪”，更符合“跟拍”直觉。
+ * 低速时退化为粘滞（见 CHASE_HEADING_MIN_SPEED），初值由调用方（CameraRig）
+ * 用机头航向兜底。
+ */
+export function computeChaseHeading(
+  velocityThree: THREE.Vector3,
+  previousHeading: number,
+  minSpeedMs: number = CHASE_HEADING_MIN_SPEED,
+): number {
+  const horizontalSpeed = Math.hypot(velocityThree.x, velocityThree.z)
+  if (horizontalSpeed < minSpeedMs) return previousHeading
+  return Math.atan2(velocityThree.x, -velocityThree.z)
+}
+
+/**
+ * 角度版指数阻尼：沿**最短角路径**（±π 内）收敛，dt <= 0 时保持不变，与
+ * `expDamp` 的约定一致。
+ *
+ * CHASE 的航向必须用这个、而不是把偏移向量丢进 `expDampVec3` 逐分量插值。
+ * 返场点火时水平速度反向，航向翻 180°，笛卡尔插值走的是**弦**不是**弧**：
+ * 实测偏移从 +110 m 一侧线性插到 −110 m 一侧的过程中，相机距箭体一度缩到
+ * 40.1 m 再退回 110.6 m——画面上就是镜头朝火箭猛冲一下又退开，而且正好发生
+ * 在整段飞行最戏剧的时刻。先把角度阻尼好、再由角度算偏移，半径就恒定不变。
+ */
+export function dampAngleShortestPath(current: number, target: number, dt: number, tau: number): number {
+  if (dt <= 0) return current
+  if (tau <= 0) return target
+  // 用 atan2(sin, cos) 把差值折回 [-π, π]，避免 359° → 1° 这类绕远路。
+  const delta = Math.atan2(Math.sin(target - current), Math.cos(target - current))
+  return current + delta * (1 - Math.exp(-dt / tau))
 }
 
 // ============================================================
@@ -241,14 +294,29 @@ export function clampPadFov(fov: number): number {
   return Math.max(PAD_FOV_MIN, Math.min(PAD_FOV_MAX, fov))
 }
 
-/**
- * 机载相机的默认观察方向（箭体局部系，模型 +Y 为机头方向），沿用此前写死的
- * 那个侧向偏航角，保证不转头时画面与改造前一致。
- */
-export const ONBOARD_DEFAULT_FORWARD = new THREE.Vector3(0.9, -0.15, 0)
 /** 转头的“竖直”参考轴：箭体局部系里的机头方向——yaw 绕它转（像沿箭体滚转轴
- *  环视一圈），pitch 再绕由它算出的水平轴转（抬头看机头/低头看尾焰）。 */
+ *  环视一圈），pitch 再绕由它算出的水平轴转（抬头看机头/低头看尾焰）。同一
+ *  个轴也是 onboardUpVector() 的 bodyAxis 输入。 */
 const ONBOARD_UP_LOCAL = new THREE.Vector3(0, 1, 0)
+
+/**
+ * 由“机体轴”与“视线方向”算出 lookAt 用的 up 向量：取机体轴在垂直于视线
+ * 的平面内的分量。直接照抄机体轴当 up 在 forward 与机体轴接近平行/反平行
+ * 时会退化（lookAt 内部叉乘出的 right 长度趋零，画面翻转/抖动）——ONBOARD
+ * 新构图的默认前向 (-0.2126, -0.9771, 0) 与机头轴 (0,1,0) 只夹 12.3°，正踩
+ * 在这个坑上，所以必须用投影去掉平行分量再归一化。
+ *
+ * forward 与 bodyAxis 平行/反平行导致投影退化（长度趋零）时，返回固定参考轴
+ * 兜底，不产生 NaN。
+ */
+export function onboardUpVector(bodyAxis: THREE.Vector3, forward: THREE.Vector3): THREE.Vector3 {
+  const f = forward.clone().normalize()
+  const projected = bodyAxis.clone().sub(f.clone().multiplyScalar(bodyAxis.dot(f)))
+  if (projected.lengthSq() < 1e-8) {
+    return new THREE.Vector3(1, 0, 0)
+  }
+  return projected.normalize()
+}
 
 /**
  * 把 (yaw, pitch) 两个标量转成箭体局部系下的观察方向：以 baseForward 为
@@ -327,8 +395,25 @@ export function selectPadSite(
 // 相机行为参数
 // ============================================================
 
+/**
+ * CHASE 相机偏移向量（箭体系→世界系挂点，不再是相机世界坐标本身）的阻尼
+ * 时间常数：吸收「航向变化」与「用户拖拽/滚轮改球坐标」这两类输入的跳变，
+ * 让画面平滑过渡。位置本身刚性挂在箭体上（`position = target.position +
+ * chaseOffset`），不再对世界坐标做阻尼——旧实现阻尼的是相机世界坐标本身，
+ * 追一个匀速运动目标时稳态滞后 = v·tau，箭体越快、滚轮设定的跟随距离越
+ * 失真（2000 m/s 时实测偏差 700 m），这正是本次要修的缺陷。
+ */
 const CHASE_POSITION_TAU = 0.35
-const CHASE_LOOKAT_TAU = 0.2
+/**
+ * CHASE 航向的角度阻尼时间常数。取得比 CHASE_POSITION_TAU 更大，是因为正常
+ * 飞行中航向本来就变得很慢、大 tau 没有代价；唯一真正吃到它的是返场点火时
+ * 那次 180° 反向，此时慢一点反而是想要的——镜头绕到另一侧的过程更像一次
+ * 有意为之的运镜，而不是一下子甩过去。
+ */
+const CHASE_HEADING_TAU = 0.8
+/** ORBIT 的 target 阻尼跟随箭体位置用的时间常数（原名 CHASE_LOOKAT_TAU，
+ *  CHASE 已改为刚性瞄准不再需要它，现在只有 ORBIT 在用，见 update()）。 */
+const ORBIT_TARGET_TAU = 0.2
 
 const PAD_HEIGHT = 8
 const PAD_TELEPHOTO_FOV = 18
@@ -379,8 +464,14 @@ export interface ActiveCamera {
 export interface CameraTarget {
   position: THREE.Vector3
   quaternion: THREE.Quaternion
+  /** 场景（Three）坐标系下的速度矢量，CHASE 用其水平分量算航向（KSP Chase
+   *  的定义，见 computeChaseHeading）。 */
+  velocity: THREE.Vector3
   /** 机载相机安装点在箭体局部坐标系的偏移（模型 +Y 为机头方向）。 */
   onboardLocalOffset: THREE.Vector3
+  /** 机载相机瞄准点在箭体局部坐标系的坐标，与 onboardLocalOffset 一起决定
+   *  默认观察方向。 */
+  onboardLocalAim: THREE.Vector3
 }
 
 export class CameraRig {
@@ -393,8 +484,16 @@ export class CameraRig {
   private readonly controls: OrbitControls
   private readonly domElement: HTMLElement
 
-  private readonly chasePosition = new THREE.Vector3(0, 40, 120)
-  private readonly chaseLookAt = new THREE.Vector3()
+  // CHASE 偏移向量（箭体系挂点，见 CHASE_POSITION_TAU 注释）与其阻尼状态；
+  // 首帧直接对齐，避免从 0 向真实偏移收敛导致相机第一帧出现在箭体内部。
+  private readonly chaseOffset = new THREE.Vector3()
+  private chaseOffsetInitialized = false
+  // CHASE 航向（KSP Chase 定义：地表速度矢量的水平分量，见 computeChaseHeading）
+  // 及其低速粘滞状态；首帧用机头指向兜底，此后由 computeChaseHeading 接管。
+  private chaseHeading = 0
+  /** 航向的**目标**值（由速度矢量算、低速粘滞），chaseHeading 是它的平滑值。 */
+  private chaseHeadingTarget = 0
+  private chaseHeadingInitialized = false
 
   // PAD 两个候选机位（发射台 / 着陆区，都已加上 PAD_HEIGHT 观察高度），每帧
   // 按 selectPadSite 硬切，不做位置插值。
@@ -458,17 +557,25 @@ export class CameraRig {
     domElement.addEventListener('pointercancel', this.onPointerUp)
     domElement.addEventListener('wheel', this.onWheel, { passive: false })
     domElement.addEventListener('dblclick', this.onDoubleClick)
+    domElement.addEventListener('contextmenu', this.onContextMenu)
   }
 
   // 拖拽：CHASE/SPLIT 绕飞箭体（沿用原逻辑），ONBOARD 转头（yaw/pitch）。
   // ORBIT 的拖拽交给 OrbitControls 自己的监听处理，PAD 不支持拖拽。
+  // 左键（0）与右键（2）都接受——对齐 KSP（右键转视角），中键等其它按键忽略。
   private readonly onPointerDown = (event: PointerEvent): void => {
     if (this.mode !== 'CHASE' && this.mode !== 'SPLIT' && this.mode !== 'ONBOARD') return
+    if (event.button !== 0 && event.button !== 2) return
     this.isDragging = true
     this.dragPointerId = event.pointerId
     this.lastPointerX = event.clientX
     this.lastPointerY = event.clientY
     this.domElement.setPointerCapture(event.pointerId)
+  }
+
+  /** 右键拖拽转视角后，阻止浏览器弹出系统右键菜单（KSP 式右键操作视角）。 */
+  private readonly onContextMenu = (event: MouseEvent): void => {
+    event.preventDefault()
   }
 
   private readonly onPointerMove = (event: PointerEvent): void => {
@@ -595,32 +702,56 @@ export class CameraRig {
 
   /** 每帧更新所有相机的姿态跟随，dt 单位秒。 */
   update(dt: number, target: CameraTarget): void {
-    // CHASE：跟随箭体当前航向的“后上方”偏移，偏移量由用户拖拽/滚轮改出的
-    // 球坐标状态算出，再按当前航向重定向 —— 保留原有的指数阻尼跟随手感，
-    // 只是被跟随的“基准偏移”从写死的常量换成了可变状态。
-    const offset = headingRelativeOffset(target.quaternion, chaseOrbitOffset(this.chaseOrbit))
-    const desiredChasePos = target.position.clone().add(offset)
-    expDampVec3(this.chasePosition, desiredChasePos, dt, CHASE_POSITION_TAU)
-    expDampVec3(this.chaseLookAt, target.position, dt, CHASE_LOOKAT_TAU)
-    this.chaseCamera.position.copy(this.chasePosition)
+    // CHASE：位置刚性挂在箭体上（不阻尼世界坐标，避免追高速目标出现稳态滞后
+    // ——旧实现的缺陷，见 CHASE_POSITION_TAU 注释），阻尼加在“偏移向量”上，
+    // 只用来平滑航向变化与用户拖拽/滚轮这两类输入的跳变。瞄准点直接对准箭体
+    // 当前位置，不阻尼——位置已经刚性跟随，画面中心不需要再平滑一次。
+    if (!this.chaseHeadingInitialized) {
+      const nose = new THREE.Vector3(0, 1, 0).applyQuaternion(target.quaternion)
+      this.chaseHeadingTarget = Math.atan2(nose.x, -nose.z)
+      this.chaseHeading = this.chaseHeadingTarget
+      this.chaseHeadingInitialized = true
+    }
+    // 航向分「目标值」与「平滑值」两个量：目标值直接由速度矢量算（低速时粘滞
+    // 保持不变），平滑值沿最短角路径向它收敛。翻转必须在**角度**上做，不能靠
+    // 下面那个笛卡尔阻尼代劳，否则 180° 反向时相机会走弦线冲向箭体（见
+    // dampAngleShortestPath 注释里的实测数字）。
+    this.chaseHeadingTarget = computeChaseHeading(target.velocity, this.chaseHeadingTarget)
+    this.chaseHeading = dampAngleShortestPath(this.chaseHeading, this.chaseHeadingTarget, dt, CHASE_HEADING_TAU)
+    const desiredOffset = offsetAtHeading(this.chaseHeading, chaseOrbitOffset(this.chaseOrbit))
+    if (!this.chaseOffsetInitialized) {
+      this.chaseOffset.copy(desiredOffset)
+      this.chaseOffsetInitialized = true
+    } else {
+      expDampVec3(this.chaseOffset, desiredOffset, dt, CHASE_POSITION_TAU)
+    }
+    this.chaseCamera.position.copy(target.position).add(this.chaseOffset)
     this.chaseCamera.up.set(0, 1, 0)
-    this.chaseCamera.lookAt(this.chaseLookAt)
+    this.chaseCamera.lookAt(target.position)
     this.chaseCamera.near = computeDynamicNear(this.chaseOrbit.distance)
     this.chaseCamera.updateProjectionMatrix()
 
-    // ONBOARD：箭体固连，安装在级间段附近侧向观察栅格翼与箭体动作；观察方向
-    // 由 onboardYaw/onboardPitch 叠加到默认方向上，可拖拽转头。
+    // ONBOARD：箭顶外侧回望箭尾（见 rocket.ts getOnboardCameraOffset/Aim 注释），
+    // 默认观察方向由“瞄准点 - 安装点”算出，onboardYaw/onboardPitch 叠加在其
+    // 基础上，可拖拽转头。up 向量必须每帧用 onboardUpVector() 重算——直接照抄
+    // 机头轴在 forward 与机头轴接近平行时会退化（见该函数注释）。
     const mountOffset = target.onboardLocalOffset.clone().applyQuaternion(target.quaternion)
     this.onboardCamera.position.copy(target.position).add(mountOffset)
+    const aimOffset = target.onboardLocalAim.clone().applyQuaternion(target.quaternion)
+    const onboardDefaultForwardLocal = target.onboardLocalAim.clone().sub(target.onboardLocalOffset).normalize()
     const onboardLocalForward = onboardLookDirection(
-      ONBOARD_DEFAULT_FORWARD,
+      onboardDefaultForwardLocal,
       ONBOARD_UP_LOCAL,
       this.onboardYaw,
       this.onboardPitch,
     )
-    const onboardForward = onboardLocalForward.applyQuaternion(target.quaternion)
-    this.onboardCamera.up.copy(ONBOARD_UP_LOCAL.clone().applyQuaternion(target.quaternion))
+    const onboardUpLocal = onboardUpVector(ONBOARD_UP_LOCAL, onboardLocalForward)
+    const onboardForward = onboardLocalForward.clone().applyQuaternion(target.quaternion)
+    this.onboardCamera.up.copy(onboardUpLocal.applyQuaternion(target.quaternion))
     this.onboardCamera.lookAt(this.onboardCamera.position.clone().add(onboardForward))
+    const aimWorld = target.position.clone().add(aimOffset)
+    this.onboardCamera.near = computeDynamicNear(this.onboardCamera.position.distanceTo(aimWorld))
+    this.onboardCamera.updateProjectionMatrix()
 
     // PAD：在发射台/着陆区两个候选机位间按距火箭远近硬切（导播式切镜头，见
     // selectPadSite）。首帧没有“上一次选择”，把滞回阈值传 0 就等价于“直接取更近的
@@ -651,7 +782,7 @@ export class CameraRig {
       this.orbitTarget.copy(target.position)
       this.orbitTargetInitialized = true
     } else {
-      expDampVec3(this.orbitTarget, target.position, dt, CHASE_LOOKAT_TAU)
+      expDampVec3(this.orbitTarget, target.position, dt, ORBIT_TARGET_TAU)
     }
     this.controls.target.copy(this.orbitTarget)
     this.orbitCamera.position.copy(this.controls.target).add(orbitOffset)
@@ -688,6 +819,7 @@ export class CameraRig {
     this.domElement.removeEventListener('pointercancel', this.onPointerUp)
     this.domElement.removeEventListener('wheel', this.onWheel)
     this.domElement.removeEventListener('dblclick', this.onDoubleClick)
+    this.domElement.removeEventListener('contextmenu', this.onContextMenu)
     this.controls.dispose()
   }
 }
