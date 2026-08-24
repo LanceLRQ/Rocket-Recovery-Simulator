@@ -48,6 +48,16 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
   const cameraRig = new CameraRig(sceneContext.renderer.domElement, new THREE.Vector3(0, 0, 0))
 
   let lastT: number | null = null
+  /**
+   * 相机阻尼用的**墙钟**上一帧时刻，与仿真时间分开记。
+   *
+   * 箭体动作（着陆腿展开插值）该跟仿真时间走——暂停时它本就不该继续动。
+   * 但相机是界面行为：`expDamp` 在 `dt <= 0` 时原样返回，若也喂仿真时间，
+   * 暂停时 dt 恒为 0，用户拖拽改了目标偏移却永远追不过去，表现为"相机完全
+   * 不响应鼠标"。即便在运行中，仿真时间还会被 timeScale 缩放，0.25 倍速下
+   * 相机跟手速度也跟着慢 4 倍。两个时钟必须分开。
+   */
+  let lastFrameMs: number | null = null
 
   function resize(): void {
     const width = Math.max(1, container.clientWidth)
@@ -79,7 +89,12 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
     const position = enuToThreeVector3(derived.enuPosition)
     trail.recordSample(position, state.phase)
 
-    cameraRig.update(dt, {
+    // 上限 0.1 s：切走标签页再切回来时两帧间隔可能是几秒，不限幅会让相机瞬移。
+    const nowMs = performance.now()
+    const cameraDt = lastFrameMs === null ? 0 : Math.min(0.1, Math.max(0, (nowMs - lastFrameMs) / 1000))
+    lastFrameMs = nowMs
+
+    cameraRig.update(cameraDt, {
       position: rocket.getBodyPosition(),
       quaternion: rocket.getBodyQuaternion(),
       onboardLocalOffset: rocket.getOnboardCameraOffset(),

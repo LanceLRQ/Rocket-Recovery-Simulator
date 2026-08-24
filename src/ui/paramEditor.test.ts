@@ -146,4 +146,15 @@ describe('参数面板 · 任务剖面', () => {
     expect(status.textContent).toContain('未收敛')
     expect(status.textContent).toContain('12.3 km')
   })
+
+  it('setCameraMode 只改下拉显示值，不触发 onCameraChange（防止和按键组回环）', () => {
+    const callbacks = makeCallbacks()
+    const panel = mount(defaultSimConfig(), callbacks)
+    const select = fieldByLabel(panel.element, '相机视角').querySelector('select') as HTMLSelectElement
+
+    panel.setCameraMode('ORBIT')
+
+    expect(select.value).toBe('ORBIT')
+    expect(callbacks.onCameraChange).not.toHaveBeenCalled()
+  })
 })

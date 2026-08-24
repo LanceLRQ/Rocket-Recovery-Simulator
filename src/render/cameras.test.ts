@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import { attitudeToThreeQuaternion } from './adapters'
-import { dampedSlerpFactor, expDamp, expDampVec3, headingRelativeOffset } from './cameras'
+import {
+  chaseOrbitOffset,
+  clampChaseDistance,
+  clampChaseElevation,
+  computeDynamicNear,
+  dampedSlerpFactor,
+  expDamp,
+  expDampVec3,
+  headingRelativeOffset,
+} from './cameras'
 
 describe('expDamp', () => {
   it('dt <= 0 时保持当前值不变', () => {
@@ -94,6 +103,87 @@ describe('headingRelativeOffset', () => {
     const q = attitudeToThreeQuaternion(0.2, 2.1, 0)
     const offset = headingRelativeOffset(q, reference)
     expect(offset.length()).toBeCloseTo(reference.length(), 5)
+  })
+})
+
+describe('clampChaseElevation', () => {
+  const maxRad = (85 * Math.PI) / 180
+
+  it('在范围内原样返回', () => {
+    expect(clampChaseElevation(0.3)).toBeCloseTo(0.3, 10)
+  })
+
+  it('超出上限夹到约 +85°，避免翻越天顶导致 up 向量翻转', () => {
+    expect(clampChaseElevation(Math.PI / 2)).toBeCloseTo(maxRad, 10)
+  })
+
+  it('超出下限夹到约 -85°', () => {
+    expect(clampChaseElevation(-Math.PI / 2)).toBeCloseTo(-maxRad, 10)
+  })
+})
+
+describe('clampChaseDistance', () => {
+  it('小于下限（约箭体尺度 30 m）时夹到下限', () => {
+    expect(clampChaseDistance(1)).toBe(30)
+  })
+
+  it('大于上限时夹到上限（低于 far plane，避免裁剪）', () => {
+    const clamped = clampChaseDistance(1e9)
+    expect(clamped).toBeLessThan(5_000_000)
+  })
+
+  it('范围内原样返回', () => {
+    expect(clampChaseDistance(200)).toBe(200)
+  })
+})
+
+describe('chaseOrbitOffset', () => {
+  it('方位角与俯仰角为 0 时，偏移落在 +Z 轴上（正后方）', () => {
+    const offset = chaseOrbitOffset({ azimuth: 0, elevation: 0, distance: 100 })
+    expect(offset.x).toBeCloseTo(0, 6)
+    expect(offset.y).toBeCloseTo(0, 6)
+    expect(offset.z).toBeCloseTo(100, 6)
+  })
+
+  it('俯仰角为 90° 时，偏移落在正上方（+Y 轴）', () => {
+    const offset = chaseOrbitOffset({ azimuth: 0, elevation: Math.PI / 2, distance: 50 })
+    expect(offset.y).toBeCloseTo(50, 6)
+    expect(offset.x).toBeCloseTo(0, 5)
+    expect(offset.z).toBeCloseTo(0, 5)
+  })
+
+  it('无论方位角/俯仰角如何取值，偏移向量的模长恒等于 distance（球坐标约束）', () => {
+    const offset = chaseOrbitOffset({ azimuth: 1.1, elevation: 0.6, distance: 77 })
+    expect(offset.length()).toBeCloseTo(77, 6)
+  })
+
+  it('还原此前固定偏移量 (25, 40, 100) 对应的球坐标，验证默认视角未变', () => {
+    const distance = new THREE.Vector3(25, 40, 100).length()
+    const azimuth = Math.atan2(25, 100)
+    const elevation = Math.asin(40 / distance)
+    const offset = chaseOrbitOffset({ azimuth, elevation, distance })
+    expect(offset.x).toBeCloseTo(25, 5)
+    expect(offset.y).toBeCloseTo(40, 5)
+    expect(offset.z).toBeCloseTo(100, 5)
+  })
+})
+
+describe('computeDynamicNear', () => {
+  it('近距离时夹在最小近裁剪面，保证近处观察不被裁剪', () => {
+    expect(computeDynamicNear(30)).toBeGreaterThan(0)
+    expect(computeDynamicNear(30)).toBeLessThanOrEqual(0.5)
+  })
+
+  it('随距离增大而增大（避免远处深度比过大导致 z-fighting）', () => {
+    const near1 = computeDynamicNear(1000)
+    const near2 = computeDynamicNear(100_000)
+    expect(near2).toBeGreaterThan(near1)
+  })
+
+  it('对任意合法距离深度比（far/near）远小于原先的 5×10⁷', () => {
+    const near = computeDynamicNear(2_000_000)
+    const ratio = 5_000_000 / near
+    expect(ratio).toBeLessThan(5_000_000) // 远优于修复前的比例
   })
 })
 

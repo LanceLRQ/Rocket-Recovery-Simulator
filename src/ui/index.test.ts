@@ -198,4 +198,55 @@ describe('createUi', () => {
     expect(() => ui.dispose()).not.toThrow()
     expect(container.innerHTML).toBe('')
   })
+
+  it('广播层机位按键组点击：高亮切换、抽屉下拉同步，onCameraChange 只调用一次', () => {
+    const container = document.createElement('div')
+    const callbacks = makeCallbacks()
+    createUi(container, defaultSimConfig(), callbacks)
+
+    const button = container.querySelector<HTMLButtonElement>('.ui-camerabar__button[data-mode="ORBIT"]')
+    expect(button).not.toBeNull()
+    button!.click()
+
+    expect(callbacks.onCameraChange).toHaveBeenCalledTimes(1)
+    expect(callbacks.onCameraChange).toHaveBeenCalledWith('ORBIT')
+    expect(button!.classList.contains('ui-button--active')).toBe(true)
+
+    const select = container.querySelector<HTMLSelectElement>('.ui-paramEditor__cameraSelect')
+    expect(select?.value).toBe('ORBIT')
+  })
+
+  it('数字键 1~5 切机位；输入框聚焦时按既有守卫不响应', () => {
+    const container = document.createElement('div')
+    const callbacks = makeCallbacks()
+    createUi(container, defaultSimConfig(), callbacks)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true }))
+    expect(callbacks.onCameraChange).toHaveBeenCalledTimes(1)
+    expect(callbacks.onCameraChange).toHaveBeenCalledWith('ORBIT')
+
+    vi.mocked(callbacks.onCameraChange).mockClear()
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: '5', bubbles: true }))
+    expect(callbacks.onCameraChange).not.toHaveBeenCalled()
+    document.body.removeChild(input)
+  })
+
+  it('抽屉下拉切机位后同步按键组高亮，onCameraChange 只调用一次（防回环）', () => {
+    const container = document.createElement('div')
+    const callbacks = makeCallbacks()
+    createUi(container, defaultSimConfig(), callbacks)
+
+    const select = container.querySelector<HTMLSelectElement>('.ui-paramEditor__cameraSelect')
+    expect(select).not.toBeNull()
+    select!.value = 'PAD'
+    select!.dispatchEvent(new Event('change'))
+
+    expect(callbacks.onCameraChange).toHaveBeenCalledTimes(1)
+    expect(callbacks.onCameraChange).toHaveBeenCalledWith('PAD')
+
+    const button = container.querySelector<HTMLButtonElement>('.ui-camerabar__button[data-mode="PAD"]')
+    expect(button?.classList.contains('ui-button--active')).toBe(true)
+  })
 })

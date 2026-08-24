@@ -29,6 +29,7 @@ import { createEventArc } from './eventArc'
 import { createReadouts } from './readouts'
 import { createDrawer } from './drawer'
 import { createBackdrop } from './backdrop'
+import { createCameraBar } from './cameraBar'
 // 字体走本地包而非 Google Fonts CDN——离线可用，也不给页面加一次跨域请求。
 // 只导入用到的字重：Barlow Semi Condensed 400/500/600/700（正文/中标/粗标/顶栏），
 // JetBrains Mono 400/500（数值/单位）。
@@ -150,13 +151,59 @@ export function createUi(
   const readouts = createReadouts()
   overlayLeft.appendChild(readouts.leftElement)
 
-  // ---- 底部浮层：传输控制 + 胶囊读数 ----
+  // ---- 底部浮层：传输控制 + 机位按键组 + 胶囊读数 ----
   const overlayBottom = el('div', 'ui-overlay-bottom')
   root.appendChild(overlayBottom)
 
+  // 机位状态只在这里存一份：抽屉设置里的下拉与广播层的按键组都是这份状态的
+  // 展示面，谁改了都要经过下面两个函数之一，把另一处的显示值也带过去，
+  // 不允许两处各自维护镜像（那样迟早会分叉）。
+  let cameraMode: CameraMode = 'CHASE'
+
+  const overlayBottomLeft = el('div', 'ui-overlay-bottom__left')
+  overlayBottom.appendChild(overlayBottomLeft)
+
   const controlBar = createControlBar(callbacks)
-  overlayBottom.appendChild(controlBar.element)
+  overlayBottomLeft.appendChild(controlBar.element)
+
+  const cameraBar = createCameraBar(selectCameraModeFromBar)
+  cameraBar.setMode(cameraMode)
+  overlayBottomLeft.appendChild(cameraBar.element)
+
   overlayBottom.appendChild(readouts.capsuleElement)
+
+  /**
+   * 广播层按键组点击 / 数字快捷键触发：更新按键组高亮、把抽屉里下拉的显示值
+   * 也带过去，再转发给装配层。
+   *
+   * 下拉挂在抽屉里的参数编辑器实例上，由 DrawerPanel.setCameraMode 透传过去
+   * （只改显示值、不派发 change），所以不会触发下拉自己的 onChange 再调一次
+   * onCameraChange 造成回环。
+   */
+  function selectCameraModeFromBar(mode: CameraMode): void {
+    cameraMode = mode
+    cameraBar.setMode(mode)
+    drawerPanel.setCameraMode(mode)
+    callbacks.onCameraChange(mode)
+  }
+
+  /**
+   * 抽屉设置里的下拉自己改动时：下拉的显示值已经是用户刚选的新值，
+   * 不需要再写回去，只需要把按键组的高亮带过去即可。
+   */
+  function selectCameraModeFromSettings(mode: CameraMode): void {
+    cameraMode = mode
+    cameraBar.setMode(mode)
+    callbacks.onCameraChange(mode)
+  }
+
+  const CAMERA_KEY_MODES: Readonly<Record<string, CameraMode>> = {
+    '1': 'CHASE',
+    '2': 'ONBOARD',
+    '3': 'PAD',
+    '4': 'ORBIT',
+    '5': 'SPLIT',
+  }
 
   // ---- 弧形事件轴（B） ----
   const arcbar = el('div', 'ui-arcbar')
@@ -169,10 +216,14 @@ export function createUi(
   const drawer = el('aside', 'ui-drawer')
   root.appendChild(drawer)
 
-  const drawerPanel = createDrawer(initialConfig, callbacks)
+  // 抽屉（进而是里面的参数编辑器）拿到的是一份包了 onCameraChange 的 callbacks：
+  // 下拉自己触发的机位切换要经 selectCameraModeFromSettings 转一手同步按键组，
+  // 其余回调原样透传，装配层看到的仍是同一份行为。
+  const drawerCallbacks: UiCallbacks = { ...callbacks, onCameraChange: selectCameraModeFromSettings }
+  const drawerPanel = createDrawer(initialConfig, drawerCallbacks)
   drawer.appendChild(drawerPanel.element)
 
-  // 快捷键：Space 播放/暂停 · → 单步 · R 重跑 · E 抽屉 · S 弧条。
+  // 快捷键：Space 播放/暂停 · → 单步 · R 重跑 · E 抽屉 · S 弧条 · 1~5 切机位。
   // 输入框聚焦时不响应，避免和参数编辑器里的 <input>/<select> 打架。
   function isTypingTarget(target: EventTarget | null): boolean {
     if (!(target instanceof HTMLElement)) return false
@@ -203,8 +254,11 @@ export function createUi(
         root.dataset.arc = root.dataset.arc === 'open' ? 'closed' : 'open'
         eventArc.setCollapsed(root.dataset.arc === 'closed')
         break
-      default:
+      default: {
+        const cameraKeyMode = CAMERA_KEY_MODES[event.key]
+        if (cameraKeyMode) selectCameraModeFromBar(cameraKeyMode)
         break
+      }
     }
   }
   window.addEventListener('keydown', onKeyDown)

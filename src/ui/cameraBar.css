@@ -1,0 +1,26 @@
+/* ============================================================
+   广播层机位切换按键组：与传输控制栏（controlBar.ts）同一视觉语言——
+   方形基座 .ui-button，无卡片、无圆角、无阴影。样式令牌全部来自
+   ui.css 里 .ui-root 上已定义的那一套，这里不新增颜色。
+   ============================================================ */
+
+.ui-camerabar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ui-camerabar__button {
+  flex: 0 0 auto;
+}
+
+/* 挂在 index.ts 里、把传输控制栏与本按键组归到底部浮层同一侧的包装层——
+   放在这里而不是 ui.css，因为这条规则只为本模块的挂载结构服务，
+   避免往不属于自己的样式文件里加东西。 */
+.ui-overlay-bottom__left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}

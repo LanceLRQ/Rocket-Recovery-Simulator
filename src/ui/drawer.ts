@@ -12,6 +12,7 @@
  */
 
 import type { SimConfig } from '@/types'
+import type { CameraMode } from '@/render'
 import type { UiCallbacks, UiSnapshot } from './index'
 import { createChartsPanel } from './charts'
 import { createDecisionLogPanel } from './decisionLog'
@@ -22,6 +23,14 @@ import './drawer.css'
 export interface DrawerPanel {
   element: HTMLElement
   update(snapshot: UiSnapshot): void
+  /**
+   * 广播层的机位按键组改了机位时，同步设置 Tab 里那个下拉的显示值。
+   *
+   * 参数编辑器实例由本模块创建并持有，外部拿不到引用；不透传这一层，调用方
+   * 就只能按类名 `querySelector` 去摸那个 DOM 节点，等于把内部结构变成隐式契约。
+   * 透传只改显示值、不派发 change 事件——否则会和按键组互相触发，绕成回环。
+   */
+  setCameraMode(mode: CameraMode): void
   dispose(): void
 }
 
@@ -119,5 +128,5 @@ export function createDrawer(initialConfig: SimConfig, callbacks: UiCallbacks): 
     chartsPanel.dispose()
   }
 
-  return { element, update, dispose }
+  return { element, update, setCameraMode: paramEditorPanel.setCameraMode, dispose }
 }

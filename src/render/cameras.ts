@@ -59,11 +59,71 @@ export function headingRelativeOffset(quaternion: THREE.Quaternion, offsetAtHead
 }
 
 // ============================================================
+// 自由绕飞（CHASE 叠加用户输入）—— 纯数学部分，不依赖 DOM，可单测
+// ============================================================
+
+/** 追焦相机相对箭体的球坐标偏移状态：方位角/俯仰角为弧度，distance 为米。 */
+export interface ChaseOrbitState {
+  /** 方位角，绕 +Y 轴，0 时对应正后方（+Z）。 */
+  azimuth: number
+  /** 俯仰角，0 为水平，正值向上。 */
+  elevation: number
+  /** 与箭体的跟随距离（米）。 */
+  distance: number
+}
+
+/** 俯仰角夹紧范围：接近 ±90° 时 lookAt 的 up 向量会退化/翻转，留 5° 余量。 */
+const CHASE_MAX_ELEVATION_RAD = (85 * Math.PI) / 180
+
+/** 距离下限：约为一级箭体长度（40 m 级）量级，再近会穿模。 */
+const CHASE_MIN_DISTANCE = 30
+/** 距离上限：留在 far plane 内，避免超出后被裁剪。 */
+const CHASE_MAX_DISTANCE = 2_000_000
+
+export function clampChaseElevation(elevation: number): number {
+  return Math.max(-CHASE_MAX_ELEVATION_RAD, Math.min(CHASE_MAX_ELEVATION_RAD, elevation))
+}
+
+export function clampChaseDistance(distance: number): number {
+  return Math.max(CHASE_MIN_DISTANCE, Math.min(CHASE_MAX_DISTANCE, distance))
+}
+
+/**
+ * 把球坐标状态换算成“箭体朝北时”参考系下的偏移向量，供 headingRelativeOffset
+ * 按当前航向重定向。方位角以正后方（+Z）为零点，绕 +Y 轴旋转；俯仰角把偏移
+ * 抬离水平面。这样拖拽只需要改 azimuth/elevation 两个标量，不用直接摆弄向量。
+ */
+export function chaseOrbitOffset(state: ChaseOrbitState): THREE.Vector3 {
+  const horizontal = state.distance * Math.cos(state.elevation)
+  return new THREE.Vector3(
+    horizontal * Math.sin(state.azimuth),
+    state.distance * Math.sin(state.elevation),
+    horizontal * Math.cos(state.azimuth),
+  )
+}
+
+/** 此前固定写死的偏移量 (25, 40, 100) 换算出的球坐标，作为拖拽后双击复位的默认视角。 */
+const DEFAULT_CHASE_DISTANCE = new THREE.Vector3(25, 40, 100).length()
+const DEFAULT_CHASE_AZIMUTH = Math.atan2(25, 100)
+const DEFAULT_CHASE_ELEVATION = Math.asin(40 / DEFAULT_CHASE_DISTANCE)
+
+function defaultChaseOrbit(): ChaseOrbitState {
+  return { azimuth: DEFAULT_CHASE_AZIMUTH, elevation: DEFAULT_CHASE_ELEVATION, distance: DEFAULT_CHASE_DISTANCE }
+}
+
+/** 拖拽灵敏度：像素→弧度。 */
+const DRAG_AZIMUTH_SENSITIVITY = 0.005
+const DRAG_ELEVATION_SENSITIVITY = 0.005
+/**
+ * 滚轮缩放灵敏度：按当前距离的比例缩放（而非等量加减），近处步幅小、远处步幅大，
+ * 符合“越远滚动越快”的直觉，也避免远距离时滚半天挪不动。
+ */
+const WHEEL_DISTANCE_SENSITIVITY = 0.001
+
+// ============================================================
 // 相机行为参数
 // ============================================================
 
-/** 跟随偏移，定义在“箭体朝北（heading = 0）”时的参考系：+Y 上方，+Z 箭体后方。 */
-const CHASE_OFFSET_AT_HEADING_ZERO = new THREE.Vector3(25, 40, 100)
 const CHASE_POSITION_TAU = 0.35
 const CHASE_LOOKAT_TAU = 0.2
 
@@ -72,6 +132,20 @@ const PAD_TELEPHOTO_FOV = 18
 
 const NEAR_DEFAULT = 0.1
 const FAR_DEFAULT = 5_000_000
+
+/**
+ * 近裁剪面动态取值：near 与 far 的比值决定深度缓冲精度，固定 near=0.1 配
+ * far=5e6 时比值达 5×10⁷，观察点稍远就会 z-fighting。这里按当前观察距离
+ * 的千分之一动态抬高 near——距离 30 m 时 near≈0.1（贴回下限，不影响近处
+ * 观察），距离 2,000,000 m（CHASE_MAX_DISTANCE）时 near=2000，深度比降到
+ * 2500 量级，肉眼可见地缓解远处闪烁。下限 0.1 保底，避免极近距离时 near
+ * 反而比 NEAR_DEFAULT 还小导致近处穿模。
+ */
+const NEAR_DISTANCE_RATIO = 0.001
+
+export function computeDynamicNear(distanceM: number): number {
+  return Math.max(NEAR_DEFAULT, distanceM * NEAR_DISTANCE_RATIO)
+}
 
 export interface Viewport {
   x: number
@@ -101,15 +175,29 @@ export class CameraRig {
   private readonly padCamera: THREE.PerspectiveCamera
   private readonly orbitCamera: THREE.PerspectiveCamera
   private readonly controls: OrbitControls
+  private readonly domElement: HTMLElement
 
   private readonly chasePosition = new THREE.Vector3(0, 40, 120)
   private readonly chaseLookAt = new THREE.Vector3()
   private readonly padPosition: THREE.Vector3
 
+  // CHASE 叠加的自由绕飞状态：拖拽/滚轮改这三个标量，松手后保持不弹回
+  private chaseOrbit: ChaseOrbitState = defaultChaseOrbit()
+  private isDragging = false
+  private dragPointerId: number | null = null
+  private lastPointerX = 0
+  private lastPointerY = 0
+
+  // ORBIT 的 target 需要阻尼跟随箭体，否则火箭高速飞行时画面会抖；
+  // 首帧直接对齐，避免从场景原点向箭体位置猛跳一次。
+  private readonly orbitTarget = new THREE.Vector3()
+  private orbitTargetInitialized = false
+
   private width = 1
   private height = 1
 
   constructor(domElement: HTMLElement, padWorldPosition: THREE.Vector3) {
+    this.domElement = domElement
     this.chaseCamera = new THREE.PerspectiveCamera(50, 1, NEAR_DEFAULT, FAR_DEFAULT)
     this.onboardCamera = new THREE.PerspectiveCamera(70, 1, NEAR_DEFAULT, FAR_DEFAULT)
     this.padCamera = new THREE.PerspectiveCamera(PAD_TELEPHOTO_FOV, 1, NEAR_DEFAULT, FAR_DEFAULT)
@@ -124,10 +212,64 @@ export class CameraRig {
     this.controls.dampingFactor = 0.08
     this.controls.minDistance = 5
     this.controls.maxDistance = 4_000_000
+    // OrbitControls 常驻监听同一个 domElement，但只在 ORBIT 模式下才应该响应拖拽/
+    // 滚轮——否则和下面 CHASE 自己的拖拽逻辑会同时收到同一批指针事件，互相打架。
+    this.controls.enabled = this.mode === 'ORBIT'
+
+    domElement.addEventListener('pointerdown', this.onPointerDown)
+    domElement.addEventListener('pointermove', this.onPointerMove)
+    domElement.addEventListener('pointerup', this.onPointerUp)
+    domElement.addEventListener('pointercancel', this.onPointerUp)
+    domElement.addEventListener('wheel', this.onWheel, { passive: false })
+    domElement.addEventListener('dblclick', this.onDoubleClick)
+  }
+
+  // CHASE 拖拽绕飞：只在 CHASE/SPLIT（都会渲染 chaseCamera）下响应，避免在
+  // ONBOARD/PAD/ORBIT 模式下拖拽画面却什么反应都没有的迷惑体验。
+  private readonly onPointerDown = (event: PointerEvent): void => {
+    if (this.mode !== 'CHASE' && this.mode !== 'SPLIT') return
+    this.isDragging = true
+    this.dragPointerId = event.pointerId
+    this.lastPointerX = event.clientX
+    this.lastPointerY = event.clientY
+    this.domElement.setPointerCapture(event.pointerId)
+  }
+
+  private readonly onPointerMove = (event: PointerEvent): void => {
+    if (!this.isDragging || event.pointerId !== this.dragPointerId) return
+    const dx = event.clientX - this.lastPointerX
+    const dy = event.clientY - this.lastPointerY
+    this.lastPointerX = event.clientX
+    this.lastPointerY = event.clientY
+    this.chaseOrbit.azimuth -= dx * DRAG_AZIMUTH_SENSITIVITY
+    this.chaseOrbit.elevation = clampChaseElevation(this.chaseOrbit.elevation + dy * DRAG_ELEVATION_SENSITIVITY)
+  }
+
+  private readonly onPointerUp = (event: PointerEvent): void => {
+    if (event.pointerId !== this.dragPointerId) return
+    this.isDragging = false
+    this.dragPointerId = null
+  }
+
+  private readonly onWheel = (event: WheelEvent): void => {
+    if (this.mode !== 'CHASE' && this.mode !== 'SPLIT') return
+    event.preventDefault()
+    this.chaseOrbit.distance = clampChaseDistance(
+      this.chaseOrbit.distance * Math.exp(event.deltaY * WHEEL_DISTANCE_SENSITIVITY),
+    )
+  }
+
+  /** 复位方式：双击画面。选双击而非按键，是因为按键复位要和输入框聚焦判断打通，
+   *  而那套判断在 ui/paramEditor.ts（另一位 Agent 负责），双击直接绑在 canvas 上
+   *  不会和其它交互抢事件，复用成本最低。 */
+  private readonly onDoubleClick = (): void => {
+    if (this.mode !== 'CHASE' && this.mode !== 'SPLIT') return
+    this.chaseOrbit = defaultChaseOrbit()
   }
 
   setMode(mode: CameraMode): void {
     this.mode = mode
+    this.controls.enabled = mode === 'ORBIT'
   }
 
   getMode(): CameraMode {
@@ -158,14 +300,18 @@ export class CameraRig {
 
   /** 每帧更新所有相机的姿态跟随，dt 单位秒。 */
   update(dt: number, target: CameraTarget): void {
-    // CHASE：跟随箭体当前航向的后上方固定偏移 + 阻尼平滑
-    const offset = headingRelativeOffset(target.quaternion, CHASE_OFFSET_AT_HEADING_ZERO)
+    // CHASE：跟随箭体当前航向的“后上方”偏移，偏移量由用户拖拽/滚轮改出的
+    // 球坐标状态算出，再按当前航向重定向 —— 保留原有的指数阻尼跟随手感，
+    // 只是被跟随的“基准偏移”从写死的常量换成了可变状态。
+    const offset = headingRelativeOffset(target.quaternion, chaseOrbitOffset(this.chaseOrbit))
     const desiredChasePos = target.position.clone().add(offset)
     expDampVec3(this.chasePosition, desiredChasePos, dt, CHASE_POSITION_TAU)
     expDampVec3(this.chaseLookAt, target.position, dt, CHASE_LOOKAT_TAU)
     this.chaseCamera.position.copy(this.chasePosition)
     this.chaseCamera.up.set(0, 1, 0)
     this.chaseCamera.lookAt(this.chaseLookAt)
+    this.chaseCamera.near = computeDynamicNear(this.chaseOrbit.distance)
+    this.chaseCamera.updateProjectionMatrix()
 
     // ONBOARD：箭体固连，安装在级间段附近侧向观察栅格翼与箭体动作
     const mountOffset = target.onboardLocalOffset.clone().applyQuaternion(target.quaternion)
@@ -179,7 +325,17 @@ export class CameraRig {
     this.padCamera.up.set(0, 1, 0)
     this.padCamera.lookAt(target.position)
 
-    // ORBIT：用户控制，仅推进阻尼积分
+    // ORBIT：target 阻尼跟随箭体位置（不能硬设，否则高速飞行时画面会抖），
+    // 用户则通过 OrbitControls 控制方位/俯仰/距离。
+    if (!this.orbitTargetInitialized) {
+      this.orbitTarget.copy(target.position)
+      this.orbitTargetInitialized = true
+    } else {
+      expDampVec3(this.orbitTarget, target.position, dt, CHASE_LOOKAT_TAU)
+    }
+    this.controls.target.copy(this.orbitTarget)
+    this.orbitCamera.near = computeDynamicNear(this.orbitCamera.position.distanceTo(this.orbitTarget))
+    this.orbitCamera.updateProjectionMatrix()
     this.controls.update()
   }
 
@@ -205,6 +361,12 @@ export class CameraRig {
   }
 
   dispose(): void {
+    this.domElement.removeEventListener('pointerdown', this.onPointerDown)
+    this.domElement.removeEventListener('pointermove', this.onPointerMove)
+    this.domElement.removeEventListener('pointerup', this.onPointerUp)
+    this.domElement.removeEventListener('pointercancel', this.onPointerUp)
+    this.domElement.removeEventListener('wheel', this.onWheel)
+    this.domElement.removeEventListener('dblclick', this.onDoubleClick)
     this.controls.dispose()
   }
 }

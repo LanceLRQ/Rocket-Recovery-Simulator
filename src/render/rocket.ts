@@ -83,7 +83,19 @@ export class RocketModel {
   readonly object = new THREE.Group()
 
   private readonly materials: Materials
+  /**
+   * `stage1` 的原点是箭底（着陆腿触地平面）——`derived.enuPosition` 追踪的就是这一点
+   * [见 render-contract §0 实测]，`update()` 直接把它当 `stage1.position` 用。
+   *
+   * 但箭体几何（喷管、栅格翼、着陆腿……）天然是围绕**几何中心**布置的，把它们全部
+   * 改写成相对箭底的坐标既繁琐又容易算错某一处。所以用 `hull` 这一层内部分组：
+   * 它是 `stage1` 的子节点，局部原点固定偏移 `+STAGE1_HALF`（即几何中心相对箭底的
+   * 位置），箭体全部子件仍按原来「以几何中心为原点」的坐标挂在 `hull` 下——
+   * 相当于把整根箭体「整体上移 STAGE1_HALF」，而不是逐个常量手动加偏移。
+   * `stage1` 旋转时 `hull` 随之绕 `stage1` 的原点（箭底）转动，这正是我们要的效果。
+   */
   private readonly stage1 = new THREE.Group()
+  private readonly hull = new THREE.Group()
   private readonly stage2 = new THREE.Group()
   private readonly engines: EngineRig[] = []
   private readonly gridfins: GridfinRig[] = []
@@ -105,6 +117,9 @@ export class RocketModel {
   private stage2SeparationTime = 0
   private legDeployRatioSmoothed = 0
 
+  /** getBodyPosition() 每帧被相机消费，热路径不 new，复用这个暂存向量。 */
+  private readonly bodyPositionScratch = new THREE.Vector3()
+
   constructor() {
     this.materials = buildMaterials()
     this.buildStage1()
@@ -120,14 +135,18 @@ export class RocketModel {
   }
 
   private buildStage1(): void {
+    // hull 局部原点 = 几何中心相对箭底的偏移，见类字段注释
+    this.hull.position.set(0, STAGE1_HALF, 0)
+    this.stage1.add(this.hull)
+
     const bodyGeometry = new THREE.CylinderGeometry(BODY_RADIUS, BODY_RADIUS, STAGE1_LENGTH, 24, 1, true)
     const body = this.trackMesh(bodyGeometry, this.materials.hull)
-    this.stage1.add(body)
+    this.hull.add(body)
 
     const interstageGeometry = new THREE.CylinderGeometry(BODY_RADIUS * 1.01, BODY_RADIUS, 3, 24, 1, true)
     const interstage = this.trackMesh(interstageGeometry, this.materials.interstage)
     interstage.position.y = STAGE1_HALF - 1.5
-    this.stage1.add(interstage)
+    this.hull.add(interstage)
 
     for (let i = 0; i < 8; i++) {
       this.engines.push(this.buildOuterEngine(ENGINE_ANGLES[i]!))
@@ -148,7 +167,7 @@ export class RocketModel {
       const mount = new THREE.Object3D()
       mount.position.set(BODY_RADIUS * Math.cos(angle), rcsY, -BODY_RADIUS * Math.sin(angle))
       mount.rotation.y = angle
-      this.stage1.add(mount)
+      this.hull.add(mount)
       this.rcsMounts.push(mount)
     }
   }
@@ -168,7 +187,7 @@ export class RocketModel {
     const exhaustExit = new THREE.Object3D()
     exhaustExit.position.y = -NOZZLE_HEIGHT
     gimbalPivot.add(exhaustExit)
-    this.stage1.add(gimbalPivot)
+    this.hull.add(gimbalPivot)
     return { mount: gimbalPivot, gimbalPivot, exhaustExit }
   }
 
@@ -184,7 +203,7 @@ export class RocketModel {
     const exhaustExit = new THREE.Object3D()
     exhaustExit.position.y = -NOZZLE_HEIGHT
     mount.add(exhaustExit)
-    this.stage1.add(mount)
+    this.hull.add(mount)
     return { mount, exhaustExit }
   }
 
@@ -192,7 +211,7 @@ export class RocketModel {
     const mountPivot = new THREE.Object3D()
     mountPivot.position.set(BODY_RADIUS * Math.cos(angle), GRIDFIN_MOUNT_Y, -BODY_RADIUS * Math.sin(angle))
     mountPivot.rotation.y = angle
-    this.stage1.add(mountPivot)
+    this.hull.add(mountPivot)
 
     const deployPivot = new THREE.Object3D()
     mountPivot.add(deployPivot)
@@ -212,7 +231,7 @@ export class RocketModel {
     const mountPivot = new THREE.Object3D()
     mountPivot.position.set(BODY_RADIUS * Math.cos(angle), LEG_MOUNT_Y, -BODY_RADIUS * Math.sin(angle))
     mountPivot.rotation.y = angle
-    this.stage1.add(mountPivot)
+    this.hull.add(mountPivot)
 
     const deployPivot = new THREE.Object3D()
     mountPivot.add(deployPivot)
@@ -242,9 +261,13 @@ export class RocketModel {
     this.stage2.add(nose)
   }
 
-  /** 机载相机安装点（局部坐标系，随箭体固连）。 */
+  /**
+   * 机载相机安装点（局部坐标系，随箭体固连）。
+   * 这是 `stage1`（箭底原点）局部系下的坐标，`GRIDFIN_MOUNT_Y` 本身仍是相对
+   * `hull`（几何中心）定义的旧常量，故需加回 `STAGE1_HALF` 换算到箭底原点。
+   */
   getOnboardCameraOffset(): THREE.Vector3 {
-    return new THREE.Vector3(BODY_RADIUS + 1.2, GRIDFIN_MOUNT_Y + 1.5, 0)
+    return new THREE.Vector3(BODY_RADIUS + 1.2, STAGE1_HALF + GRIDFIN_MOUNT_Y + 1.5, 0)
   }
 
   /** 供 PlumeSystem 挂载羽流网格；index 0 = 中心机，1~8 = 外圈八台。 */
@@ -257,8 +280,22 @@ export class RocketModel {
     return this.rcsMounts
   }
 
-  /** 一级当前世界坐标位置（供相机跟随使用）。 */
+  /**
+   * 一级几何中心的世界坐标（供相机跟随使用）。
+   *
+   * `stage1.position` 现在是箭底，不是中心——中心沿箭体纵轴（本地 +Y，见
+   * adapters.ts 的机头约定）偏移 `STAGE1_HALF`，随姿态一起旋转。60 fps 热路径，
+   * 复用 `bodyPositionScratch`，不每帧 new。
+   */
   getBodyPosition(): THREE.Vector3 {
+    return this.bodyPositionScratch
+      .set(0, STAGE1_HALF, 0)
+      .applyQuaternion(this.stage1.quaternion)
+      .add(this.stage1.position)
+  }
+
+  /** 箭底（着陆腿触地平面）世界坐标，即 `derived.enuPosition` 对应的那个点。 */
+  getBasePosition(): THREE.Vector3 {
     return this.stage1.position
   }
 
@@ -318,7 +355,8 @@ export class RocketModel {
       this.stage2Separated = true
       this.stage2SeparationTime = t
 
-      const mountOffset = new THREE.Vector3(0, STAGE1_HALF, 0).applyQuaternion(this.stage1.quaternion)
+      // 二级挂载点在一级顶端 = 箭底 + 一级全长（stage1 原点现在是箭底，不再是中心）
+      const mountOffset = new THREE.Vector3(0, STAGE1_LENGTH, 0).applyQuaternion(this.stage1.quaternion)
       this.stage2SeparationPosition.copy(this.stage1.position).add(mountOffset)
       this.stage2SeparationQuaternion.copy(this.stage1.quaternion)
 
@@ -328,7 +366,7 @@ export class RocketModel {
     }
 
     if (!this.stage2Separated) {
-      const mountOffset = new THREE.Vector3(0, STAGE1_HALF, 0).applyQuaternion(this.stage1.quaternion)
+      const mountOffset = new THREE.Vector3(0, STAGE1_LENGTH, 0).applyQuaternion(this.stage1.quaternion)
       this.stage2.position.copy(this.stage1.position).add(mountOffset)
       this.stage2.quaternion.copy(this.stage1.quaternion)
       return

@@ -13,7 +13,21 @@ import { DEG } from '@/core/math'
 
 export interface ParamEditorPanel {
   element: HTMLElement
+  /**
+   * 外部（广播层机位按键组 / 数字快捷键）改了机位时，同步这里下拉的显示值。
+   * 只改 `select.value`、不派发 `change` 事件——派发了会再触发一次下面的
+   * onChange，从而再调一次 callbacks.onCameraChange，和调用方那一侧的调用
+   * 叠在一起变成回环（两处入口互相把对方带跑）。
+   */
+  setCameraMode(mode: CameraMode): void
 }
+
+/**
+ * 机位下拉的类名。只用于样式与测试定位，**不是跨模块契约**——广播层按键组
+ * 与这个下拉的同步走 `DrawerPanel.setCameraMode` 的对象引用透传，不靠类名摸
+ * DOM，改类名不会悄悄弄断同步。
+ */
+const CAMERA_SELECT_CLASS = 'ui-paramEditor__cameraSelect'
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -330,9 +344,14 @@ export function createParamEditorPanel(
     },
   )
 
-  addSelect(body, '相机视角', CAMERA_OPTIONS, 'CHASE', (value) => {
+  const cameraSelect = addSelect(body, '相机视角', CAMERA_OPTIONS, 'CHASE', (value) => {
     callbacks.onCameraChange(value)
   })
+  cameraSelect.classList.add(CAMERA_SELECT_CLASS)
 
-  return { element }
+  function setCameraMode(mode: CameraMode): void {
+    cameraSelect.value = mode
+  }
+
+  return { element, setCameraMode }
 }
