@@ -8,6 +8,11 @@ import { enuToThreeVector3 } from './adapters'
 // import 私有常量。
 const STAGE1_LENGTH = 42.6
 
+// GROUND_CLEARANCE 数值来自 rocket.ts 同名常量：NOZZLE_HEIGHT(1.1) +
+// NOZZLE_GROUND_GAP(1.0) = 2.1——箭体整体抬高的量，为发动机喷管让出离地间隙。
+// 测试独立复制一份避免 import 私有常量。
+const GROUND_CLEARANCE = 2.1
+
 /**
  * 从场景树里捞出四条着陆腿的脚底与其安装点的**世界坐标**。
  *
@@ -106,8 +111,10 @@ describe('RocketModel 箭体锚点', () => {
 
     const base = rocket.getBasePosition()
     const center = rocket.getBodyPosition()
-    // 几何中心不能与箭底重合——这正是本次修复要断言的主要缺陷
-    expect(center.y - base.y).toBeCloseTo(STAGE1_LENGTH / 2, 4)
+    // 几何中心不能与箭底重合——这正是本次修复要断言的主要缺陷。
+    // 抬高 GROUND_CLEARANCE 后，几何中心比箭底高 STAGE1_HALF + GROUND_CLEARANCE
+    // （不再单是 STAGE1_HALF），因为整根箭体（含 hull/几何中心）都被抬高了。
+    expect(center.y - base.y).toBeCloseTo(STAGE1_LENGTH / 2 + GROUND_CLEARANCE, 4)
     expect(center.x).toBeCloseTo(base.x, 6)
     expect(center.z).toBeCloseTo(base.z, 6)
   })
@@ -188,7 +195,11 @@ describe('RocketModel 箭体锚点', () => {
       radii.push(radius)
       angles.push(Math.atan2(dz, dx))
       expect(radius).toBeCloseTo(LEG_FOOT_RADIUS, 6)
-      expect(foot.y).toBeCloseTo(base.y, 6)
+      // 脚垫要平放（法线沿箭体轴），mesh 中心比脚垫落地锚点（footPivot 原点）高
+      // 半个厚度 FOOT_HEIGHT/2，脚垫底面才是真正落在箭底平面的那一面——
+      // 这是本次修复引入的新几何关系，foot.y（mesh 中心）不再与 base.y 重合。
+      const FOOT_HEIGHT = 0.15 // 与 rocket.ts 的 LEG_FOOT_PAD_HEIGHT 保持一致
+      expect(foot.y - base.y).toBeCloseTo(FOOT_HEIGHT / 2, 6)
 
       // 脚底与其安装点须在同一径向方位（点积 > 0），锁死「腿穿过箭体转到对侧」的回归。
       const mount = mountsWorld[i]!
@@ -242,7 +253,8 @@ describe('RocketModel 箭体锚点', () => {
     const base = rocket.getBasePosition()
     // stage2 是 private，但可以从 object 的子节点里找到（第二个子节点）
     const stage2 = rocket.object.children[1]!
-    expect(stage2.position.y - base.y).toBeCloseTo(STAGE1_LENGTH, 4)
+    // 箭体整体抬高 GROUND_CLEARANCE 后，箭顶（挂载点）随之一起抬高。
+    expect(stage2.position.y - base.y).toBeCloseTo(STAGE1_LENGTH + GROUND_CLEARANCE, 4)
   })
 
   it('reset() 不抛异常，可在重跑仿真时调用', () => {
@@ -254,6 +266,59 @@ describe('RocketModel 箭体锚点', () => {
   it('dispose() 不抛异常', () => {
     const rocket = new RocketModel()
     expect(() => rocket.dispose()).not.toThrow()
+  })
+})
+
+describe('RocketModel 几何不沉入触地平面', () => {
+  /**
+   * 遍历整棵场景树，取每个 Mesh 的 boundingBox 八个角点变换到世界系，
+   * 返回其中的最小 y。用来抓「喷管/脚垫/支柱端头几何上探入箭底以下」这类缺陷——
+   * 只看挂载点（Object3D.position）测不出来，必须真正扫网格的几何范围。
+   */
+  function minWorldY(rocket: RocketModel): number {
+    rocket.object.updateMatrixWorld(true)
+    let min = Infinity
+    rocket.object.traverse((child) => {
+      const mesh = child as THREE.Mesh
+      if (!(mesh as THREE.Mesh).isMesh) return
+      const geometry = mesh.geometry
+      if (!geometry) return
+      if (!geometry.boundingBox) geometry.computeBoundingBox()
+      const bb = geometry.boundingBox!
+      const corners = [
+        new THREE.Vector3(bb.min.x, bb.min.y, bb.min.z),
+        new THREE.Vector3(bb.min.x, bb.min.y, bb.max.z),
+        new THREE.Vector3(bb.min.x, bb.max.y, bb.min.z),
+        new THREE.Vector3(bb.min.x, bb.max.y, bb.max.z),
+        new THREE.Vector3(bb.max.x, bb.min.y, bb.min.z),
+        new THREE.Vector3(bb.max.x, bb.min.y, bb.max.z),
+        new THREE.Vector3(bb.max.x, bb.max.y, bb.min.z),
+        new THREE.Vector3(bb.max.x, bb.max.y, bb.max.z),
+      ]
+      for (const corner of corners) {
+        corner.applyMatrix4(mesh.matrixWorld)
+        if (corner.y < min) min = corner.y
+      }
+    })
+    return min
+  }
+
+  it.each([
+    ['触地（legDeployRatio=1）', 1],
+    ['飞行中收起（legDeployRatio=0）', 0],
+  ])('%s：场景树里任何网格的世界坐标最低点不低于箭底', (_label, legDeployRatio) => {
+    const rocket = new RocketModel()
+    const enu = { x: 0, y: 0, z: -3 }
+    rocket.update(
+      makeVehicleState({ phase: legDeployRatio === 1 ? 'TOUCHDOWN' : 'PRELAUNCH' }),
+      makeDerivedState({ enuPosition: enu, pitch: Math.PI / 2 }),
+      makeActuatorState({ legDeployRatio }),
+      10,
+    )
+
+    const base = rocket.getBasePosition()
+    const min = minWorldY(rocket)
+    expect(min).toBeGreaterThanOrEqual(base.y - 1e-3)
   })
 })
 
@@ -284,7 +349,10 @@ describe('RocketModel 机载相机安装点与瞄准点', () => {
       0.01,
     )
     const { center, base, mount, aim } = onboardWorldPoints(rocket)
-    const noseY = base.y + STAGE1_LENGTH
+    // 箭体整体抬高 GROUND_CLEARANCE 后，箭顶随之一起抬高；getOnboardCameraOffset/
+    // Aim 的返回值本身未改（相对几何中心的偏移不变，见该方法的类内注释），
+    // mount.y - noseY 因此应仍约等于 15.4（几何中心与箭顶一起抬高，相对关系不变）。
+    const noseY = base.y + GROUND_CLEARANCE + STAGE1_LENGTH
 
     expect(mount.y - noseY).toBeCloseTo(15.4, 6)
     // 离轴线的水平距离必须远大于箭体半径 1.83 m，否则又会像旧方案那样贴着

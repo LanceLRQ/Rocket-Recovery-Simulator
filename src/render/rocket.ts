@@ -32,16 +32,25 @@ const GRIDFIN_SPAN = 1.5
 const NOZZLE_OUTER_RADIUS = 1.15
 const NOZZLE_HEIGHT = 1.1
 const NOZZLE_EXIT_RADIUS = 0.34
+
+// 喷管出口离触地平面的净空——渲染层自定的视觉比例，不是文档数值。
+// 真实猎鹰9着陆时是着陆腿把箭体撑起来，发动机钟罩离地约1m，不是插进坪面。
+const NOZZLE_GROUND_GAP = 1.0
+const GROUND_CLEARANCE = NOZZLE_HEIGHT + NOZZLE_GROUND_GAP // = 2.1
+
 const GRIDFIN_MOUNT_Y = STAGE1_HALF - 3.5
 const LEG_MOUNT_Y = -STAGE1_HALF + 3.0
 
 // 着陆腿几何由三点反解，不写魔数：
 // - 安装点到箭体轴线的水平距离 = BODY_RADIUS（腿装在箭体外壁上）
 // - 展开后脚底到轴线的水平距离 = LEG_FOOT_RADIUS（[docs/01] LEG_SPAN/2）
-// - 展开后脚底垂直落差 = 安装点比箭底高出的量（LEG_MOUNT_Y 相对箭底 -STAGE1_HALF
-//   的差值），这样脚底才能恰好落在箭底平面（触地平面）上，而不是悬空或探入地下。
+// - 展开后脚底垂直落差 = 安装点比箭底高出的量。hull（几何中心系原点）整体抬高
+//   GROUND_CLEARANCE 后，LEG_MOUNT_Y（相对 hull 的坐标）不用变，但它对应的世界
+//   高度跟着抬高了，而箭底（触地平面）本身没有动，两者的落差因此要多算上
+//   GROUND_CLEARANCE，脚底才能恰好落在箭底平面（触地平面）上，而不是悬空或
+//   探入地下。（原值 3.0，抬高后 = 5.1）
 const LEG_FOOT_RADIAL_DELTA = LEG_FOOT_RADIUS - BODY_RADIUS
-const LEG_VERTICAL_DROP = LEG_MOUNT_Y + STAGE1_HALF
+const LEG_VERTICAL_DROP = LEG_MOUNT_Y + STAGE1_HALF + GROUND_CLEARANCE
 const LEG_STRUT_LENGTH = Math.hypot(LEG_FOOT_RADIAL_DELTA, LEG_VERTICAL_DROP)
 
 // deployPivot 绕局部 Z 轴旋转 θ 时，脚底（挂在 deployPivot 下方 -Y 方向
@@ -54,6 +63,40 @@ const LEG_STOWED_ANGLE = Math.PI
 // 即展开后脚底半径 = BODY_RADIUS + LEG_FOOT_RADIAL_DELTA = LEG_FOOT_RADIUS，
 // 脚底恰好比安装点低 LEG_VERTICAL_DROP、与箭底齐平。
 const LEG_DEPLOYED_ANGLE = Math.atan2(LEG_FOOT_RADIAL_DELTA, LEG_VERTICAL_DROP)
+
+// 支柱是圆台（CylinderGeometry(radiusTop, radiusBottom, ...)），局部 +Y 端对应
+// radiusTop，-Y 端对应 radiusBottom；支柱挂在 deployPivot 下、mesh.position.y =
+// -length/2，几何从局部 y=0（挂载点，靠近 mountPivot 原点）延伸到 y=-length（脚垫
+// 端），故脚垫这一端是 radiusBottom。
+const LEG_STRUT_RADIUS_TOP = 0.12
+const LEG_STRUT_RADIUS_BOTTOM = 0.08
+
+// 全展开后 deployPivot 的支柱轴线相对竖直方向倾斜 LEG_DEPLOYED_ANGLE（θ）。
+//
+// 验收测试量的不是网格实际顶点，而是 geometry.boundingBox 的 8 个局部角点变换到
+// 世界系后的最小 y（轴对齐包围盒，AABB）——这个包围盒比圆台实际形状更「肥」：
+// 局部 x/z 方向上不区分是靠近哪一端，一律取两端半径中较大者
+// max(LEG_STRUT_RADIUS_TOP, LEG_STRUT_RADIUS_BOTTOM) 作为极值，哪怕这个 x 极值
+// 实际只出现在半径较大的那一端（挂载端）的顶点上，和最小 y（半径较小的脚垫端）
+// 并不共存于任何一个真实顶点——但 AABB 角点组合允许这种「虚角点」。绕局部 Z 轴
+// 旋转 θ 时，某局部角点 (x, y, z) 的世界 Y 分量偏移是 x·sinθ + y·cosθ（Z 轴旋转
+// 不改变 z 分量，因此这里与 z 无关；父级 mountPivot 只做绕 Y 轴的方位角自转，
+// 同样不改变 Y 分量）。为让最坏角点（x = -rMax，y = -H，其中 H 是支柱视觉长度）
+// 变换后的世界 Y 不低于设计锚点，需要
+//   H · cosθ <= LEG_VERTICAL_DROP - rMax·sinθ = LEG_STRUT_LENGTH·cosθ - rMax·sinθ
+//   => H <= LEG_STRUT_LENGTH - rMax·tanθ
+// 即缩短量 Δ = rMax·tanθ，rMax 取两端半径较大者（本例是挂载端 0.12，不是脚垫端
+// 0.08——这与「支柱下端半径 0.08 更细」的直觉相反，是 AABB 检测口径决定的，
+// 用代码实测验证：按此 Δ 缩短后，包围盒角点变换出的最坏世界 Y 与设计锚点之差
+// < 1e-14（浮点噪声量级），见交付报告实测数据与「偏离方案之处」说明。
+const LEG_STRUT_MAX_RADIUS = Math.max(LEG_STRUT_RADIUS_TOP, LEG_STRUT_RADIUS_BOTTOM)
+const LEG_STRUT_TILT_OVERHANG_FIX = LEG_STRUT_MAX_RADIUS * Math.tan(LEG_DEPLOYED_ANGLE)
+// 仅用于绘制支柱网格的视觉长度——脚垫锚点（footPivot 挂载位置）仍用未缩短的
+// LEG_STRUT_LENGTH，理由见 buildLeg() 内注释与交付报告「偏离方案之处」。
+const LEG_STRUT_VISUAL_LENGTH = LEG_STRUT_LENGTH - LEG_STRUT_TILT_OVERHANG_FIX
+
+const LEG_FOOT_PAD_RADIUS = 0.5 // 渲染层视觉比例，脚垫外观半径
+const LEG_FOOT_PAD_HEIGHT = 0.15 // 渲染层视觉比例，脚垫厚度
 
 const ENGINE_ANGLES = Array.from({ length: 8 }, (_, i) => (i / 8) * Math.PI * 2)
 
@@ -95,6 +138,8 @@ interface GridfinRig {
 interface LegRig {
   mountPivot: THREE.Object3D
   deployPivot: THREE.Object3D
+  footPivot: THREE.Object3D
+  foot: THREE.Mesh
 }
 
 export class RocketModel {
@@ -153,8 +198,12 @@ export class RocketModel {
   }
 
   private buildStage1(): void {
-    // hull 局部原点 = 几何中心相对箭底的偏移，见类字段注释
-    this.hull.position.set(0, STAGE1_HALF, 0)
+    // hull 局部原点 = 几何中心相对箭底的偏移，见类字段注释。额外加上
+    // GROUND_CLEARANCE 把整根箭体抬高，给挂在 hull 下的发动机喷管让出离地间隙
+    // （否则发动机挂载点仍固定在几何中心以下 STAGE1_HALF，喷管出口会插进箭底
+    // 以下——喷管相对 hull 的挂载坐标本身不用改，见 buildCenterEngine/
+    // buildOuterEngine 与该常量定义处的推导注释）。
+    this.hull.position.set(0, STAGE1_HALF + GROUND_CLEARANCE, 0)
     this.stage1.add(this.hull)
 
     const bodyGeometry = new THREE.CylinderGeometry(BODY_RADIUS, BODY_RADIUS, STAGE1_LENGTH, 24, 1, true)
@@ -254,17 +303,35 @@ export class RocketModel {
     const deployPivot = new THREE.Object3D()
     mountPivot.add(deployPivot)
 
-    const strutGeometry = new THREE.CylinderGeometry(0.12, 0.08, LEG_STRUT_LENGTH, 8)
+    // 支柱视觉长度比几何反解出的 LEG_STRUT_LENGTH 短一点（LEG_STRUT_TILT_OVERHANG_FIX），
+    // 抵消展开后支柱下端面（圆台，脚垫这端半径 LEG_STRUT_RADIUS_BOTTOM）因轴线倾斜
+    // 而探出脚垫落点以下的量，见该常量定义处的推导。
+    const strutGeometry = new THREE.CylinderGeometry(
+      LEG_STRUT_RADIUS_TOP,
+      LEG_STRUT_RADIUS_BOTTOM,
+      LEG_STRUT_VISUAL_LENGTH,
+      8,
+    )
     const strut = this.trackMesh(strutGeometry, this.materials.leg)
-    strut.position.y = -LEG_STRUT_LENGTH / 2
+    strut.position.y = -LEG_STRUT_VISUAL_LENGTH / 2
     deployPivot.add(strut)
 
-    const footGeometry = new THREE.CylinderGeometry(0.5, 0.5, 0.15, 12)
-    const foot = this.trackMesh(footGeometry, this.materials.leg)
-    foot.position.y = -LEG_STRUT_LENGTH
-    deployPivot.add(foot)
+    // footPivot 的落地锚点用未缩短的 LEG_STRUT_LENGTH——它是三点反解出的几何设计
+    // 目标本身（脚底半径 = LEG_FOOT_RADIUS、脚底 y = 箭底），不应因支柱视觉缩短而
+    // 跟着偏移，否则脚垫会被顶高出容差范围（实测验证见交付报告「偏离方案之处」）。
+    const footPivot = new THREE.Object3D()
+    footPivot.position.set(0, -LEG_STRUT_LENGTH, 0)
+    deployPivot.add(footPivot)
 
-    return { mountPivot, deployPivot }
+    const footGeometry = new THREE.CylinderGeometry(LEG_FOOT_PAD_RADIUS, LEG_FOOT_PAD_RADIUS, LEG_FOOT_PAD_HEIGHT, 12)
+    const foot = this.trackMesh(footGeometry, this.materials.leg)
+    // footPivot 局部系里 rotation.z 已被 update() 抵消（见 footPivot.rotation.z =
+    // -deployPivot.rotation.z），+Y 与箭体轴向对齐；脚垫要“平放”，即让脚垫的底面
+    // （而非几何中心）落在 footPivot 原点，故上移半个厚度。
+    foot.position.y = LEG_FOOT_PAD_HEIGHT / 2
+    footPivot.add(foot)
+
+    return { mountPivot, deployPivot, footPivot, foot }
   }
 
   private buildStage2(): void {
@@ -328,7 +395,7 @@ export class RocketModel {
    */
   getBodyPosition(): THREE.Vector3 {
     return this.bodyPositionScratch
-      .set(0, STAGE1_HALF, 0)
+      .set(0, STAGE1_HALF + GROUND_CLEARANCE, 0)
       .applyQuaternion(this.stage1.quaternion)
       .add(this.stage1.position)
   }
@@ -372,6 +439,10 @@ export class RocketModel {
       // 与真实猎鹰 9 着陆腿的展开动作一致。
       leg.deployPivot.rotation.z =
         LEG_STOWED_ANGLE + (LEG_DEPLOYED_ANGLE - LEG_STOWED_ANGLE) * this.legDeployRatioSmoothed
+      // 脚垫要始终“平放”（法线沿箭体轴），用 footPivot 反向抵消 deployPivot 的
+      // z 旋转——mountPivot.rotation.y = angle 只是绕箭体轴的方位角自转，不影响
+      // 这里的 z 轴抵消逻辑。
+      leg.footPivot.rotation.z = -leg.deployPivot.rotation.z
     }
 
     this.updateStage2Separation(state.phase, state.t, derived)
@@ -397,8 +468,12 @@ export class RocketModel {
       this.stage2Separated = true
       this.stage2SeparationTime = t
 
-      // 二级挂载点在一级顶端 = 箭底 + 一级全长（stage1 原点现在是箭底，不再是中心）
-      const mountOffset = new THREE.Vector3(0, STAGE1_LENGTH, 0).applyQuaternion(this.stage1.quaternion)
+      // 二级挂载点在一级顶端 = 箭底 + GROUND_CLEARANCE + 一级全长（stage1 原点现在是
+      // 箭底，不再是中心；hull/箭体整体因离地间隙抬高了 GROUND_CLEARANCE，箭顶随之
+      // 一起抬高，见 hull.position 的推导注释）
+      const mountOffset = new THREE.Vector3(0, STAGE1_LENGTH + GROUND_CLEARANCE, 0).applyQuaternion(
+        this.stage1.quaternion,
+      )
       this.stage2SeparationPosition.copy(this.stage1.position).add(mountOffset)
       this.stage2SeparationQuaternion.copy(this.stage1.quaternion)
 
@@ -408,7 +483,9 @@ export class RocketModel {
     }
 
     if (!this.stage2Separated) {
-      const mountOffset = new THREE.Vector3(0, STAGE1_LENGTH, 0).applyQuaternion(this.stage1.quaternion)
+      const mountOffset = new THREE.Vector3(0, STAGE1_LENGTH + GROUND_CLEARANCE, 0).applyQuaternion(
+        this.stage1.quaternion,
+      )
       this.stage2.position.copy(this.stage1.position).add(mountOffset)
       this.stage2.quaternion.copy(this.stage1.quaternion)
       return
