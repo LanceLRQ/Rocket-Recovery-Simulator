@@ -18,8 +18,15 @@ export interface SceneContext {
 
 export function createSceneContext(container: HTMLElement): SceneContext {
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color(0x05070d)
-  scene.fog = new THREE.FogExp2(0x0a0f1a, 0.000006)
+  // 背景不再写死纯黑：改由 sky.ts 的 SkyAtmosphere 穹顶（跟随相机、按高度
+  // 渐变）覆盖整个视口，scene.background 留空即可（装配点在 render/index.ts）。
+  scene.background = null
+  // 雾色原先是 0x0a0f1a（偏黑的深蓝），配纯黑背景时不违和；换成渐变天空后，
+  // 远处物体被雾"吃掉"时应该融入地面附近的天空色而不是融入黑色，否则地平线
+  // 附近会出现一圈发黑的雾边，跟天空的暖橙/浅蓝显得脱节。改成更亮的中蓝灰，
+  // 贴近 sky.ts 里地面天顶色（0.3, 0.5, 0.85）与地平线色（0.95, 0.65, 0.4）
+  // 的混合观感。密度不动——它是按场景跨度（0~140 km）整定的，只是配色问题。
+  scene.fog = new THREE.FogExp2(0x5c7aa0, 0.000006)
 
   const renderer = new THREE.WebGLRenderer({
     antialias: true,

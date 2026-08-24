@@ -15,6 +15,7 @@ import { TrajectoryTrail, toThreePoints } from './trajectory'
 import { CameraRig } from './cameras'
 import type { CameraMode } from './cameras'
 import { enuToThreeVector3 } from './adapters'
+import { SkyAtmosphere } from './sky'
 
 export type { CameraMode } from './cameras'
 
@@ -40,7 +41,11 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
   const plume = new PlumeSystem(rocket)
   const world = new WorldScenery(config.recoveryMode)
   const trail = new TrajectoryTrail()
+  const sky = new SkyAtmosphere()
 
+  // 天空穹顶必须最先加进场景（renderOrder 已在 sky.ts 里钉死为最先绘制，
+  // 这里的添加顺序只是让场景图的逻辑顺序与绘制顺序对应，便于读代码）。
+  sceneContext.scene.add(sky.object)
   sceneContext.scene.add(world.object)
   sceneContext.scene.add(rocket.object)
   sceneContext.scene.add(trail.object)
@@ -71,6 +76,9 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
     const height = Math.max(1, container.clientHeight)
     sceneContext.resize(width, height)
     cameraRig.resize(width, height)
+    // Line2 的像素线宽由 resolution uniform 换算，不同步这里的话窗口一改
+    // 线宽就会连带错掉（这是 Line2 相对 LineBasicMaterial 多出来的一条约束）。
+    trail.setResolution(width, height)
   }
   resize()
 
@@ -80,6 +88,10 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
     const useScissor = active.length > 1
     renderer.setScissorTest(useScissor)
     for (const { camera, viewport } of active) {
+      // 天空按当前相机各更新一次：分屏时两个相机高度可能差很多（例如 PAD
+      // 机位在地面、ORBIT 机位跟着箭体飞到几十公里高空），共用一份 uniform
+      // 会让其中一个视口的天空错成另一台相机的高度。
+      sky.update(camera)
       renderer.setViewport(viewport.x, viewport.y, viewport.width, viewport.height)
       if (useScissor) renderer.setScissor(viewport.x, viewport.y, viewport.width, viewport.height)
       renderer.render(sceneContext.scene, camera)
@@ -139,6 +151,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
     plume.dispose()
     world.dispose()
     trail.dispose()
+    sky.dispose()
     cameraRig.dispose()
     sceneContext.dispose()
   }

@@ -102,22 +102,40 @@ export function attitudeToThreeQuaternion(pitch: number, yaw: number, roll: numb
 // ============================================================
 
 /**
- * 纬经度差 -> 局部 ENU 平面偏移 (m) 的等距圆柱近似。
+ * 纬经度差 -> 局部 ENU 平面偏移 (m)，按参考椭球在 `from` 处的局部曲率半径展开。
  *
- * 仅用于把发射场/着陆区等静态地标放进以某一站点为原点的场景，不追求测地精度
- * （真正的物理级 ECI<->ENU 变换属 physics/frames.ts，渲染层不依赖该模块，见
- * docs/04 第 8 节依赖矩阵）。在 RTLS 尺度（~9 km）与 ASDS 尺度（数百 km）上，
- * 该近似的误差远小于视觉可辨识范围。
+ * 用于把发射场/着陆区等静态地标放进以某一站点为原点的场景（真正的物理级
+ * ECI<->ENU 变换属 physics/frames.ts，渲染层不依赖该模块，见 docs/04 第 8 节
+ * 依赖矩阵）。
+ *
+ * 两个方向用的**不是同一个半径**——这正是早期实现（两个方向都乘赤道半径 a）
+ * 的错误所在：
+ *   - 北向走子午线，曲率半径 M(φ) = a(1−e²)/(1−e²sin²φ)^1.5
+ *   - 东向走卯酉圈，曲率半径 N(φ) = a/√(1−e²sin²φ)
+ * 在 28.6°N（卡纳维拉尔角）处 M ≈ 6,350.0 km、N ≈ 6,383.0 km，分别比 a 小
+ * 0.44%、大 0.077%。LC-39A→LZ-1 北向跨度 13.58 km，0.44% 就是 60 m——足以让
+ * 按发射台坐标布置的建筑群整体偏出火箭所站的位置。
  */
 export function approxGeodeticOffsetEnu(
   from: { latitude: number; longitude: number },
   to: { latitude: number; longitude: number },
   equatorialRadiusM: number,
+  polarRadiusM: number,
 ): { east: number; north: number } {
   const DEG = Math.PI / 180
+  const flattening = (equatorialRadiusM - polarRadiusM) / equatorialRadiusM
+  const eccentricitySq = flattening * (2 - flattening)
+
+  const sinLat = Math.sin(from.latitude * DEG)
+  // w² = 1 − e²sin²φ，两个曲率半径的公共因子
+  const wSq = 1 - eccentricitySq * sinLat * sinLat
+  const w = Math.sqrt(wSq)
+  const meridionalRadius = (equatorialRadiusM * (1 - eccentricitySq)) / (wSq * w)
+  const primeVerticalRadius = equatorialRadiusM / w
+
   const dLat = (to.latitude - from.latitude) * DEG
   const dLon = (to.longitude - from.longitude) * DEG
-  const north = dLat * equatorialRadiusM
-  const east = dLon * equatorialRadiusM * Math.cos(from.latitude * DEG)
+  const north = dLat * meridionalRadius
+  const east = dLon * primeVerticalRadius * Math.cos(from.latitude * DEG)
   return { east, north }
 }

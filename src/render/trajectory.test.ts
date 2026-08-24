@@ -1,8 +1,31 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
+import { Line2 } from 'three/examples/jsm/lines/Line2.js'
 import { PHASES } from '@/types'
 import type { Phase } from '@/types'
-import { MAX_TRAIL_POINTS, TrajectoryTrail, trajectoryColorBucket, trajectoryColorForPhase } from './trajectory'
+import { groundEnuZ } from './world'
+import {
+  GROUND_PROJECTION_NAME,
+  HISTORY_CHUNK_GROUP_NAME,
+  HISTORY_CHUNK_POINTS,
+  MAX_TRAIL_POINTS,
+  TrajectoryTrail,
+  trajectoryColorBucket,
+  trajectoryColorForPhase,
+} from './trajectory'
+
+/** 从 trail.object 里取出承载历史分段的 Group，测试只读它的 children，不改内部实现。 */
+function getChunkGroup(trail: TrajectoryTrail): THREE.Group {
+  const group = trail.object.getObjectByName(HISTORY_CHUNK_GROUP_NAME)
+  if (!(group instanceof THREE.Group)) throw new Error('未找到历史分段 Group')
+  return group
+}
+
+function getGroundLine(trail: TrajectoryTrail): THREE.Line {
+  const line = trail.object.getObjectByName(GROUND_PROJECTION_NAME)
+  if (!(line instanceof THREE.Line)) throw new Error('未找到地面投影线')
+  return line
+}
 
 describe('trajectoryColorBucket', () => {
   it('覆盖 PHASES 中的全部阶段，不遗漏', () => {
@@ -106,5 +129,169 @@ describe('trajectoryColorForPhase', () => {
     const landing = trajectoryColorForPhase('TOUCHDOWN')
     const colors = new Set([ascent.getHex(), coast.getHex(), reentry.getHex(), landing.getHex()])
     expect(colors.size).toBe(4)
+  })
+})
+
+describe('TrajectoryTrail：setResolution', () => {
+  it('把宽高写进历史轨迹 Line2 共用的 material.resolution', () => {
+    const trail = new TrajectoryTrail()
+    trail.recordSample(new THREE.Vector3(0, 0, 0), 'GRAVITY_TURN')
+    trail.recordSample(new THREE.Vector3(25, 0, 0), 'GRAVITY_TURN')
+    trail.setResolution(1920, 1080)
+
+    const chunk = getChunkGroup(trail).children[0]
+    expect(chunk).toBeInstanceOf(Line2)
+    const line = chunk as Line2
+    expect(line.material.resolution.x).toBe(1920)
+    expect(line.material.resolution.y).toBe(1080)
+  })
+
+  it('先 setResolution 后再产生分段，新分段仍共用同一份已设置好的 resolution', () => {
+    const trail = new TrajectoryTrail()
+    trail.setResolution(800, 600)
+    trail.recordSample(new THREE.Vector3(0, 0, 0), 'GRAVITY_TURN')
+    trail.recordSample(new THREE.Vector3(25, 0, 0), 'GRAVITY_TURN')
+
+    const line = getChunkGroup(trail).children[0] as Line2
+    expect(line.material.resolution.x).toBe(800)
+    expect(line.material.resolution.y).toBe(600)
+  })
+})
+
+describe('TrajectoryTrail：历史轨迹分段（避免每帧全量重建几何体）', () => {
+  /** 沿 +X 方向前进，保证每次采样都被真的记录下来。 */
+  function feed(trail: TrajectoryTrail, count: number, startIndex = 0): void {
+    for (let i = 0; i < count; i++) {
+      const idx = startIndex + i
+      trail.recordSample(new THREE.Vector3(idx * 25, 0, 0), 'GRAVITY_TURN')
+    }
+  }
+
+  it('单个分段内点数不超过 HISTORY_CHUNK_POINTS，超出后另开一段', () => {
+    const trail = new TrajectoryTrail()
+    feed(trail, HISTORY_CHUNK_POINTS + 10)
+
+    const children = getChunkGroup(trail).children
+    expect(children.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('分段封顶后不再被重建：已封顶段的 Line2 对象引用在后续采样中保持不变', () => {
+    const trail = new TrajectoryTrail()
+    // 喂够一个分段的点数，让第一段封顶、第二段开始生成。
+    feed(trail, HISTORY_CHUNK_POINTS + 5)
+    const chunkGroup = getChunkGroup(trail)
+    expect(chunkGroup.children.length).toBeGreaterThanOrEqual(2)
+    const closedChunk = chunkGroup.children[0]
+
+    // 继续喂点，只应该影响"当前打开"的最后一段。
+    feed(trail, 20, HISTORY_CHUNK_POINTS + 5)
+
+    expect(getChunkGroup(trail).children[0]).toBe(closedChunk)
+  })
+
+  it('分段之间共享首尾一个点，保证视觉上不断线', () => {
+    const trail = new TrajectoryTrail()
+    feed(trail, HISTORY_CHUNK_POINTS + 5)
+
+    const [first, second] = getChunkGroup(trail).children as Line2[]
+    const firstPositions = first.geometry.attributes.instanceEnd.array as Float32Array
+    const secondPositions = second.geometry.attributes.instanceStart.array as Float32Array
+    // instanceEnd 最后一个分量三元组 = 第一段的末点；instanceStart 第一个三元组 = 第二段的首点。
+    const lastOfFirst = [
+      firstPositions[firstPositions.length - 3],
+      firstPositions[firstPositions.length - 2],
+      firstPositions[firstPositions.length - 1],
+    ]
+    const firstOfSecond = [secondPositions[0], secondPositions[1], secondPositions[2]]
+    expect(firstOfSecond).toEqual(lastOfFirst)
+  })
+
+  it('顶点着色仍按阶段分档：切换阶段后新增分段的颜色随之变化', () => {
+    const trail = new TrajectoryTrail()
+    trail.recordSample(new THREE.Vector3(0, 0, 0), 'GRAVITY_TURN')
+    trail.recordSample(new THREE.Vector3(25, 0, 0), 'TOUCHDOWN')
+
+    const line = getChunkGroup(trail).children[0] as Line2
+    const colorAttr = line.geometry.attributes.instanceColorStart as THREE.InterleavedBufferAttribute
+    const colors = colorAttr.data.array as Float32Array
+    const ascentColor = trajectoryColorForPhase('GRAVITY_TURN')
+    const landingColor = trajectoryColorForPhase('TOUCHDOWN')
+    // 每个 InstancedInterleavedBuffer 项是 [r1,g1,b1, r2,g2,b2]：起点色 + 终点色。
+    expect(colors[0]).toBeCloseTo(ascentColor.r)
+    expect(colors[1]).toBeCloseTo(ascentColor.g)
+    expect(colors[2]).toBeCloseTo(ascentColor.b)
+    expect(colors[3]).toBeCloseTo(landingColor.r)
+    expect(colors[4]).toBeCloseTo(landingColor.g)
+    expect(colors[5]).toBeCloseTo(landingColor.b)
+  })
+
+  it('reset 后清空全部分段，重新采样从一段新的开始', () => {
+    const trail = new TrajectoryTrail()
+    feed(trail, HISTORY_CHUNK_POINTS + 5)
+    trail.reset()
+
+    expect(getChunkGroup(trail).children.length).toBe(0)
+
+    feed(trail, 3)
+    expect(getChunkGroup(trail).children.length).toBe(1)
+  })
+})
+
+describe('TrajectoryTrail：地面投影影线', () => {
+  function readGroundPoint(trail: TrajectoryTrail, index: number): THREE.Vector3 {
+    const line = getGroundLine(trail)
+    const posAttr = line.geometry.getAttribute('position') as THREE.BufferAttribute
+    return new THREE.Vector3().fromBufferAttribute(posAttr, index)
+  }
+
+  it('初始不可见、点数为零', () => {
+    const trail = new TrajectoryTrail()
+    const line = getGroundLine(trail)
+    expect(line.visible).toBe(false)
+    expect(line.geometry.drawRange.count).toBe(0)
+  })
+
+  it('顶点数与历史轨迹一致，且每个投影点的 y 等于 groundEnuZ(该点水平距离, 0, 0)', () => {
+    const trail = new TrajectoryTrail()
+    const samples: THREE.Vector3[] = [
+      new THREE.Vector3(0, 100, 0),
+      new THREE.Vector3(300, 5000, 400),
+      new THREE.Vector3(1200, 20000, -800),
+    ]
+    for (const p of samples) trail.recordSample(p, 'AERO_DESCENT')
+
+    const line = getGroundLine(trail)
+    expect(line.visible).toBe(true)
+    expect(line.geometry.drawRange.count).toBe(samples.length)
+
+    samples.forEach((p, i) => {
+      const horizontalDistanceM = Math.sqrt(p.x * p.x + p.z * p.z)
+      const expectedY = groundEnuZ(horizontalDistanceM, 0, 0)
+      const projected = readGroundPoint(trail, i)
+      expect(projected.y).toBeCloseTo(expectedY, 6)
+    })
+  })
+
+  it('投影点的 x/z 与对应轨迹点严格相同，投影只改高度', () => {
+    const trail = new TrajectoryTrail()
+    const p = new THREE.Vector3(543.21, 8765.4, -321.9)
+    trail.recordSample(p, 'AERO_DESCENT')
+
+    // Float32Array 精度：与 p 的分量做浮点近似比较，不要求逐位相等。
+    const projected = readGroundPoint(trail, 0)
+    expect(projected.x).toBeCloseTo(p.x, 3)
+    expect(projected.z).toBeCloseTo(p.z, 3)
+    expect(projected.y).not.toBeCloseTo(p.y, 3)
+  })
+
+  it('reset 后投影线不可见且点数归零', () => {
+    const trail = new TrajectoryTrail()
+    trail.recordSample(new THREE.Vector3(0, 100, 0), 'AERO_DESCENT')
+    trail.recordSample(new THREE.Vector3(300, 5000, 400), 'AERO_DESCENT')
+    trail.reset()
+
+    const line = getGroundLine(trail)
+    expect(line.visible).toBe(false)
+    expect(line.geometry.drawRange.count).toBe(0)
   })
 })
