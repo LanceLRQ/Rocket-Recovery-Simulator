@@ -24,7 +24,10 @@ const PLACEHOLDER = '—'
 /** 数值格式化：NaN / Infinity 一律显示占位符，不显示 "NaN" / "Infinity"。 */
 export function formatNumber(value: number, digits = 1): string {
   if (!Number.isFinite(value)) return PLACEHOLDER
-  return value.toFixed(digits)
+  const text = value.toFixed(digits)
+  // 舍入到全零时去掉负号：触地瞬间高度是 −0.003 m，按 1 位小数会显示成
+  // "−0.0"，读起来像"负高度"这种不存在的量，实际只是舍入伪影。
+  return /^-0(\.0+)?$/.test(text) ? text.slice(1) : text
 }
 
 /** 弧度转角度显示，同样处理 NaN / Infinity。 */

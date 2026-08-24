@@ -92,6 +92,12 @@ describe('数值格式化', () => {
   it('formatNumber 对有限数按位数格式化', () => {
     expect(formatNumber(12.345, 1)).toBe('12.3')
     expect(formatNumber(0, 0)).toBe('0')
+    // 舍入到全零时不显示负号：触地瞬间高度是 −0.003 m，"−0.0" 读起来像不存在
+    // 的"负高度"，实际只是舍入伪影。真正的负值仍须保留符号。
+    expect(formatNumber(-0.003, 1)).toBe('0.0')
+    expect(formatNumber(-0, 1)).toBe('0.0')
+    expect(formatNumber(-0.06, 1)).toBe('-0.1')
+    expect(formatNumber(-1.2, 1)).toBe('-1.2')
   })
 
   it('formatNumber 对 NaN / Infinity 显示占位符而非 "NaN" / "Infinity"', () => {

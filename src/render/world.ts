@@ -86,10 +86,20 @@ export class WorldScenery {
   }
 
   private buildTargetSite(recoveryMode: RecoveryMode): void {
-    // 着陆区（RTLS 的坪 / ASDS 的驳船甲板）本身就在 ENU 原点，d=0。
-    // groundEnuZ(0, e, e) 恒为 0——目标点自身的地表就是场景的基准面。
+    // 着陆区（RTLS 的坪 / ASDS 的驳船甲板）在 ENU 原点，d=0，所以没有曲率项。
+    //
+    // ⚠️ 这里**不能**用 `groundEnuZ(0, e, e)`（恒为 0，即站点的名义海拔面）。
+    // 仿真的触地判据是 `derived.altitude <= 0`，即**海平面**，而 RTLS 着陆区
+    // 名义海拔 3 m——箭体实际停在名义地表以下 3 m（docs/06 E56）。布景若画在
+    // 名义海拔面上，落地瞬间箭体就有 3 m 陷进坪里。
+    //
+    // 渲染层的职责是画出物体**真实所在**，所以地面画在"仿真实际视为地面"的
+    // 高度：altitude = 0 对应 enuZ = −站点海拔。发射台那侧不同——箭体确实停在
+    // 发射场的名义地表上（altitude = 3），所以它仍按 groundEnuZ 走，两端各自
+    // 贴合真实接触面。两端不等高正是 E56 这个仿真层不自洽在画面上的样子，
+    // 不是渲染层的补偿。E56 的精确数字已在 06 文档留档。
     const targetElevationM = targetSiteElevation(recoveryMode)
-    const groundY = groundEnuZ(0, targetElevationM, targetElevationM)
+    const groundY = -targetElevationM
 
     if (recoveryMode === 'RTLS') {
       const padGeometry = new THREE.CircleGeometry(45, 32)
@@ -162,6 +172,30 @@ function launchPadOffset(recoveryMode: RecoveryMode): THREE.Vector3 {
  * 的真实水平距离调用 groundEnuZ 下沉，而不是整体贴一个常数高度——半径 30 km
  * 的跨度上边缘比圆心多沉约 70 m，一张平面圆会在边缘处穿出地球球体。
  */
+/**
+ * 某一点的**地面海拔**，按仿真实际把哪儿当地面来取，而不是站点的名义海拔。
+ *
+ * 仿真在两端对"地面"的取法不一致（docs/06 E56）：着陆区的触地判据是
+ * `altitude <= 0`（海平面），而箭体在发射场停在站点名义海拔 3 m 上。
+ * **没有任何单一等高面能同时贴合这两个接触点**——所以这里在两端之间按水平
+ * 距离线性过渡：原点（着陆区）取 0，发射场取其站点海拔。
+ *
+ * RTLS 下落差 3 m 摊在 14.85 km 上，坡度 0.02%，视觉上不可辨；ASDS 的目标点
+ * 海拔本就是 0，两端一致，过渡项退化为无影响。
+ *
+ * 这不是补偿——它让布景在两个真实接触点上都精确，中间那点差值是仿真层不自洽
+ * 在画面上的样子。E56 的精确数字已在 06 文档留档。
+ */
+export function simGroundElevation(
+  distanceM: number,
+  launchDistanceM: number,
+  launchElevationM: number,
+): number {
+  if (launchDistanceM <= 0) return launchElevationM
+  const ratio = Math.min(1, Math.max(0, distanceM / launchDistanceM))
+  return ratio * launchElevationM
+}
+
 function buildLandPatchGeometry(
   center: THREE.Vector3,
   siteElevationM: number,
@@ -170,9 +204,12 @@ function buildLandPatchGeometry(
   const positions: number[] = []
   const indices: number[] = []
 
+  const launchDistanceM = Math.hypot(center.x, center.z)
+
   const pushVertex = (worldX: number, worldZ: number): void => {
     const distanceM = Math.hypot(worldX, worldZ)
-    positions.push(worldX, groundEnuZ(distanceM, siteElevationM, targetElevationM), worldZ)
+    const elevation = simGroundElevation(distanceM, launchDistanceM, siteElevationM)
+    positions.push(worldX, groundEnuZ(distanceM, elevation, targetElevationM), worldZ)
   }
 
   // index 0：圆心

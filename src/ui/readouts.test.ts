@@ -75,7 +75,7 @@ describe('createReadouts', () => {
     const store = createTelemetryStore()
     readouts.update(
       makeVehicleState(),
-      makeDerivedState({ speed: 650, altitude: 15_000, verticalSpeed: -300, downrange: 8_000 }),
+      makeDerivedState({ groundSpeed: 650, altitude: 15_000, verticalSpeed: -300, downrange: 8_000 }),
       makeCommand(),
       store,
     )
@@ -90,6 +90,17 @@ describe('createReadouts', () => {
     expect(values[1]).toBe('15.0') // km
     expect(values[2]).toBe('-300.0')
     expect(values[3]).toBe('8.0') // km
+  })
+
+  it('SPEED 胶囊用对地速度而非 ECI 惯性速度——箭体触地停稳时二者差值最能暴露参考系错误', () => {
+    const readouts = createReadouts()
+    const store = createTelemetryStore()
+    // 模拟箭体已停稳：groundSpeed = 0，但 speed（ECI）仍残留卡纳维拉尔角自转牵连 ~409 m/s。
+    // 若胶囊错用 derived.speed，会显示一个物理上不可能的非零"停稳速度"。
+    readouts.update(makeVehicleState(), makeDerivedState({ speed: 409.1, groundSpeed: 0 }), makeCommand(), store)
+    const speedValue = readouts.capsuleElement.querySelector('.ui-capsule__value')?.textContent
+    expect(speedValue).toBe('0.0')
+    expect(speedValue).not.toBe('409.1')
   })
 
   it('制导四项：NaN 走占位符而不是 "NaN"', () => {

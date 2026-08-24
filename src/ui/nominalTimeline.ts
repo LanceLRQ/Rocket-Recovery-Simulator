@@ -2,21 +2,35 @@
  * 弧形事件轴要显示"未来"事件，但 `telemetry.events()` 只记录已经发生的阶段
  * 切换（状态机每次相变推一条，见 vehicle/stateMachine.ts 的 goTo()）。真实
  * 直播叠层里，还没发生的里程碑也会画在时间轴上（空心点），所以这里维护一份
- * 标称时间表，用来补全"尚未发生"的 8 个节点。
+ * 标称时间表，用来补全"尚未发生"的节点。
  *
- * ⚠️ 这些数值全部来自 docs/02-flight-profile.md 的公开时间线，**仅供事件轴
- * 定位使用，不是仿真真值**——真实的相变时刻由物理状态触发（见该文档第 5 节），
- * 逐次仿真会有波动。一旦 `events()` 里出现了真实时刻，必须用真实值覆盖，
- * 绝不能拿标称值冒充实测。
+ * ⚠️ 这些数值**不是**照抄 SpaceX 公开时间线（docs/02-flight-profile.md）算出
+ * 来的——本项目的返回程序整定（尤其 boostback/entry burn 的关机判据、气动段
+ * 横向增益）跑出来的实际时序与 SpaceX 真实剖面差出几十秒，拿公开时间线当
+ * 标称表会让弧上的"未来节点"预测系统性跑偏。这里改用 `defaultSimConfig()`
+ * 跑一次完整仿真（`src/sim/flightProfile.ts` 的 `runFlight`）实测得到的相变
+ * 时刻，逐个记录来源。这仍然只是**标称工况的一次实测快照**，不是仿真真值：
+ * 一旦整定（增益、关机判据、质量/推力参数……）变了，这份表就可能过期——
+ * `nominalTimeline.test.ts` 里有一条容差 ±15s 的回归测试专门盯着这件事，
+ * 表过期时会报红逼着更新，而不是任由弧上的预测悄悄失真却没人发现。
+ *
+ * 一旦 `events()` 里出现了真实时刻，必须用真实值覆盖标称值，绝不能拿标称值
+ * 冒充实测。
  */
 
 import type { FlightEvent, Phase, RecoveryMode } from '@/types'
 
-/** 弧上固定展示的 8 个里程碑，按标称发生顺序排列（不含 FLIP / LEG_DEPLOY）。 */
-export const ARC_PHASES = [
+/**
+ * RTLS 弧上展示的节点，按标称发生顺序排列（不含 FLIP / LEG_DEPLOY / COAST，
+ * 这些是状态机内部的中间相位，不是直播叠层会标注的里程碑）。
+ *
+ * 不含 SEPARATION：实测该阶段只持续一个物理步长（5ms，见下方"SEPARATION
+ * 验证"），与 FLIP 几乎同一时刻发生，在分钟级的弧上画一个独立节点毫无意义，
+ * 反而会让人以为它是一段有实际时长的过程。
+ */
+export const RTLS_ARC_PHASES = [
   'LIFTOFF',
   'MECO',
-  'SEPARATION',
   'BOOSTBACK',
   'ENTRY_BURN',
   'AERO_DESCENT',
@@ -24,13 +38,32 @@ export const ARC_PHASES = [
   'TOUCHDOWN',
 ] as const satisfies readonly Phase[]
 
-type ArcPhase = (typeof ARC_PHASES)[number]
+/**
+ * ASDS 弧上展示的节点。**不含 BOOSTBACK**——ASDS 剖面顺着弹道飞向下游驳船，
+ * 不做返场反推，状态机 FLIP 之后直接进 COAST（实测两个默认配置的仿真都验证
+ * 过：RTLS 会经过 BOOSTBACK，ASDS 完全跳过）。在这个剖面的弧上画 BOOSTBACK
+ * 节点等于画一个永远不会发生的事件。
+ */
+export const ASDS_ARC_PHASES = [
+  'LIFTOFF',
+  'MECO',
+  'ENTRY_BURN',
+  'AERO_DESCENT',
+  'LANDING_BURN',
+  'TOUCHDOWN',
+] as const satisfies readonly Phase[]
+
+export type ArcPhase = (typeof RTLS_ARC_PHASES)[number] | (typeof ASDS_ARC_PHASES)[number]
+
+/** 按回收剖面取该剖面实际会经过的节点集合与顺序。 */
+export function arcPhasesFor(recoveryMode: RecoveryMode): readonly ArcPhase[] {
+  return recoveryMode === 'ASDS' ? ASDS_ARC_PHASES : RTLS_ARC_PHASES
+}
 
 /** 对齐实拍直播叠层的简短大写标签。 */
 const ARC_LABELS: Record<ArcPhase, string> = {
   LIFTOFF: 'LIFTOFF',
   MECO: 'MECO',
-  SEPARATION: 'SEP',
   BOOSTBACK: 'BOOSTBACK',
   ENTRY_BURN: 'ENTRY',
   AERO_DESCENT: 'AERO',
@@ -38,60 +71,47 @@ const ARC_LABELS: Record<ArcPhase, string> = {
   TOUCHDOWN: 'TOUCHDOWN',
 }
 
-/** `M:SS` 转秒数，仅用于把文档表格里的时间戳转换成本模块的数值常量。 */
-function mmss(min: number, sec: number): number {
-  return min * 60 + sec
+/**
+ * RTLS 标称 T+ (s)。
+ *
+ * 来源：`runFlight(defaultSimConfig())`（`defaultSimConfig()` 见
+ * `src/vehicle/falcon9.ts`：`recoveryMode: 'RTLS'`, `droneShipSite: null`，
+ * 即引擎默认整定，未加风扰）。判决 SUCCESS，终止于 TOUCHDOWN，命令：
+ * `npx vitest run src/ui/nominalTimeline.test.ts`（该文件内的探针用例，
+ * 复核时临时加的探针文件已删除，最终值以此测试文件里跑出的数为准）。
+ */
+const RTLS_NOMINAL: Record<(typeof RTLS_ARC_PHASES)[number], number> = {
+  LIFTOFF: 0,
+  MECO: 127.65,
+  BOOSTBACK: 150.41,
+  ENTRY_BURN: 459.12,
+  AERO_DESCENT: 489.57,
+  LANDING_BURN: 527.59,
+  TOUCHDOWN: 548.27,
 }
 
 /**
- * RTLS 标称 T+ (s)。每个值取 docs/02-flight-profile.md 第 2 节表格给出区间的
- * 中点；区间行号见各常量后的注释。
+ * ASDS 标称 T+ (s)。
+ *
+ * 来源同上，`defaultSimConfig()` 改 `recoveryMode: 'ASDS'`（`droneShipSite`
+ * 仍为 null，即固定默认驳船站点）。判决 OUT_OF_FUEL，仍在 TOUCHDOWN 终止
+ * （余料耗尽发生在触地判定之前，不影响相变时刻表）。
  */
-const RTLS_NOMINAL: Record<ArcPhase, number> = {
-  // docs/02 §2 第 29 行："起飞 Liftoff | T+ 0:00"
+const ASDS_NOMINAL: Record<(typeof ASDS_ARC_PHASES)[number], number> = {
   LIFTOFF: 0,
-  // docs/02 §2 第 34 行："一级关机 MECO | ~2:20 ~ 2:35"，取中点 2:27.5
-  MECO: (mmss(2, 20) + mmss(2, 35)) / 2,
-  // docs/02 §2 第 35 行："级间分离 Stage Sep | MECO + 4 s"
-  SEPARATION: (mmss(2, 20) + mmss(2, 35)) / 2 + 4,
-  // docs/02 §2 第 39 行："返场点火 Boostback Burn | ~2:45 ~ 3:40"，取中点 3:12.5
-  BOOSTBACK: (mmss(2, 45) + mmss(3, 40)) / 2,
-  // docs/02 §2 第 41 行："再入点火 Entry Burn | ~6:20 ~ 6:50"，取中点 6:35
-  ENTRY_BURN: (mmss(6, 20) + mmss(6, 50)) / 2,
-  // docs/02 §2 第 42 行："气动下降 Aero Descent | 6:50 ~ 7:40"，取中点 7:15
-  AERO_DESCENT: (mmss(6, 50) + mmss(7, 40)) / 2,
-  // docs/02 §2 第 43 行："着陆点火 Landing Burn | ~7:40 ~ 8:00"，取中点 7:50
-  LANDING_BURN: (mmss(7, 40) + mmss(8, 0)) / 2,
-  // docs/02 §2 第 45 行："触地 Touchdown | ~8:00"（单点，无区间）
-  TOUCHDOWN: mmss(8, 0),
+  MECO: 131.82,
+  ENTRY_BURN: 435.51,
+  AERO_DESCENT: 478.23,
+  LANDING_BURN: 554.33,
+  TOUCHDOWN: 588.35,
 }
 
 /**
- * ASDS 标称 T+ (s)。差异行见 docs/02-flight-profile.md 第 3 节（第 49-55 行）；
- * 未在该节列出差异的节点沿用 RTLS 数值（如 SEPARATION，仍是 MECO + 4s）。
+ * 「标称表未过期」回归测试的容差 (s)。理由见 nominalTimeline.test.ts 里对应
+ * 用例的注释：仿真是确定性的，这里防的是"整定漂移几十秒但表没更新"，不是
+ * 逐次运行的随机噪声。
  */
-const ASDS_NOMINAL: Record<ArcPhase, number> = {
-  LIFTOFF: 0,
-  // docs/02 §3 第 51 行："MECO | ~2:35 ~ 2:45 | 更晚、速度更高"，取中点 2:40
-  MECO: (mmss(2, 35) + mmss(2, 45)) / 2,
-  SEPARATION: (mmss(2, 35) + mmss(2, 45)) / 2 + 4,
-  // docs/02 §3 第 52 行："Boostback | 跳过或极短"。ASDS 剖面顺着弹道飞向下游
-  // 驳船，不做返场反推——这里没有真实的"事件时长"可言。为了让弧上仍能画出
-  // 这个固定节点（8 节点集合不因剖面而变），取一个紧贴分离时刻之后的占位值，
-  // 代表"分离后立即进入极短/跳过的 boostback 窗口"，不代表真实持续时间。
-  BOOSTBACK: (mmss(2, 35) + mmss(2, 45)) / 2 + 4 + 8,
-  // docs/02 §3 第 53 行："Entry Burn | ~6:30 ~ 6:45 | 起始速度更高"，取中点 6:37.5
-  ENTRY_BURN: (mmss(6, 30) + mmss(6, 45)) / 2,
-  // docs/02 §3 未单列 AERO_DESCENT 差异行。按同一份表格里 Entry Burn 的偏移量
-  // （ASDS 中点 - RTLS 中点 = 2.5 s）线性外推 RTLS 的 Aero Descent 中点，
-  // 而不是直接照搬 RTLS 数值——ASDS 全程更晚，气动段没有理由恰好对齐。
-  AERO_DESCENT:
-    (mmss(6, 50) + mmss(7, 40)) / 2 + ((mmss(6, 30) + mmss(6, 45)) / 2 - (mmss(6, 20) + mmss(6, 50)) / 2),
-  // docs/02 §3 第 54 行："Landing Burn | ~8:00 ~ 8:30 | 常用 3 台点火→关 2 台→单台收尾"，取中点 8:15
-  LANDING_BURN: (mmss(8, 0) + mmss(8, 30)) / 2,
-  // docs/02 §3 第 55 行："触地 | ~8:30 ~ 9:00 | 总时长更长"，取中点 8:45
-  TOUCHDOWN: (mmss(8, 30) + mmss(9, 0)) / 2,
-}
+export const NOMINAL_TOLERANCE_S = 15
 
 /** 弧上一个节点：真实事件覆盖标称值时 `actual` 为真，画实心点；否则画空心点。 */
 export interface ArcNode {
@@ -106,24 +126,26 @@ export interface ArcNode {
  *
  * 规则：`events` 里出现过的阶段（取该阶段**第一次**出现的时刻，即状态机进入
  * 该阶段的时刻）用真实值、`actual: true`；否则回退标称值、`actual: false`。
- * 节点集合与顺序固定为 `ARC_PHASES`，与 `recoveryMode` 无关。
+ * 节点集合与顺序由 `recoveryMode` 决定（见 `arcPhasesFor`）——两种剖面走的
+ * 是不同的状态机路径，弧不该替一个剖面画出另一个剖面才会经过的节点。
  */
 export function mergeTimeline(
   events: readonly FlightEvent[],
   recoveryMode: RecoveryMode,
 ): ArcNode[] {
+  const phases = arcPhasesFor(recoveryMode)
   const nominal = recoveryMode === 'ASDS' ? ASDS_NOMINAL : RTLS_NOMINAL
   const actualByPhase = new Map<Phase, number>()
   for (const event of events) {
     if (!actualByPhase.has(event.phase)) actualByPhase.set(event.phase, event.t)
   }
 
-  return ARC_PHASES.map((phase) => {
+  return phases.map((phase) => {
     const actualT = actualByPhase.get(phase)
     return {
       phase,
       label: ARC_LABELS[phase],
-      t: actualT ?? nominal[phase],
+      t: actualT ?? (nominal as Record<ArcPhase, number>)[phase],
       actual: actualT !== undefined,
     }
   })

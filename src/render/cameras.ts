@@ -114,11 +114,69 @@ function defaultChaseOrbit(): ChaseOrbitState {
 /** 拖拽灵敏度：像素→弧度。 */
 const DRAG_AZIMUTH_SENSITIVITY = 0.005
 const DRAG_ELEVATION_SENSITIVITY = 0.005
+
 /**
- * 滚轮缩放灵敏度：按当前距离的比例缩放（而非等量加减），近处步幅小、远处步幅大，
- * 符合“越远滚动越快”的直觉，也避免远距离时滚半天挪不动。
+ * 滚轮 deltaMode 归一化用的换算系数。同一次物理滚动动作在不同浏览器/输入
+ * 设备下 deltaY 的量级能差出两个数量级（Mac 触控板走 PIXEL 模式，deltaY
+ * 常见 1~10；多数鼠标滚轮在 Firefox 等浏览器走 LINE 模式，deltaY 常见
+ * ±3），若不归一化直接乘固定系数，必然在一部分设备上「几乎没反应」、在
+ * 另一部分上「跳得没法用」。
  */
-const WHEEL_DISTANCE_SENSITIVITY = 0.001
+/** 一“行”对应的像素高度，沿用 normalize-wheel 一类库的经验值（约等于一行文字高度）。 */
+const WHEEL_LINE_HEIGHT_PX = 16
+/** 一“页”对应的像素高度，取常见视口高度量级；不必精确，量级足够触发下面的限幅即可。 */
+const WHEEL_PAGE_HEIGHT_PX = 800
+/**
+ * 单次滚轮事件的有效像素增量上限。Mac 触控板惯性滚动（手指离开后仍连续
+ * 派发事件）在动能较大时会给出远超正常单次滚动的 deltaY，指数缩放若不
+ * 限幅，会让距离在一次事件内跳变数倍。限幅后即使是最激进的单次事件，效
+ * 果也不超过一次“大步”滚动（约 20%，见 WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL
+ * 的换算）。
+ */
+const MAX_WHEEL_STEP_PX = 120
+/**
+ * 滚轮缩放灵敏度：按归一化后的像素增量指数缩放当前距离（而非等量加减），
+ * 近处步幅小、远处步幅大，符合“越远滚动越快”的直觉，也避免远距离时滚
+ * 半天挪不动。数值按以下典型场景标定（详见 cameras.test.ts）：
+ *   - 触控板一次轻扫的典型单事件 deltaY=4（PIXEL 模式）→ 距离变化约 0.6%，
+ *     两指连续轻扫几次能感觉到明显但不突兀的推拉。
+ *   - 鼠标滚轮一格：LINE 模式 deltaY=3 → 换算 48px → 距离变化约 7.5%；
+ *     部分浏览器/系统给出 PIXEL 模式 deltaY=100 → 距离变化约 16.2%，两者
+ *     都落在“一格是一个舒服步进”的范围内。
+ *   - 触控板惯性滚动的尖峰或 PAGE 模式跳变，会先被 MAX_WHEEL_STEP_PX 限
+ *     幅到 120px，单次效果封顶约 exp(120*0.0015)-1 ≈ 19.7%，不会因为一次
+ *     事件把距离乘出好几倍。
+ */
+const WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL = 0.0015
+
+/**
+ * 把浏览器 WheelEvent 的 (deltaY, deltaMode) 归一化成统一的“等效像素”尺度。
+ * deltaMode 是 DOM 标准的滚动单位枚举：
+ *   0 = DOM_DELTA_PIXEL：Mac 触控板/Magic Mouse 及多数现代浏览器的默认鼠标
+ *       滚轮走这条，deltaY 本身已是像素，直接使用。
+ *   1 = DOM_DELTA_LINE：部分浏览器（如 Firefox）的鼠标滚轮按“行”计数。
+ *   2 = DOM_DELTA_PAGE：极少数场景（如 Shift+滚轮翻页）按“页”计数。
+ * 抽成纯函数是因为 WheelEvent 在 node 测试环境不好构造，用 (number, number)
+ * 入参就能覆盖三种 deltaMode 而不依赖 DOM。
+ */
+export function normalizeWheelDeltaToPixels(deltaY: number, deltaMode: number): number {
+  switch (deltaMode) {
+    case 1:
+      return deltaY * WHEEL_LINE_HEIGHT_PX
+    case 2:
+      return deltaY * WHEEL_PAGE_HEIGHT_PX
+    default:
+      return deltaY
+  }
+}
+
+/**
+ * 对归一化后的单次滚轮像素增量做限幅，吸收 Mac 惯性滚动（momentum scrolling）
+ * 派发的异常大 deltaY 尖峰，避免一次事件把距离指数级放大好几倍。
+ */
+export function clampWheelStepPixels(pixelDelta: number): number {
+  return Math.max(-MAX_WHEEL_STEP_PX, Math.min(MAX_WHEEL_STEP_PX, pixelDelta))
+}
 
 // ============================================================
 // 相机行为参数
@@ -254,8 +312,9 @@ export class CameraRig {
   private readonly onWheel = (event: WheelEvent): void => {
     if (this.mode !== 'CHASE' && this.mode !== 'SPLIT') return
     event.preventDefault()
+    const pixelDelta = clampWheelStepPixels(normalizeWheelDeltaToPixels(event.deltaY, event.deltaMode))
     this.chaseOrbit.distance = clampChaseDistance(
-      this.chaseOrbit.distance * Math.exp(event.deltaY * WHEEL_DISTANCE_SENSITIVITY),
+      this.chaseOrbit.distance * Math.exp(pixelDelta * WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL),
     )
   }
 

@@ -10,7 +10,7 @@
  */
 
 import type { FlightEvent, Phase, RecoveryMode } from '@/types'
-import { ARC_PHASES, mergeTimeline, type ArcNode } from './nominalTimeline'
+import { arcPhasesFor, mergeTimeline, type ArcNode } from './nominalTimeline'
 import './eventArc.css'
 
 export interface EventArcPanel {
@@ -212,12 +212,32 @@ export function createEventArc(): EventArcPanel {
   const cursorDot = svgEl(svg, 'circle', 'ui-arc__cursor-dot')
   cursorDot.setAttribute('r', '4.6')
 
-  const nodes: NodeVisual[] = ARC_PHASES.map((phase) => {
-    const dot = svgEl(svg, 'circle', 'ui-arc__dot')
-    dot.setAttribute('r', '3.2')
-    const text = svgEl(svg, 'text', 'ui-arc__label')
-    return { phase, dot, text, width: 0 }
-  })
+  // 节点集合随 recoveryMode 变化（RTLS/ASDS 走不同的状态机路径，见
+  // nominalTimeline.ts 的 arcPhasesFor），不能在构造时按固定长度建 SVG 元素。
+  // 首次 update() 调用时才知道 recoveryMode，`nodes` 延迟到那时才建立；
+  // 之后只有 recoveryMode 真的变化才重建（见 update() 里的 rebuildNodes 调用）。
+  let nodes: NodeVisual[] = []
+  let currentRecoveryMode: RecoveryMode | null = null
+
+  function rebuildNodes(recoveryMode: RecoveryMode): void {
+    for (const node of nodes) {
+      node.dot.remove()
+      node.text.remove()
+    }
+    nodes = arcPhasesFor(recoveryMode).map((phase) => {
+      const dot = svgEl(svg, 'circle', 'ui-arc__dot')
+      dot.setAttribute('r', '3.2')
+      const text = svgEl(svg, 'text', 'ui-arc__label')
+      return { phase, dot, text, width: 0 }
+    })
+    currentRecoveryMode = recoveryMode
+    // 新节点集合还没测过标签宽度：重排一次字体就绪回调，覆盖新集合；
+    // 测不到时（多数测试环境的 jsdom）由 update() 内的字符数估算兜底。
+    labelsMeasured = false
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      document.fonts.ready.then(() => measureLabels()).catch(() => measureLabels())
+    }
+  }
 
   const clock = document.createElement('div')
   clock.className = 'ui-arc__clock'
@@ -255,9 +275,8 @@ export function createEventArc(): EventArcPanel {
     labelsMeasured = true
   }
 
-  if (typeof document !== 'undefined' && document.fonts?.ready) {
-    document.fonts.ready.then(() => measureLabels()).catch(() => measureLabels())
-  }
+  // 构造时 `nodes` 还是空数组（recoveryMode 要到首次 update() 才知道），字体
+  // 就绪回调改由 rebuildNodes() 在建出节点后按需重新排队，这里不用再注册一次。
 
   function updateClock(t: number, arcNodes: readonly ArcNode[]): void {
     clockTime.textContent = `T+${formatClock(t)}`
@@ -274,6 +293,8 @@ export function createEventArc(): EventArcPanel {
       updateClock(t, arcNodes)
       return
     }
+
+    if (recoveryMode !== currentRecoveryMode) rebuildNodes(recoveryMode)
 
     if (!labelsMeasured) {
       // 字体尚未就绪时先用字符数估算兜底，字体到位后 document.fonts.ready

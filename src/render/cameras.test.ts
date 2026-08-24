@@ -5,11 +5,13 @@ import {
   chaseOrbitOffset,
   clampChaseDistance,
   clampChaseElevation,
+  clampWheelStepPixels,
   computeDynamicNear,
   dampedSlerpFactor,
   expDamp,
   expDampVec3,
   headingRelativeOffset,
+  normalizeWheelDeltaToPixels,
 } from './cameras'
 
 describe('expDamp', () => {
@@ -184,6 +186,48 @@ describe('computeDynamicNear', () => {
     const near = computeDynamicNear(2_000_000)
     const ratio = 5_000_000 / near
     expect(ratio).toBeLessThan(5_000_000) // 远优于修复前的比例
+  })
+})
+
+describe('normalizeWheelDeltaToPixels', () => {
+  it('deltaMode=0（DOM_DELTA_PIXEL，Mac 触控板/多数鼠标）原样返回', () => {
+    expect(normalizeWheelDeltaToPixels(4, 0)).toBe(4)
+    expect(normalizeWheelDeltaToPixels(-4, 0)).toBe(-4)
+  })
+
+  it('deltaMode=1（DOM_DELTA_LINE，按行计数的鼠标滚轮）按行高换算成像素', () => {
+    expect(normalizeWheelDeltaToPixels(3, 1)).toBeCloseTo(48, 6) // 3 行 * 16px/行
+    expect(normalizeWheelDeltaToPixels(-3, 1)).toBeCloseTo(-48, 6)
+  })
+
+  it('deltaMode=2（DOM_DELTA_PAGE，按页计数）按页高换算成像素', () => {
+    expect(normalizeWheelDeltaToPixels(1, 2)).toBeCloseTo(800, 6) // 1 页 * 800px/页
+  })
+
+  it('未知 deltaMode 兜底按像素处理（保底不抛异常）', () => {
+    expect(normalizeWheelDeltaToPixels(10, 99)).toBe(10)
+  })
+})
+
+describe('clampWheelStepPixels', () => {
+  it('幅度在限幅范围内时原样返回', () => {
+    expect(clampWheelStepPixels(50)).toBe(50)
+    expect(clampWheelStepPixels(-50)).toBe(-50)
+  })
+
+  it('正向超出限幅时夹到上限，吸收 Mac 惯性滚动的大 deltaY 尖峰', () => {
+    // 模拟触控板松手后惯性滚动产生的单次巨大 deltaY（远超正常滚动手势）
+    const momentum = normalizeWheelDeltaToPixels(3000, 0)
+    expect(clampWheelStepPixels(momentum)).toBe(120)
+  })
+
+  it('负向超出限幅时夹到下限', () => {
+    expect(clampWheelStepPixels(-3000)).toBe(-120)
+  })
+
+  it('deltaMode=2 的整页跳变也会被限幅，避免一次事件缩放过量', () => {
+    const page = normalizeWheelDeltaToPixels(1, 2) // 800px
+    expect(clampWheelStepPixels(page)).toBe(120)
   })
 })
 

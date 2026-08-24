@@ -4,11 +4,16 @@
    ui.css 里 .ui-root 上已定义的那一套，这里不新增颜色。
    ============================================================ */
 
+/* 与 .ui-controlbar 同一处理：外层加平底衬底，盖住按钮间隙露出的 3D 场景。
+   见 ui.css 里 .ui-controlbar 的注释——同一块地形色下同一个问题。 */
 .ui-camerabar {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  padding: 5px;
+  background: rgba(6, 7, 9, 0.55);
+  border: 1px solid var(--hair);
 }
 
 .ui-camerabar__button {

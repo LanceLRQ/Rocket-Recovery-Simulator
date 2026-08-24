@@ -1,37 +1,55 @@
 import { describe, expect, it } from 'vitest'
-import { ARC_PHASES, mergeTimeline } from './nominalTimeline'
-import type { FlightEvent } from '@/types'
+import { arcPhasesFor, ASDS_ARC_PHASES, mergeTimeline, RTLS_ARC_PHASES, NOMINAL_TOLERANCE_S } from './nominalTimeline'
+import { runFlight } from '@/sim/flightProfile'
+import { defaultSimConfig } from '@/vehicle/falcon9'
+import type { FlightEvent, Phase } from '@/types'
 
 function snapshot() {
   return { altitude: 0, speed: 0, mach: 0, dynamicPressure: 0, mass: 0 }
 }
 
 describe('mergeTimeline', () => {
-  it('给出固定的 8 节点，全部未发生时都标为标称值', () => {
+  it('RTLS 剖面给出固定节点集合，全部未发生时都标为标称值', () => {
     const nodes = mergeTimeline([], 'RTLS')
-    expect(nodes.map((n) => n.phase)).toEqual(ARC_PHASES)
+    expect(nodes.map((n) => n.phase)).toEqual(RTLS_ARC_PHASES)
     for (const node of nodes) {
       expect(node.actual).toBe(false)
       expect(Number.isFinite(node.t)).toBe(true)
     }
   })
 
+  it('ASDS 剖面不含 BOOSTBACK：该剖面顺弹道飞向驳船，不做返场反推，画一个不会发生的节点会误导读数', () => {
+    const nodes = mergeTimeline([], 'ASDS')
+    expect(nodes.map((n) => n.phase)).toEqual(ASDS_ARC_PHASES)
+    expect(nodes.some((n) => n.phase === 'BOOSTBACK')).toBe(false)
+  })
+
+  it('两种剖面都不含 SEPARATION：实测该阶段只持续一个物理步长（5ms），与 FLIP 同一时刻，不构成独立可读节点', () => {
+    // 类型层面已经不允许 SEPARATION 出现在这两个数组里（tsc 会在下面这行报
+    // "no overlap" 错误），这里用 readonly Phase[] 打宽类型只是为了让这条
+    // 运行时断言本身能编译通过；真正的保证来自类型系统本身。
+    const rtls: readonly Phase[] = RTLS_ARC_PHASES
+    const asds: readonly Phase[] = ASDS_ARC_PHASES
+    expect(rtls.includes('SEPARATION')).toBe(false)
+    expect(asds.includes('SEPARATION')).toBe(false)
+  })
+
   it('真实事件覆盖同阶段的标称值，且标记为 actual', () => {
     const events: FlightEvent[] = [
       { t: 12.3, phase: 'LIFTOFF', label: 'Liftoff', snapshot: snapshot() },
-      { t: 203.4, phase: 'MECO', label: 'MECO', snapshot: snapshot() },
+      { t: 128.4, phase: 'MECO', label: 'MECO', snapshot: snapshot() },
     ]
     const nodes = mergeTimeline(events, 'RTLS')
     const liftoff = nodes.find((n) => n.phase === 'LIFTOFF')!
     const meco = nodes.find((n) => n.phase === 'MECO')!
-    const sep = nodes.find((n) => n.phase === 'SEPARATION')!
+    const boostback = nodes.find((n) => n.phase === 'BOOSTBACK')!
 
     expect(liftoff.actual).toBe(true)
     expect(liftoff.t).toBe(12.3)
     expect(meco.actual).toBe(true)
-    expect(meco.t).toBe(203.4)
+    expect(meco.t).toBe(128.4)
     // 未出现在 events 里的阶段绝不能被真实事件"带偏"，仍是标称值
-    expect(sep.actual).toBe(false)
+    expect(boostback.actual).toBe(false)
   })
 
   it('同一阶段出现多条事件时，取第一次出现的时刻（进入该阶段的时刻）', () => {
@@ -43,28 +61,57 @@ describe('mergeTimeline', () => {
     expect(meco.t).toBe(150)
   })
 
-  it('RTLS 与 ASDS 的标称值不同（尤其 BOOSTBACK：ASDS 剖面跳过/极短）', () => {
-    const rtls = mergeTimeline([], 'RTLS')
-    const asds = mergeTimeline([], 'ASDS')
+  it('arcPhasesFor 按 recoveryMode 分派节点集合', () => {
+    expect(arcPhasesFor('RTLS')).toEqual(RTLS_ARC_PHASES)
+    expect(arcPhasesFor('ASDS')).toEqual(ASDS_ARC_PHASES)
+  })
 
-    const rtlsBoostback = rtls.find((n) => n.phase === 'BOOSTBACK')!.t
-    const asdsBoostback = asds.find((n) => n.phase === 'BOOSTBACK')!.t
-    expect(asdsBoostback).not.toBe(rtlsBoostback)
-    // ASDS 的 boostback 占位值应贴近分离时刻，而不是像 RTLS 一样有完整的
-    // 返场反推窗口（RTLS 中点 T+192.5s 左右）
-    const asdsSep = asds.find((n) => n.phase === 'SEPARATION')!.t
-    expect(asdsBoostback - asdsSep).toBeLessThan(30)
-
-    // 全程更长：ASDS 触地标称时刻应晚于 RTLS
-    const rtlsTouchdown = rtls.find((n) => n.phase === 'TOUCHDOWN')!.t
-    const asdsTouchdown = asds.find((n) => n.phase === 'TOUCHDOWN')!.t
+  it('全程更长：ASDS 触地标称时刻应晚于 RTLS', () => {
+    const rtlsTouchdown = mergeTimeline([], 'RTLS').find((n) => n.phase === 'TOUCHDOWN')!.t
+    const asdsTouchdown = mergeTimeline([], 'ASDS').find((n) => n.phase === 'TOUCHDOWN')!.t
     expect(asdsTouchdown).toBeGreaterThan(rtlsTouchdown)
   })
 
-  it('节点按 ARC_PHASES 固定顺序返回，不随 recoveryMode 变化', () => {
-    const rtls = mergeTimeline([], 'RTLS').map((n) => n.phase)
-    const asds = mergeTimeline([], 'ASDS').map((n) => n.phase)
-    expect(rtls).toEqual(ARC_PHASES)
-    expect(asds).toEqual(ARC_PHASES)
-  })
+  /**
+   * 标称表是硬编码的实测快照——整定一变它就过期，且没有任何东西会自动报错。
+   * 这条测试每次都真跑一遍仿真（数十秒，是本文件里唯一慢的用例），把当前
+   * 实测相变时刻与表里的标称值逐条比对，超出容差就必须有人去更新表。
+   *
+   * 容差取 ±15s：默认配置下仿真是确定性的（无随机源），逐次运行结果逐位
+   * 相同，所以这条测试要防的不是"跑几次数不一样"的噪声，而是"有人调了
+   * 增益、相变时刻漂移了几十秒、但表没人去更新"——这正是本次要修的问题
+   * （原表与实测偏差最大到 68s）。15s 明显小于那次真实漂移，足够灵敏；
+   * 同时留出一点空间，容忍不影响判读的小数点级四舍五入与未来的小幅整定
+   * 微调，不会为无关紧要的 1-2s 漂移就逼着每次整定都来改表。
+   */
+  it('标称表未过期：默认配置下实测相变时刻应落在标称值 ±15s 内（慢，跑真实仿真）', () => {
+    const rtlsProfile = runFlight(defaultSimConfig())
+    const asdsConfig = defaultSimConfig()
+    asdsConfig.recoveryMode = 'ASDS'
+    const asdsProfile = runFlight(asdsConfig)
+
+    function actualTOf(profile: ReturnType<typeof runFlight>, phase: Phase): number {
+      const point = profile.transitions.find((p) => p.phase === phase)
+      if (!point) throw new Error(`仿真未到达阶段 ${phase}，标称表与实现已经脱节`)
+      return point.t
+    }
+
+    for (const phase of RTLS_ARC_PHASES) {
+      const nominal = mergeTimeline([], 'RTLS').find((n) => n.phase === phase)!.t
+      const actual = actualTOf(rtlsProfile, phase)
+      expect(
+        Math.abs(actual - nominal),
+        `RTLS ${phase}: 标称=${nominal.toFixed(1)}s 实测=${actual.toFixed(1)}s`,
+      ).toBeLessThanOrEqual(NOMINAL_TOLERANCE_S)
+    }
+
+    for (const phase of ASDS_ARC_PHASES) {
+      const nominal = mergeTimeline([], 'ASDS').find((n) => n.phase === phase)!.t
+      const actual = actualTOf(asdsProfile, phase)
+      expect(
+        Math.abs(actual - nominal),
+        `ASDS ${phase}: 标称=${nominal.toFixed(1)}s 实测=${actual.toFixed(1)}s`,
+      ).toBeLessThanOrEqual(NOMINAL_TOLERANCE_S)
+    }
+  }, 30_000)
 })

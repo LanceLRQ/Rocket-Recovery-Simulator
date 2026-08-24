@@ -21,7 +21,9 @@ function snapshot() {
 }
 
 describe('computeMinGap / computeTargetWindow —— 固定前瞻窗，不自激振荡', () => {
-  const times = [0, 147.5, 151.5, 192.5, 395, 435, 470, 480] // RTLS 标称时间线
+  // 合成示例时间线，只用来测纯函数的窗口/间隔计算，不代表真实标称值
+  // （真实标称值见 nominalTimeline.ts，随剖面/整定变化）。
+  const times = [0, 147.5, 151.5, 192.5, 395, 435, 470, 480]
 
   it('是纯函数：同一个 t 反复调用结果不变（不依赖调用历史）', () => {
     const g1 = computeMinGap(times, 120)
@@ -205,6 +207,31 @@ describe('createEventArc —— DOM 工厂', () => {
     const panel = createEventArc()
     const nodes = mergeTimeline([], 'ASDS')
     expect(() => panel.update(nodes[1]!.t, [], 'ASDS')).not.toThrow()
+    panel.dispose()
+  })
+
+  it('节点数随剖面变化：ASDS 比 RTLS 少一个节点（不画不会发生的 BOOSTBACK）', () => {
+    const rtlsPanel = createEventArc()
+    rtlsPanel.update(100, [], 'RTLS')
+    const rtlsDots = rtlsPanel.element.querySelectorAll('.ui-arc__dot').length
+    rtlsPanel.dispose()
+
+    const asdsPanel = createEventArc()
+    asdsPanel.update(100, [], 'ASDS')
+    const asdsDots = asdsPanel.element.querySelectorAll('.ui-arc__dot').length
+    asdsPanel.dispose()
+
+    expect(rtlsDots).toBe(mergeTimeline([], 'RTLS').length)
+    expect(asdsDots).toBe(mergeTimeline([], 'ASDS').length)
+    expect(asdsDots).toBeLessThan(rtlsDots)
+  })
+
+  it('剖面切换（同一 panel 实例先 RTLS 后 ASDS）会重建节点集合，不残留上一剖面的节点', () => {
+    const panel = createEventArc()
+    panel.update(100, [], 'RTLS')
+    expect(panel.element.querySelectorAll('.ui-arc__dot').length).toBe(mergeTimeline([], 'RTLS').length)
+    panel.update(100, [], 'ASDS')
+    expect(panel.element.querySelectorAll('.ui-arc__dot').length).toBe(mergeTimeline([], 'ASDS').length)
     panel.dispose()
   })
 })

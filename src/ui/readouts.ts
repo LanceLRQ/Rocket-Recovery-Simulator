@@ -193,7 +193,11 @@ export function createReadouts(): ReadoutsPanel {
     command: GuidanceCommand,
     telemetry: TelemetryView,
   ): void {
-    speedCapsule.value.textContent = formatNumber(derived.speed, 1)
+    // SPEED 胶囊显示的是广播层的"对地速度"，不是 ECI 惯性速度——
+    // 后者含地球自转牵连（卡纳维拉尔角约 409 m/s），箭体停在地面上时
+    // derived.speed 仍是这个非零常数，而 derived.groundSpeed 才会归零。
+    // 同一类参考系错误已在 docs/06 的 D12 / E54 栽过一次（速度-高度图）。
+    speedCapsule.value.textContent = formatNumber(derived.groundSpeed, 1)
     altitudeCapsule.value.textContent = formatNumber(derived.altitude / 1000, 1)
     descentCapsule.value.textContent = formatNumber(derived.verticalSpeed, 1)
     downrangeCapsule.value.textContent = formatNumber(derived.downrange / 1000, 1)
@@ -214,7 +218,7 @@ export function createReadouts(): ReadoutsPanel {
 
     const samples = telemetry.samples()
     drawSparkline(altitudeSpark.canvas, samples.map((s) => s.derived.altitude))
-    drawSparkline(speedSpark.canvas, samples.map((s) => s.derived.speed))
+    drawSparkline(speedSpark.canvas, samples.map((s) => s.derived.groundSpeed))
     drawSparkline(propellantSpark.canvas, samples.map((s) => s.state.mProp))
   }
 

@@ -265,11 +265,17 @@ body {
 
 /* ---- 传输控制栏：方形基座按键，无卡片 ---- */
 
+/* 控制栏自带一块平底衬底 + 发丝线描边：单个按钮的半透明底只盖住按钮本体，
+   6px 的按钮间隙仍会露出 3D 场景；外层这块衬底把整条控制栏一起垫住，
+   未激活按钮在饱和地形色上才不会被吃掉。不用圆角、不用阴影。 */
 .ui-controlbar {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  padding: 5px;
+  background: rgba(6, 7, 9, 0.55);
+  border: 1px solid var(--hair);
 }
 
 .ui-controlbar .ui-button {
@@ -290,32 +296,47 @@ body {
   color: var(--ink-3);
 }
 
-.ui-button {
+/*
+ * .ui-root button 那条全局重置（第 66 行）选择器是"类+元素"，特异度 (0,1,1)；
+ * 这里 .ui-button 系列只是单个类选择器，特异度 (0,1,0)——按 CSS 特异度规则，
+ * 无论书写顺序如何，重置规则里的 background:none / border:0 / color:inherit
+ * 永远赢，实底背景、描边、active 反白全部被吃掉，按钮在 3D 场景上等于透明。
+ * 这正是"点了看不出生效"的根因，不是配色不够醒目。
+ *
+ * 修法：把选择器写成 .ui-root .ui-button，用双类名把特异度提到 (0,2,0)，
+ * 稳定压过重置规则的 (0,1,1)，不改动、不依赖那条全局重置本身。
+ */
+.ui-root .ui-button {
   padding: 5px 12px;
   border: 1px solid var(--hair);
-  background: rgba(6, 7, 9, 0.7);
+  background: rgba(6, 7, 9, 0.82);
   font: 600 var(--fs-xs) / 1 var(--font-display);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--ink-2);
 }
 
-.ui-button:hover:not(:disabled) {
+.ui-root .ui-button:hover:not(:disabled) {
   color: var(--ink);
   border-color: var(--ink-3);
 }
 
-.ui-button:disabled {
+.ui-root .ui-button:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
 
-.ui-button--primary {
+.ui-root .ui-button--primary {
   color: var(--ink);
   min-width: 88px;
 }
 
-.ui-button--active {
+/*
+ * active 态用实心反白：白底黑字是不透明色块，不管背景是绿地、天空还是箭体，
+ * 前景/背景对比恒为 21:1（#000 对 #fff），不存在"融进场景"的可能——
+ * 这是本缺陷要求的"在任意背景上都清晰可辨"的唯一稳妥做法。
+ */
+.ui-root .ui-button--active {
   background: var(--ink);
   color: #000;
   border-color: var(--ink);
