@@ -75,8 +75,13 @@ export interface ChaseOrbitState {
 /** 俯仰角夹紧范围：接近 ±90° 时 lookAt 的 up 向量会退化/翻转，留 5° 余量。 */
 const CHASE_MAX_ELEVATION_RAD = (85 * Math.PI) / 180
 
-/** 距离下限：约为一级箭体长度（40 m 级）量级，再近会穿模。 */
-const CHASE_MIN_DISTANCE = 30
+/**
+ * 距离下限：8 m，足够贴近看清发动机喷管/栅格翼细节（KSP 式贴近观察），仍留
+ * 出安全余量不穿模——箭体半径量级在 2 m 左右，8 m 时相机在箭体轮廓外。原先
+ * 30 m（约等于一级箭体全长）导致滚到底也只能看到一整根箭，是「滚轮靠不近」
+ * 的主因，比灵敏度更关键。
+ */
+const CHASE_MIN_DISTANCE = 8
 /** 距离上限：留在 far plane 内，避免超出后被裁剪。 */
 const CHASE_MAX_DISTANCE = 2_000_000
 
@@ -137,17 +142,31 @@ const MAX_WHEEL_STEP_PX = 120
 /**
  * 滚轮缩放灵敏度：按归一化后的像素增量指数缩放当前距离（而非等量加减），
  * 近处步幅小、远处步幅大，符合“越远滚动越快”的直觉，也避免远距离时滚
- * 半天挪不动。数值按以下典型场景标定（详见 cameras.test.ts）：
- *   - 触控板一次轻扫的典型单事件 deltaY=4（PIXEL 模式）→ 距离变化约 0.6%，
+ * 半天挪不动。同一套系数也用于 ORBIT 的球半径缩放与 ONBOARD/PAD 的 FOV
+ * 缩放（见 applyExponentialZoom），保证四个模式滚轮手感一致。数值按以下
+ * 典型场景标定（详见 cameras.test.ts）：
+ *   - 触控板一次轻扫的典型单事件 deltaY=4（PIXEL 模式）→ 距离变化约 1.4%，
  *     两指连续轻扫几次能感觉到明显但不突兀的推拉。
- *   - 鼠标滚轮一格：LINE 模式 deltaY=3 → 换算 48px → 距离变化约 7.5%；
- *     部分浏览器/系统给出 PIXEL 模式 deltaY=100 → 距离变化约 16.2%，两者
- *     都落在“一格是一个舒服步进”的范围内。
+ *   - 鼠标滚轮一格：LINE 模式 deltaY=3 → 换算 48px → 距离变化约 18.3%；
+ *     部分浏览器/系统给出 PIXEL 模式 deltaY=100 → 距离变化约 41.9%，两者
+ *     都是「滚一格就该有感」的力度——CHASE_MIN_DISTANCE 降到 8 m 后，若还
+ *     用旧灵敏度（0.0015），从远处滚到贴近箭体要转几十格滚轮，体验依旧是
+ *     「滚不动」，所以连同下限一起调整。
  *   - 触控板惯性滚动的尖峰或 PAGE 模式跳变，会先被 MAX_WHEEL_STEP_PX 限
- *     幅到 120px，单次效果封顶约 exp(120*0.0015)-1 ≈ 19.7%，不会因为一次
- *     事件把距离乘出好几倍。
+ *     幅到 120px，单次效果封顶约 exp(120*0.0035)-1 ≈ 52.2%，仍在同一次
+ *     事件内完成，不会因为一次事件把距离乘出好几倍以上。
  */
-const WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL = 0.0015
+export const WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL = 0.0035
+
+/**
+ * 把归一化+限幅后的滚轮像素增量，按指数缩放应用到任意“当前值”上——CHASE/
+ * ORBIT 的距离、ONBOARD/PAD 的 FOV 共用这一个纯函数，只是各自传入不同的
+ * current 值与夹紧范围（调用方负责 clamp），确保四个模式的滚轮手感由同一套
+ * 数学关系决定，不会各写一份而悄悄跑偏。
+ */
+export function applyExponentialZoom(current: number, pixelDelta: number, sensitivityPerPixel: number): number {
+  return current * Math.exp(pixelDelta * sensitivityPerPixel)
+}
 
 /**
  * 把浏览器 WheelEvent 的 (deltaY, deltaMode) 归一化成统一的“等效像素”尺度。
@@ -179,6 +198,132 @@ export function clampWheelStepPixels(pixelDelta: number): number {
 }
 
 // ============================================================
+// ORBIT：接管 OrbitControls 的滚轮缩放（球半径），手感与 CHASE 对齐
+// ============================================================
+
+/** 与 controls.minDistance 对齐（见构造函数），复用 CHASE 同一下限量级。 */
+const ORBIT_MIN_DISTANCE = CHASE_MIN_DISTANCE
+/** 与 controls.maxDistance 对齐。 */
+const ORBIT_MAX_DISTANCE = 4_000_000
+
+export function clampOrbitDistance(distance: number): number {
+  return Math.max(ORBIT_MIN_DISTANCE, Math.min(ORBIT_MAX_DISTANCE, distance))
+}
+
+// ============================================================
+// ONBOARD：可转头（yaw/pitch）+ 滚轮变焦（FOV）
+// ============================================================
+
+/** yaw 限幅：±80°，超出后画面会转到看不见箭体本身，意义不大。 */
+const ONBOARD_MAX_YAW_RAD = (80 * Math.PI) / 180
+/** pitch 限幅：±60°，比 yaw 更紧——机载相机固连箭体，pitch 太大画面里只剩天/地。 */
+const ONBOARD_MAX_PITCH_RAD = (60 * Math.PI) / 180
+
+export function clampOnboardYaw(yaw: number): number {
+  return Math.max(-ONBOARD_MAX_YAW_RAD, Math.min(ONBOARD_MAX_YAW_RAD, yaw))
+}
+
+export function clampOnboardPitch(pitch: number): number {
+  return Math.max(-ONBOARD_MAX_PITCH_RAD, Math.min(ONBOARD_MAX_PITCH_RAD, pitch))
+}
+
+const ONBOARD_FOV_MIN = 30
+const ONBOARD_FOV_MAX = 100
+
+export function clampOnboardFov(fov: number): number {
+  return Math.max(ONBOARD_FOV_MIN, Math.min(ONBOARD_FOV_MAX, fov))
+}
+
+const PAD_FOV_MIN = 8
+const PAD_FOV_MAX = 60
+
+export function clampPadFov(fov: number): number {
+  return Math.max(PAD_FOV_MIN, Math.min(PAD_FOV_MAX, fov))
+}
+
+/**
+ * 机载相机的默认观察方向（箭体局部系，模型 +Y 为机头方向），沿用此前写死的
+ * 那个侧向偏航角，保证不转头时画面与改造前一致。
+ */
+export const ONBOARD_DEFAULT_FORWARD = new THREE.Vector3(0.9, -0.15, 0)
+/** 转头的“竖直”参考轴：箭体局部系里的机头方向——yaw 绕它转（像沿箭体滚转轴
+ *  环视一圈），pitch 再绕由它算出的水平轴转（抬头看机头/低头看尾焰）。 */
+const ONBOARD_UP_LOCAL = new THREE.Vector3(0, 1, 0)
+
+/**
+ * 把 (yaw, pitch) 两个标量转成箭体局部系下的观察方向：以 baseForward 为
+ * yaw=0/pitch=0 时的默认朝向，先绕 up 轴转 yaw，再绕由“转完 yaw 后的方向”
+ * 与 up 叉出的水平轴转 pitch。这样 (0, 0) 精确复现 baseForward，拖拽只是在
+ * 它基础上叠加两个角度，不会在初始化时就把默认画面转变样。
+ */
+export function onboardLookDirection(
+  baseForward: THREE.Vector3,
+  up: THREE.Vector3,
+  yaw: number,
+  pitch: number,
+): THREE.Vector3 {
+  const yawed = baseForward.clone().applyAxisAngle(up, yaw)
+  const right = new THREE.Vector3().crossVectors(up, yawed).normalize()
+  return yawed.applyAxisAngle(right, pitch)
+}
+
+// ============================================================
+// PAD：发射台 / 着陆区两个候选机位间硬切（导播式切镜头，不插值）
+// ============================================================
+
+export type PadCandidate = 'launchPad' | 'target'
+
+/**
+ * 两个地面机位共用的横向站位方向：取「发射台 → 着陆区」连线在水平面内的**法向**。
+ *
+ * 选法向而不是随便挑一个方位，是因为箭体的整条弹道基本就在这条连线所在的竖直面里
+ * ——站在法向上看到的是弹道的**侧视**（升空、翻转、返场、下降的高度剖面一目了然），
+ * 站在连线方向上则是正对/背对，箭体只在画面里做一维缩放，什么也读不出来。
+ *
+ * 法向有两个朝向，这里固定取 (-axisZ, 0, axisX) 这一侧：RTLS 下它把发射台机位放到
+ * 台心西侧约 184 m，而塔架在台心东侧 15 m，两者自然错开约 199 m；取另一侧则会把
+ * 相机放到塔架同侧。两站重合（理论上不会发生）时退化为 +X，只是数值兜底。
+ */
+export function padStandoffDirection(
+  launchPadPosition: THREE.Vector3,
+  targetPosition: THREE.Vector3,
+): THREE.Vector3 {
+  const axisX = targetPosition.x - launchPadPosition.x
+  const axisZ = targetPosition.z - launchPadPosition.z
+  const length = Math.hypot(axisX, axisZ)
+  if (length < 1e-6) return new THREE.Vector3(1, 0, 0)
+  return new THREE.Vector3(-axisZ / length, 0, axisX / length)
+}
+
+/**
+ * 切换阈值差 500 m：若不加滞回，箭体水平位置刚好落在两个候选点连线中点附近
+ * 时，帧间的微小抖动会让“更近的那个”来回横跳，画面在两个机位间连续闪切，
+ * 比选错机位更难看。滞回意味着“留在当前机位”享受一点优先权——只有当另一
+ * 个候选点比当前近了超过这个阈值，才会真的切过去。
+ */
+const PAD_SITE_HYSTERESIS_M = 500
+
+/**
+ * 在发射台 / 着陆区两个候选机位间选出离火箭更近的一个（导播硬切，不插值）。
+ * `current` 是上一帧的选择，用于施加滞回——只有当另一候选点比当前近了超过
+ * PAD_SITE_HYSTERESIS_M，才切换过去，避免在中点附近来回抖动。
+ */
+export function selectPadSite(
+  launchPadPosition: THREE.Vector3,
+  targetPosition: THREE.Vector3,
+  rocketPosition: THREE.Vector3,
+  current: PadCandidate,
+  hysteresisM: number = PAD_SITE_HYSTERESIS_M,
+): PadCandidate {
+  const distLaunch = rocketPosition.distanceTo(launchPadPosition)
+  const distTarget = rocketPosition.distanceTo(targetPosition)
+  if (current === 'launchPad') {
+    return distTarget + hysteresisM < distLaunch ? 'target' : 'launchPad'
+  }
+  return distLaunch + hysteresisM < distTarget ? 'launchPad' : 'target'
+}
+
+// ============================================================
 // 相机行为参数
 // ============================================================
 
@@ -187,6 +332,19 @@ const CHASE_LOOKAT_TAU = 0.2
 
 const PAD_HEIGHT = 8
 const PAD_TELEPHOTO_FOV = 18
+/**
+ * 地面机位相对站点中心的横向站位 (m)。**不能把相机架在站点正中心**，实测两头都废：
+ *   - 发射台：塔架（6 m 见方、90 m 高）就在台心外 15 m，18° 长焦下角径 22.6° > FOV，
+ *     整个画面被塔架糊成一块黑。
+ *   - 着陆区：箭体正是落在 ENU 原点，落地瞬间相机会被顶进箭体内部。
+ * 200 m 处看 70 m 高的全箭，角径 2·atan(35/200) ≈ 19.8°，与长焦 FOV 恰好匹配；
+ * 塔架在这个距离上只剩 1.7° 的细条，不再挡视线。这也接近真实发射转播的地面机位距离。
+ */
+const PAD_STANDOFF = 200
+/** ONBOARD 默认 FOV，与原来写死的机载相机 FOV 保持一致。 */
+const ONBOARD_DEFAULT_FOV = 70
+/** ORBIT 双击复位用的默认偏移（相对 orbitTarget），与构造函数里的初始相机位置一致。 */
+const DEFAULT_ORBIT_OFFSET = new THREE.Vector3(150, 100, 150)
 
 const NEAR_DEFAULT = 0.1
 const FAR_DEFAULT = 5_000_000
@@ -237,7 +395,18 @@ export class CameraRig {
 
   private readonly chasePosition = new THREE.Vector3(0, 40, 120)
   private readonly chaseLookAt = new THREE.Vector3()
-  private readonly padPosition: THREE.Vector3
+
+  // PAD 两个候选机位（发射台 / 着陆区，都已加上 PAD_HEIGHT 观察高度），每帧
+  // 按 selectPadSite 硬切，不做位置插值。
+  private readonly padPositionLaunch: THREE.Vector3
+  private readonly padPositionTarget: THREE.Vector3
+  private padSite: PadCandidate | null = null
+  private padFov = PAD_TELEPHOTO_FOV
+
+  // ONBOARD 转头状态（箭体局部系下的 yaw/pitch）与滚轮变焦的 FOV。
+  private onboardYaw = 0
+  private onboardPitch = 0
+  private onboardFov = ONBOARD_DEFAULT_FOV
 
   // CHASE 叠加的自由绕飞状态：拖拽/滚轮改这三个标量，松手后保持不弹回
   private chaseOrbit: ChaseOrbitState = defaultChaseOrbit()
@@ -254,25 +423,34 @@ export class CameraRig {
   private width = 1
   private height = 1
 
-  constructor(domElement: HTMLElement, padWorldPosition: THREE.Vector3) {
+  constructor(domElement: HTMLElement, launchPadWorldPosition: THREE.Vector3, targetSiteWorldPosition: THREE.Vector3) {
     this.domElement = domElement
     this.chaseCamera = new THREE.PerspectiveCamera(50, 1, NEAR_DEFAULT, FAR_DEFAULT)
-    this.onboardCamera = new THREE.PerspectiveCamera(70, 1, NEAR_DEFAULT, FAR_DEFAULT)
-    this.padCamera = new THREE.PerspectiveCamera(PAD_TELEPHOTO_FOV, 1, NEAR_DEFAULT, FAR_DEFAULT)
+    this.onboardCamera = new THREE.PerspectiveCamera(this.onboardFov, 1, NEAR_DEFAULT, FAR_DEFAULT)
+    this.padCamera = new THREE.PerspectiveCamera(this.padFov, 1, NEAR_DEFAULT, FAR_DEFAULT)
     this.orbitCamera = new THREE.PerspectiveCamera(55, 1, NEAR_DEFAULT, FAR_DEFAULT)
     this.orbitCamera.position.set(150, 100, 150)
 
-    this.padPosition = padWorldPosition.clone().add(new THREE.Vector3(0, PAD_HEIGHT, 0))
-    this.padCamera.position.copy(this.padPosition)
+    // 两个机位都从站点中心沿同一条法向退开 PAD_STANDOFF，再抬高 PAD_HEIGHT，
+    // 否则发射台机位会被塔架挡死、着陆区机位会在触地瞬间被箭体顶穿（见常量注释）。
+    const standoff = padStandoffDirection(launchPadWorldPosition, targetSiteWorldPosition)
+      .multiplyScalar(PAD_STANDOFF)
+      .setY(PAD_HEIGHT)
+    this.padPositionLaunch = launchPadWorldPosition.clone().add(standoff)
+    this.padPositionTarget = targetSiteWorldPosition.clone().add(standoff)
+    this.padCamera.position.copy(this.padPositionTarget)
 
     this.controls = new OrbitControls(this.orbitCamera, domElement)
     this.controls.enableDamping = true
     this.controls.dampingFactor = 0.08
-    this.controls.minDistance = 5
-    this.controls.maxDistance = 4_000_000
-    // OrbitControls 常驻监听同一个 domElement，但只在 ORBIT 模式下才应该响应拖拽/
-    // 滚轮——否则和下面 CHASE 自己的拖拽逻辑会同时收到同一批指针事件，互相打架。
+    this.controls.minDistance = ORBIT_MIN_DISTANCE
+    this.controls.maxDistance = ORBIT_MAX_DISTANCE
+    // OrbitControls 常驻监听同一个 domElement，但只在 ORBIT 模式下才应该响应拖拽——
+    // 否则和下面 CHASE/ONBOARD 自己的拖拽逻辑会同时收到同一批指针事件，互相打架。
+    // 缩放改由我们自己的 onWheel 接管（见下），与 CHASE/ONBOARD/PAD 走同一套
+    // 归一化+限幅+指数缩放，四个模式滚轮手感保持一致。
     this.controls.enabled = this.mode === 'ORBIT'
+    this.controls.enableZoom = false
 
     domElement.addEventListener('pointerdown', this.onPointerDown)
     domElement.addEventListener('pointermove', this.onPointerMove)
@@ -282,10 +460,10 @@ export class CameraRig {
     domElement.addEventListener('dblclick', this.onDoubleClick)
   }
 
-  // CHASE 拖拽绕飞：只在 CHASE/SPLIT（都会渲染 chaseCamera）下响应，避免在
-  // ONBOARD/PAD/ORBIT 模式下拖拽画面却什么反应都没有的迷惑体验。
+  // 拖拽：CHASE/SPLIT 绕飞箭体（沿用原逻辑），ONBOARD 转头（yaw/pitch）。
+  // ORBIT 的拖拽交给 OrbitControls 自己的监听处理，PAD 不支持拖拽。
   private readonly onPointerDown = (event: PointerEvent): void => {
-    if (this.mode !== 'CHASE' && this.mode !== 'SPLIT') return
+    if (this.mode !== 'CHASE' && this.mode !== 'SPLIT' && this.mode !== 'ONBOARD') return
     this.isDragging = true
     this.dragPointerId = event.pointerId
     this.lastPointerX = event.clientX
@@ -299,8 +477,13 @@ export class CameraRig {
     const dy = event.clientY - this.lastPointerY
     this.lastPointerX = event.clientX
     this.lastPointerY = event.clientY
-    this.chaseOrbit.azimuth -= dx * DRAG_AZIMUTH_SENSITIVITY
-    this.chaseOrbit.elevation = clampChaseElevation(this.chaseOrbit.elevation + dy * DRAG_ELEVATION_SENSITIVITY)
+    if (this.mode === 'ONBOARD') {
+      this.onboardYaw = clampOnboardYaw(this.onboardYaw - dx * DRAG_AZIMUTH_SENSITIVITY)
+      this.onboardPitch = clampOnboardPitch(this.onboardPitch + dy * DRAG_ELEVATION_SENSITIVITY)
+    } else {
+      this.chaseOrbit.azimuth -= dx * DRAG_AZIMUTH_SENSITIVITY
+      this.chaseOrbit.elevation = clampChaseElevation(this.chaseOrbit.elevation + dy * DRAG_ELEVATION_SENSITIVITY)
+    }
   }
 
   private readonly onPointerUp = (event: PointerEvent): void => {
@@ -309,21 +492,74 @@ export class CameraRig {
     this.dragPointerId = null
   }
 
+  // 滚轮：CHASE/SPLIT 改跟随距离，ORBIT 改球半径（接管 OrbitControls 的缩放），
+  // ONBOARD/PAD 改 FOV（望远/广角）。四个分支共用同一套归一化+限幅+指数缩放。
   private readonly onWheel = (event: WheelEvent): void => {
-    if (this.mode !== 'CHASE' && this.mode !== 'SPLIT') return
+    // 五个分支都要吃掉滚轮事件（否则页面会跟着滚），所以统一提到 switch 之前，
+    // 不在每个 case 里各写一遍。
     event.preventDefault()
     const pixelDelta = clampWheelStepPixels(normalizeWheelDeltaToPixels(event.deltaY, event.deltaMode))
-    this.chaseOrbit.distance = clampChaseDistance(
-      this.chaseOrbit.distance * Math.exp(pixelDelta * WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL),
-    )
+    switch (this.mode) {
+      case 'CHASE':
+      case 'SPLIT':
+        this.chaseOrbit.distance = clampChaseDistance(
+          applyExponentialZoom(this.chaseOrbit.distance, pixelDelta, WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL),
+        )
+        break
+      case 'ORBIT': {
+        const offset = this.orbitCamera.position.clone().sub(this.orbitTarget)
+        const distance = offset.length()
+        if (distance > 0) {
+          const newDistance = clampOrbitDistance(
+            applyExponentialZoom(distance, pixelDelta, WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL),
+          )
+          offset.setLength(newDistance)
+          this.orbitCamera.position.copy(this.orbitTarget).add(offset)
+        }
+        break
+      }
+      case 'ONBOARD':
+        this.onboardFov = clampOnboardFov(
+          applyExponentialZoom(this.onboardFov, pixelDelta, WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL),
+        )
+        this.onboardCamera.fov = this.onboardFov
+        this.onboardCamera.updateProjectionMatrix()
+        break
+      case 'PAD':
+        this.padFov = clampPadFov(
+          applyExponentialZoom(this.padFov, pixelDelta, WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL),
+        )
+        this.padCamera.fov = this.padFov
+        this.padCamera.updateProjectionMatrix()
+        break
+    }
   }
 
   /** 复位方式：双击画面。选双击而非按键，是因为按键复位要和输入框聚焦判断打通，
    *  而那套判断在 ui/paramEditor.ts（另一位 Agent 负责），双击直接绑在 canvas 上
-   *  不会和其它交互抢事件，复用成本最低。 */
+   *  不会和其它交互抢事件，复用成本最低。四个模式各复位各自的状态。 */
   private readonly onDoubleClick = (): void => {
-    if (this.mode !== 'CHASE' && this.mode !== 'SPLIT') return
-    this.chaseOrbit = defaultChaseOrbit()
+    switch (this.mode) {
+      case 'CHASE':
+      case 'SPLIT':
+        this.chaseOrbit = defaultChaseOrbit()
+        break
+      case 'ONBOARD':
+        this.onboardYaw = 0
+        this.onboardPitch = 0
+        this.onboardFov = ONBOARD_DEFAULT_FOV
+        this.onboardCamera.fov = this.onboardFov
+        this.onboardCamera.updateProjectionMatrix()
+        break
+      case 'PAD':
+        this.padFov = PAD_TELEPHOTO_FOV
+        this.padCamera.fov = this.padFov
+        this.padCamera.updateProjectionMatrix()
+        break
+      case 'ORBIT':
+        this.orbitCamera.position.copy(this.orbitTarget).add(DEFAULT_ORBIT_OFFSET)
+        break
+    }
   }
 
   setMode(mode: CameraMode): void {
@@ -372,20 +608,45 @@ export class CameraRig {
     this.chaseCamera.near = computeDynamicNear(this.chaseOrbit.distance)
     this.chaseCamera.updateProjectionMatrix()
 
-    // ONBOARD：箭体固连，安装在级间段附近侧向观察栅格翼与箭体动作
+    // ONBOARD：箭体固连，安装在级间段附近侧向观察栅格翼与箭体动作；观察方向
+    // 由 onboardYaw/onboardPitch 叠加到默认方向上，可拖拽转头。
     const mountOffset = target.onboardLocalOffset.clone().applyQuaternion(target.quaternion)
     this.onboardCamera.position.copy(target.position).add(mountOffset)
-    const onboardForward = new THREE.Vector3(0.9, -0.15, 0).applyQuaternion(target.quaternion)
-    this.onboardCamera.up.copy(new THREE.Vector3(0, 1, 0).applyQuaternion(target.quaternion))
+    const onboardLocalForward = onboardLookDirection(
+      ONBOARD_DEFAULT_FORWARD,
+      ONBOARD_UP_LOCAL,
+      this.onboardYaw,
+      this.onboardPitch,
+    )
+    const onboardForward = onboardLocalForward.applyQuaternion(target.quaternion)
+    this.onboardCamera.up.copy(ONBOARD_UP_LOCAL.clone().applyQuaternion(target.quaternion))
     this.onboardCamera.lookAt(this.onboardCamera.position.clone().add(onboardForward))
 
-    // PAD：位置固定，镜头随箭体转动跟踪（长焦复现直播视角）
-    this.padCamera.position.copy(this.padPosition)
+    // PAD：在发射台/着陆区两个候选机位间按距火箭远近硬切（导播式切镜头，见
+    // selectPadSite）。首帧没有“上一次选择”，把滞回阈值传 0 就等价于“直接取更近的
+    // 那个”，不必为首帧另写一套比较逻辑。
+    this.padSite = selectPadSite(
+      this.padPositionLaunch,
+      this.padPositionTarget,
+      target.position,
+      this.padSite ?? 'target',
+      this.padSite === null ? 0 : undefined,
+    )
+    this.padCamera.position.copy(this.padSite === 'launchPad' ? this.padPositionLaunch : this.padPositionTarget)
     this.padCamera.up.set(0, 1, 0)
     this.padCamera.lookAt(target.position)
 
     // ORBIT：target 阻尼跟随箭体位置（不能硬设，否则高速飞行时画面会抖），
     // 用户则通过 OrbitControls 控制方位/俯仰/距离。
+    //
+    // ⚠️ 只把 controls.target 挪到箭体上是**不够**的：OrbitControls.update() 内部是
+    //   _v = position − target;  …;  position = target + _v
+    // 用刚写入的新 target 反算偏移再加回去，是个恒等变换——相机的世界坐标原地不动，
+    // target 跑了多远，相机与箭体的距离就多出多远。实测后果是箭体飞到几十公里外时
+    // ORBIT 相机仍钉在起飞点上空（maxDistance 4e6 根本拦不到），"环绕视角"里看不见
+    // 火箭。所以这里必须**先记下相对上一帧 target 的偏移，再在新 target 上原样加回**，
+    // 让相机随箭体整体平移、方位/俯仰/距离保持不变——这正是 KSP 式跟随环绕的行为。
+    const orbitOffset = this.orbitCamera.position.clone().sub(this.controls.target)
     if (!this.orbitTargetInitialized) {
       this.orbitTarget.copy(target.position)
       this.orbitTargetInitialized = true
@@ -393,6 +654,7 @@ export class CameraRig {
       expDampVec3(this.orbitTarget, target.position, dt, CHASE_LOOKAT_TAU)
     }
     this.controls.target.copy(this.orbitTarget)
+    this.orbitCamera.position.copy(this.controls.target).add(orbitOffset)
     this.orbitCamera.near = computeDynamicNear(this.orbitCamera.position.distanceTo(this.orbitTarget))
     this.orbitCamera.updateProjectionMatrix()
     this.controls.update()

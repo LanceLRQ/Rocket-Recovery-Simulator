@@ -154,7 +154,7 @@ const LANDING_ENGINE_OPTIONS: ReadonlyArray<{ value: '1' | '3'; label: string }>
 const CAMERA_OPTIONS: ReadonlyArray<{ value: CameraMode; label: string }> = [
   { value: 'CHASE', label: '跟随视角' },
   { value: 'ONBOARD', label: '箭载视角' },
-  { value: 'PAD', label: '发射台固定机位' },
+  { value: 'PAD', label: '地面机位' },
   { value: 'ORBIT', label: '自由环绕' },
   { value: 'SPLIT', label: '分屏' },
 ]

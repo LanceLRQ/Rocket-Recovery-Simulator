@@ -1,10 +1,23 @@
+// @vitest-environment jsdom
+//
+// 本文件绝大多数用例是纯数学，不需要 DOM；但 CameraRig 的构造函数会 new
+// OrbitControls 并绑定 DOM 事件，而「ORBIT 相机是否随箭体平移」这条不变量
+// 只能通过真实的 CameraRig + OrbitControls 才测得出来（它依赖 OrbitControls
+// update() 的内部实现），所以整个文件跑在 jsdom 下。纯函数用例不受影响。
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import { attitudeToThreeQuaternion } from './adapters'
+import { CameraRig, padStandoffDirection } from './cameras'
 import {
+  applyExponentialZoom,
   chaseOrbitOffset,
   clampChaseDistance,
   clampChaseElevation,
+  clampOnboardFov,
+  clampOnboardPitch,
+  clampOnboardYaw,
+  clampOrbitDistance,
+  clampPadFov,
   clampWheelStepPixels,
   computeDynamicNear,
   dampedSlerpFactor,
@@ -12,6 +25,9 @@ import {
   expDampVec3,
   headingRelativeOffset,
   normalizeWheelDeltaToPixels,
+  onboardLookDirection,
+  selectPadSite,
+  WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL,
 } from './cameras'
 
 describe('expDamp', () => {
@@ -125,8 +141,13 @@ describe('clampChaseElevation', () => {
 })
 
 describe('clampChaseDistance', () => {
-  it('小于下限（约箭体尺度 30 m）时夹到下限', () => {
-    expect(clampChaseDistance(1)).toBe(30)
+  it('下限降到 8 m，不再被抬高到旧的 30 m（KSP 式贴近观察）', () => {
+    expect(clampChaseDistance(8)).toBe(8)
+  })
+
+  it('小于下限时夹到 8 m', () => {
+    expect(clampChaseDistance(1)).toBe(8)
+    expect(clampChaseDistance(5)).toBe(8)
   })
 
   it('大于上限时夹到上限（低于 far plane，避免裁剪）', () => {
@@ -246,5 +267,205 @@ describe('dampedSlerpFactor', () => {
       expect(f).toBeGreaterThanOrEqual(0)
       expect(f).toBeLessThan(1)
     }
+  })
+})
+
+describe('applyExponentialZoom / WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL 标定', () => {
+  // 断言的数字与 cameras.ts 里 WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL 上方注释
+  // 声称的百分比一一对应——注释改了这里也要跟着改，两边不能对不上。
+
+  it('鼠标滚轮一格：LINE 模式 deltaY=3 → 48px → 距离变化约 18.3%', () => {
+    const pixelDelta = clampWheelStepPixels(normalizeWheelDeltaToPixels(3, 1))
+    expect(pixelDelta).toBeCloseTo(48, 6)
+    const rate = applyExponentialZoom(1, pixelDelta, WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL) - 1
+    expect(rate).toBeCloseTo(0.183, 2)
+  })
+
+  it('鼠标滚轮一格：PIXEL 模式 deltaY=100 → 距离变化约 41.9%', () => {
+    const pixelDelta = clampWheelStepPixels(normalizeWheelDeltaToPixels(100, 0))
+    expect(pixelDelta).toBe(100)
+    const rate = applyExponentialZoom(1, pixelDelta, WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL) - 1
+    expect(rate).toBeCloseTo(0.419, 2)
+  })
+
+  it('触控板惯性滚动尖峰（deltaY=5000）被限幅到 120px 后，单次效果封顶约 52.2%', () => {
+    const pixelDelta = clampWheelStepPixels(normalizeWheelDeltaToPixels(5000, 0))
+    expect(pixelDelta).toBe(120)
+    const rate = applyExponentialZoom(1, pixelDelta, WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL) - 1
+    expect(rate).toBeCloseTo(0.522, 2)
+  })
+
+  it('触控板一次轻扫（deltaY=4，PIXEL 模式）→ 距离变化约 1.4%', () => {
+    const pixelDelta = clampWheelStepPixels(normalizeWheelDeltaToPixels(4, 0))
+    const rate = applyExponentialZoom(1, pixelDelta, WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL) - 1
+    expect(rate).toBeCloseTo(0.0141, 3)
+  })
+})
+
+describe('clampOrbitDistance', () => {
+  it('下限与 CHASE 对齐（8 m）', () => {
+    expect(clampOrbitDistance(1)).toBe(8)
+    expect(clampOrbitDistance(8)).toBe(8)
+  })
+
+  it('上限与 controls.maxDistance 对齐（4,000,000 m）', () => {
+    expect(clampOrbitDistance(1e9)).toBe(4_000_000)
+  })
+
+  it('范围内原样返回', () => {
+    expect(clampOrbitDistance(500)).toBe(500)
+  })
+})
+
+describe('clampOnboardFov / clampPadFov', () => {
+  it('ONBOARD FOV 夹在 30°~100°', () => {
+    expect(clampOnboardFov(10)).toBe(30)
+    expect(clampOnboardFov(70)).toBe(70)
+    expect(clampOnboardFov(150)).toBe(100)
+  })
+
+  it('PAD FOV 夹在 8°~60°（长焦变焦）', () => {
+    expect(clampPadFov(1)).toBe(8)
+    expect(clampPadFov(18)).toBe(18)
+    expect(clampPadFov(90)).toBe(60)
+  })
+})
+
+describe('clampOnboardYaw / clampOnboardPitch', () => {
+  const yawMax = (80 * Math.PI) / 180
+  const pitchMax = (60 * Math.PI) / 180
+
+  it('yaw 夹在 ±80°', () => {
+    expect(clampOnboardYaw(0.1)).toBeCloseTo(0.1, 10)
+    expect(clampOnboardYaw(Math.PI)).toBeCloseTo(yawMax, 10)
+    expect(clampOnboardYaw(-Math.PI)).toBeCloseTo(-yawMax, 10)
+  })
+
+  it('pitch 夹在 ±60°', () => {
+    expect(clampOnboardPitch(0.1)).toBeCloseTo(0.1, 10)
+    expect(clampOnboardPitch(Math.PI)).toBeCloseTo(pitchMax, 10)
+    expect(clampOnboardPitch(-Math.PI)).toBeCloseTo(-pitchMax, 10)
+  })
+})
+
+describe('onboardLookDirection', () => {
+  const baseForward = new THREE.Vector3(0.9, -0.15, 0)
+  const up = new THREE.Vector3(0, 1, 0)
+
+  it('yaw=0, pitch=0 时精确复现默认方向（保证不转头时画面与改造前一致）', () => {
+    const dir = onboardLookDirection(baseForward, up, 0, 0)
+    expect(dir.x).toBeCloseTo(baseForward.x, 10)
+    expect(dir.y).toBeCloseTo(baseForward.y, 10)
+    expect(dir.z).toBeCloseTo(baseForward.z, 10)
+  })
+
+  it('转头不改变观察方向的模长', () => {
+    const dir = onboardLookDirection(baseForward, up, 0.5, -0.3)
+    expect(dir.length()).toBeCloseTo(baseForward.length(), 6)
+  })
+
+  it('yaw 非零时方向确实发生变化', () => {
+    const dir = onboardLookDirection(baseForward, up, Math.PI / 2, 0)
+    expect(dir.x).not.toBeCloseTo(baseForward.x, 2)
+  })
+})
+
+describe('selectPadSite', () => {
+  const launchPad = new THREE.Vector3(-1000, 0, 0)
+  const target = new THREE.Vector3(1000, 0, 0)
+
+  it('给定两个候选点和火箭位置，返回更近的那个', () => {
+    const nearLaunch = new THREE.Vector3(-900, 0, 0)
+    expect(selectPadSite(launchPad, target, nearLaunch, 'target')).toBe('launchPad')
+
+    const nearTarget = new THREE.Vector3(900, 0, 0)
+    expect(selectPadSite(launchPad, target, nearTarget, 'launchPad')).toBe('target')
+  })
+
+  it('刚过中点但未超滞回阈值（500 m）时不切换，避免中点附近来回抖动', () => {
+    // 中点是 x=0。火箭在 x=100，target 比 launchPad 近了 200 m，小于滞回阈值 500 m。
+    const justPastMidpoint = new THREE.Vector3(100, 0, 0)
+    expect(selectPadSite(launchPad, target, justPastMidpoint, 'launchPad')).toBe('launchPad')
+  })
+
+  it('超过滞回阈值后才真正切换', () => {
+    // 火箭在 x=800，target 比 launchPad 近了 1600 m，远超滞回阈值 500 m。
+    const wellPastThreshold = new THREE.Vector3(800, 0, 0)
+    expect(selectPadSite(launchPad, target, wellPastThreshold, 'launchPad')).toBe('target')
+  })
+})
+
+describe('ORBIT 相机随箭体平移', () => {
+  /** OrbitControls 需要一个能收事件、能报边界的宿主元素，jsdom 的 div 足够。 */
+  function makeRig(): CameraRig {
+    const dom = document.createElement('div')
+    return new CameraRig(dom, new THREE.Vector3(14_850, -17.3, 0), new THREE.Vector3(0, 0, 0))
+  }
+
+  function makeTarget(position: THREE.Vector3) {
+    return {
+      position,
+      quaternion: attitudeToThreeQuaternion(Math.PI / 2, 0, 0),
+      onboardLocalOffset: new THREE.Vector3(3, 20, 0),
+    }
+  }
+
+  it('箭体飞出 100 km 后，ORBIT 相机与箭体的距离保持不变', () => {
+    const rig = makeRig()
+    rig.setMode('ORBIT')
+
+    const start = new THREE.Vector3(0, 0, 0)
+    // 首帧建立 orbitTarget 与初始偏移
+    rig.update(0, makeTarget(start))
+    const orbitCamera = rig.getActiveCameras()[0]!.camera
+    const initialDistance = orbitCamera.position.distanceTo(start)
+    expect(initialDistance).toBeGreaterThan(0)
+
+    // 沿 +Y（场景里的“高度”）分多帧爬升到 100 km
+    const flown = new THREE.Vector3(0, 100_000, 0)
+    for (let i = 1; i <= 400; i++) {
+      rig.update(1 / 60, makeTarget(new THREE.Vector3(0, (i / 400) * 100_000, 0)))
+    }
+    // 再在终点静止若干帧，让 orbitTarget 的指数阻尼把速度滞后（稳态滞后 ≈ v·tau，
+    // 与本条要验的不变量无关）收敛掉，断言才不会被“测试里选的爬升速率”左右。
+    for (let i = 0; i < 300; i++) {
+      rig.update(1 / 60, makeTarget(flown))
+    }
+
+    const finalDistance = orbitCamera.position.distanceTo(flown)
+    // 收敛后相机与箭体的距离必须回到初始值。这条断言锁死的是 OrbitControls.update()
+    // 内部 position = target + (position − target) 这个恒等变换——不做偏移搬运的话，
+    // 相机会原地不动，这里会得到约 100 km。
+    expect(finalDistance).toBeCloseTo(initialDistance, 0)
+
+    rig.dispose()
+  })
+})
+
+describe('padStandoffDirection 地面机位横向站位', () => {
+  // RTLS 真实几何：着陆区在 ENU 原点，发射台在场景 (-5859.7, ·, -13642.87)。
+  const launchPad = new THREE.Vector3(-5859.7, -17.28, -13642.87)
+  const target = new THREE.Vector3(0, 0, 0)
+
+  it('是单位向量，且水平垂直于两站连线', () => {
+    const dir = padStandoffDirection(launchPad, target)
+    expect(dir.length()).toBeCloseTo(1, 12)
+    expect(dir.y).toBe(0)
+    const axisX = target.x - launchPad.x
+    const axisZ = target.z - launchPad.z
+    // 点积为 0 才是真的侧视机位；同向/反向会退化成正对弹道，看不出高度剖面。
+    expect(dir.x * axisX + dir.z * axisZ).toBeCloseTo(0, 6)
+  })
+
+  it('把发射台机位放到塔架的另一侧（塔架在台心 +X 侧 15 m）', () => {
+    const dir = padStandoffDirection(launchPad, target)
+    // dir.x < 0 → 机位在台心西侧，与 +X 侧的塔架错开，长焦画面不会被塔架糊死。
+    expect(dir.x).toBeLessThan(0)
+  })
+
+  it('两站重合时退化为 +X，不产生 NaN', () => {
+    const dir = padStandoffDirection(target, target.clone())
+    expect(dir.x).toBe(1)
+    expect(Number.isNaN(dir.z)).toBe(false)
   })
 })

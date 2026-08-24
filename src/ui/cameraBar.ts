@@ -23,7 +23,7 @@ export interface CameraBarPanel {
 const CAMERA_BUTTONS: ReadonlyArray<{ mode: CameraMode; label: string; hint: string }> = [
   { mode: 'CHASE', label: '跟随', hint: '1' },
   { mode: 'ONBOARD', label: '箭载', hint: '2' },
-  { mode: 'PAD', label: '发射台', hint: '3' },
+  { mode: 'PAD', label: '地面', hint: '3' },
   { mode: 'ORBIT', label: '环绕', hint: '4' },
   { mode: 'SPLIT', label: '分屏', hint: '5' },
 ]

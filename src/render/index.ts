@@ -10,7 +10,7 @@ import type { ActuatorState, DerivedState, SimConfig, Vec3, VehicleState } from 
 import { createSceneContext } from './scene'
 import { RocketModel } from './rocket'
 import { PlumeSystem } from './plume'
-import { WorldScenery } from './world'
+import { WorldScenery, launchPadWorldPosition } from './world'
 import { TrajectoryTrail, toThreePoints } from './trajectory'
 import { CameraRig } from './cameras'
 import type { CameraMode } from './cameras'
@@ -45,7 +45,14 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
   sceneContext.scene.add(rocket.object)
   sceneContext.scene.add(trail.object)
 
-  const cameraRig = new CameraRig(sceneContext.renderer.domElement, new THREE.Vector3(0, 0, 0))
+  // PAD 机位在发射台与着陆区两个候选点间按距火箭远近硬切（见 cameras.ts
+  // selectPadSite）。着陆区就是 ENU 原点——场景以当前回收任务的目标着陆点
+  // 为坐标原点（world.ts 顶部注释），不需要额外查表。
+  const cameraRig = new CameraRig(
+    sceneContext.renderer.domElement,
+    launchPadWorldPosition(config.recoveryMode),
+    new THREE.Vector3(0, 0, 0),
+  )
 
   let lastT: number | null = null
   /**

@@ -8,6 +8,30 @@ import { enuToThreeVector3 } from './adapters'
 // import 私有常量。
 const STAGE1_LENGTH = 42.6
 
+/**
+ * 从场景树里捞出四条着陆腿的脚底与其安装点的**世界坐标**。
+ *
+ * 走 matrixWorld 而不是复算实现里的公式，测试才有独立判据；识别脚底靠的是
+ * 它独有的几何参数（半径 0.5、厚 0.15 的圆柱），rocket.ts 里没有第二处网格
+ * 用这组参数——真被改到重名，footCount 断言会立刻红，不会静默漏检。
+ */
+function collectLegFeet(rocket: RocketModel): { feet: THREE.Vector3[]; mounts: THREE.Vector3[] } {
+  const feet: THREE.Vector3[] = []
+  const mounts: THREE.Vector3[] = []
+  rocket.object.traverse((child) => {
+    const mesh = child as THREE.Mesh
+    if (!(mesh.geometry instanceof THREE.CylinderGeometry)) return
+    const params = mesh.geometry.parameters
+    if (params.radiusTop !== 0.5 || params.radiusBottom !== 0.5) return
+    if (Math.abs(params.height - 0.15) >= 1e-9) return
+    feet.push(mesh.getWorldPosition(new THREE.Vector3()))
+    // 结构：foot(mesh) 的 parent 是 deployPivot，deployPivot 的 parent 是
+    // mountPivot——用 mountPivot 的世界坐标标定该条腿的安装径向方位。
+    mounts.push(mesh.parent!.parent!.getWorldPosition(new THREE.Vector3()))
+  })
+  return { feet, mounts }
+}
+
 function makeVehicleState(overrides: Partial<VehicleState> = {}): VehicleState {
   return {
     t: 0,
@@ -128,6 +152,81 @@ describe('RocketModel 箭体锚点', () => {
     // 契约给出的自检：脚底应在箭底附近，略低（几何算下来约 -0.3 m）
     expect(delta).toBeLessThan(0.1)
     expect(delta).toBeGreaterThan(-1)
+  })
+
+  it('着陆腿展开后（ratio=1），四条腿脚底半径均为 LEG_FOOT_RADIUS，脚底 y 与箭底齐平，且脚底与安装点同径向', () => {
+    const rocket = new RocketModel()
+    const enu = { x: 0, y: 0, z: -3 }
+    // legDeployRatioSmoothed 是一阶平滑，先用大 dt 一步收敛到目标 ratio，
+    // 再额外 update 一次确认已稳定（平滑量不再变化）。
+    rocket.update(
+      makeVehicleState({ phase: 'TOUCHDOWN' }),
+      makeDerivedState({ enuPosition: enu, pitch: Math.PI / 2 }),
+      makeActuatorState({ legDeployRatio: 1 }),
+      10,
+    )
+    rocket.update(
+      makeVehicleState({ phase: 'TOUCHDOWN', t: 0.01 }),
+      makeDerivedState({ enuPosition: enu, pitch: Math.PI / 2 }),
+      makeActuatorState({ legDeployRatio: 1 }),
+      10,
+    )
+
+    const base = rocket.getBasePosition()
+    const { feet: feetWorld, mounts: mountsWorld } = collectLegFeet(rocket)
+
+    expect(feetWorld.length).toBe(4)
+
+    const LEG_FOOT_RADIUS = 9.0
+    const radii: number[] = []
+    const angles: number[] = []
+    for (let i = 0; i < feetWorld.length; i++) {
+      const foot = feetWorld[i]!
+      const dx = foot.x - base.x
+      const dz = foot.z - base.z
+      const radius = Math.hypot(dx, dz)
+      radii.push(radius)
+      angles.push(Math.atan2(dz, dx))
+      expect(radius).toBeCloseTo(LEG_FOOT_RADIUS, 6)
+      expect(foot.y).toBeCloseTo(base.y, 6)
+
+      // 脚底与其安装点须在同一径向方位（点积 > 0），锁死「腿穿过箭体转到对侧」的回归。
+      const mount = mountsWorld[i]!
+      const mdx = mount.x - base.x
+      const mdz = mount.z - base.z
+      const dot = dx * mdx + dz * mdz
+      expect(dot).toBeGreaterThan(0)
+    }
+
+    // 四条腿方位角互差 90°（排序后相邻差值，含首尾环绕）。
+    const sorted = [...angles].sort((a, b) => a - b)
+    const diffs: number[] = []
+    for (let i = 0; i < sorted.length; i++) {
+      const next = sorted[(i + 1) % sorted.length]!
+      let diff = next - sorted[i]!
+      if (diff <= 0) diff += Math.PI * 2
+      diffs.push(diff)
+    }
+    for (const diff of diffs) {
+      expect(diff).toBeCloseTo(Math.PI / 2, 6)
+    }
+  })
+
+  it('着陆腿收起（ratio=0）时，脚底不低于箭底', () => {
+    const rocket = new RocketModel()
+    const enu = { x: 0, y: 0, z: -3 }
+    rocket.update(
+      makeVehicleState({ phase: 'PRELAUNCH' }),
+      makeDerivedState({ enuPosition: enu, pitch: Math.PI / 2 }),
+      makeActuatorState({ legDeployRatio: 0 }),
+      10,
+    )
+
+    const base = rocket.getBasePosition()
+    const { feet } = collectLegFeet(rocket)
+
+    expect(feet.length).toBe(4)
+    expect(Math.min(...feet.map((f) => f.y))).toBeGreaterThanOrEqual(base.y)
   })
 
   it('二级分离前，挂载点在一级顶端（箭底 + 一级全长）', () => {

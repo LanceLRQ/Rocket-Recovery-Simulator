@@ -34,8 +34,26 @@ const NOZZLE_HEIGHT = 1.1
 const NOZZLE_EXIT_RADIUS = 0.34
 const GRIDFIN_MOUNT_Y = STAGE1_HALF - 3.5
 const LEG_MOUNT_Y = -STAGE1_HALF + 3.0
-const LEG_STRUT_LENGTH = Math.hypot(LEG_FOOT_RADIUS - BODY_RADIUS, 3.3)
-const LEG_DEPLOY_MAX_ANGLE = (65 * Math.PI) / 180
+
+// 着陆腿几何由三点反解，不写魔数：
+// - 安装点到箭体轴线的水平距离 = BODY_RADIUS（腿装在箭体外壁上）
+// - 展开后脚底到轴线的水平距离 = LEG_FOOT_RADIUS（[docs/01] LEG_SPAN/2）
+// - 展开后脚底垂直落差 = 安装点比箭底高出的量（LEG_MOUNT_Y 相对箭底 -STAGE1_HALF
+//   的差值），这样脚底才能恰好落在箭底平面（触地平面）上，而不是悬空或探入地下。
+const LEG_FOOT_RADIAL_DELTA = LEG_FOOT_RADIUS - BODY_RADIUS
+const LEG_VERTICAL_DROP = LEG_MOUNT_Y + STAGE1_HALF
+const LEG_STRUT_LENGTH = Math.hypot(LEG_FOOT_RADIAL_DELTA, LEG_VERTICAL_DROP)
+
+// deployPivot 绕局部 Z 轴旋转 θ 时，脚底（挂在 deployPivot 下方 -Y 方向
+// LEG_STRUT_LENGTH 处）相对 mountPivot 的偏移是 (L·sinθ, -L·cosθ)，其中
+// +X 是 mountPivot 局部系下的径向朝外方向（mountPivot.rotation.y = angle 之后）。
+// θ = π（支柱指向 +Y，即贴箭体外壁朝上）时偏移为 (0, L)——收起态，脚底与安装点
+// 同径向、只是被抬高，绝不会探到箭底以下。
+const LEG_STOWED_ANGLE = Math.PI
+// θ 从反正切解出，使 (L·sinθ, -L·cosθ) = (LEG_FOOT_RADIAL_DELTA, -LEG_VERTICAL_DROP)，
+// 即展开后脚底半径 = BODY_RADIUS + LEG_FOOT_RADIAL_DELTA = LEG_FOOT_RADIUS，
+// 脚底恰好比安装点低 LEG_VERTICAL_DROP、与箭底齐平。
+const LEG_DEPLOYED_ANGLE = Math.atan2(LEG_FOOT_RADIAL_DELTA, LEG_VERTICAL_DROP)
 
 const ENGINE_ANGLES = Array.from({ length: 8 }, (_, i) => (i / 8) * Math.PI * 2)
 
@@ -329,7 +347,10 @@ export class RocketModel {
     this.legDeployRatioSmoothed +=
       (actuator.legDeployRatio - this.legDeployRatioSmoothed) * Math.min(1, dt * 6)
     for (const leg of this.legs) {
-      leg.deployPivot.rotation.z = -LEG_DEPLOY_MAX_ANGLE * this.legDeployRatioSmoothed
+      // 从收起角线性插值到展开角，中途会经过 90°（水平外展）再落到 LEG_DEPLOYED_ANGLE，
+      // 与真实猎鹰 9 着陆腿的展开动作一致。
+      leg.deployPivot.rotation.z =
+        LEG_STOWED_ANGLE + (LEG_DEPLOYED_ANGLE - LEG_STOWED_ANGLE) * this.legDeployRatioSmoothed
     }
 
     this.updateStage2Separation(state.phase, state.t, derived)

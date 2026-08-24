@@ -167,6 +167,21 @@ function launchPadOffset(recoveryMode: RecoveryMode): THREE.Vector3 {
 }
 
 /**
+ * 发射台在场景坐标系里的世界位置（含 y，已按 groundEnuZ 下沉，与 buildLaunchPad
+ * 画出来的台面同一个基准）。供 PAD 相机机位使用——PAD 机位需要在发射台与
+ * 着陆区两个候选点间按距火箭远近切换（见 cameras.ts selectPadSite），这里只
+ * 负责给出前者的真实坐标，后者（着陆区）就是 ENU 原点，调用方直接用
+ * `Vector3(0, 0, 0)` 即可，不需要另开函数。
+ */
+export function launchPadWorldPosition(recoveryMode: RecoveryMode): THREE.Vector3 {
+  const offset = launchPadOffset(recoveryMode)
+  const targetElevationM = targetSiteElevation(recoveryMode)
+  const distanceM = Math.hypot(offset.x, offset.z)
+  const groundY = groundEnuZ(distanceM, SITES.launchPad.elevation, targetElevationM)
+  return new THREE.Vector3(offset.x, groundY, offset.z)
+}
+
+/**
  * 陆地色块几何：以 `center`（发射场的场景坐标偏移）为圆心、半径
  * `LAND_PATCH_RADIUS` 的同心环网格，每个顶点按其到 ENU 原点（场景坐标系原点）
  * 的真实水平距离调用 groundEnuZ 下沉，而不是整体贴一个常数高度——半径 30 km
