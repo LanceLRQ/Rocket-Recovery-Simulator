@@ -62,7 +62,10 @@ describe('solveDroneShipSite', { timeout: 60_000 }, () => {
   })
 
   it('★ 解出的位置把 ASDS 落点偏差从数百公里压到百米级', () => {
-    const before = missOf(asdsConfig())
+    // 显式传 SITES.droneShip：defaultSimConfig() 现在自带解算过的
+    // droneShipSite，不再是 null 兜底，这条"未解算基线"必须自己钉死起点，
+    // 否则测的就不再是"解算前 vs 解算后"，而是"两次都解算过"。
+    const before = missOf(asdsConfig({ droneShipSite: SITES.droneShip }))
     const after = missOf(asdsConfig({ droneShipSite: solved.site }))
     expect(before).toBeGreaterThan(100_000) // 固定默认值下实测约 297.9 km
     expect(after).toBeLessThan(100)

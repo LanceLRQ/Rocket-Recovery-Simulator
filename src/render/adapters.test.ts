@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  approxGeodeticOffsetEnu,
+  preciseGeodeticOffsetEnu,
   attitudeToThreeQuaternion,
   enuToThreeVector3,
   quatToThree,
@@ -112,52 +112,71 @@ describe('attitudeToThreeQuaternion', () => {
   })
 })
 
-describe('approxGeodeticOffsetEnu', () => {
-  it('相同坐标返回零偏移', () => {
-    const site = { latitude: 28.6, longitude: -80.6 }
-    const offset = approxGeodeticOffsetEnu(site, site, 6_378_137, 6_356_752.314_245)
+describe('preciseGeodeticOffsetEnu', () => {
+  it('相同坐标返回零偏移（含 up）', () => {
+    const site = { latitude: 28.6, longitude: -80.6, elevation: 0 }
+    const offset = preciseGeodeticOffsetEnu(site, site, 6_378_137, 6_356_752.314_245)
     expect(offset.east).toBeCloseTo(0)
     expect(offset.north).toBeCloseTo(0)
+    expect(offset.up).toBeCloseTo(0)
   })
 
   it('纬度差 1° 对应约 111.3 km 的北向偏移', () => {
-    const from = { latitude: 28.6, longitude: -80.6 }
-    const to = { latitude: 29.6, longitude: -80.6 }
-    const offset = approxGeodeticOffsetEnu(from, to, 6_378_137, 6_356_752.314_245)
+    const from = { latitude: 28.6, longitude: -80.6, elevation: 0 }
+    const to = { latitude: 29.6, longitude: -80.6, elevation: 0 }
+    const offset = preciseGeodeticOffsetEnu(from, to, 6_378_137, 6_356_752.314_245)
     expect(offset.north).toBeGreaterThan(110_000)
     expect(offset.north).toBeLessThan(112_500)
     expect(offset.east).toBeCloseTo(0, 3)
   })
 
   it('经度差在纬向收窄，随 cos(纬度) 衰减', () => {
-    const from = { latitude: 60, longitude: 0 }
-    const to = { latitude: 60, longitude: 1 }
-    const offset = approxGeodeticOffsetEnu(from, to, 6_378_137, 6_356_752.314_245)
+    const from = { latitude: 60, longitude: 0, elevation: 0 }
+    const to = { latitude: 60, longitude: 1, elevation: 0 }
+    const offset = preciseGeodeticOffsetEnu(from, to, 6_378_137, 6_356_752.314_245)
     // cos(60°) = 0.5，东向偏移应明显小于赤道处的 ~111.3 km
     expect(offset.east).toBeGreaterThan(50_000)
     expect(offset.east).toBeLessThan(60_000)
   })
 
   /**
-   * 回归：北向分量必须用**子午线曲率半径** M(φ)，不是赤道半径 a。
+   * 回归：LC-39A → LZ-1（RTLS 尺度，~15 km）的三分量精确值。
    *
-   * M(φ) = a(1−e²)/(1−e²sin²φ)^1.5，在 28.6°N 处约 6,350.0 km，比 a=6,378.1 km
-   * 小 0.44%。LC-39A→LZ-1 北向跨度 13.58 km，误差摊上去就是 60 m——发射场建筑
-   * 群按发射台坐标布置，错 60 m 意味着火箭站在建筑外的空地上。
-   *
-   * 容差 ±5 m：足以锁死「用了 M 而不是 a」（两者相差 60 m，是容差的 12 倍），
-   * 又不会因将来换 WGS-84 常数的末位精度而误报。
+   * 数字由 ECEF 差分公式独立算出（未复用 preciseGeodeticOffsetEnu 之外的任何
+   * 生产代码），容差 ±5 m 足以锁死实现（换成旧的等距圆柱近似在这个尺度上偏
+   * 差不到 1 m，不会误触发）。
    */
-  it('LC-39A → LZ-1 的北向分量按子午线曲率半径计算', () => {
-    const offset = approxGeodeticOffsetEnu(
+  it('LC-39A → LZ-1 的精确 ENU 偏移', () => {
+    const offset = preciseGeodeticOffsetEnu(
       SITES.launchPad,
       SITES.landingZone,
       EARTH.equatorialRadius,
       EARTH.polarRadius,
     )
-    expect(offset.north).toBeCloseTo(-13_583, -1)
-    expect(offset.east).toBeCloseTo(5_857, -1)
-    // 站间距离应落在文档记载的「约 14.8 km」上（旧实现给出 14.85 km）
-    expect(Math.hypot(offset.east, offset.north)).toBeCloseTo(14_791, -1)
+    expect(offset.east).toBeCloseTo(5_864, -1)
+    expect(offset.north).toBeCloseTo(-13_581, -1)
+    expect(offset.up).toBeCloseTo(-17.2, 0)
+    expect(Math.hypot(offset.east, offset.north)).toBeCloseTo(14_793, -1)
+  })
+
+  /**
+   * 回归：这是这次要修的核心缺陷——LC-39A → 已解算驳船站点（ASDS 尺度，
+   * ~580 km）的精确 ENU 偏移。等距圆柱近似（原 `approxGeodeticOffsetEnu`）
+   * 在这个距离上北向分量偏差达 14.2 km（见 preciseGeodeticOffsetEnu 的注释），
+   * 这条测试锁死精确解的三分量，任何退回近似公式的改动都会在这里差出
+   * 公里级，而不是这条测试容差（±50 m）能放过的量。
+   *
+   * 期望值同样是用 ECEF 差分公式独立算出，不经由 world.ts 的任何函数。
+   */
+  it('LC-39A → 已解算驳船站点的精确 ENU 偏移（ASDS 尺度，~580 km）', () => {
+    const offset = preciseGeodeticOffsetEnu(
+      SITES.droneShipSolved,
+      SITES.launchPad,
+      EARTH.equatorialRadius,
+      EARTH.polarRadius,
+    )
+    expect(offset.east).toBeCloseTo(-578_276, -2)
+    expect(offset.north).toBeCloseTo(41_669, -2)
+    expect(offset.up).toBeCloseTo(-26_383, -1)
   })
 })

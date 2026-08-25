@@ -101,9 +101,18 @@ describe('参数面板 · 任务剖面', () => {
   })
 
   it('未布放时如实显示"固定默认位置"，不假装已经摆对', () => {
-    const panel = mount({ ...defaultSimConfig(), recoveryMode: 'ASDS' }, makeCallbacks())
+    // defaultSimConfig() 现在自带解算过的 droneShipSite，不再是 null——这里
+    // 要测的是「droneShipSite 为 null」这条兜底文案本身还在，显式传 null
+    // 复现这个状态，而不是依赖默认配置恰好落在这一分支。
+    const panel = mount({ ...defaultSimConfig(), recoveryMode: 'ASDS', droneShipSite: null }, makeCallbacks())
     const status = fieldByLabel(panel.element, '驳船布放').querySelector('.ui-field__value')
     expect(status?.textContent).toContain('固定默认位置')
+  })
+
+  it('默认配置带的是预置解，面板要标出来，不能冒充本次解算结果', () => {
+    const panel = mount({ ...defaultSimConfig(), recoveryMode: 'ASDS' }, makeCallbacks())
+    const status = fieldByLabel(panel.element, '驳船布放').querySelector('.ui-field__value')
+    expect(status?.textContent).toContain('预置解')
   })
 
   it('点击解算：先禁用按钮并给出"解算中"提示，再在下一帧出结果', async () => {

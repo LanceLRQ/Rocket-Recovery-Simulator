@@ -5,6 +5,7 @@
 
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { LAUNCH_PAD_CLUSTER_DIRECTION } from './world'
 
 export type CameraMode = 'CHASE' | 'ONBOARD' | 'PAD' | 'ORBIT' | 'SPLIT'
 
@@ -348,19 +349,37 @@ export type PadCandidate = 'launchPad' | 'target'
  * ——站在法向上看到的是弹道的**侧视**（升空、翻转、返场、下降的高度剖面一目了然），
  * 站在连线方向上则是正对/背对，箭体只在画面里做一维缩放，什么也读不出来。
  *
- * 法向有两个朝向，这里固定取 (-axisZ, 0, axisX) 这一侧：RTLS 下它把发射台机位放到
- * 台心西侧约 184 m，而塔架在台心东侧 15 m，两者自然错开约 199 m；取另一侧则会把
- * 相机放到塔架同侧。两站重合（理论上不会发生）时退化为 +X，只是数值兜底。
+ * 法向有两个朝向，**必须按建筑布局挑选背离建筑群的那一侧**，不能写死固定一侧：
+ * 早前实现固定取 (-axisZ, 0, axisX)，当时发射场只有塔架，RTLS 下这个选择恰好
+ * 把塔架甩到另一侧；后来发射场加了水塔/液氧煤油罐/HIF 等建筑群（集中在西/
+ * 西南方向），固定选边就会在某些站位方向上把镜头对准整片建筑群——实机截图
+ * 确认 RTLS 下画面被三个大圆柱罐和水塔填满，箭体完全看不见。
+ *
+ * `clusterDirection` 传入建筑群相对发射台中心的质心方向（`world.ts` 导出的
+ * `LAUNCH_PAD_CLUSTER_DIRECTION`，Three x/z 分量）时，两个法向候选里选与它
+ * 点积为负（即背离建筑群）的那个；不传时退回原来固定取一侧的行为（供不关心
+ * 建筑遮挡的调用方/测试使用，两站重合时同样退化为 +X 兜底）。
+ *
+ * ⚠️ 这个方向同时决定发射台机位（`padPositionLaunch`）与着陆区机位
+ * （`padPositionTarget`）——两者共用同一个 standoff 向量，只是加在不同的
+ * 中心点上（见 `CameraRig.recomputePadPositions`）。选边只保证发射台一侧不被
+ * 建筑群挡死，不单独优化着陆区一侧；已核对 RTLS 的 LZ-1 控制室(60,20)/设备棚
+ * (-55,-25) 与 ASDS 的驳船甲板室不在翻转后的站位方向附近（PAD_STANDOFF=200 m
+ * 量级下没有新增遮挡，交付报告有数字）。
  */
 export function padStandoffDirection(
   launchPadPosition: THREE.Vector3,
   targetPosition: THREE.Vector3,
+  clusterDirection?: THREE.Vector3,
 ): THREE.Vector3 {
   const axisX = targetPosition.x - launchPadPosition.x
   const axisZ = targetPosition.z - launchPadPosition.z
   const length = Math.hypot(axisX, axisZ)
   if (length < 1e-6) return new THREE.Vector3(1, 0, 0)
-  return new THREE.Vector3(-axisZ / length, 0, axisX / length)
+  const normal = new THREE.Vector3(-axisZ / length, 0, axisX / length)
+  if (!clusterDirection) return normal
+  const dot = normal.x * clusterDirection.x + normal.z * clusterDirection.z
+  return dot > 0 ? normal.multiplyScalar(-1) : normal
 }
 
 /**
@@ -496,9 +515,13 @@ export class CameraRig {
   private chaseHeadingInitialized = false
 
   // PAD 两个候选机位（发射台 / 着陆区，都已加上 PAD_HEIGHT 观察高度），每帧
-  // 按 selectPadSite 硬切，不做位置插值。
-  private readonly padPositionLaunch: THREE.Vector3
-  private readonly padPositionTarget: THREE.Vector3
+  // 按 selectPadSite 硬切，不做位置插值。发射台锚点在布景随配置重建（RTLS/
+  // ASDS 切换、驳船解算）后会变，故不再 readonly——见 updateLaunchPadAnchor。
+  private readonly padPositionLaunch = new THREE.Vector3()
+  private readonly padPositionTarget = new THREE.Vector3()
+  /** 着陆区机位相对站点中心的原始位置——恒为 ENU 原点，构造后不变，供
+   *  updateLaunchPadAnchor 重算站位方向时使用（见该方法注释）。 */
+  private readonly targetSiteWorldPosition: THREE.Vector3
   private padSite: PadCandidate | null = null
   private padFov = PAD_TELEPHOTO_FOV
 
@@ -532,11 +555,8 @@ export class CameraRig {
 
     // 两个机位都从站点中心沿同一条法向退开 PAD_STANDOFF，再抬高 PAD_HEIGHT，
     // 否则发射台机位会被塔架挡死、着陆区机位会在触地瞬间被箭体顶穿（见常量注释）。
-    const standoff = padStandoffDirection(launchPadWorldPosition, targetSiteWorldPosition)
-      .multiplyScalar(PAD_STANDOFF)
-      .setY(PAD_HEIGHT)
-    this.padPositionLaunch = launchPadWorldPosition.clone().add(standoff)
-    this.padPositionTarget = targetSiteWorldPosition.clone().add(standoff)
+    this.targetSiteWorldPosition = targetSiteWorldPosition.clone()
+    this.recomputePadPositions(launchPadWorldPosition)
     this.padCamera.position.copy(this.padPositionTarget)
 
     this.controls = new OrbitControls(this.orbitCamera, domElement)
@@ -676,6 +696,29 @@ export class CameraRig {
 
   getMode(): CameraMode {
     return this.mode
+  }
+
+  /**
+   * 按新的发射台世界坐标重算 PAD 机位（发射台/着陆区两个候选点均受影响——
+   * 站位方向 `padStandoffDirection` 由两点连线决定，发射台一动，着陆区那侧
+   * 的站位偏移也要跟着重算，不能只改 `padPositionLaunch`）。与构造函数共用
+   * 同一份 `recomputePadPositions`，避免两处各写一套站位公式而悄悄分叉。
+   *
+   * 供 `render/index.ts` 在布景随配置重建（RTLS/ASDS 切换、驳船站点重新解算）
+   * 后调用——`WorldScenery` 重建只换了场景里的网格，不会自动通知 `CameraRig`，
+   * 不补这个入口的话 PAD 机位会继续盯着旧坐标（例如切到 ASDS 后仍看向 700 km
+   * 外画错的 RTLS 发射台位置）。
+   */
+  updateLaunchPadAnchor(launchPadWorldPosition: THREE.Vector3): void {
+    this.recomputePadPositions(launchPadWorldPosition)
+  }
+
+  private recomputePadPositions(launchPadWorldPosition: THREE.Vector3): void {
+    const standoff = padStandoffDirection(launchPadWorldPosition, this.targetSiteWorldPosition, LAUNCH_PAD_CLUSTER_DIRECTION)
+      .multiplyScalar(PAD_STANDOFF)
+      .setY(PAD_HEIGHT)
+    this.padPositionLaunch.copy(launchPadWorldPosition).add(standoff)
+    this.padPositionTarget.copy(this.targetSiteWorldPosition).add(standoff)
   }
 
   resize(width: number, height: number): void {

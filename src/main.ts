@@ -42,7 +42,12 @@ const ui = createUi(app, config, {
     config = { ...config, ...patch }
     simulation.updateConfig(patch)
     // recoveryMode 变更会让 Simulation 自行重置，历史轨迹随之失效
-    if (patch.recoveryMode !== undefined) renderer?.resetTrajectory()
+    if (patch.recoveryMode !== undefined) {
+      renderer?.resetTrajectory()
+      // 布景必须跟着重建——否则切到 ASDS 后画面仍是构造时那份 RTLS 布景
+      // （陆地色块/LC-39A 建筑群/RTLS 着陆坪），见 Renderer.applyConfig 注释。
+      renderer?.applyConfig(config)
+    }
   },
   onSolveDroneShipPlacement() {
     const result = solveDroneShipSite(config)
@@ -51,6 +56,9 @@ const ui = createUi(app, config, {
     config = { ...config, droneShipSite: result.site }
     simulation.updateConfig({ droneShipSite: result.site })
     renderer?.resetTrajectory()
+    // 驳船站点变了，布景（海面/驳船位置）与 PAD 机位锚点都要跟着重算，
+    // 否则解算完还是看着旧位置的驳船。
+    renderer?.applyConfig(config)
     return result
   },
   onReset() {

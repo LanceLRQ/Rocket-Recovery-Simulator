@@ -35,7 +35,11 @@ const NOZZLE_EXIT_RADIUS = 0.34
 
 // 喷管出口离触地平面的净空——渲染层自定的视觉比例，不是文档数值。
 // 真实猎鹰9着陆时是着陆腿把箭体撑起来，发动机钟罩离地约1m，不是插进坪面。
-const NOZZLE_GROUND_GAP = 1.0
+//
+// 导出供 world.ts 的发射台支座使用：支座顶面必须恰好托住箭体收起态最低几何
+// （喷管出口），这个高度只能从这里算，不能在 world.ts 里另猜一个数
+// （见 world.ts buildLaunchPad 内的推导注释）。
+export const NOZZLE_GROUND_GAP = 1.0
 const GROUND_CLEARANCE = NOZZLE_HEIGHT + NOZZLE_GROUND_GAP // = 2.1
 
 const GRIDFIN_MOUNT_Y = STAGE1_HALF - 3.5

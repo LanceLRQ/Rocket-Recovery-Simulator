@@ -10,6 +10,8 @@ import { attitudeToThreeQuaternion } from './adapters'
 import { RocketModel } from './rocket'
 import { CameraRig, padStandoffDirection } from './cameras'
 import type { CameraTarget } from './cameras'
+import { launchPadWorldPosition, LAUNCH_PAD_CLUSTER_DIRECTION } from './world'
+import { SITES } from '@/core/constants'
 import {
   applyExponentialZoom,
   chaseOrbitOffset,
@@ -487,6 +489,40 @@ describe('padStandoffDirection 地面机位横向站位', () => {
     const dir = padStandoffDirection(target, target.clone())
     expect(dir.x).toBe(1)
     expect(Number.isNaN(dir.z)).toBe(false)
+  })
+})
+
+/**
+ * 建筑群避让：早前实现固定取法向的一侧，只在发射场只有塔架时够用。加进
+ * 水塔/液氧煤油罐/HIF 等建筑群（集中在西/西南方向）后，固定选边会在某些
+ * 站位方向上把镜头对准整片建筑群——实机截图确认 RTLS 下 PAD 机位画面被三个
+ * 大圆柱罐和水塔填满，箭体完全看不见。
+ *
+ * 这里用真实的 `launchPadWorldPosition`（精确 ECEF 解，不是近似值）与
+ * `world.ts` 导出的建筑群质心方向 `LAUNCH_PAD_CLUSTER_DIRECTION` 验证选边
+ * 规则本身，而不是随便挑两个坐标验证几何性质。
+ */
+describe('padStandoffDirection 建筑群避让（传入 clusterDirection）', () => {
+  const target = new THREE.Vector3(0, 0, 0)
+
+  it('RTLS：选中的站位方向与建筑群质心方向点积为负（背离建筑群）', () => {
+    const launchPad = launchPadWorldPosition('RTLS')
+    const dir = padStandoffDirection(launchPad, target, LAUNCH_PAD_CLUSTER_DIRECTION)
+    const dot = dir.x * LAUNCH_PAD_CLUSTER_DIRECTION.x + dir.z * LAUNCH_PAD_CLUSTER_DIRECTION.z
+    expect(dot).toBeLessThan(0)
+  })
+
+  it('ASDS：选中的站位方向与建筑群质心方向点积为负（背离建筑群）——发射场仍是同一批建筑，只是离 ENU 原点 ~580 km', () => {
+    const launchPad = launchPadWorldPosition('ASDS', SITES.droneShipSolved)
+    const dir = padStandoffDirection(launchPad, target, LAUNCH_PAD_CLUSTER_DIRECTION)
+    const dot = dir.x * LAUNCH_PAD_CLUSTER_DIRECTION.x + dir.z * LAUNCH_PAD_CLUSTER_DIRECTION.z
+    expect(dot).toBeLessThan(0)
+  })
+
+  it('不传 clusterDirection 时退回固定一侧（向后兼容旧调用），不做建筑群避让', () => {
+    const launchPad = new THREE.Vector3(-5859.7, -17.28, -13642.87)
+    const dir = padStandoffDirection(launchPad, target)
+    expect(dir.x).toBeLessThan(0)
   })
 })
 

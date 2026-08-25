@@ -93,17 +93,29 @@ const RTLS_NOMINAL: Record<(typeof RTLS_ARC_PHASES)[number], number> = {
 /**
  * ASDS 标称 T+ (s)。
  *
- * 来源同上，`defaultSimConfig()` 改 `recoveryMode: 'ASDS'`（`droneShipSite`
- * 仍为 null，即固定默认驳船站点）。判决 OUT_OF_FUEL，仍在 TOUCHDOWN 终止
- * （余料耗尽发生在触地判定之前，不影响相变时刻表）。
+ * 来源同上，`defaultSimConfig()` 改 `recoveryMode: 'ASDS'`。`droneShipSite`
+ * 不再是 null：`defaultSimConfig()` 现在直接给 `SITES.droneShipSolved`（解算过
+ * 的驳船位置，见 `src/core/constants.ts` 注释），固定典型值 `SITES.droneShip`
+ * 下程失配 178 km 会让默认配置一进 ASDS 就 OUT_OF_FUEL。换成解算值后判决为
+ * SUCCESS，旧表（OUT_OF_FUEL 剖面）已过期，此处按新剖面重测。
+ *
+ * 上升段与再入点不变（MECO 131.82、ENTRY_BURN 435.51 与旧表逐位相同——驳船
+ * 位置不参与上升段制导）；分歧从气动段起：AERO_DESCENT +1.98 s、LANDING_BURN
+ * +2.23 s，而 TOUCHDOWN 反而**提前** 17.27 s（588.35 → 571.08）。
+ *
+ * 提前的原因不是降得更快，而是旧剖面的着陆段跑出了一段多余的抛物线：目标点在
+ * 178 km 之外，着陆制导为了够那个够不着的点一路满推，实测 t=580.02 s 推进剂
+ * 耗尽时箭体在 151.8 m 高度、竖速 **+22.3 m/s（还在上升）**——刹过头飞起来了，
+ * 随后无动力抛物线飞了 8.3 s 才砸回海面（−57.6 m/s，判 OUT_OF_FUEL）。新剖面
+ * 着陆段只用 14.52 s（旧 34.02 s）、全程有推力、余料 970 kg，减速到 0.96 m/s 触地。
  */
 const ASDS_NOMINAL: Record<(typeof ASDS_ARC_PHASES)[number], number> = {
   LIFTOFF: 0,
   MECO: 131.82,
   ENTRY_BURN: 435.51,
-  AERO_DESCENT: 478.23,
-  LANDING_BURN: 554.33,
-  TOUCHDOWN: 588.35,
+  AERO_DESCENT: 480.21,
+  LANDING_BURN: 556.56,
+  TOUCHDOWN: 571.08,
 }
 
 /**

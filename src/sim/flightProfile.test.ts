@@ -233,6 +233,31 @@ describe('阶段 4 · ASDS 回收链路（docs/06 E40/E44）', { timeout: 120_00
   })
 })
 
+/**
+ * 上面那组测试显式调用了 `solveDroneShipSite` 再把解出的站点塞进配置——它验证
+ * 的是"解算器本身有效"，不会因为有人把 `defaultSimConfig()` 的默认站点改回
+ * `null` 或改坏而变红。这里单独锁住：不做任何解算，原样调用
+ * `defaultSimConfig()` 切到 ASDS 就必须是 SUCCESS。用户一进界面切 ASDS 直接跑
+ * 就是这条路径；`droneShipSite` 一旦被改回 `null`（回退到 `SITES.droneShip`
+ * 固定典型值，下程失配 178 km）或者 `SITES.droneShipSolved` 被改坏，这条测试
+ * 会立刻报错，而不必等到有人手动切面板去发现。
+ */
+describe('阶段 4 · 默认配置开箱即成功（ASDS）', { timeout: 60_000 }, () => {
+  it('★ defaultSimConfig() 不经解算直接切 ASDS 就是 SUCCESS', () => {
+    const config = defaultSimConfig()
+    config.recoveryMode = 'ASDS'
+    const profile = runFlight(config)
+    expect(profile.outcome, '未产生终局').not.toBeNull()
+    const o = profile.outcome!
+    expect(
+      o.verdict,
+      `实测 ${o.verdict}：落点 ${o.targetMiss.toFixed(2)} m、` +
+        `竖速 ${o.verticalSpeed.toFixed(2)} m/s——` +
+        `droneShipSite 默认值是否被改回 null 或改坏？`,
+    ).toBe('SUCCESS')
+  })
+})
+
 // ============================================================
 // 阶段 4 · 风扰鲁棒性（docs/05 §4.2；docs/06 E46 / E47）
 // ============================================================

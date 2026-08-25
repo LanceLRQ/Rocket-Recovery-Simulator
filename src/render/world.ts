@@ -7,9 +7,10 @@
  */
 
 import * as THREE from 'three'
-import type { RecoveryMode } from '@/types'
+import type { GeodeticSite, RecoveryMode } from '@/types'
 import { EARTH, SITES } from '@/core/constants'
-import { approxGeodeticOffsetEnu, enuToThreeVector3 } from './adapters'
+import { preciseGeodeticOffsetEnu, enuToThreeVector3, type PreciseGeodeticOffsetEnu } from './adapters'
+import { NOZZLE_GROUND_GAP } from './rocket'
 
 /** 陆地色块半径 (m)。真实数值，用于按环细分逐点下沉，见 buildLandPatchGeometry。 */
 const LAND_PATCH_RADIUS = 30_000
@@ -73,6 +74,10 @@ const LAND_COLOR_VEGETATION = new THREE.Color(0x4a5f3a)
 const LAND_COLOR_WETLAND = new THREE.Color(0x6b7355)
 const LAND_COLOR_SHALLOW_SEA = new THREE.Color(0x1e4d5c)
 
+/** ASDS 驳船周围海面色块的深/浅两档颜色，用于波纹明暗混合（见 buildSeaPatch）。 */
+const SEA_PATCH_DEEP_COLOR = new THREE.Color(0x0b3552)
+const SEA_PATCH_SHALLOW_COLOR = new THREE.Color(0x1c6f8c)
+
 // ============================================================
 // 陆地色块地貌噪声的空间尺度 (1/m)，覆盖"近处碎块 / 中距离地块 / 远景大区域"
 // 三个量级——片元着色器按世界坐标逐像素采样，任何观察距离都不会被插值抹平
@@ -91,6 +96,66 @@ const LAND_COAST_BOUNDARY_M = 8_000
 const LAND_COAST_NOISE_FREQUENCY = 1 / 2_500
 const LAND_COAST_NOISE_AMPLITUDE_M = 3_000
 
+/**
+ * ASDS 驳船甲板的干舷高度 (m)：甲板顶面（触地平面所在处）高出水面的量。
+ *
+ * 这是仿真层 E56 类不自洽在 ASDS 侧的同源分支（docs/06）：仿真把 ASDS 的
+ * 触地判据钉在海平面（`SITES.droneShip.elevation = 0`，`altitude<=0` 触地），
+ * 但真实驳船甲板本就高出海面若干米——甲板顶面与海面之间本该差一个干舷，
+ * 仿真却把两者等同了。
+ *
+ * 渲染层在这里做的取舍：**箭体与甲板的接触是主体，必须严格对齐**（甲板顶面
+ * 钉死在触地平面 `groundY`，见 buildTargetSite），这份不自洽因此只能推给
+ * 海面高度这个纯装饰量去背——`buildSeaPatch` 把海面整体下移这一个干舷，
+ * 甲板才会看起来"高出水面"而不是"和水面齐平像条沉船"。4 m 就取甲板本身的
+ * 厚度，没有更精确的依据（真实 ASOG 干舷约 5~6 m，这里贴近甲板厚度只是让
+ * 两个数字不必再引入第三个自由量，纯视觉取舍）。
+ */
+export const DRONE_SHIP_FREEBOARD_M = 4
+
+/**
+ * 发射场建筑群相对发射台中心的质心方向（Three 场景 x/z 分量，y 恒 0），仅供
+ * `cameras.ts` 的 PAD 机位选边使用——PAD 机位沿"发射台→目标点"连线的法向
+ * 站位，两个候选法向里必须选**背离**这个方向的那个，否则镜头会被建筑群
+ * （水塔/液氧煤油罐/HIF/道路……）整片挡死（实机截图确认：RTLS 下画面被三个
+ * 大圆柱罐和水塔填满，箭体完全看不见）。
+ *
+ * 数值是 `buildLaunchPad` 里每栋建筑 `(dxM, dzM)` 局部偏移的**未加权向量和**
+ * 归一化后的结果（避雷塔三塔与支座四腿因对称分布自动抵消，贡献为零，不需要
+ * 手动排除）：
+ *   服务塔(40,0) + 水塔/水罐(-55,-35)×2 + 液氧罐(-70,10)+(-90,10) +
+ *   煤油罐(-80,35) + HIF(-260,140) + 道路(-130,70) + 脐带塔(6,0) + 摆臂(4.15,0)
+ *   = (-689.85, 195.00)，归一化后约 (-0.962, 0.272)。
+ *
+ * 这是发射场建筑布局的固有属性，与 RTLS/ASDS 无关（两种模式下 buildLaunchPad
+ * 的 (dxM,dzM) 布局本身不变，只是整体锚点不同），因此不必按 recoveryMode 分开
+ * 定义。⚠️ 若以后改了 buildLaunchPad 里任何建筑的坐标，这个常量需要跟着手动
+ * 重算——没有做成运行时从场景图读取，是因为那需要先构造一整个 `WorldScenery`
+ * （含地球程序化贴图生成）才能拿到方向，为一个纯装饰性的相机朝向选择支付
+ * 这个构造成本不值得。
+ */
+export const LAUNCH_PAD_CLUSTER_DIRECTION = new THREE.Vector3(-0.9622939260439879, 0, 0.27201176426553264)
+
+/** 海面波纹的两个空间尺度：细碎涟漪 ~25 m，大尺度涌浪 ~300 m。导出供单测核对
+ *  onBeforeCompile 真的把这两个常量接线进了 uniform，而不是只在 GLSL 文本里
+ *  声明了却没赋值（与 LAND_TEXTURE_*_FREQUENCY 导出同一个目的）。 */
+export const SEA_RIPPLE_FREQUENCY = 1 / 25
+export const SEA_SWELL_FREQUENCY = 1 / 300
+
+/**
+ * `WorldScenery` 需要的最小配置——只取 `SimConfig` 里与布景相关的两个字段，
+ * 不整体依赖 `SimConfig`（render/ 只依赖 core + types，见文件头注释），也不用
+ * 裸的 `RecoveryMode` 参数（原实现的缺陷：驳船站点永远读常量 `SITES.droneShip`，
+ * 与仿真实际使用的 `config.droneShipSite`（面板解算得出）相差约 178 km，见交付
+ * 报告背景）。
+ */
+export interface WorldSceneryConfig {
+  recoveryMode: RecoveryMode
+  /** ASDS 驳船的实际站点；`null` 时回退到 `SITES.droneShip`（与
+   *  sim/simulation.ts::pickTargetSite 的回退语义保持一致，不能各写一套）。 */
+  droneShipSite: GeodeticSite | null
+}
+
 export class WorldScenery {
   readonly object = new THREE.Group()
 
@@ -100,11 +165,11 @@ export class WorldScenery {
     textures?: THREE.Texture[]
   }> = []
 
-  constructor(recoveryMode: RecoveryMode) {
+  constructor(config: WorldSceneryConfig) {
     this.buildEarth()
-    this.buildLandPatch(recoveryMode)
-    this.buildLaunchPad(recoveryMode)
-    this.buildTargetSite(recoveryMode)
+    this.buildLandPatch(config)
+    this.buildLaunchPad(config)
+    this.buildTargetSite(config)
   }
 
   private track(geometry: THREE.BufferGeometry, material: THREE.Material, textures?: THREE.Texture[]): void {
@@ -170,10 +235,13 @@ export class WorldScenery {
    * （顶点/片元各一处）与 `#include <begin_vertex>`/`#include <color_fragment>`
    * 这三个锚点，跨大版本升级时需要重新核对。
    */
-  private buildLandPatch(recoveryMode: RecoveryMode): void {
-    const offset = launchPadOffset(recoveryMode)
-    const targetElevationM = targetSiteElevation(recoveryMode)
-    const geometry = buildLandPatchGeometry(offset, SITES.launchPad.elevation, targetElevationM)
+  private buildLandPatch(config: WorldSceneryConfig): void {
+    const offset = launchPadOffset(config)
+    // 圆心的精确世界 Y——不能用 groundEnuZ(到原点距离,…) 反推（ASDS 下发射场
+    // 色块圆心离 ENU 原点 ~580 km，那条路径的二阶近似误差达 34.6 m，见
+    // buildLandPatchGeometry 与 groundEnuZ 的注释）。
+    const centerY = launchPadWorldPosition(config.recoveryMode, config.droneShipSite).y
+    const geometry = buildLandPatchGeometry(offset, centerY, SITES.launchPad.elevation)
     const material = new THREE.MeshStandardMaterial({ roughness: 0.92 })
 
     material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
@@ -210,17 +278,29 @@ export class WorldScenery {
    * 不复用发射台中心的单一下沉量——半径几百米的建筑群跨度上曲率下沉的差异虽然
    * 是厘米级，但「每栋建筑各自贴合自己脚下的地面」比「整群共用一个值」更严谨，
    * 也是 groundEnuZ 本来的用法。
+   *
+   * ⚠️ 整簇的**基准**（`padBaseY`）必须锚在 `launchPadWorldPosition` 给出的
+   * 精确 `up`，不能再用 `groundEnuZ(到 ENU 原点的距离, …)` 反推——那条路径在
+   * ASDS 尺度（发射场距驳船 ~600 km）会把距离上的微小误差经 `d²/(2R)` 平方
+   * 放大成上百米的竖向错位（见 launchPadWorldPosition 注释）。组内每栋建筑
+   * 相对 `padBaseY` 的**局部**下沉差异（半径几百米量级）用 `groundEnuZ` 的
+   * 二阶近似仍然成立——这里的 `groundYAtLocal` 因此拆成两截：精确基准 +
+   * 只吃"到发射台中心的局部偏移"（而不是"到 ENU 原点的全程距离"）的曲率差分。
    */
-  private buildLaunchPad(recoveryMode: RecoveryMode): void {
-    const offset = launchPadOffset(recoveryMode)
-    const targetElevationM = targetSiteElevation(recoveryMode)
+  private buildLaunchPad(config: WorldSceneryConfig): void {
+    const offset = launchPadOffset(config)
+    const padBaseY = launchPadWorldPosition(config.recoveryMode, config.droneShipSite).y
     const siteElevationM = SITES.launchPad.elevation
 
     const group = new THREE.Group()
     group.name = 'launch-pad-complex'
 
+    // 注意入参是「到发射台中心的局部偏移」（dxM/dzM 本身），不是「到 ENU 原点
+    // 的距离」——后者才是原来那条在 ASDS 尺度会出问题的路径。这里
+    // siteElevationM 传两次（等价于只取 −d²/(2R) 的纯曲率项）：组内建筑都
+    // 假定与发射台中心同一名义海拔，彼此的差异只来自曲率，不来自海拔。
     const groundYAtLocal = (dxM: number, dzM: number): number =>
-      groundEnuZ(Math.hypot(offset.x + dxM, offset.z + dzM), siteElevationM, targetElevationM)
+      padBaseY + groundEnuZ(Math.hypot(dxM, dzM), siteElevationM, siteElevationM)
 
     const addBox = (
       dxM: number,
@@ -230,12 +310,19 @@ export class WorldScenery {
       sizeZ: number,
       color: number,
       rotationY = 0,
+      // 底面离地的额外抬升 (m)，默认 0（贴地放置）。火焰导流道要用非零值
+      // 避开发射台圆盘的共面 z-fighting，见调用处注释。
+      riseM = 0,
+      // mesh 名称，默认空——只有需要单测按 name 定位的几栋（发射台面/
+      // 火焰导流道）才传，其余建筑不需要被单独取用。
+      name = '',
     ): void => {
       const geometry = new THREE.BoxGeometry(sizeX, sizeY, sizeZ)
       const material = new THREE.MeshStandardMaterial({ color, metalness: 0.2, roughness: 0.75 })
       const mesh = new THREE.Mesh(geometry, material)
+      mesh.name = name
       mesh.rotation.y = rotationY
-      mesh.position.set(offset.x + dxM, groundYAtLocal(dxM, dzM) + sizeY / 2, offset.z + dzM)
+      mesh.position.set(offset.x + dxM, groundYAtLocal(dxM, dzM) + riseM + sizeY / 2, offset.z + dzM)
       group.add(mesh)
       this.track(geometry, material)
     }
@@ -257,13 +344,24 @@ export class WorldScenery {
     const padGeometry = new THREE.CircleGeometry(40, 32)
     const padMaterial = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.9 })
     const pad = new THREE.Mesh(padGeometry, padMaterial)
+    pad.name = 'launch-pad-surface'
     pad.rotation.x = -Math.PI / 2
     pad.position.set(offset.x, groundYAtLocal(0, 0) + 0.3, offset.z)
     group.add(pad)
     this.track(padGeometry, padMaterial)
 
-    // 火焰导流道：扁平深色带示意（见函数注释，不建模为凹槽）
-    addBox(0, 0, 70, 0.3, 12, 0x1a1a1a)
+    // 火焰导流道：扁平深色带示意（见函数注释，不建模为凹槽）。
+    //
+    // ⚠️ 必须让导流道**整段**（底面到顶面）都高于发射台圆盘顶面，不能只是
+    // "往上抬一点"：圆盘顶面在 groundYAtLocal(0,0)+0.3（0 厚度的
+    // CircleGeometry），若只把导流道的底面从贴地（+0）抬到 +0.1，0.3 厚的
+    // 导流道占据 [+0.1, +0.4]，仍与圆盘的 +0.3 相交——那是比共面更糟的
+    // 实体穿插，第一版返工的 riseM=0.1 就踩了这个坑（`底面 = ground+riseM`，
+    // 忘了跟圆盘顶面的 +0.3 比较，只跟裸地比较）。riseM=0.35 让导流道占据
+    // [+0.35, +0.65]，底面已经比圆盘顶面（+0.3）高出 0.05 m，整段都在圆盘
+    // 之上——量级参考旁边着陆坪同心圆相对坪面的 +0.05 m 增量（pad+0.15 →
+    // ring+0.2）。
+    addBox(0, 0, 70, 0.3, 12, 0x1a1a1a, 0, 0.35, 'flame-trench')
 
     // 避雷塔三角：真实 LC-39A 由三根塔围成三角形保护发射台，半径约 180 m、
     // 塔高约 180 m（原来半径 90/塔高 120 偏小，实机在跟随视角下还糊到镜头
@@ -309,10 +407,101 @@ export class WorldScenery {
     const roadAngle = -Math.atan2(roadDzM, roadDxM)
     addBox(roadDxM / 2, roadDzM / 2, roadLength, 0.2, 8, 0x4a4a4a, roadAngle)
 
+    this.buildLaunchMount(group, offset, groundYAtLocal)
+
     this.object.add(group)
   }
 
-  private buildTargetSite(recoveryMode: RecoveryMode): void {
+  /**
+   * 发射台支座（launch mount）：箭体触地平面（着陆腿脚底定义）天然在箭体本体
+   * 上方 GROUND_CLEARANCE，收起腿时最低几何（喷管出口）离触地平面还有
+   * NOZZLE_GROUND_GAP——发射台圆盘（上面 `pad`，仅抬高 0.3 m）与之间留了一段
+   * 可见悬空。真实猎鹰 9 发射前是坐在支座（launch mount）上的，钟罩离甲板本就
+   * 有数米，所以正确做法是把这段支座画出来，而不是压低箭体或改 rocket.ts 的
+   * 任何数值（那样会牵动仿真判据）。
+   *
+   * 支座顶面高度直接从 rocket.ts 的 NOZZLE_GROUND_GAP 反解：`groundYAtLocal(0,0)`
+   * 是触地平面本身的世界高度，+NOZZLE_GROUND_GAP 就是收起态喷管出口的世界高度
+   * ——支座顶面画在这里，箭体最低几何恰好落在支座上，不多不少。
+   *
+   * 顶面用环形（而非实心圆盘）：内孔让发动机喷口有开孔感，不会看起来像一块
+   * 铁板糊住了喷管。四条腿的落地高度各自调用 groundYAtLocal(dx,dz)，与本函数
+   * 其余建筑用同一套下沉基准，不单独另起一份。
+   */
+  private buildLaunchMount(
+    group: THREE.Group,
+    offset: THREE.Vector3,
+    groundYAtLocal: (dxM: number, dzM: number) => number,
+  ): void {
+    const mountTopY = groundYAtLocal(0, 0) + NOZZLE_GROUND_GAP
+
+    const mountGroup = new THREE.Group()
+    mountGroup.name = 'launch-mount'
+
+    // 四条支腿按 45°/135°/225°/315° 方位角分布在支座中心外 2.4 m——箭体收起态
+    // 着陆腿贴着箭体外壁（半径 ~1.83 m），支腿再往外错开一点，视觉上不会和
+    // 收起的着陆腿重叠。
+    const legOffsetM = 2.4
+    const legHalfSizeM = 0.35
+    const legBearings = [Math.PI / 4, (3 * Math.PI) / 4, (5 * Math.PI) / 4, (7 * Math.PI) / 4]
+    const legMaterial = new THREE.MeshStandardMaterial({ color: 0x4a4a4a, metalness: 0.4, roughness: 0.6 })
+    for (const bearing of legBearings) {
+      const legDx = legOffsetM * Math.sin(bearing)
+      const legDz = -legOffsetM * Math.cos(bearing)
+      const legBaseY = groundYAtLocal(legDx, legDz)
+      const legHeight = mountTopY - legBaseY
+      const legGeometry = new THREE.BoxGeometry(legHalfSizeM * 2, legHeight, legHalfSizeM * 2)
+      const leg = new THREE.Mesh(legGeometry, legMaterial)
+      leg.position.set(offset.x + legDx, legBaseY + legHeight / 2, offset.z + legDz)
+      mountGroup.add(leg)
+      this.track(legGeometry, legMaterial)
+    }
+
+    // 支座顶面：环形，内孔半径 2.0 m（大于外圈发动机的最大展布半径，喷管不会
+    // 穿模），外沿 3.2 m。
+    const topGeometry = new THREE.RingGeometry(2.0, 3.2, 24)
+    const topMaterial = new THREE.MeshStandardMaterial({
+      color: 0x555555,
+      metalness: 0.5,
+      roughness: 0.55,
+      side: THREE.DoubleSide,
+    })
+    const top = new THREE.Mesh(topGeometry, topMaterial)
+    top.name = 'launch-mount-top'
+    top.rotation.x = -Math.PI / 2
+    top.position.set(offset.x, mountTopY, offset.z)
+    mountGroup.add(top)
+    this.track(topGeometry, topMaterial)
+
+    // 简化脐带塔 + 摆臂：紧贴支座一侧，示意发射前给箭体供气/供电/复位的连接结构。
+    const umbilicalDxM = 6
+    const umbilicalMastHeightM = 34
+    const umbilicalMastBaseY = groundYAtLocal(umbilicalDxM, 0)
+    const mastGeometry = new THREE.BoxGeometry(1.2, umbilicalMastHeightM, 1.2)
+    const mastMaterial = new THREE.MeshStandardMaterial({ color: 0x666666, metalness: 0.4, roughness: 0.6 })
+    const mast = new THREE.Mesh(mastGeometry, mastMaterial)
+    mast.position.set(offset.x + umbilicalDxM, umbilicalMastBaseY + umbilicalMastHeightM / 2, offset.z)
+    mountGroup.add(mast)
+    this.track(mastGeometry, mastMaterial)
+
+    // 摆臂：从脐带塔水平伸向箭体，落在箭体中段高度（触地平面以上约 20 m）
+    const armHeightAboveGroundM = 20
+    const armLengthM = umbilicalDxM - 2.3 // 伸到箭体外壁（半径 1.83 m）外一点
+    const armGeometry = new THREE.BoxGeometry(armLengthM, 0.6, 0.6)
+    const armMaterial = new THREE.MeshStandardMaterial({ color: 0x777777, metalness: 0.4, roughness: 0.6 })
+    const arm = new THREE.Mesh(armGeometry, armMaterial)
+    arm.position.set(
+      offset.x + umbilicalDxM - armLengthM / 2,
+      groundYAtLocal(0, 0) + armHeightAboveGroundM,
+      offset.z,
+    )
+    mountGroup.add(arm)
+    this.track(armGeometry, armMaterial)
+
+    group.add(mountGroup)
+  }
+
+  private buildTargetSite(config: WorldSceneryConfig): void {
     // 着陆区（RTLS 的坪 / ASDS 的驳船甲板）在 ENU 原点，d=0，所以没有曲率项。
     //
     // ⚠️ 这里**不能**用 `groundEnuZ(0, e, e)`（恒为 0，即站点的名义海拔面）。
@@ -325,8 +514,9 @@ export class WorldScenery {
     // 发射场的名义地表上（altitude = 3），所以它仍按 groundEnuZ 走，两端各自
     // 贴合真实接触面。两端不等高正是 E56 这个仿真层不自洽在画面上的样子，
     // 不是渲染层的补偿。E56 的精确数字已在 06 文档留档。
-    const targetElevationM = targetSiteElevation(recoveryMode)
+    const targetElevationM = targetSiteElevation(config)
     const groundY = -targetElevationM
+    const recoveryMode = config.recoveryMode
 
     const group = new THREE.Group()
     group.name = 'target-site-complex'
@@ -374,22 +564,197 @@ export class WorldScenery {
       group.add(equipmentShed)
       this.track(equipmentShedGeometry, equipmentShedMaterial)
     } else {
-      const deckGeometry = new THREE.BoxGeometry(90, 4, 50)
+      // 甲板顶面**必须**钉死在触地平面 groundY——这是箭体与甲板的真实接触面，
+      // 不能像早前实现那样另起一个 +4（复核实测：甲板顶面在 +4、箭体脚底在
+      // 0，箭体落下来整个发动机段陷进甲板 4 m）。甲板本体因此改为向下
+      // 延伸（顶面 groundY，底面 groundY − DRONE_SHIP_FREEBOARD_M），船体
+      // 吃水接着往下排，见下方 hull。
+      const deckTopY = groundY
+      const deckThicknessM = DRONE_SHIP_FREEBOARD_M
+      const deckBottomY = deckTopY - deckThicknessM
+
+      // 真实 ASDS 甲板约 91×52 m，现有 90×50 已经贴近，不改。
+      const deckGeometry = new THREE.BoxGeometry(90, deckThicknessM, 50)
       const deckMaterial = new THREE.MeshStandardMaterial({ color: 0x1c1c1c, roughness: 0.85 })
       const deck = new THREE.Mesh(deckGeometry, deckMaterial)
-      deck.position.y = groundY + 2
+      deck.name = 'drone-ship-deck'
+      deck.position.y = deckTopY - deckThicknessM / 2
       group.add(deck)
       this.track(deckGeometry, deckMaterial)
 
+      this.buildSeaPatch(targetElevationM)
+
+      // 舷侧吃水：船体从甲板底面（deckBottomY，不再是 groundY——甲板本身现在
+      // 就占了 groundY 以下一段厚度）继续向下延伸一截，避免看起来像贴在水面
+      // 上的一张纸片。真实驳船大半船体在水下，这里只示意一小段露出的舷侧
+      // （6 m），不追求精确排水量几何。
+      const hullDraftM = 6
+      const hullGeometry = new THREE.BoxGeometry(92, hullDraftM, 52)
+      const hullMaterial = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.8, metalness: 0.1 })
+      const hull = new THREE.Mesh(hullGeometry, hullMaterial)
+      hull.name = 'drone-ship-hull-draft'
+      hull.position.y = deckBottomY - hullDraftM / 2
+      group.add(hull)
+      this.track(hullGeometry, hullMaterial)
+
+      // 着陆标线：中心圆环 + 十字标记，真实 ASDS 甲板正是白色圆环 + 中心标记
+      const markingY = deckTopY + 0.03 // 略高于甲板面，避免 z-fighting
+      const markingMaterial = new THREE.MeshStandardMaterial({ color: 0xe8e8e8, roughness: 0.7 })
+      const markingRingGeometry = new THREE.RingGeometry(17, 18.5, 48)
+      const markingRing = new THREE.Mesh(markingRingGeometry, markingMaterial)
+      markingRing.rotation.x = -Math.PI / 2
+      markingRing.position.y = markingY
+      group.add(markingRing)
+      this.track(markingRingGeometry, markingMaterial)
+
+      const crossBarLength = 8
+      const crossBarWidth = 0.8
+      const crossGeometryA = new THREE.BoxGeometry(crossBarLength, 0.05, crossBarWidth)
+      const crossA = new THREE.Mesh(crossGeometryA, markingMaterial)
+      crossA.position.y = markingY
+      group.add(crossA)
+      this.track(crossGeometryA, markingMaterial)
+
+      const crossGeometryB = new THREE.BoxGeometry(crossBarWidth, 0.05, crossBarLength)
+      const crossB = new THREE.Mesh(crossGeometryB, markingMaterial)
+      crossB.position.y = markingY
+      group.add(crossB)
+      this.track(crossGeometryB, markingMaterial)
+
+      // 甲板边缘黄黑警戒条纹：沿四条边分段铺设，颜色交替
+      this.buildDeckHazardStripes(group, deckTopY)
+
+      // 艏艉推进器舱：真实 ASDS 靠艏艉两组方位推进器（azimuth thruster）自主
+      // 保持船位，示意为半沉在船体两端的圆柱舱——锚在新的船体（hull）顶面
+      // 往下一点，而不是甲板，方位推进器本来就装在船体上，不在甲板上。
+      const thrusterGeometry = new THREE.CylinderGeometry(2, 2, 3, 12)
+      const thrusterMaterial = new THREE.MeshStandardMaterial({ color: 0x2f2f2f, metalness: 0.3, roughness: 0.6 })
+      for (const dxM of [42, -42]) {
+        const thruster = new THREE.Mesh(thrusterGeometry, thrusterMaterial)
+        thruster.name = 'drone-ship-thruster'
+        thruster.position.set(dxM, deckBottomY - 1, 0)
+        group.add(thruster)
+      }
+      this.track(thrusterGeometry, thrusterMaterial)
+
+      // 集装箱 / 设备箱：散落在着陆标线外围，不挡在中心标线上
+      const containerMaterial = new THREE.MeshStandardMaterial({ color: 0xb5541f, roughness: 0.75 })
+      const containerLayout: Array<[number, number, number, number, number]> = [
+        [-32, -18, 6, 2.5, 2.5],
+        [-32, -12, 6, 2.5, 2.5],
+        [28, 16, 5, 2.2, 8],
+        [-28, 18, 4, 2, 4],
+      ]
+      for (const [dxM, dzM, sizeX, sizeY, sizeZ] of containerLayout) {
+        const containerGeometry = new THREE.BoxGeometry(sizeX, sizeY, sizeZ)
+        const container = new THREE.Mesh(containerGeometry, containerMaterial)
+        container.position.set(dxM, deckTopY + sizeY / 2, dzM)
+        group.add(container)
+        this.track(containerGeometry, containerMaterial)
+      }
+
+      // 甲板室（原有的控制/设备房）：甲板顶面下移 4 m 后，房子的落地高度
+      // 跟着从 groundY+10 降到 groundY+6，房高本身不变（12 m）。
       const houseGeometry = new THREE.BoxGeometry(10, 12, 14)
       const houseMaterial = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.7 })
       const house = new THREE.Mesh(houseGeometry, houseMaterial)
-      house.position.set(-30, groundY + 10, 15)
+      house.position.set(-30, deckTopY + 6, 15)
       group.add(house)
       this.track(houseGeometry, houseMaterial)
     }
 
     this.object.add(group)
+  }
+
+  /**
+   * 甲板边缘黄黑警戒条纹：真实 ASDS/直升机甲板边缘常见的施工安全标线。
+   * 沿四条边分段铺设短条（每段 9 m），颜色按段序交替，而不是画一整条纯色
+   * 长条——那样看不出"条纹"，只是换了个边框颜色。
+   */
+  private buildDeckHazardStripes(group: THREE.Group, deckTopY: number): void {
+    const halfLengthM = 45
+    const halfWidthM = 25
+    // 条纹本身有 0.05 m 的竖向厚度（下方 addSegment 的 BoxGeometry），中心
+    // 抬高到 deckTopY + 0.03 才能让底面（-0.025）仍留在甲板面以上，不然会
+    // 有 5 mm 探进甲板以下，踩了"不许低于地面"的检验（见 markingY 同一处理）。
+    const stripeY = deckTopY + 0.03
+    const stripeThicknessM = 1.5
+    const segmentLengthM = 9
+    const colors = [0xf2c14e, 0x1a1a1a]
+
+    const addSegment = (centerX: number, centerZ: number, length: number, rotationY: number, colorIndex: number): void => {
+      const geometry = new THREE.BoxGeometry(length, 0.05, stripeThicknessM)
+      const material = new THREE.MeshStandardMaterial({ color: colors[colorIndex % 2], roughness: 0.8 })
+      const mesh = new THREE.Mesh(geometry, material)
+      mesh.rotation.y = rotationY
+      mesh.position.set(centerX, stripeY, centerZ)
+      group.add(mesh)
+      this.track(geometry, material)
+    }
+
+    // 沿 X 的两条长边（南北两侧）
+    for (const edgeZ of [-halfWidthM + stripeThicknessM / 2, halfWidthM - stripeThicknessM / 2]) {
+      let x = -halfLengthM
+      let index = 0
+      while (x < halfLengthM - 1e-6) {
+        const length = Math.min(segmentLengthM, halfLengthM - x)
+        addSegment(x + length / 2, edgeZ, length, 0, index)
+        x += length
+        index += 1
+      }
+    }
+
+    // 沿 Z 的两条短边（艏艉两端）
+    for (const edgeX of [-halfLengthM + stripeThicknessM / 2, halfLengthM - stripeThicknessM / 2]) {
+      let z = -halfWidthM
+      let index = 0
+      while (z < halfWidthM - 1e-6) {
+        const length = Math.min(segmentLengthM, halfWidthM - z)
+        addSegment(edgeX, z + length / 2, length, Math.PI / 2, index)
+        z += length
+        index += 1
+      }
+    }
+  }
+
+  /**
+   * ASDS 驳船周围的海面色块。中心取 ENU 原点（0,0,0）——驳船站点本身就是
+   * ENU 原点，不像陆地色块那样需要偏移到发射场。复用 `buildLandPatchGeometry`
+   * 的曲率下沉网格：圆心距 ENU 原点 d=0，`groundEnuZ` 在这里没有"到原点距离"
+   * 的绝对值问题（缺陷 5 只发生在圆心远离原点的陆地色块上）——圆心的精确
+   * 世界 Y 直接传 `-targetElevationM`（即 buildTargetSite 里的触地平面
+   * `groundY`，也是甲板顶面所在高度），`siteElevationM` 传 0（驳船站点海拔
+   * 本身就是 0），顶点高度逻辑本身不改。
+   *
+   * 但海面不能画在 `groundY`：那是箭体/甲板的接触面，真实驳船甲板本就高出
+   * 水面一个干舷，仿真把两者等同是 E56 类不自洽在 ASDS 侧的同源分支（见
+   * `DRONE_SHIP_FREEBOARD_M` 注释）。这里把箭体-甲板的自洽放在主体位置，
+   * 用整体下移 `mesh.position.y = -DRONE_SHIP_FREEBOARD_M` 把这份不自洽推给
+   * 海面这个纯装饰量——只平移网格，不碰 `buildLandPatchGeometry` 的顶点
+   * 高度公式，曲率下沉逻辑原样保留。
+   *
+   * 着色同陆地色块的教训：不能走顶点色（同样的网格密度会被插值抹平成纯色，
+   * 见 buildLandPatch 注释），改用 onBeforeCompile 在片元着色器里按世界坐标
+   * 逐像素叠加两个尺度的噪声（细碎涟漪 + 大尺度涌浪），做出可辨的明暗变化。
+   */
+  private buildSeaPatch(targetElevationM: number): void {
+    const geometry = buildLandPatchGeometry(new THREE.Vector3(0, 0, 0), -targetElevationM, 0)
+    const material = new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.05 })
+
+    material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
+      shader.uniforms.uSeaPatchRadius = { value: LAND_PATCH_RADIUS }
+      shader.uniforms.uSeaRippleFrequency = { value: SEA_RIPPLE_FREQUENCY }
+      shader.uniforms.uSeaSwellFrequency = { value: SEA_SWELL_FREQUENCY }
+      shader.uniforms.uSeaShallowColor = { value: SEA_PATCH_SHALLOW_COLOR }
+      shader.uniforms.uSeaDeepColor = { value: SEA_PATCH_DEEP_COLOR }
+      injectSeaPatchShaderCode(shader)
+    }
+
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.name = 'sea-surface'
+    mesh.position.y = -DRONE_SHIP_FREEBOARD_M
+    this.object.add(mesh)
+    this.track(geometry, material)
   }
 
   dispose(): void {
@@ -414,45 +779,95 @@ export class WorldScenery {
  * 结果恒为 0——ENU 原点锚定在目标点的地表，不是海平面。
  *
  * 仅供布景使用，不参与任何物理判据。
+ *
+ * ⚠️ **这只是个二阶泰勒近似，只在 `distanceM` 是"小尺度局部差分"时可靠**，
+ * 不能拿它去算离 ENU 原点几百公里外某点的绝对高度。`d²/(2R)` 是球面弧垂
+ * `R(1−cos(d/R))` 的二阶展开，d 越大截断误差越大：实测 d=580 km（ASDS 发射场
+ * 距驳船的量级）时两者本身就已经相差约 30 m；如果喂进这个函数的 `distanceM`
+ * 还是靠另一个近似（例如早前的等距圆柱经纬度展开）算出来的，误差还会因为
+ * 是**距离误差**而不是直接的高度误差，被 `d²/(2R)` 的导数 `d/R`（在这个尺度
+ * 约 0.09）放大——两者叠加实测能到 **104.7 m**（缺陷 2）。同一个坑后来又在
+ * 陆地色块的顶点高度上踩了一次：色块圆心锚在发射台，顶点高度却仍按"到 ENU
+ * 原点的全程距离"调用本函数，ASDS 下把发射台圆盘、支座、箭体下段整个埋进
+ * 地里 34.6 m（缺陷 5，见交付报告）。
+ *
+ * 本文件目前对本函数的用法审计（供后来人添加新调用点时对照）：
+ *   - `buildLaunchPad` 的 `groundYAtLocal`：✅ 局部差分。基准锚定精确
+ *     `launchPadWorldPosition(...).y`，`distanceM` 只传"到发射台中心"的局部
+ *     偏移（半径几百米），不传到 ENU 原点的距离。
+ *   - `buildLandPatchGeometry`：✅ 局部差分（缺陷 5 修复后）。基准锚定
+ *     `centerY`（陆地色块传精确 `up`，海面色块传 `-targetElevationM`，两者
+ *     在各自圆心都是精确值），`distanceM` 只传"到色块圆心"的局部偏移
+ *     （半径 ≤ `LAND_PATCH_RADIUS`=30 km，二阶近似在这个尺度成立）。
+ *   - `trajectory.ts::appendGroundProjectionPoint`：⚠️ 绝对值用法，未修。
+ *     传入的是历史轨迹点到 ENU 原点的**真实**水平距离（这个距离本身是精确的
+ *     ENU 坐标算出来的，不含等距圆柱近似那一层误差），只承担 `d²/(2R)` 自身
+ *     的二阶截断误差——量级上是"缺陷 5 两个误差源里较小的那一个"（约几十米
+ *     量级，ASDS 全程上限），不是"缺陷 2/5 那种百米级"。这是一条纯装饰性的
+ *     地面投影虚线（不是实体几何，不会把任何东西"埋起来"），且只在箭体离
+ *     ENU 原点很远时才明显偏差——那也正是箭体本身离镜头最远、误差最不显眼
+ *     的阶段。因为轨迹点的水平距离逐帧连续变化、没有单一"色块圆心"可供局部
+ *     差分，要精确修复需要给每个轨迹点单独做 ECEF 级换算，超出这次返工的
+ *     范围，如实记录为已知限制，未处理。
  */
 export function groundEnuZ(distanceM: number, siteElevationM: number, targetElevationM: number): number {
   return siteElevationM - targetElevationM - (distanceM * distanceM) / (2 * EARTH.equatorialRadius)
 }
 
+/**
+ * 回收目标站点（ENU 原点所在地）本身。RTLS 是固定设施 LZ-1；ASDS 是按当次
+ * 弹道布放的驳船——`config.droneShipSite` 为 `null` 时才退回 `SITES.droneShip`
+ * 这个典型值，与 `sim/simulation.ts::pickTargetSite` 的回退语义严格一致
+ * （两处若不一致，布景画的驳船位置就会和仿真实际使用的对不上，正是这次要修
+ * 的缺陷）。
+ */
+function targetSite(config: WorldSceneryConfig): GeodeticSite {
+  if (config.recoveryMode === 'RTLS') return SITES.landingZone
+  return config.droneShipSite ?? SITES.droneShip
+}
+
 /** 回收目标点（ENU 原点所在地）的海拔 (m)。 */
-function targetSiteElevation(recoveryMode: RecoveryMode): number {
-  return recoveryMode === 'RTLS' ? SITES.landingZone.elevation : SITES.droneShip.elevation
+function targetSiteElevation(config: WorldSceneryConfig): number {
+  return targetSite(config).elevation
+}
+
+/**
+ * 发射场相对当前回收目标点（ENU 原点）的精确 ENU 偏移。ECEF 差分 + 旋转
+ * （`adapters.ts::preciseGeodeticOffsetEnu`），任意距离都准，取代了原来在
+ * RTLS 尺度凑合、在 ASDS 尺度（~600 km）会错出 14+ km 的等距圆柱近似
+ * （详见 preciseGeodeticOffsetEnu 的注释与本次交付报告）。
+ */
+function launchPadOffsetEnu(config: WorldSceneryConfig): PreciseGeodeticOffsetEnu {
+  return preciseGeodeticOffsetEnu(targetSite(config), SITES.launchPad, EARTH.equatorialRadius, EARTH.polarRadius)
 }
 
 /**
  * 发射场相对当前回收目标点（ENU 原点）的水平场景坐标偏移（x/z 分量，y 分量
- * 由调用方按 groundEnuZ 另行计算，这里恒为 0）。
- * 采用等距圆柱近似（见 adapters.ts），仅供背景布景使用。
+ * 由调用方另行处理——建筑群整体基准用 `launchPadWorldPosition` 的精确 `up`，
+ * 组内每栋建筑的局部下沉用 `groundEnuZ` 做小范围曲率差分，这里恒为 0）。
  */
-function launchPadOffset(recoveryMode: RecoveryMode): THREE.Vector3 {
-  const targetSite = recoveryMode === 'RTLS' ? SITES.landingZone : SITES.droneShip
-  const { east, north } = approxGeodeticOffsetEnu(
-    targetSite,
-    SITES.launchPad,
-    EARTH.equatorialRadius,
-    EARTH.polarRadius,
-  )
+function launchPadOffset(config: WorldSceneryConfig): THREE.Vector3 {
+  const { east, north } = launchPadOffsetEnu(config)
   return enuToThreeVector3({ x: east, y: north, z: 0 })
 }
 
 /**
- * 发射台在场景坐标系里的世界位置（含 y，已按 groundEnuZ 下沉，与 buildLaunchPad
- * 画出来的台面同一个基准）。供 PAD 相机机位使用——PAD 机位需要在发射台与
- * 着陆区两个候选点间按距火箭远近切换（见 cameras.ts selectPadSite），这里只
+ * 发射台在场景坐标系里的世界位置（含 y）。y 直接取
+ * `preciseGeodeticOffsetEnu` 的精确 `up`，**不再**经 `groundEnuZ(距离,…)` 反推
+ * ——那是把 ECEF 精确解换成一个二阶泰勒近似再用，distance 稍有误差就会被
+ * `d²/(2R)` 平方放大（ASDS 尺度上实测放大成 104.7 m 的竖向错位，装不下箭体，
+ * 见交付报告）。凡是要跟箭体/触地判据严格对齐的量都必须走这条路径。
+ *
+ * 供 PAD 相机机位与发射台支座（buildLaunchMount）使用——PAD 机位需要在发射台
+ * 与着陆区两个候选点间按距火箭远近切换（见 cameras.ts selectPadSite），这里只
  * 负责给出前者的真实坐标，后者（着陆区）就是 ENU 原点，调用方直接用
  * `Vector3(0, 0, 0)` 即可，不需要另开函数。
  */
-export function launchPadWorldPosition(recoveryMode: RecoveryMode): THREE.Vector3 {
-  const offset = launchPadOffset(recoveryMode)
-  const targetElevationM = targetSiteElevation(recoveryMode)
-  const distanceM = Math.hypot(offset.x, offset.z)
-  const groundY = groundEnuZ(distanceM, SITES.launchPad.elevation, targetElevationM)
-  return new THREE.Vector3(offset.x, groundY, offset.z)
+export function launchPadWorldPosition(recoveryMode: RecoveryMode, droneShipSite: GeodeticSite | null = null): THREE.Vector3 {
+  const config: WorldSceneryConfig = { recoveryMode, droneShipSite }
+  const { east, north, up } = launchPadOffsetEnu(config)
+  const horizontal = enuToThreeVector3({ x: east, y: north, z: 0 })
+  return new THREE.Vector3(horizontal.x, up, horizontal.z)
 }
 
 /**
@@ -485,10 +900,21 @@ export function simGroundElevation(
   return ratio * launchElevationM
 }
 
+/**
+ * @param center   色块圆心的场景水平坐标（x/z），到 ENU 原点可以任意远（ASDS
+ *   下发射场色块的圆心离原点 ~580 km）。
+ * @param centerY  圆心的**精确**世界 Y——必须来自 ECEF 精确解（如
+ *   `launchPadWorldPosition(...).y` 或着陆区/驳船的 `-targetElevationM`），
+ *   不能用 `groundEnuZ(到原点距离, …)` 反推，理由见 `groundEnuZ` 的函数注释
+ *   与本次交付报告（缺陷 5：ASDS 下发射台圆盘被这条路径的 34.6 m 误差整个
+ *   埋进地里）。
+ * @param siteElevationM 圆心处的名义海拔，用于 `simGroundElevation` 的岸线
+ *   海拔渐变（圆心→ENU 原点方向上，从 `siteElevationM` 线性过渡到 0）。
+ */
 function buildLandPatchGeometry(
   center: THREE.Vector3,
+  centerY: number,
   siteElevationM: number,
-  targetElevationM: number,
 ): THREE.BufferGeometry {
   const positions: number[] = []
   const indices: number[] = []
@@ -496,9 +922,23 @@ function buildLandPatchGeometry(
   const launchDistanceM = Math.hypot(center.x, center.z)
 
   const pushVertex = (worldX: number, worldZ: number): void => {
+    // distanceM：到 ENU 原点的距离，只用于 simGroundElevation 的线性海拔
+    // 渐变——线性插值不会被距离放大误差，在 ASDS 尺度上依然准确。
     const distanceM = Math.hypot(worldX, worldZ)
     const elevation = simGroundElevation(distanceM, launchDistanceM, siteElevationM)
-    positions.push(worldX, groundEnuZ(distanceM, elevation, targetElevationM), worldZ)
+    // localDistanceM：到色块圆心（不是到 ENU 原点）的距离，色块半径
+    // LAND_PATCH_RADIUS=30 km 封顶，这才是 groundEnuZ 的 d²/(2R) 近似真正
+    // 成立的尺度。圆心本身（localDistanceM=0）精确落在 centerY；siteElevationM
+    // 在这里传两次（等价于只取曲率项），因为圆心本身的海拔差异已经通过
+    // centerY 精确给出，不需要 groundEnuZ 再算一遍。
+    // localDistanceM：到色块圆心（不是到 ENU 原点）的距离，色块半径
+    // LAND_PATCH_RADIUS=30 km 封顶，这才是 groundEnuZ 的 d²/(2R) 近似真正
+    // 成立的尺度。圆心本身（localDistanceM=0）精确落在 centerY；siteElevationM
+    // 在这里传两次（等价于只取曲率项），因为圆心本身的海拔差异已经通过
+    // centerY 精确给出，不需要 groundEnuZ 再算一遍。
+    const localDistanceM = Math.hypot(worldX - center.x, worldZ - center.z)
+    const y = centerY + groundEnuZ(localDistanceM, elevation, siteElevationM)
+    positions.push(worldX, y, worldZ)
   }
 
   // index 0：圆心
@@ -793,5 +1233,73 @@ export function injectLandPatchShaderCode(shader: { vertexShader: string; fragme
     .replace(
       '#include <color_fragment>',
       `#include <color_fragment>\ndiffuseColor.rgb = landPatchSurfaceColor(vLandWorldPosition.xz);`,
+    )
+}
+
+// ============================================================
+// ASDS 海面色块的片元级着色器（onBeforeCompile 注入，见 buildSeaPatch 注释）
+// ============================================================
+
+/**
+ * 海面主色函数：两个独立尺度的噪声（细碎涟漪 + 大尺度涌浪）叠加出明暗变化，
+ * 不是纯色平面。噪声函数复用 `LAND_PATCH_NOISE_GLSL`（landHash/landValueNoise/
+ * landFbm 与陆地色块共用同一份手写 GLSL 噪声实现，见该常量注释——GLSL 不能
+ * import TS，两处各自的 onBeforeCompile 独立注入，互不干扰）。
+ *
+ * 涌浪尺度（~300 m）决定深浅色的大块分布，涟漪尺度（~25 m）叠加在明暗上做
+ * 细节——同陆地色块 landContrast 的教训：直接拿原始 fbm（分布挤在中值附近）
+ * 当权重会让整片混成同一个中间色，这里用同一个重映射函数把分布拉开。
+ */
+const SEA_PATCH_COLOR_GLSL = /* glsl */ `
+uniform float uSeaPatchRadius;
+uniform float uSeaRippleFrequency;
+uniform float uSeaSwellFrequency;
+uniform vec3 uSeaShallowColor;
+uniform vec3 uSeaDeepColor;
+
+vec3 seaPatchSurfaceColor(vec2 worldXZ) {
+  float swell = landContrast(landFbm(worldXZ * uSeaSwellFrequency));
+  float landContrastRipple = landContrast(landFbm(worldXZ * uSeaRippleFrequency));
+  vec3 color = mix(uSeaDeepColor, uSeaShallowColor, swell);
+
+  // 涟漪只调明暗（±12%），不改变色相——真实水面近距离看是同一片水在闪，
+  // 不是深浅两种颜色的马赛克。
+  color *= 1.0 + (landContrastRipple - 0.5) * 0.24;
+
+  float edgeFade = clamp(length(worldXZ) / uSeaPatchRadius, 0.0, 1.0);
+  if (edgeFade > 0.6) {
+    float fadeT = clamp((edgeFade - 0.6) / 0.4, 0.0, 1.0);
+    color = mix(color, uSeaDeepColor, fadeT);
+  }
+
+  return color;
+}
+`
+
+/**
+ * 把海面着色注入 MeshStandardMaterial 的内置着色器模板，与
+ * `injectLandPatchShaderCode` 同一套机制（替换 diffuseColor，PBR 光照走
+ * three 内置管线），varying 另起 `vSeaWorldPosition` 避免与陆地色块的
+ * `vLandWorldPosition` 混淆（两者是不同材质实例各自的 onBeforeCompile，
+ * 命名互不影响，只是读代码时分清楚）。
+ *
+ * 导出理由同 `injectLandPatchShaderCode`：供单测独立验证注入是否真的发生。
+ */
+export function injectSeaPatchShaderCode(shader: { vertexShader: string; fragmentShader: string }): void {
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', `varying vec3 vSeaWorldPosition;\n#include <common>`)
+    .replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>\nvSeaWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+    )
+
+  shader.fragmentShader = shader.fragmentShader
+    .replace(
+      '#include <common>',
+      `varying vec3 vSeaWorldPosition;\n${LAND_PATCH_NOISE_GLSL}\nfloat landContrast(float noise) { return smoothstep(0.285, 0.715, noise); }\n${SEA_PATCH_COLOR_GLSL}\n#include <common>`,
+    )
+    .replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>\ndiffuseColor.rgb = seaPatchSurfaceColor(vSeaWorldPosition.xz);`,
     )
 }

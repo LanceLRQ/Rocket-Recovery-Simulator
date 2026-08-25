@@ -37,11 +37,36 @@ export const SITES = {
     longitude: -80.544_444,
     elevation: 3,
   },
-  /** 海上无人驳船，ASDS 目标点。下游距离随任务变化，此处取典型值 */
+  /**
+   * 海上无人驳船，ASDS 目标点。下游距离随任务变化，此处取典型值。
+   *
+   * ⚠️ 不要把这个值当成 `defaultSimConfig()` 的落点——它只用于两处：
+   * `sim/droneShipPlacement.ts` 的解算迭代起点（seed），以及
+   * `droneShipPlacement.test.ts` 里证明解算器有效的"未解算基线"
+   * （固定在此坐标时下程失配 178 km，OUT_OF_FUEL）。默认配置实际用的是
+   * 下面的 `droneShipSolved`。
+   */
   droneShip: {
     name: 'ASOG',
     latitude: 28.35,
     longitude: -76.5,
+    elevation: 0,
+  },
+  /**
+   * `defaultSimConfig()`（默认质量、推力、增益，`windEnabled: false`）配合
+   * ASDS 剖面时，`sim/droneShipPlacement.ts::solveDroneShipSite` 收敛出的
+   * 驳船位置。取代 `droneShip` 那个固定典型值——固定值下程失配 178 km，
+   * 触地判决 OUT_OF_FUEL；这个解算值触地落点偏差 3.83 m、竖速 0.96 m/s，
+   * 判决 SUCCESS，余料约 970 kg。
+   *
+   * ⚠️ 这只是「默认配置 + 无风」这一组参数的收敛解，不是物理常数。改质量、
+   * 推力、增益或叠加风扰之后这个点会失配，需要用面板上的解算按钮重新解算，
+   * 不能继续假设这个坐标仍然可用。
+   */
+  droneShipSolved: {
+    name: 'ASOG (solved)',
+    latitude: 28.360_632_889_375_168,
+    longitude: -74.681_179_704_821_19,
     elevation: 0,
   },
 } as const

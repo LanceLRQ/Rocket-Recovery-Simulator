@@ -98,44 +98,89 @@ export function attitudeToThreeQuaternion(pitch: number, yaw: number, roll: numb
 }
 
 // ============================================================
-// 大地坐标（近似，仅供渲染层布景使用）
+// 大地坐标（精确椭球解，仅供渲染层布景使用）
 // ============================================================
 
+/** `preciseGeodeticOffsetEnu` 的返回值：`to` 相对 `from` 的精确 ENU 偏移 (m)。 */
+export interface PreciseGeodeticOffsetEnu {
+  east: number
+  north: number
+  /** `to` 高出/低于 `from` 当地切平面的量——不是 `to.elevation − from.elevation`
+   *  那种海拔差，而是把两点都摆进 ECEF 后精确算出的量，含地球曲率整段效应。 */
+  up: number
+}
+
 /**
- * 纬经度差 -> 局部 ENU 平面偏移 (m)，按参考椭球在 `from` 处的局部曲率半径展开。
+ * 纬经度 -> 精确 ENU 偏移 (m)：ECEF 直角坐标差分，再旋转进 `from` 的当地
+ * East/North/Up 基。任意距离都准确，不做小角度/局部曲率半径展开的近似。
  *
- * 用于把发射场/着陆区等静态地标放进以某一站点为原点的场景（真正的物理级
- * ECI<->ENU 变换属 physics/frames.ts，渲染层不依赖该模块，见 docs/04 第 8 节
- * 依赖矩阵）。
+ * 用于把发射场/着陆区/驳船等静态地标放进以某一站点为原点的场景（真正的
+ * 物理级 ECI<->ENU 变换属 physics/frames.ts，渲染层不依赖该模块，见 docs/04
+ * 第 8 节依赖矩阵——这里是独立实现，数学上与 frames.ts 的
+ * `siteEcefPosition`/`siteEcefBasis` 等价，两处已交叉核对过分量吻合，见交付
+ * 报告）。
  *
- * 两个方向用的**不是同一个半径**——这正是早期实现（两个方向都乘赤道半径 a）
- * 的错误所在：
- *   - 北向走子午线，曲率半径 M(φ) = a(1−e²)/(1−e²sin²φ)^1.5
- *   - 东向走卯酉圈，曲率半径 N(φ) = a/√(1−e²sin²φ)
- * 在 28.6°N（卡纳维拉尔角）处 M ≈ 6,350.0 km、N ≈ 6,383.0 km，分别比 a 小
- * 0.44%、大 0.077%。LC-39A→LZ-1 北向跨度 13.58 km，0.44% 就是 60 m——足以让
- * 按发射台坐标布置的建筑群整体偏出火箭所站的位置。
+ * ⚠️ 这个函数取代了原来的 `approxGeodeticOffsetEnu`（等距圆柱近似：北向用
+ * 子午线曲率半径、东向用卯酉圈曲率半径展开 dLat/dLon）。那个近似在 RTLS
+ * 尺度（发射场→LZ-1，~15 km）足够准（实测残差 <1 m），但 ASDS 驳船站点距
+ * 发射场可达 ~600 km——这个距离上"局部曲率半径展开"本身就不成立（经度线的
+ * 收敛不再是 cos(lat) 那一阶修正能描述的），实测北向分量偏差 14.2 km，喂进
+ * 发射台竖向定位公式 `d²/(2R)` 后被平方放大成 **104.7 m** 的竖向错位——箭体
+ * 因此悬在发射台支座上方 105 m（箭体全长才 47 m）。这不是"多取几位精度"能
+ * 缝上的洞，必须换成不做小角度假设的精确解。
+ *
+ * ⚠️ 这个精确解只解决"某点相对某原点的 ENU 偏移有多准"，不解决
+ * `groundEnuZ` 那套"曲率下沉"公式在超远距离上还能不能用于**装饰性**下沉
+ * （land patch / sea patch 的 30 km 局部范围内二阶近似依然成立，见 world.ts
+ * 的相关注释与用法，未改动）。凡是需要跟箭体/着陆判据严格对齐的量（发射台
+ * 竖向基准、发射台支座顶面），一律直接取这里的 `up`，不再经过 `groundEnuZ`
+ * 反推。
  */
-export function approxGeodeticOffsetEnu(
-  from: { latitude: number; longitude: number },
-  to: { latitude: number; longitude: number },
+export function preciseGeodeticOffsetEnu(
+  from: { latitude: number; longitude: number; elevation: number },
+  to: { latitude: number; longitude: number; elevation: number },
   equatorialRadiusM: number,
   polarRadiusM: number,
-): { east: number; north: number } {
+): PreciseGeodeticOffsetEnu {
   const DEG = Math.PI / 180
   const flattening = (equatorialRadiusM - polarRadiusM) / equatorialRadiusM
   const eccentricitySq = flattening * (2 - flattening)
 
-  const sinLat = Math.sin(from.latitude * DEG)
-  // w² = 1 − e²sin²φ，两个曲率半径的公共因子
-  const wSq = 1 - eccentricitySq * sinLat * sinLat
-  const w = Math.sqrt(wSq)
-  const meridionalRadius = (equatorialRadiusM * (1 - eccentricitySq)) / (wSq * w)
-  const primeVerticalRadius = equatorialRadiusM / w
+  const primeVerticalRadius = (sinLat: number): number =>
+    equatorialRadiusM / Math.sqrt(1 - eccentricitySq * sinLat * sinLat)
 
-  const dLat = (to.latitude - from.latitude) * DEG
-  const dLon = (to.longitude - from.longitude) * DEG
-  const north = dLat * meridionalRadius
-  const east = dLon * primeVerticalRadius * Math.cos(from.latitude * DEG)
-  return { east, north }
+  const toEcef = (site: { latitude: number; longitude: number; elevation: number }) => {
+    const lat = site.latitude * DEG
+    const lon = site.longitude * DEG
+    const sinLat = Math.sin(lat)
+    const cosLat = Math.cos(lat)
+    const sinLon = Math.sin(lon)
+    const cosLon = Math.cos(lon)
+    const n = primeVerticalRadius(sinLat)
+    const h = site.elevation
+    return {
+      x: (n + h) * cosLat * cosLon,
+      y: (n + h) * cosLat * sinLon,
+      z: (n * (1 - eccentricitySq) + h) * sinLat,
+    }
+  }
+
+  const fromEcef = toEcef(from)
+  const toPositionEcef = toEcef(to)
+  const dx = toPositionEcef.x - fromEcef.x
+  const dy = toPositionEcef.y - fromEcef.y
+  const dz = toPositionEcef.z - fromEcef.z
+
+  const lat0 = from.latitude * DEG
+  const lon0 = from.longitude * DEG
+  const sinLat0 = Math.sin(lat0)
+  const cosLat0 = Math.cos(lat0)
+  const sinLon0 = Math.sin(lon0)
+  const cosLon0 = Math.cos(lon0)
+
+  return {
+    east: -sinLon0 * dx + cosLon0 * dy,
+    north: -sinLat0 * cosLon0 * dx - sinLat0 * sinLon0 * dy + cosLat0 * dz,
+    up: cosLat0 * cosLon0 * dx + cosLat0 * sinLon0 * dy + sinLat0 * dz,
+  }
 }

@@ -10,6 +10,7 @@ import type { RecoveryMode, SimConfig } from '@/types'
 import type { CameraMode } from '@/render'
 import type { UiCallbacks } from './index'
 import { DEG } from '@/core/math'
+import { SITES } from '@/core/constants'
 
 export interface ParamEditorPanel {
   element: HTMLElement
@@ -266,6 +267,13 @@ export function createParamEditorPanel(
   function describeDroneSite(): string {
     const site = config.droneShipSite
     if (!site) return '固定默认位置（未按弹道布放）'
+    // 预置解要与"本次真解出来的"区分开：`SITES.droneShipSolved` 只对默认参数
+    // 成立，用户改了质量/推力/增益或开了风之后它就失配了，而面板上一串坐标
+    // 看不出这个差别。按引用判等即可——它是 `as const` 冻结对象，任何解算
+    // 结果都是 `offsetSite` 新建的对象，不会误命中。
+    if (site === SITES.droneShipSolved) {
+      return `${site.latitude.toFixed(3)}°, ${site.longitude.toFixed(3)}°（默认参数的预置解）`
+    }
     return `${site.latitude.toFixed(3)}°, ${site.longitude.toFixed(3)}°`
   }
 

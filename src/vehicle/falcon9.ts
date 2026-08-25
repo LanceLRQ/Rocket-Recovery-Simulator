@@ -7,7 +7,7 @@
  */
 
 import type { SimConfig, ControlGains } from '@/types'
-import { G0, ATMOSPHERE, PHASE_TRIGGERS } from '@/core/constants'
+import { G0, ATMOSPHERE, PHASE_TRIGGERS, SITES } from '@/core/constants'
 import { DEG, interpolateTable } from '@/core/math'
 
 export const FALCON9 = {
@@ -396,7 +396,11 @@ export function defaultSimConfig(): SimConfig {
     // 触地速度在第 10 位有效数字起有差异）。不值得为此特判方位角，但对比基线数字时
     // 要知道这个量级的漂移是预期内的。
     launchAzimuth: Math.PI / 2,
-    droneShipSite: null,
+    // 不留 null：null 回退到 SITES.droneShip 那个固定典型值，与默认弹道下程
+    // 失配 178 km，用户一进界面切到 ASDS 直接跑就是 OUT_OF_FUEL。改用解算过的
+    // SITES.droneShipSolved，默认配置开箱即 SUCCESS。见该常量注释：仅对「默认
+    // 配置 + 无风」这组参数有效，改了质量/推力/风扰要重新用解算按钮求解。
+    droneShipSite: SITES.droneShipSolved,
     payloadMass: FALCON9.payloadMass,
     gravityTurnTrigger: PHASE_TRIGGERS.gravityTurnTrigger,
     gains: defaultGains(),

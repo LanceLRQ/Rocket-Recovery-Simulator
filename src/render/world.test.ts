@@ -7,9 +7,25 @@ import {
   LAND_TEXTURE_FINE_FREQUENCY,
   LAND_TEXTURE_MID_FREQUENCY,
   LAND_TEXTURE_COARSE_FREQUENCY,
+  SEA_RIPPLE_FREQUENCY,
+  SEA_SWELL_FREQUENCY,
+  DRONE_SHIP_FREEBOARD_M,
   buildEarthSurfaceTextures,
+  type WorldSceneryConfig,
 } from './world'
+import { NOZZLE_GROUND_GAP, RocketModel } from './rocket'
 import { SITES } from '@/core/constants'
+import type { GeodeticSite, SimConfig } from '@/types'
+import { createSimulation } from '@/sim/simulation'
+import { defaultSimConfig } from '@/vehicle/falcon9'
+
+/** 测试里反复要用到的 config 快捷构造，避免每处都手写完整对象。 */
+function rtlsConfig(): WorldSceneryConfig {
+  return { recoveryMode: 'RTLS', droneShipSite: null }
+}
+function asdsConfig(droneShipSite: GeodeticSite | null = null): WorldSceneryConfig {
+  return { recoveryMode: 'ASDS', droneShipSite }
+}
 
 describe('groundEnuZ', () => {
   it('目标点自身（d=0，海拔与目标点相同）恒为 0——ENU 原点锚定在目标点地表', () => {
@@ -51,13 +67,18 @@ describe('WorldScenery 场景几何', () => {
   }
 
   it('发射场建筑群：每个 mesh 的包围盒底面都不低于其所在位置的 groundEnuZ（不许陷入地里）', () => {
-    const world = new WorldScenery('RTLS')
+    const world = new WorldScenery(rtlsConfig())
     world.object.updateMatrixWorld(true)
 
     const group = world.object.getObjectByName('launch-pad-complex')
     expect(group).toBeTruthy()
 
-    const targetElevationM = SITES.landingZone.elevation
+    // 组内下沉基准现在锚在精确的 launchPadWorldPosition().y（见 buildLaunchPad
+    // 的返工说明），每栋建筑相对**发射台中心**（不是 ENU 原点）的局部偏移才
+    // 走 groundEnuZ 的曲率差分——期望值必须按这套新公式重算，不能再用旧的
+    // "distance 从 ENU 原点算" 那条路径，否则厘米级差异会让这条测试本身
+    // 因为公式不一致而误报。
+    const padPos = launchPadWorldPosition('RTLS')
     let meshCount = 0
 
     group!.traverse((child) => {
@@ -67,8 +88,8 @@ describe('WorldScenery 场景几何', () => {
       const box = new THREE.Box3().setFromObject(child)
       const worldPos = new THREE.Vector3()
       child.getWorldPosition(worldPos)
-      const distanceM = Math.hypot(worldPos.x, worldPos.z)
-      const groundY = groundEnuZ(distanceM, SITES.launchPad.elevation, targetElevationM)
+      const localDistanceM = Math.hypot(worldPos.x - padPos.x, worldPos.z - padPos.z)
+      const groundY = padPos.y + groundEnuZ(localDistanceM, SITES.launchPad.elevation, SITES.launchPad.elevation)
 
       expect(box.min.y).toBeGreaterThanOrEqual(groundY - EPSILON)
     })
@@ -78,7 +99,7 @@ describe('WorldScenery 场景几何', () => {
   })
 
   it('LZ-1 附属建筑：包围盒底面不低于着陆区地面高度', () => {
-    const world = new WorldScenery('RTLS')
+    const world = new WorldScenery(rtlsConfig())
     world.object.updateMatrixWorld(true)
 
     const group = world.object.getObjectByName('target-site-complex')
@@ -98,7 +119,7 @@ describe('WorldScenery 场景几何', () => {
   })
 
   it('建筑群整体水平位置落在发射台附近', () => {
-    const world = new WorldScenery('RTLS')
+    const world = new WorldScenery(rtlsConfig())
     world.object.updateMatrixWorld(true)
 
     const group = world.object.getObjectByName('launch-pad-complex')!
@@ -112,38 +133,111 @@ describe('WorldScenery 场景几何', () => {
     expect(horizontalDistanceM).toBeLessThan(500)
   })
 
-  it('陆地色块顶点高度仍满足曲率下沉公式（几何逻辑未被材质改动破坏）', () => {
-    const world = new WorldScenery('RTLS')
+  it('火焰导流道顶面明确高于发射台圆盘顶面，不共面——共面会 z-fighting（实机截图确认表现为箭体周围一片黑白交错的麻点）', () => {
+    const world = new WorldScenery(rtlsConfig())
+    world.object.updateMatrixWorld(true)
+
+    const pad = world.object.getObjectByName('launch-pad-surface')
+    const trench = world.object.getObjectByName('flame-trench')
+    expect(pad).toBeInstanceOf(THREE.Mesh)
+    expect(trench).toBeInstanceOf(THREE.Mesh)
+
+    const padTopY = new THREE.Box3().setFromObject(pad as THREE.Mesh).max.y
+    const trenchBox = new THREE.Box3().setFromObject(trench as THREE.Mesh)
+
+    // 底面也不能低于圆盘顶面（否则导流道下半截又会扎进圆盘里，另一种共面/
+    // 穿插），必须整段都在圆盘之上，留出可辨的间隙。
+    expect(trenchBox.min.y).toBeGreaterThan(padTopY + 1e-3)
+  })
+
+  it('陆地色块顶点高度仍满足曲率下沉公式（几何逻辑未被材质改动破坏；圆心基准是精确 up，不是 groundEnuZ 绝对值反推——缺陷 5 修复后的口径）', () => {
+    const world = new WorldScenery(rtlsConfig())
     const mesh = findLandPatchMesh(world)
 
-    const targetElevationM = SITES.landingZone.elevation
     const position = mesh.geometry.getAttribute('position')
     expect(position.count).toBeGreaterThan(300) // 1 圆心 + 8 环 * 48 段
 
-    // 圆心顶点（index 0）：distanceM = 到 ENU 原点的水平距离，海拔用发射场海拔
-    const centerX = position.getX(0)
-    const centerZ = position.getZ(0)
+    // 圆心顶点（index 0）必须精确落在 launchPadWorldPosition 给出的 up，
+    // 不能再用 groundEnuZ(到 ENU 原点的距离, …) 反推（那条路径在 ASDS 尺度
+    // 会把发射台圆盘埋进地里 34.6 m，见 groundEnuZ 的函数注释与交付报告）。
     const centerY = position.getY(0)
-    const distanceM = Math.hypot(centerX, centerZ)
-    const expectedCenterY = groundEnuZ(distanceM, SITES.launchPad.elevation, targetElevationM)
+    const expectedCenterY = launchPadWorldPosition('RTLS').y
     // position 用 Float32BufferAttribute 存储，只有约 7 位有效数字，容差放宽到
     // 厘米级（对 17 m 量级的下沉值而言足够严格）
     expect(centerY).toBeCloseTo(expectedCenterY, 2)
 
-    // 随机取最外环上一个顶点，核对同一公式仍然成立
+    // 随机取最外环上一个顶点，核对局部曲率差分仍然成立（离圆心越远，越往下沉）
     const lastIndex = position.count - 1
-    const x = position.getX(lastIndex)
-    const z = position.getZ(lastIndex)
     const y = position.getY(lastIndex)
-    const d = Math.hypot(x, z)
-    // 最外环上仿真地面海拔按 simGroundElevation 在发射场海拔与 0 间线性插值，
-    // 这里只核对下沉幅值随距离增大（不重复实现 simGroundElevation 的插值细节）
     expect(y).toBeLessThan(expectedCenterY)
-    void d
+  })
+
+  /**
+   * 缺陷 5：陆地色块顶点若仍走 groundEnuZ(到 ENU 原点的距离, …) 算绝对高度，
+   * ASDS 下发射场色块圆心离原点 ~580 km，二阶近似的截断误差把整片色块抬到
+   * 发射台圆盘上方 34.6 m——箭体、支座、圆盘全部被"埋"进色块里。
+   *
+   * 期望值**不**经由 groundEnuZ 反推（那是拿同一个公式验自己）：直接取
+   * `land-patch` geometry 里离发射台中心最近的顶点，变换到世界坐标后读 y，
+   * 与 `launch-pad-surface` 的 AABB 顶面比较——和坐标系无关的两个"实体测量"
+   * 互相比较，不依赖任何共享公式。
+   */
+  function nearestLandPatchVertexWorldY(mesh: THREE.Mesh, padWorldPos: THREE.Vector3): number {
+    mesh.updateMatrixWorld(true)
+    const position = mesh.geometry.getAttribute('position')
+    let nearestIndex = 0
+    let nearestDistSq = Infinity
+    const local = new THREE.Vector3()
+    for (let i = 0; i < position.count; i++) {
+      local.set(position.getX(i), position.getY(i), position.getZ(i))
+      const world = local.clone().applyMatrix4(mesh.matrixWorld)
+      const dx = world.x - padWorldPos.x
+      const dz = world.z - padWorldPos.z
+      const distSq = dx * dx + dz * dz
+      if (distSq < nearestDistSq) {
+        nearestDistSq = distSq
+        nearestIndex = i
+      }
+    }
+    const nearest = new THREE.Vector3(
+      position.getX(nearestIndex),
+      position.getY(nearestIndex),
+      position.getZ(nearestIndex),
+    ).applyMatrix4(mesh.matrixWorld)
+    return nearest.y
+  }
+
+  it('发射台圆盘顶面高于其所在位置的陆地色块表面（RTLS）', () => {
+    const world = new WorldScenery(rtlsConfig())
+    world.object.updateMatrixWorld(true)
+    const landMesh = findLandPatchMesh(world)
+    const padSurface = world.object.getObjectByName('launch-pad-surface')
+    expect(padSurface).toBeInstanceOf(THREE.Mesh)
+
+    const padWorldPos = launchPadWorldPosition('RTLS')
+    const landPatchY = nearestLandPatchVertexWorldY(landMesh, padWorldPos)
+    const padTopY = new THREE.Box3().setFromObject(padSurface as THREE.Mesh).max.y
+
+    expect(padTopY).toBeGreaterThan(landPatchY)
+  })
+
+  it('发射台圆盘顶面高于其所在位置的陆地色块表面（ASDS，发射场离 ENU 原点 ~580 km——这是缺陷 5 实际会炸的尺度）', () => {
+    const site = SITES.droneShipSolved
+    const world = new WorldScenery(asdsConfig(site))
+    world.object.updateMatrixWorld(true)
+    const landMesh = findLandPatchMesh(world)
+    const padSurface = world.object.getObjectByName('launch-pad-surface')
+    expect(padSurface).toBeInstanceOf(THREE.Mesh)
+
+    const padWorldPos = launchPadWorldPosition('ASDS', site)
+    const landPatchY = nearestLandPatchVertexWorldY(landMesh, padWorldPos)
+    const padTopY = new THREE.Box3().setFromObject(padSurface as THREE.Mesh).max.y
+
+    expect(padTopY).toBeGreaterThan(landPatchY)
   })
 
   it('陆地色块着色改为片元级 GLSL 注入：不再有顶点色 attribute，onBeforeCompile 真的往内置着色器里写代码', () => {
-    const world = new WorldScenery('RTLS')
+    const world = new WorldScenery(rtlsConfig())
     const mesh = findLandPatchMesh(world)
     const material = mesh.material as THREE.MeshStandardMaterial
 
@@ -206,7 +300,7 @@ describe('WorldScenery 场景几何', () => {
   })
 
   it('地球材质关闭场景雾，陆地色块材质保留雾——雾密度按箭体轨迹 0~140 km 尺度整定，套到 6378 km 的地球上会被整片糊成雾色', () => {
-    const world = new WorldScenery('RTLS')
+    const world = new WorldScenery(rtlsConfig())
     const earthMesh = world.object.children.find((child) => child.name === 'earth') as THREE.Mesh
     const landMesh = findLandPatchMesh(world)
 
@@ -217,8 +311,258 @@ describe('WorldScenery 场景几何', () => {
   })
 
   it('dispose() 后不残留未释放的 disposables（仅回归性冒烟，不重复验证 three.js 内部行为）', () => {
-    const world = new WorldScenery('ASDS')
+    const world = new WorldScenery(asdsConfig())
     expect(() => world.dispose()).not.toThrow()
+  })
+
+  // ============================================================
+  // 布景随配置重建：ASDS 驳船站点必须来自 config.droneShipSite，不能永远
+  // 读常量 SITES.droneShip（两者相差约 178 km，是这次要修的核心缺陷）
+  // ============================================================
+
+  it('传入自定义 droneShipSite 时，launchPadWorldPosition 的水平距离随之改变', () => {
+    // siteFar 经度 -80.5，非常接近发射场经度 -80.604333——发射场几乎就在
+    // ENU 原点正上方；siteNear 经度 -75.5，与发射场经度差约 5.1°，水平距离
+    // 应明显更远。只要实现真的读了传入的站点而不是常量，这个差值必然可辨。
+    const siteNear: GeodeticSite = { name: 'near', latitude: 28.36, longitude: -75.5, elevation: 0 }
+    const siteFar: GeodeticSite = { name: 'far', latitude: 28.36, longitude: -80.5, elevation: 0 }
+    const posNear = launchPadWorldPosition('ASDS', siteNear)
+    const posFar = launchPadWorldPosition('ASDS', siteFar)
+    const distNear = Math.hypot(posNear.x, posNear.z)
+    const distFar = Math.hypot(posFar.x, posFar.z)
+    expect(distNear).toBeGreaterThan(distFar + 300_000)
+  })
+
+  it('droneShipSite 为 null 时回退到 SITES.droneShip（与 sim/simulation.ts::pickTargetSite 同一回退语义，不能各写一套）', () => {
+    const posNull = launchPadWorldPosition('ASDS', null)
+    const posExplicit = launchPadWorldPosition('ASDS', SITES.droneShip)
+    expect(posNull.x).toBeCloseTo(posExplicit.x, 6)
+    expect(posNull.y).toBeCloseTo(posExplicit.y, 6)
+    expect(posNull.z).toBeCloseTo(posExplicit.z, 6)
+  })
+
+  // ============================================================
+  // ASDS 驳船布景：海面 + 甲板细化（用户反馈"没有贴图"的对应修复）
+  // ============================================================
+
+  it('ASDS 模式下场景里存在驳船甲板与海面（按 name 定位）', () => {
+    const world = new WorldScenery(asdsConfig())
+    const deck = world.object.getObjectByName('drone-ship-deck')
+    const sea = world.object.getObjectByName('sea-surface')
+    expect(deck).toBeInstanceOf(THREE.Mesh)
+    expect(sea).toBeInstanceOf(THREE.Mesh)
+  })
+
+  it('海面着色改为片元级 GLSL 注入：onBeforeCompile 真的往内置着色器里写代码，叠加涟漪/涌浪两个尺度的噪声（不是纯色平面）', () => {
+    const world = new WorldScenery(asdsConfig())
+    const seaMesh = world.object.getObjectByName('sea-surface') as THREE.Mesh
+    const material = seaMesh.material as THREE.MeshStandardMaterial
+    expect(typeof material.onBeforeCompile).toBe('function')
+
+    const fakeShader = {
+      vertexShader: '#include <common>\nvoid main() {\n#include <begin_vertex>\n}',
+      fragmentShader: '#include <common>\nvoid main() {\n#include <color_fragment>\n}',
+      uniforms: {} as Record<string, { value: unknown }>,
+    }
+    material.onBeforeCompile(
+      fakeShader as unknown as THREE.WebGLProgramParametersWithUniforms,
+      {} as THREE.WebGLRenderer,
+    )
+
+    expect(fakeShader.fragmentShader).toContain(
+      'diffuseColor.rgb = seaPatchSurfaceColor(vSeaWorldPosition.xz);',
+    )
+    expect(fakeShader.fragmentShader).toContain('landFbm(worldXZ * uSeaSwellFrequency)')
+    expect(fakeShader.fragmentShader).toContain('landFbm(worldXZ * uSeaRippleFrequency)')
+    expect(fakeShader.uniforms.uSeaRippleFrequency?.value).toBeCloseTo(SEA_RIPPLE_FREQUENCY, 12)
+    expect(fakeShader.uniforms.uSeaSwellFrequency?.value).toBeCloseTo(SEA_SWELL_FREQUENCY, 12)
+  })
+
+  // ============================================================
+  // 驳船甲板顶面必须钉死在触地平面（返工：早前实现甲板顶面在 groundY+4，
+  // 箭体脚底在 groundY，箭体落下来整个发动机段陷进甲板 4 m，见交付报告）。
+  // ============================================================
+
+  it('甲板顶面 y 等于触地平面 y（不是拍脑袋抬高的一个数）', () => {
+    const world = new WorldScenery(asdsConfig())
+    world.object.updateMatrixWorld(true)
+    const deck = world.object.getObjectByName('drone-ship-deck')
+    expect(deck).toBeInstanceOf(THREE.Mesh)
+
+    const box = new THREE.Box3().setFromObject(deck as THREE.Mesh)
+    // 触地平面高度：altitude=0 对应 enuZ=−站点海拔（见 buildTargetSite 注释，
+    // 与 groundEnuZ(0,e,e) 无关，这里直接按该注释里记录的公式算，不经由
+    // world.ts 的任何私有函数）
+    const touchdownY = -SITES.droneShip.elevation
+    expect(box.max.y).toBeCloseTo(touchdownY, 3)
+  })
+
+  it('ASDS 驳船甲板附属新增几何（标线/警戒条纹/集装箱）不低于甲板顶面——甲板本体、舷侧吃水、艏艉推进器舱是刻意占据甲板顶面以下体积/水面以下的例外，见后续测试', () => {
+    const world = new WorldScenery(asdsConfig())
+    world.object.updateMatrixWorld(true)
+    const group = world.object.getObjectByName('target-site-complex')
+    expect(group).toBeTruthy()
+
+    const deckTopY = -SITES.droneShip.elevation
+    const belowDeckTopNames = new Set(['drone-ship-deck', 'drone-ship-hull-draft', 'drone-ship-thruster'])
+    let meshCount = 0
+    group!.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return
+      if (belowDeckTopNames.has(child.name)) return
+      meshCount += 1
+      const box = new THREE.Box3().setFromObject(child)
+      expect(box.min.y).toBeGreaterThanOrEqual(deckTopY - EPSILON)
+    })
+
+    // 舷侧标线 2 段 + 中心圆环 + 十字 2 段 + 警戒条纹（约 32 段）+ 集装箱 4 个
+    // + 甲板室，远超个位数
+    expect(meshCount).toBeGreaterThan(10)
+  })
+
+  it('甲板上的附属物（标线/条纹/集装箱/甲板室）底面贴合甲板顶面，既不低于也不悬空——容差只留给刻意的防 z-fighting 抬升（0.02~0.03 m）', () => {
+    const world = new WorldScenery(asdsConfig())
+    world.object.updateMatrixWorld(true)
+    const group = world.object.getObjectByName('target-site-complex')
+    expect(group).toBeTruthy()
+
+    const deckTopY = -SITES.droneShip.elevation
+    const belowDeckTopNames = new Set(['drone-ship-deck', 'drone-ship-hull-draft', 'drone-ship-thruster'])
+    // 防 z-fighting 的抬升量级：markingY/stripeY 都取 deckTopY+0.02~0.03，
+    // 留 0.1 m 容差——足以放过这些刻意的微小抬升，又能抓住"悬在半空"这类
+    // 量级完全不同的真实回归（比如误把某个 sizeY 算错导致漂在几米高处）。
+    const FLOAT_TOLERANCE_M = 0.1
+    let meshCount = 0
+    group!.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return
+      if (belowDeckTopNames.has(child.name)) return
+      meshCount += 1
+      const box = new THREE.Box3().setFromObject(child)
+      expect(box.min.y).toBeGreaterThanOrEqual(deckTopY - EPSILON)
+      expect(box.min.y).toBeLessThanOrEqual(deckTopY + FLOAT_TOLERANCE_M)
+    })
+    expect(meshCount).toBeGreaterThan(10)
+  })
+
+  it('驳船舷侧吃水刻意探入水面以下（避免看起来贴在水面上的纸片），紧接在甲板底面之下，吃水深度符合设计值，不是穿模', () => {
+    const world = new WorldScenery(asdsConfig())
+    world.object.updateMatrixWorld(true)
+    const hull = world.object.getObjectByName('drone-ship-hull-draft')
+    expect(hull).toBeInstanceOf(THREE.Mesh)
+
+    const box = new THREE.Box3().setFromObject(hull as THREE.Mesh)
+    const deckTopY = -SITES.droneShip.elevation
+    const deckBottomY = deckTopY - DRONE_SHIP_FREEBOARD_M
+    // 顶面紧贴甲板底面（deckBottomY，不是甲板顶面/触地平面），底面在其下方
+    // 6 m（见 buildTargetSite 里的 hullDraftM），不多不少
+    expect(box.max.y).toBeCloseTo(deckBottomY, 1)
+    expect(box.min.y).toBeCloseTo(deckBottomY - 6, 1)
+  })
+
+  it('海面色块圆心低于甲板顶面，差值等于设计的干舷高度 DRONE_SHIP_FREEBOARD_M——这是把 E56 类不自洽从"箭体-甲板"这个主体推给海面这个装饰量的实现', () => {
+    const world = new WorldScenery(asdsConfig())
+    world.object.updateMatrixWorld(true)
+    const sea = world.object.getObjectByName('sea-surface')
+    expect(sea).toBeInstanceOf(THREE.Mesh)
+
+    // 海面网格圆心（曲率下沉最少的顶点）就是包围盒的最高点
+    const seaBox = new THREE.Box3().setFromObject(sea as THREE.Mesh)
+    const deckTopY = -SITES.droneShip.elevation
+    expect(deckTopY - seaBox.max.y).toBeCloseTo(DRONE_SHIP_FREEBOARD_M, 2)
+  })
+
+  // ============================================================
+  // 发射台支座（launch mount）：托住箭体收起态最低几何，两种回收模式都要画
+  // ============================================================
+
+  it('支座顶面高度 = 触地平面高度 + NOZZLE_GROUND_GAP（对齐箭体收起态最低几何，不是拍脑袋的视觉近似）', () => {
+    const world = new WorldScenery(rtlsConfig())
+    world.object.updateMatrixWorld(true)
+    const top = world.object.getObjectByName('launch-mount-top')
+    expect(top).toBeInstanceOf(THREE.Mesh)
+
+    const box = new THREE.Box3().setFromObject(top as THREE.Mesh)
+    const expectedTopY = launchPadWorldPosition('RTLS').y + NOZZLE_GROUND_GAP
+    // 环形几何本身没有厚度，min/max.y 应几乎重合且等于设计高度
+    expect(box.min.y).toBeCloseTo(expectedTopY, 2)
+    expect(box.max.y).toBeCloseTo(expectedTopY, 2)
+  })
+
+  it('ASDS 模式下发射台也有支座——发射场仍是 LC-39A（只是离 ENU 原点 700 km），不能只在 RTLS 分支画', () => {
+    const site = SITES.droneShipSolved
+    const world = new WorldScenery(asdsConfig(site))
+    world.object.updateMatrixWorld(true)
+    const top = world.object.getObjectByName('launch-mount-top')
+    expect(top).toBeInstanceOf(THREE.Mesh)
+
+    const box = new THREE.Box3().setFromObject(top as THREE.Mesh)
+    const expectedTopY = launchPadWorldPosition('ASDS', site).y + NOZZLE_GROUND_GAP
+    expect(box.min.y).toBeCloseTo(expectedTopY, 1)
+  })
+
+  it('支座（四条支腿 + 顶面环 + 脐带塔 + 摆臂）没有任何顶点低于其所在地面', () => {
+    const world = new WorldScenery(rtlsConfig())
+    world.object.updateMatrixWorld(true)
+    const mountGroup = world.object.getObjectByName('launch-mount')
+    expect(mountGroup).toBeTruthy()
+
+    // 同上一条建筑群测试：基准是精确的 launchPadWorldPosition().y，局部曲率
+    // 差分按到发射台中心（不是 ENU 原点）的距离算。
+    const padPos = launchPadWorldPosition('RTLS')
+    let meshCount = 0
+    mountGroup!.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return
+      meshCount += 1
+      const box = new THREE.Box3().setFromObject(child)
+      const worldPos = new THREE.Vector3()
+      child.getWorldPosition(worldPos)
+      const localDistanceM = Math.hypot(worldPos.x - padPos.x, worldPos.z - padPos.z)
+      const groundY = padPos.y + groundEnuZ(localDistanceM, SITES.launchPad.elevation, SITES.launchPad.elevation)
+      expect(box.min.y).toBeGreaterThanOrEqual(groundY - EPSILON)
+    })
+
+    // 4 条支腿 + 1 顶面环 + 1 脐带塔 + 1 摆臂 = 7
+    expect(meshCount).toBeGreaterThan(3)
+  })
+
+  // ============================================================
+  // 非自证对齐测试：期望值来自 createSimulation + RocketModel 的真实 t=0
+  // 几何测量，不经由 world.ts / adapters.ts 的任何公式反推。等距圆柱近似在
+  // ASDS 尺度错出的 104.7 m 竖向落差，就是靠"用同一套公式验自己"才会被放行
+  // 的——这条测试专门堵这个口子。
+  // ============================================================
+
+  it('支座顶面 y 与 RocketModel 在 t=0 的实际几何最低点之差 < 0.1 m（RTLS）', () => {
+    const config = defaultSimConfig() // 默认即 RTLS
+    const world = new WorldScenery({ recoveryMode: config.recoveryMode, droneShipSite: config.droneShipSite })
+    world.object.updateMatrixWorld(true)
+    const mountTop = world.object.getObjectByName('launch-mount-top')
+    expect(mountTop).toBeInstanceOf(THREE.Mesh)
+    const mountTopY = new THREE.Box3().setFromObject(mountTop as THREE.Mesh).max.y
+
+    const sim = createSimulation(config)
+    const rocket = new RocketModel()
+    rocket.update(sim.state, sim.derived, sim.actuator, 0)
+    rocket.object.updateMatrixWorld(true)
+    const rocketLowestY = new THREE.Box3().setFromObject(rocket.object).min.y
+
+    expect(Math.abs(mountTopY - rocketLowestY)).toBeLessThan(0.1)
+  })
+
+  it('支座顶面 y 与 RocketModel 在 t=0 的实际几何最低点之差 < 0.1 m（ASDS，~580 km 外的发射场）', () => {
+    const config: SimConfig = { ...defaultSimConfig(), recoveryMode: 'ASDS' }
+    const world = new WorldScenery({ recoveryMode: config.recoveryMode, droneShipSite: config.droneShipSite })
+    world.object.updateMatrixWorld(true)
+    const mountTop = world.object.getObjectByName('launch-mount-top')
+    expect(mountTop).toBeInstanceOf(THREE.Mesh)
+    const mountTopY = new THREE.Box3().setFromObject(mountTop as THREE.Mesh).max.y
+
+    const sim = createSimulation(config)
+    const rocket = new RocketModel()
+    rocket.update(sim.state, sim.derived, sim.actuator, 0)
+    rocket.object.updateMatrixWorld(true)
+    const rocketLowestY = new THREE.Box3().setFromObject(rocket.object).min.y
+
+    expect(Math.abs(mountTopY - rocketLowestY)).toBeLessThan(0.1)
   })
 })
 

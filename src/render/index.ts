@@ -6,7 +6,7 @@
  */
 
 import * as THREE from 'three'
-import type { ActuatorState, DerivedState, SimConfig, Vec3, VehicleState } from '@/types'
+import type { ActuatorState, DerivedState, GeodeticSite, SimConfig, Vec3, VehicleState } from '@/types'
 import { createSceneContext } from './scene'
 import { RocketModel } from './rocket'
 import { PlumeSystem } from './plume'
@@ -33,15 +33,31 @@ export interface Renderer {
   setPredictedPath(pointsEnu: readonly Vec3[]): void
   setImpactError(radiusM: number | null): void
   resetTrajectory(): void
+  /**
+   * 布景随配置重建：`recoveryMode` 或 `droneShipSite` 变化时，`WorldScenery`
+   * 必须整体换掉——否则 ASDS 下画面仍是构造时那一份 RTLS 布景（陆地色块/
+   * LC-39A 建筑群/RTLS 着陆坪），而箭体 ENU 原点已经切到驳船，两者对不上。
+   * 两个字段都没变时直接返回、不重建——地球程序化贴图生成不便宜，不能每次
+   * 参数面板改动都重来一次。
+   */
+  applyConfig(config: SimConfig): void
 }
 
 export function createRenderer(container: HTMLElement, config: SimConfig): Renderer {
   const sceneContext = createSceneContext(container)
   const rocket = new RocketModel()
   const plume = new PlumeSystem(rocket)
-  const world = new WorldScenery(config.recoveryMode)
+  // 布景可能随配置重建（见 applyConfig），故不用 const——重建时整体换掉这个
+  // 引用，而不是原地修改。
+  let world = new WorldScenery({ recoveryMode: config.recoveryMode, droneShipSite: config.droneShipSite })
   const trail = new TrajectoryTrail()
   const sky = new SkyAtmosphere()
+
+  // 记录布景当前依据的两个字段，applyConfig 靠它判断"要不要重建"——地球
+  // 程序化贴图生成不便宜，不能每次面板改动都重来一次（见 Renderer.applyConfig
+  // 的接口注释）。
+  let appliedRecoveryMode = config.recoveryMode
+  let appliedDroneShipSite = config.droneShipSite
 
   // 天空穹顶必须最先加进场景（renderOrder 已在 sky.ts 里钉死为最先绘制，
   // 这里的添加顺序只是让场景图的逻辑顺序与绘制顺序对应，便于读代码）。
@@ -55,7 +71,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
   // 为坐标原点（world.ts 顶部注释），不需要额外查表。
   const cameraRig = new CameraRig(
     sceneContext.renderer.domElement,
-    launchPadWorldPosition(config.recoveryMode),
+    launchPadWorldPosition(config.recoveryMode, config.droneShipSite),
     new THREE.Vector3(0, 0, 0),
   )
 
@@ -146,6 +162,26 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
     lastT = null
   }
 
+  function applyConfig(newConfig: SimConfig): void {
+    if (
+      newConfig.recoveryMode === appliedRecoveryMode &&
+      geodeticSiteEquals(newConfig.droneShipSite, appliedDroneShipSite)
+    ) {
+      return
+    }
+    appliedRecoveryMode = newConfig.recoveryMode
+    appliedDroneShipSite = newConfig.droneShipSite
+
+    sceneContext.scene.remove(world.object)
+    world.dispose()
+    world = new WorldScenery({ recoveryMode: appliedRecoveryMode, droneShipSite: appliedDroneShipSite })
+    sceneContext.scene.add(world.object)
+
+    // PAD 机位的发射台锚点绑死在构造时那次 launchPadWorldPosition，布景重建后
+    // 必须同步告诉 CameraRig，否则镜头继续盯着旧坐标（见该方法注释）。
+    cameraRig.updateLaunchPadAnchor(launchPadWorldPosition(appliedRecoveryMode, appliedDroneShipSite))
+  }
+
   function dispose(): void {
     rocket.dispose()
     plume.dispose()
@@ -156,5 +192,17 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
     sceneContext.dispose()
   }
 
-  return { update, setCameraMode, resize, dispose, setPredictedPath, setImpactError, resetTrajectory }
+  return { update, setCameraMode, resize, dispose, setPredictedPath, setImpactError, resetTrajectory, applyConfig }
+}
+
+/**
+ * `GeodeticSite | null` 的值相等比较——`SimConfig.droneShipSite` 每次
+ * `onSolveDroneShipPlacement` 解算都会产出一个新对象，即使坐标相同，引用
+ * 相等判断（`===`）也永远为假，会导致布景每次面板互动都误判"变了"而重建
+ * （地球贴图生成不便宜，见 applyConfig 注释）。
+ */
+function geodeticSiteEquals(a: GeodeticSite | null, b: GeodeticSite | null): boolean {
+  if (a === b) return true
+  if (a === null || b === null) return false
+  return a.latitude === b.latitude && a.longitude === b.longitude && a.elevation === b.elevation
 }

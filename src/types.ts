@@ -438,17 +438,21 @@ export interface SimConfig {
    */
   launchAzimuth: number
   /**
-   * ASDS 驳船站点。`null` 表示用 `SITES.droneShip` 的固定默认值。
+   * ASDS 驳船站点。`null` 表示用 `SITES.droneShip` 的固定典型值兜底。
    *
    * 真实任务是**按当次弹道去布放驳船**，不是让箭去够一个固定坐标——把它写死是
-   * 建模错误而非可调参数。实测固定在经度 −76.5（下程 402 km）时，箭落在驳船以东
-   * 297.8 km、南 5.9 km：偏差 99% 是下程失配，横向只有 6 km。用
+   * 建模错误而非可调参数。`SITES.droneShip` 固定在经度 −76.5（下程 402 km）时，
+   * 箭落在驳船以东 297.8 km、南 5.9 km：偏差 99% 是下程失配，横向只有 6 km。用
    * `sim/droneShipPlacement.ts::solveDroneShipSite` 解出来的位置在下程约 699 km，
    * 正好落在真实 GTO 任务的 600~700 km 布放带内。
    *
-   * 默认留 `null` 而不是启动时自动解算：解算要跑 3 次全流程仿真（约 4.5 s），
-   * 塞进 `createSimulation` 会让每次构造都付这个代价，也会让 `defaultSimConfig()`
-   * 不再是纯函数。由调用方（UI、验收测试）显式解一次再填进来。
+   * `defaultSimConfig()` 不再把这个字段留 `null`：那样默认配置切到 ASDS 直接跑
+   * 就是 OUT_OF_FUEL（下程失配 178 km），用户一进界面就会看到失败。现在默认值
+   * 是解算过的 `SITES.droneShipSolved`（见该常量注释），只对「默认配置 + 无风」
+   * 这组参数有效。`null` 这个回退路径本身没变语义，仍然存在——改了质量/推力/风扰
+   * 后没有重新解算就传 `null`，或直接复用 `droneShipSolved` 但已经不匹配当前
+   * 参数，都会退回或撞上失配的旧问题，需要调用方（UI、验收测试）显式重新解一次
+   * 再填进来。
    */
   droneShipSite: GeodeticSite | null
   /**

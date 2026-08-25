@@ -105,7 +105,8 @@ landing-simulate/
     │   ├── rocket.ts              箭体：一级/二级/栅格翼/着陆腿/9 喷管
     │   ├── plume.ts               羽流：随节流与大气密度变化
     │   ├── sky.ts                 大气天空穹（随高度渐变）+ 地球边缘辉光
-    │   ├── world.ts               地球曲面 / 发射场建筑群 / 驳船 / 海面
+    │   ├── world.ts               地球曲面 / 发射场建筑群 + 支座 / 驳船 + 海面
+    │   ├── adapters.ts            ENU↔Three 坐标变换、大地坐标精确 ECEF 差分
     │   ├── trajectory.ts          轨迹拖尾（Line2 像素线宽）+ 预测线 + 地面投影
     │   └── cameras.ts             追踪 / 箭体固连 / 着陆区 / 自由轨道
     │
