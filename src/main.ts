@@ -11,6 +11,14 @@
 
 import { createSimulation } from '@/sim/simulation'
 import { solveDroneShipSite } from '@/sim/droneShipPlacement'
+import {
+  buildDecisionsCsv,
+  buildExportBaseName,
+  buildRunExportJson,
+  buildSamplesCsv,
+  type RunExportInput,
+} from '@/sim/exportRun'
+import { triggerDownload } from '@/ui/download'
 import { createRenderer } from '@/render'
 import type { Renderer } from '@/render'
 import { createUi } from '@/ui'
@@ -76,6 +84,33 @@ const ui = createUi(app, config, {
   },
   onCameraChange(mode) {
     renderer?.setCameraMode(mode)
+  },
+  onExportRun(kind) {
+    // 配置读 simulation.config 而不是本文件那份镜像：Simulation 可能对入参限幅
+    // 或自行重置，导出的应当是"当时真正在跑的那份配置"。
+    const input: RunExportInput = {
+      view: simulation.telemetry,
+      config: simulation.config,
+      outcome: simulation.outcome,
+      exportedAt: new Date().toISOString(),
+    }
+    const base = buildExportBaseName(input)
+    // CSV 不加 UTF-8 BOM：加了 Excel 能直接双击打开、中文不乱码，代价是首列列名
+    // 前会多出一个 U+FEFF 零宽字符，pandas/csv 等标准解析器于是把第一列的列名
+    // 读成「零宽字符 + t」而不是 t（除非显式指定 encoding='utf-8-sig'）。这份
+    // 数据的主要去向是脚本分析，所以选不带 BOM；Excel 侧用「数据→从文本导入」
+    // 指定 UTF-8 即可。
+    switch (kind) {
+      case 'json':
+        triggerDownload(`${base}.json`, 'application/json;charset=utf-8', buildRunExportJson(input))
+        break
+      case 'samples-csv':
+        triggerDownload(`${base}-samples.csv`, 'text/csv;charset=utf-8', buildSamplesCsv(input.view))
+        break
+      case 'decisions-csv':
+        triggerDownload(`${base}-decisions.csv`, 'text/csv;charset=utf-8', buildDecisionsCsv(input.view))
+        break
+    }
   },
 })
 

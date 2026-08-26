@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { ActuatorState, DerivedState, FlightEvent, GuidanceDebug, TelemetrySample, VehicleState } from '@/types'
 import { V, Q } from '@/core/math'
-import { createTelemetryStore, formatDecision, MAX_DECISIONS, MAX_SAMPLES } from './telemetry'
+import { createTelemetryStore, formatDecision, MAX_DECISIONS, MAX_DECISIONS_FULL, MAX_SAMPLES } from './telemetry'
 
 function makeState(t: number): VehicleState {
   return {
@@ -81,11 +81,14 @@ function makeEvent(t: number, label: string): FlightEvent {
 }
 
 describe('createTelemetryStore', () => {
-  it('新建时三条数据流均为空', () => {
+  it('新建时三条数据流均为空，累计计数也为 0', () => {
     const store = createTelemetryStore()
     expect(store.samples()).toEqual([])
     expect(store.events()).toEqual([])
     expect(store.decisions()).toEqual([])
+    expect(store.allDecisions()).toEqual([])
+    expect(store.totalRecorded()).toBe(0)
+    expect(store.totalDecisionsRecorded()).toBe(0)
     expect(store.latest()).toBeNull()
   })
 
@@ -158,7 +161,51 @@ describe('createTelemetryStore', () => {
     expect(decisions[decisions.length - 1]!.t).toBe(total - 1)
   })
 
-  it('reset 清空全部三条数据流', () => {
+  it('allDecisions 不受 200 条滚动窗口限制，decisions 仍保持窗口不变', () => {
+    const store = createTelemetryStore()
+    const total = MAX_DECISIONS + 300 // 远超滚动窗口，但远小于 MAX_DECISIONS_FULL
+    for (let i = 0; i < total; i++) {
+      store.pushDecision(formatDecision(i, 'COAST', idleDebug(), 0, 0))
+    }
+    // 决策日志面板依赖的滚动窗口语义不能变
+    expect(store.decisions().length).toBe(MAX_DECISIONS)
+    // 全量视图必须覆盖全程，一条都不能少
+    const all = store.allDecisions()
+    expect(all.length).toBe(total)
+    expect(all[0]!.t).toBe(0)
+    expect(all[all.length - 1]!.t).toBe(total - 1)
+    expect(store.totalDecisionsRecorded()).toBe(total)
+  })
+
+  it('decisions 超过 MAX_DECISIONS_FULL 后，allDecisions 按先进先出丢弃最旧的，' + 'totalDecisionsRecorded 仍如实反映真实产生过的条数', () => {
+    const store = createTelemetryStore()
+    const extra = 37
+    const total = MAX_DECISIONS_FULL + extra
+    for (let i = 0; i < total; i++) {
+      store.pushDecision(formatDecision(i, 'COAST', idleDebug(), 0, 0))
+    }
+    const all = store.allDecisions()
+    // 兜底上限必须生效，不能无界增长
+    expect(all.length).toBe(MAX_DECISIONS_FULL)
+    // 最旧的 extra 条（t = 0..extra-1）应已被丢弃
+    expect(all[0]!.t).toBe(extra)
+    expect(all[all.length - 1]!.t).toBe(total - 1)
+    // 累计计数不受截断影响，如实等于真实推送次数——
+    // 消费方（导出）靠 totalDecisionsRecorded() - allDecisions().length 算出丢弃条数
+    expect(store.totalDecisionsRecorded()).toBe(total)
+    expect(store.totalDecisionsRecorded() - all.length).toBe(extra)
+  })
+
+  it('totalRecorded 如实反映 record() 调用次数，即便 samples() 已被抽稀变短', () => {
+    const store = createTelemetryStore()
+    const total = MAX_SAMPLES + 500 // 触发一轮抽稀
+    for (let i = 0; i < total; i++) store.record(makeSample(i * 0.05))
+
+    expect(store.samples().length).toBeLessThan(total) // 抽稀确实发生了
+    expect(store.totalRecorded()).toBe(total) // 但累计计数不受影响
+  })
+
+  it('reset 清空全部数据流与累计计数', () => {
     const store = createTelemetryStore()
     store.record(makeSample(1))
     store.pushEvent(makeEvent(1, 'x'))
@@ -167,6 +214,9 @@ describe('createTelemetryStore', () => {
     expect(store.samples()).toEqual([])
     expect(store.events()).toEqual([])
     expect(store.decisions()).toEqual([])
+    expect(store.allDecisions()).toEqual([])
+    expect(store.totalRecorded()).toBe(0)
+    expect(store.totalDecisionsRecorded()).toBe(0)
     expect(store.latest()).toBeNull()
   })
 })

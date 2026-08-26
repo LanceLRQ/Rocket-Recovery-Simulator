@@ -16,9 +16,22 @@ import type { CameraMode } from '@/render'
 import type { UiCallbacks, UiSnapshot } from './index'
 import { createChartsPanel } from './charts'
 import { createDecisionLogPanel } from './decisionLog'
+import { createEngineDiagramPanel } from './engineDiagram'
 import { createParamEditorPanel } from './paramEditor'
 import { createAttitudePanel, createEnginePanel, createTelemetryPanel } from './panels'
 import './drawer.css'
+
+/**
+ * 抽屉自身处理不了、必须由装配层接手的动作。
+ *
+ * 决策日志弹层就是典型：它是 `position: fixed` 的全屏遮罩，而 `.ui-drawer`
+ * 折叠时带 `transform: translateX(100%)`——带 transform 的祖先会成为 fixed 的
+ * 包含块，弹层挂在抽屉子树里会跟着抽屉一起飞出屏幕。所以弹层由 ui/index.ts
+ * 创建并挂在 .ui-root 下，抽屉这边只负责把"用户点了展开"这件事传出去。
+ */
+export interface DrawerHooks {
+  onExpandDecisionLog?(): void
+}
 
 export interface DrawerPanel {
   element: HTMLElement
@@ -48,7 +61,11 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string): 
   return node
 }
 
-export function createDrawer(initialConfig: SimConfig, callbacks: UiCallbacks): DrawerPanel {
+export function createDrawer(
+  initialConfig: SimConfig,
+  callbacks: UiCallbacks,
+  hooks: DrawerHooks = {},
+): DrawerPanel {
   // 这一层是 aside.ui-drawer（外壳的定位/宽度/折叠动画由装配层的 ui.css 负责）
   // 的内容容器，填满外壳，自己只管 Tab 布局。
   const element = el('div', 'ui-drawer__panel')
@@ -82,11 +99,17 @@ export function createDrawer(initialConfig: SimConfig, callbacks: UiCallbacks): 
 
   setActive('charts')
 
-  // ---- 01 图表：原样承载 charts + 决策日志 ----
+  // ---- 01 图表：charts + 发动机工作示意 + 决策日志 ----
+  //
+  // 发动机示意图排在四联图表之后、决策日志之前：图表读的是"整段飞行怎么走的"，
+  // 决策日志读的是"这一周期为什么这么判"，发动机的即时工作状态正好是两者之间
+  // 那一层——它解释的是当下这一刻的执行结果。
   const chartsPane = paneEls.get('charts')!
   const chartsPanel = createChartsPanel()
-  const decisionLogPanel = createDecisionLogPanel()
+  const engineDiagramPanel = createEngineDiagramPanel()
+  const decisionLogPanel = createDecisionLogPanel({ onExpand: hooks.onExpandDecisionLog })
   chartsPane.appendChild(chartsPanel.element)
+  chartsPane.appendChild(engineDiagramPanel.element)
   chartsPane.appendChild(decisionLogPanel.element)
 
   // ---- 02 参数：密集读数行。三面板已经是"遥测 10 项 + 姿态 + 执行机构"的
@@ -111,6 +134,7 @@ export function createDrawer(initialConfig: SimConfig, callbacks: UiCallbacks): 
 
   function update(snapshot: UiSnapshot): void {
     chartsPanel.update(snapshot.telemetry, snapshot.config.landingEngineCount)
+    engineDiagramPanel.update(snapshot.actuator)
     decisionLogPanel.update(snapshot.telemetry.decisions())
 
     telemetryPanel.update(snapshot.state, snapshot.derived)

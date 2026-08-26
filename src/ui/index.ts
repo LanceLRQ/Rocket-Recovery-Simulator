@@ -30,6 +30,7 @@ import { createReadouts } from './readouts'
 import { createDrawer } from './drawer'
 import { createBackdrop } from './backdrop'
 import { createCameraBar } from './cameraBar'
+import { createDecisionLogModal, type ExportKind } from './decisionLogModal'
 // 字体走本地包而非 Google Fonts CDN——离线可用，也不给页面加一次跨域请求。
 // 只导入用到的字重：Barlow Semi Condensed 400/500/600/700（正文/中标/粗标/顶栏），
 // JetBrains Mono 400/500（数值/单位）。
@@ -77,7 +78,17 @@ export interface UiCallbacks {
    * 按钮置为不可用并让浏览器画一帧，否则用户看到的是整页卡死而不是"解算中"。
    */
   onSolveDroneShipPlacement(): DroneShipPlacementResult
+  /**
+   * 导出本次飞行数据。
+   *
+   * 序列化与触发下载都由装配层做：UI 这一层不持有仿真状态，也就不该自己去
+   * 拼导出内容——它手里只有每帧那份快照，而导出要的是完整的遥测视图 + 配置
+   * + 终局。把动作回传出去，UI 仍然可以脱离 Simulation 单测。
+   */
+  onExportRun(kind: ExportKind): void
 }
+
+export type { ExportKind }
 
 export interface UiRoot {
   /**
@@ -216,11 +227,24 @@ export function createUi(
   const drawer = el('aside', 'ui-drawer')
   root.appendChild(drawer)
 
+  // ---- 决策日志弹层：挂在 .ui-root 下，**不能**挂进抽屉子树 ----
+  //
+  // 弹层是 position: fixed 的全屏遮罩，而 .ui-drawer 折叠时带
+  // transform: translateX(100%)。带 transform 的祖先会成为 fixed 元素的包含块，
+  // 挂在抽屉里的话，抽屉一收弹层就跟着整体平移出屏幕——而抽屉恰恰可以在弹层
+  // 开着的时候被 E 键收起来。
+  const decisionLogModal = createDecisionLogModal({
+    onExport: (kind) => callbacks.onExportRun(kind),
+  })
+  root.appendChild(decisionLogModal.element)
+
   // 抽屉（进而是里面的参数编辑器）拿到的是一份包了 onCameraChange 的 callbacks：
   // 下拉自己触发的机位切换要经 selectCameraModeFromSettings 转一手同步按键组，
   // 其余回调原样透传，装配层看到的仍是同一份行为。
   const drawerCallbacks: UiCallbacks = { ...callbacks, onCameraChange: selectCameraModeFromSettings }
-  const drawerPanel = createDrawer(initialConfig, drawerCallbacks)
+  const drawerPanel = createDrawer(initialConfig, drawerCallbacks, {
+    onExpandDecisionLog: () => decisionLogModal.open(),
+  })
   drawer.appendChild(drawerPanel.element)
 
   // 快捷键：Space 播放/暂停 · → 单步 · R 重跑 · E 抽屉 · S 弧条 · 1~5 切机位。
@@ -233,6 +257,12 @@ export function createUi(
 
   function onKeyDown(event: KeyboardEvent): void {
     if (isTypingTarget(event.target)) return
+    // 弹层是模态的：开着的时候只接受再按一次 L 把它关掉，其余快捷键一律不响应。
+    // 否则用户正读着日志按个空格，仿真就被放出去跑了。ESC 由弹层自己监听处理。
+    if (decisionLogModal.isOpen()) {
+      if (event.key === 'l' || event.key === 'L') decisionLogModal.close()
+      return
+    }
     switch (event.key) {
       case ' ':
         event.preventDefault()
@@ -253,6 +283,10 @@ export function createUi(
       case 'S':
         root.dataset.arc = root.dataset.arc === 'open' ? 'closed' : 'open'
         eventArc.setCollapsed(root.dataset.arc === 'closed')
+        break
+      case 'l':
+      case 'L':
+        decisionLogModal.open()
         break
       default: {
         const cameraKeyMode = CAMERA_KEY_MODES[event.key]
@@ -296,6 +330,9 @@ export function createUi(
     readouts.update(snapshot.state, snapshot.derived, snapshot.command, snapshot.telemetry)
     eventArc.update(snapshot.state.t, snapshot.telemetry.events(), snapshot.config.recoveryMode)
     drawerPanel.update(snapshot)
+    // 弹层吃全量决策（抽屉里那个小面板只拿 200 条滚动窗口）。关着的时候它会在
+    // 第一行就返回，只留下一次赋值的开销。
+    decisionLogModal.update(snapshot.telemetry.allDecisions())
   }
 
   function dispose(): void {
@@ -305,6 +342,7 @@ export function createUi(
     readouts.dispose()
     eventArc.dispose()
     drawerPanel.dispose()
+    decisionLogModal.dispose()
     container.innerHTML = ''
   }
 

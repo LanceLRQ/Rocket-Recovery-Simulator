@@ -110,6 +110,9 @@ function makeFakeTelemetryView(): TelemetryView {
     samples: () => samples,
     events: () => events,
     decisions: () => decisions,
+    allDecisions: () => decisions,
+    totalRecorded: () => samples.length,
+    totalDecisionsRecorded: () => decisions.length,
     latest: () => samples[samples.length - 1] ?? null,
   }
 }
@@ -136,6 +139,7 @@ function makeCallbacks(): UiCallbacks {
     onTogglePause: vi.fn(),
     onStep: vi.fn(),
     onCameraChange: vi.fn(),
+    onExportRun: vi.fn(),
     onSolveDroneShipPlacement: vi.fn(() => ({
       site: { name: 'ASOG', latitude: 28.263, longitude: -73.468, elevation: 0 },
       residual: 33,
@@ -248,5 +252,103 @@ describe('createUi', () => {
 
     const button = container.querySelector<HTMLButtonElement>('.ui-camerabar__button[data-mode="PAD"]')
     expect(button?.classList.contains('ui-button--active')).toBe(true)
+  })
+})
+
+describe('createUi · 决策日志弹层', () => {
+  /** 按可见文案在弹层里找按钮。 */
+  function findButton(root: ParentNode, text: string): HTMLButtonElement | undefined {
+    return Array.from(root.querySelectorAll('button')).find((b) => b.textContent === text)
+  }
+
+  it('弹层挂在 .ui-root 直下，而不在抽屉子树里', () => {
+    // 这不是洁癖：弹层是 position:fixed，而 .ui-drawer 折叠时带
+    // transform: translateX(100%)。带 transform 的祖先会成为 fixed 元素的包含块，
+    // 一旦把弹层挂进抽屉，用户按 E 收起抽屉时弹层会跟着整体平移出屏幕。
+    const container = document.createElement('div')
+    createUi(container, defaultSimConfig(), makeCallbacks())
+
+    const modal = container.querySelector('.ui-decisionlog-modal')
+    expect(modal).not.toBeNull()
+    expect(modal!.parentElement?.classList.contains('ui-root')).toBe(true)
+    expect(container.querySelector('.ui-drawer')?.contains(modal!)).toBe(false)
+  })
+
+  it('L 键开、再按 L 关；抽屉里的展开按钮也能开', () => {
+    const container = document.createElement('div')
+    createUi(container, defaultSimConfig(), makeCallbacks())
+    const modal = container.querySelector('.ui-decisionlog-modal')!
+
+    expect(modal.classList.contains('ui-decisionlog-modal--open')).toBe(false)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l' }))
+    expect(modal.classList.contains('ui-decisionlog-modal--open')).toBe(true)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l' }))
+    expect(modal.classList.contains('ui-decisionlog-modal--open')).toBe(false)
+
+    container.querySelector<HTMLButtonElement>('.ui-decisionlog__expand')!.click()
+    expect(modal.classList.contains('ui-decisionlog-modal--open')).toBe(true)
+  })
+
+  it('弹层开着时其余快捷键不响应——读日志时按空格不该把仿真放出去', () => {
+    const container = document.createElement('div')
+    const callbacks = makeCallbacks()
+    createUi(container, defaultSimConfig(), callbacks)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '3' }))
+
+    expect(callbacks.onTogglePause).not.toHaveBeenCalled()
+    expect(callbacks.onReset).not.toHaveBeenCalled()
+    expect(callbacks.onCameraChange).not.toHaveBeenCalled()
+  })
+
+  it('三个导出按钮各自把对应的 kind 回传给装配层', () => {
+    const container = document.createElement('div')
+    const callbacks = makeCallbacks()
+    createUi(container, defaultSimConfig(), callbacks)
+    const modal = container.querySelector('.ui-decisionlog-modal')!
+
+    findButton(modal, '导出 JSON 全量')!.click()
+    findButton(modal, '导出采样 CSV')!.click()
+    findButton(modal, '导出决策 CSV')!.click()
+
+    expect(vi.mocked(callbacks.onExportRun).mock.calls.map((c) => c[0])).toEqual([
+      'json',
+      'samples-csv',
+      'decisions-csv',
+    ])
+  })
+
+  it('弹层拿的是全量决策，不是抽屉小面板那 200 条滚动窗口', () => {
+    const container = document.createElement('div')
+    const ui = createUi(container, defaultSimConfig(), makeCallbacks())
+    const modal = container.querySelector('.ui-decisionlog-modal')!
+
+    // 默认那份假视图的 decisions/allDecisions 是同一个数组，两路读起来没区别。
+    // 这里让两者条数不同，才能验出 update() 读的到底是哪一路。
+    const windowed: DecisionEntry[] = [
+      { t: 9, phase: 'GRAVITY_TURN', debug: FAKE_DEBUG, lines: ['窗口内那条'], hasSaturation: false },
+    ]
+    const full: DecisionEntry[] = [
+      { t: 1, phase: 'GRAVITY_TURN', debug: FAKE_DEBUG, lines: ['已滚出窗口的更早一条'], hasSaturation: false },
+      ...windowed,
+    ]
+    const view: TelemetryView = {
+      ...makeFakeTelemetryView(),
+      decisions: () => windowed,
+      allDecisions: () => full,
+      totalDecisionsRecorded: () => full.length,
+    }
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l' }))
+    ui.update(makeSnapshot({ telemetry: view }))
+
+    expect(modal.textContent).toContain('共 2 条')
+    expect(modal.textContent).toContain('已滚出窗口的更早一条')
+    ui.dispose()
   })
 })

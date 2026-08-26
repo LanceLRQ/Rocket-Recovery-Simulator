@@ -208,6 +208,9 @@ function makeFakeView(samples: TelemetrySample[], events: FlightEvent[] = []): T
     samples: () => samples,
     events: () => events,
     decisions: () => decisions,
+    allDecisions: () => decisions,
+    totalRecorded: () => samples.length,
+    totalDecisionsRecorded: () => decisions.length,
     latest: () => samples[samples.length - 1] ?? null,
   }
 }

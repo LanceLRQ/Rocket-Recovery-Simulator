@@ -135,10 +135,14 @@
   margin: 8px 0 4px;
 }
 
+/* 圆形而非方形：梅林喷管本来就是圆的，而两处面板的图例用的又是 ●/○ 圆点
+   字符——方灯配圆图例是两套语言。改这一条同时影响 02 参数 Tab 的发动机面板
+   与 01 图表 Tab 的工作示意图（两者共用 panels.ts 的 createEngineMatrix）。 */
 .ui-engine-light {
   position: absolute;
   width: 13px;
   height: 13px;
+  border-radius: 50%;
   transform: translate(-50%, -50%);
   border: 1px solid var(--hair);
   background: rgba(255, 255, 255, 0.04);
@@ -231,6 +235,21 @@
 }
 
 /* ---- 决策日志：去掉左侧粗色条，改发丝线；饱和行标橙 ---- */
+
+/* 展开按钮绝对定位在标题行右端。只给决策日志这一个面板的标题开定位上下文，
+   不动 .ui-panel__title 本身——那个选择器是所有面板共用的。 */
+.ui-decisionlog .ui-panel__title {
+  position: relative;
+}
+
+.ui-root .ui-decisionlog__expand {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 2px 7px;
+  font-size: var(--fs-xxs);
+}
 
 .ui-decisionlog__scroller {
   max-height: 220px;

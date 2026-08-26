@@ -1,0 +1,204 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest'
+import type { ActuatorState } from '@/types'
+import { createEngineDiagramPanel } from './engineDiagram'
+
+function makeActuatorState(overrides: Partial<ActuatorState> = {}): ActuatorState {
+  return {
+    throttleActual: 0.42,
+    enginesFiring: 3,
+    gimbalPitch: 0,
+    gimbalYaw: 0,
+    gridfinActual: [0, 0, 0, 0],
+    rcsTorque: { x: 0, y: 0, z: 0 },
+    rcsFiring: false,
+    legDeployRatio: 0,
+    gridfinDeployRatio: 1,
+    ...overrides,
+  }
+}
+
+/** 按台号标签（"M1".."M9"）读取该台节流行的百分比文本。 */
+function readEngineRowValue(root: HTMLElement, label: string): string | null | undefined {
+  const rows = Array.from(root.querySelectorAll('.ui-enginediagram__list .ui-enginediagram__bar'))
+  const match = rows.find((row) => row.querySelector('.ui-enginediagram__bar-label')?.textContent === label)
+  return match?.querySelector('.ui-enginediagram__bar-value')?.textContent
+}
+
+function readEngineRowFillWidth(root: HTMLElement, label: string): string | undefined {
+  const rows = Array.from(root.querySelectorAll('.ui-enginediagram__list .ui-enginediagram__bar'))
+  const match = rows.find((row) => row.querySelector('.ui-enginediagram__bar-label')?.textContent === label)
+  const fill = match?.querySelector('.ui-enginediagram__bar-fill') as HTMLElement | undefined
+  return fill?.style.width
+}
+
+describe('发动机工作示意图', () => {
+  it('标题与外壳复用 .ui-panel 结构', () => {
+    const panel = createEngineDiagramPanel()
+    expect(panel.element.classList.contains('ui-panel')).toBe(true)
+    expect(panel.element.querySelector('.ui-panel__title')?.textContent).toBe('▸ 发动机工作')
+  })
+
+  it('按 enginesFiring 点亮对应数量的灯，0/1/3/9 台均正确', () => {
+    const panel = createEngineDiagramPanel()
+
+    panel.update(makeActuatorState({ enginesFiring: 0 }))
+    expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(0)
+
+    panel.update(makeActuatorState({ enginesFiring: 1 }))
+    expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(1)
+
+    panel.update(makeActuatorState({ enginesFiring: 3 }))
+    expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(3)
+
+    panel.update(makeActuatorState({ enginesFiring: 9 }))
+    expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(9)
+  })
+
+  it('汇总行文本为「点火 N / 9 台」', () => {
+    const panel = createEngineDiagramPanel()
+    panel.update(makeActuatorState({ enginesFiring: 3 }))
+    expect(panel.element.textContent).toContain('点火 3 / 9 台')
+
+    panel.update(makeActuatorState({ enginesFiring: 0 }))
+    expect(panel.element.textContent).toContain('点火 0 / 9 台')
+  })
+
+  it('各台节流列表：点火中的台显示 throttleActual，未点火的台显示 0——全局统一节流，没有每台独立通道', () => {
+    const panel = createEngineDiagramPanel()
+    // enginesFiring=3 时点亮索引 [0,1,5]，对应 M1/M2/M6；其余台未点火。
+    panel.update(makeActuatorState({ enginesFiring: 3, throttleActual: 0.42 }))
+
+    expect(readEngineRowValue(panel.element, 'M1')).toBe('42%')
+    expect(readEngineRowValue(panel.element, 'M2')).toBe('42%')
+    expect(readEngineRowValue(panel.element, 'M6')).toBe('42%')
+
+    expect(readEngineRowValue(panel.element, 'M3')).toBe('0%')
+    expect(readEngineRowValue(panel.element, 'M9')).toBe('0%')
+    expect(readEngineRowFillWidth(panel.element, 'M3')).toBe('0%')
+  })
+
+  it('折叠区默认折叠，点击 summary 后展开，aria-expanded 跟随切换', () => {
+    const panel = createEngineDiagramPanel()
+    const details = panel.element.querySelector('.ui-enginediagram__details') as HTMLDetailsElement
+    const summary = details.querySelector('summary') as HTMLElement
+
+    expect(details.open).toBe(false)
+    expect(summary.getAttribute('aria-expanded')).toBe('false')
+
+    summary.click()
+    expect(details.open).toBe(true)
+    expect(summary.getAttribute('aria-expanded')).toBe('true')
+
+    summary.click()
+    expect(details.open).toBe(false)
+    expect(summary.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('折叠区文案说明当前是统一节流', () => {
+    const panel = createEngineDiagramPanel()
+    const summary = panel.element.querySelector('.ui-enginediagram__details summary') as HTMLElement
+    expect(summary.textContent).toContain('统一节流')
+  })
+
+  it('throttleActual 为 NaN 时不会把 "NaN" 写进 style.width，数值文本显示占位符', () => {
+    const panel = createEngineDiagramPanel()
+    panel.update(makeActuatorState({ enginesFiring: 1, throttleActual: NaN }))
+
+    const rows = Array.from(panel.element.querySelectorAll('.ui-enginediagram__bar-fill')) as HTMLElement[]
+    for (const fill of rows) {
+      expect(fill.style.width).not.toContain('NaN')
+    }
+
+    expect(readEngineRowValue(panel.element, 'M1')).toBe('—')
+    // 未点火台永远是 0，与 throttleActual 是否 NaN 无关。
+    expect(readEngineRowValue(panel.element, 'M3')).toBe('0%')
+  })
+
+  it('发动机灯是圆的（border-radius 由 drawer.css 提供，这里只锁类名契约）', () => {
+    const panel = createEngineDiagramPanel()
+    // jsdom 不加载 drawer.css，形状本身测不出来；能测的是"用的仍是那套共用类名"，
+    // 一旦有人另起一套类名，圆角就会悄悄丢掉。
+    expect(panel.element.querySelectorAll('.ui-engine-light').length).toBe(9)
+    expect(panel.element.querySelector('.ui-engine-light--center')).not.toBeNull()
+  })
+
+  it('RCS 状态随 rcsFiring 切换文案与高亮', () => {
+    const panel = createEngineDiagramPanel()
+    const status = panel.element.querySelector('.ui-enginediagram__rcs-status') as HTMLElement
+
+    panel.update(makeActuatorState({ rcsFiring: false }))
+    expect(status.textContent).toContain('关闭')
+    expect(status.classList.contains('ui-enginediagram__rcs-status--on')).toBe(false)
+
+    panel.update(makeActuatorState({ rcsFiring: true }))
+    expect(status.textContent).toContain('喷气中')
+    expect(status.classList.contains('ui-enginediagram__rcs-status--on')).toBe(true)
+  })
+
+  it('三轴力矩条：正值从中点向右、负值向左、零收敛为空条加占位符', () => {
+    const panel = createEngineDiagramPanel()
+    // 量程 ±16000 N·m（RCS_MAX_TORQUE_PER_AXIS = 1000 N × 16 m）。
+    // 取半量程 8000：轨道半宽是 50%，故填充应为 25%。
+    panel.update(
+      makeActuatorState({ rcsFiring: true, rcsTorque: { x: 8000, y: -8000, z: 0 } }),
+    )
+    const axes = Array.from(panel.element.querySelectorAll('.ui-enginediagram__axis'))
+    const [roll, pitch, yaw] = axes.map((a) => ({
+      fill: a.querySelector('.ui-enginediagram__axis-fill') as HTMLElement,
+      value: a.querySelector('.ui-enginediagram__axis-value')?.textContent,
+    }))
+
+    // 正：左边界停在中点，向右伸出 25%
+    expect(roll!.fill.style.left).toBe('50%')
+    expect(roll!.fill.style.width).toBe('25%')
+    expect(roll!.value).toBe('+8.0')
+
+    // 负：右边界停在中点，即左边界回退 25%
+    expect(pitch!.fill.style.left).toBe('25%')
+    expect(pitch!.fill.style.width).toBe('25%')
+    expect(pitch!.value).toBe('-8.0')
+
+    // 零：这一轴没在喷气，不是"喷了但恰好为零"
+    expect(yaw!.fill.style.width).toBe('0%')
+    expect(yaw!.value).toBe('—')
+  })
+
+  it('力矩超出单轴上限时夹到满量程，不会画出轨道之外', () => {
+    const panel = createEngineDiagramPanel()
+    panel.update(makeActuatorState({ rcsFiring: true, rcsTorque: { x: 99_999, y: -99_999, z: 0 } }))
+    const fills = Array.from(
+      panel.element.querySelectorAll('.ui-enginediagram__axis-fill'),
+    ) as HTMLElement[]
+    expect(fills[0]!.style.width).toBe('50%')
+    expect(fills[0]!.style.left).toBe('50%')
+    expect(fills[1]!.style.width).toBe('50%')
+    expect(fills[1]!.style.left).toBe('0%')
+  })
+
+  it('力矩为 NaN 时不会把 "NaN" 写进 style.left/width', () => {
+    const panel = createEngineDiagramPanel()
+    panel.update(makeActuatorState({ rcsTorque: { x: NaN, y: NaN, z: NaN } }))
+    const fills = Array.from(
+      panel.element.querySelectorAll('.ui-enginediagram__axis-fill'),
+    ) as HTMLElement[]
+    for (const fill of fills) {
+      expect(fill.style.left).not.toContain('NaN')
+      expect(fill.style.width).not.toContain('NaN')
+    }
+  })
+
+  it('连续调用 update 两次后 DOM 节点总数不变，不重建 DOM', () => {
+    const panel = createEngineDiagramPanel()
+    const actuator = makeActuatorState()
+    panel.update(actuator)
+    const firstCount = panel.element.querySelectorAll('*').length
+    panel.update(actuator)
+    const secondCount = panel.element.querySelectorAll('*').length
+    expect(secondCount).toBe(firstCount)
+    // innerHTML 幂等，进一步确认没有重建导致的属性顺序抖动。
+    const html = panel.element.innerHTML
+    panel.update(actuator)
+    expect(panel.element.innerHTML).toBe(html)
+  })
+})

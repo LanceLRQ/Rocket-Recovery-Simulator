@@ -122,6 +122,9 @@ function makeTelemetryView(overrides: Partial<TelemetryView> = {}): TelemetryVie
     samples: () => samples,
     events: () => events,
     decisions: () => decisions,
+    allDecisions: () => decisions,
+    totalRecorded: () => samples.length,
+    totalDecisionsRecorded: () => decisions.length,
     latest: () => samples[samples.length - 1] ?? null,
     ...overrides,
   }
@@ -149,6 +152,7 @@ function makeCallbacks(): UiCallbacks {
     onTogglePause: vi.fn(),
     onStep: vi.fn(),
     onCameraChange: vi.fn(),
+    onExportRun: vi.fn(),
     onSolveDroneShipPlacement: vi.fn(() => ({
       site: { name: 'ASOG', latitude: 28.263, longitude: -73.468, elevation: 0 },
       residual: 33,
@@ -270,6 +274,51 @@ describe('工程抽屉 · update() 转发快照', () => {
     drawer.update(makeSnapshot({ config: { ...defaultSimConfig(), throttleMin: 0.5 } }))
     expect(drawer.element.querySelectorAll('.ui-gauge__limit-label').length).toBe(1)
     expect(drawer.element.querySelector('.ui-gauge__limit-label')?.textContent).toContain('50')
+  })
+})
+
+describe('工程抽屉 · 发动机工作示意图', () => {
+  it('挂在图表 Tab 里，排在四联图表与决策日志之间', () => {
+    const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
+    const chartsPane = drawer.element.querySelectorAll('.ui-drawer__pane')[0] as HTMLElement
+    const matrix = chartsPane.querySelector('.ui-engine-matrix')
+    expect(matrix).not.toBeNull()
+
+    // 顺序：图表 → 发动机 → 决策日志。用 compareDocumentPosition 判先后，
+    // 比数 childNodes 索引更抗后续插入其他面板。
+    const engineSection = matrix!.closest('.ui-panel')!
+    const chartsSection = chartsPane.querySelector('.ui-charts')!
+    const logSection = chartsPane.querySelector('.ui-decisionlog')!
+    expect(chartsSection.compareDocumentPosition(engineSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(engineSection.compareDocumentPosition(logSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('update() 把 actuator 转发过去：点亮灯数与点火台数一致', () => {
+    const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
+    const chartsPane = drawer.element.querySelectorAll('.ui-drawer__pane')[0] as HTMLElement
+
+    drawer.update(makeSnapshot({ actuator: makeActuatorState({ enginesFiring: 9 }) }))
+    expect(chartsPane.querySelectorAll('.ui-engine-light--on').length).toBe(9)
+
+    drawer.update(makeSnapshot({ actuator: makeActuatorState({ enginesFiring: 1 }) }))
+    expect(chartsPane.querySelectorAll('.ui-engine-light--on').length).toBe(1)
+  })
+})
+
+describe('工程抽屉 · 决策日志展开钩子', () => {
+  it('不传 hooks 时不渲染展开按钮', () => {
+    const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
+    expect(drawer.element.querySelector('.ui-decisionlog__expand')).toBeNull()
+  })
+
+  it('传了 onExpandDecisionLog 时按钮出现，点击回传给装配层', () => {
+    const onExpandDecisionLog = vi.fn()
+    const drawer = createDrawer(defaultSimConfig(), makeCallbacks(), { onExpandDecisionLog })
+    const button = drawer.element.querySelector<HTMLButtonElement>('.ui-decisionlog__expand')
+    expect(button).not.toBeNull()
+
+    button!.click()
+    expect(onExpandDecisionLog).toHaveBeenCalledOnce()
   })
 })
 

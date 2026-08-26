@@ -1,0 +1,208 @@
+/* 决策日志全屏弹层。
+ *
+ * 只画本模块自己的类名，不动 drawer.css / ui.css——那两个文件由装配层与
+ * 抽屉模块负责。z-index 必须高于工程抽屉（.ui-drawer 是 30）。
+ *
+ * 按钮特异度说明：ui.css 里 `.ui-root button` 做了一条全局重置（specificity
+ * (0,1,1)：background:none / border:0 / color:inherit），任何只用单个类名的
+ * 按钮选择器 (0,1,0) 都会被它吃掉。本文件里凡是 <button> 都额外套一层
+ * `.ui-root ` 前缀把特异度提到 (0,2,0)，稳定压过那条重置——这正是 drawer.css
+ * 里 `.ui-root .ui-button` 那条注释讲过的同一个坑。
+ */
+
+.ui-decisionlog-modal {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 100; /* 高于工程抽屉的 30 */
+  align-items: center;
+  justify-content: center;
+  background: var(--scrim);
+}
+
+.ui-decisionlog-modal--open {
+  display: flex;
+}
+
+.ui-decisionlog-modal__panel {
+  display: flex;
+  flex-direction: column;
+  width: min(1100px, 92vw);
+  height: 80vh;
+  background: var(--bg);
+  border: 1px solid var(--hair);
+  overflow: hidden;
+}
+
+/* ---- 标题栏 ---- */
+
+.ui-decisionlog-modal__header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: baseline;
+  gap: 14px;
+  padding: 14px 18px 12px;
+  border-bottom: 1px solid var(--hair-2);
+}
+
+.ui-decisionlog-modal__title {
+  margin: 0;
+  font: 600 var(--fs-lg) / 1 var(--font-display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.ui-decisionlog-modal__headcount {
+  font: 400 var(--fs-sm) / 1 var(--font-mono);
+  color: var(--ink-3);
+}
+
+.ui-root .ui-decisionlog-modal__close {
+  width: 26px;
+  height: 26px;
+  margin-left: auto;
+  border: 1px solid var(--hair);
+  font: 600 var(--fs-md) / 1 var(--font-display);
+  color: var(--ink-2);
+}
+
+.ui-root .ui-decisionlog-modal__close:hover {
+  color: var(--ink);
+  border-color: var(--ink-3);
+}
+
+/* ---- 筛选工具条 ---- */
+
+.ui-decisionlog-modal__toolbar {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--hair-2);
+}
+
+.ui-decisionlog-modal__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ui-root .ui-decisionlog-modal__chip {
+  padding: 3px 9px;
+  border: 1px solid var(--hair);
+  font: 500 var(--fs-xs) / 1 var(--font-display);
+  letter-spacing: 0.06em;
+  color: var(--phase-color, var(--ink-3));
+}
+
+.ui-root .ui-decisionlog-modal__chip--active {
+  background: var(--phase-color, var(--ink-2));
+  color: #000;
+  border-color: var(--phase-color, var(--ink-2));
+}
+
+.ui-root .ui-decisionlog-modal__saturated-toggle {
+  padding: 3px 9px;
+  border: 1px solid var(--hair);
+  font: 500 var(--fs-xs) / 1 var(--font-display);
+  letter-spacing: 0.06em;
+  color: var(--ink-3);
+}
+
+.ui-root .ui-decisionlog-modal__saturated-toggle[aria-pressed='true'] {
+  color: var(--alert);
+  border-color: var(--alert);
+}
+
+.ui-decisionlog-modal__search {
+  flex: 1 1 160px;
+  min-width: 140px;
+  padding: 4px 8px;
+  border: 1px solid var(--hair);
+  background: rgba(6, 7, 9, 0.7);
+  color: var(--ink);
+  font: 400 var(--fs-sm) / 1 var(--font-mono);
+}
+
+.ui-decisionlog-modal__count {
+  margin-left: auto;
+  font: 400 var(--fs-xs) / 1 var(--font-mono);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+/* ---- 列表 ---- */
+
+.ui-decisionlog-modal__list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 12px 18px;
+}
+
+.ui-root .ui-decisionlog-modal__loadmore {
+  display: block;
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 6px 0;
+  border: 1px dashed var(--hair);
+  font: 500 var(--fs-xs) / 1 var(--font-display);
+  letter-spacing: 0.08em;
+  text-align: center;
+  color: var(--ink-3);
+}
+
+.ui-root .ui-decisionlog-modal__loadmore:hover {
+  color: var(--ink);
+  border-color: var(--ink-3);
+}
+
+.ui-decisionlog-modal__entry {
+  border-left: 2px solid var(--hair);
+  padding: 5px 0 6px 12px;
+  margin-bottom: 8px;
+}
+
+.ui-decisionlog-modal__entry--saturated {
+  border-left-color: var(--alert);
+  background: rgba(255, 138, 30, 0.07);
+}
+
+.ui-decisionlog-modal__phase {
+  font: 600 var(--fs-xs) / 1 var(--font-display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--phase-color, var(--ink-2));
+}
+
+.ui-decisionlog-modal__line {
+  margin-top: 2px;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+/* ---- 导出按钮组 ---- */
+
+.ui-decisionlog-modal__exports {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--hair-2);
+}
+
+.ui-root .ui-decisionlog-modal__export {
+  padding: 6px 14px;
+  border: 1px solid var(--hair);
+  font: 600 var(--fs-xs) / 1 var(--font-display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.ui-root .ui-decisionlog-modal__export:hover {
+  color: var(--ink);
+  border-color: var(--ink-3);
+}

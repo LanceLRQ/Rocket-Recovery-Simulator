@@ -230,14 +230,14 @@ export interface EnginePanel {
  * 对称的灯位点亮：1 台=中心机；3 台=中心机 + 两台正对称外围机
  * （对应实际着陆 3 机点火的对称布局）；9 台=全亮。
  */
-function engineLightIndicesFor(count: 0 | 1 | 3 | 9): number[] {
+export function engineLightIndicesFor(count: 0 | 1 | 3 | 9): number[] {
   if (count === 0) return []
   if (count === 1) return [0]
   if (count === 3) return [0, 1, 5]
   return [0, 1, 2, 3, 4, 5, 6, 7, 8]
 }
 
-function createEngineMatrix(): { container: HTMLElement; lights: HTMLElement[] } {
+export function createEngineMatrix(): { container: HTMLElement; lights: HTMLElement[] } {
   const container = el('div', 'ui-engine-matrix')
   const lights: HTMLElement[] = []
 

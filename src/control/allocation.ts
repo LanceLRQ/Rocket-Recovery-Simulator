@@ -114,10 +114,19 @@ function gridfinAllocate(
   }
 }
 
-const RCS_DEADBAND_FRACTION = 0.05 // 工程近似：把 0.5° 姿态死区折算成力矩死区的比例，见文件头说明
+/** 工程近似：把 0.5° 姿态死区折算成力矩死区的比例，见文件头说明。 */
+export const RCS_DEADBAND_FRACTION = 0.05
+
+/**
+ * RCS 单轴力矩上限 (N·m) = 单组推力 × 到质心力臂。
+ *
+ * 导出是为了让 UI 的力矩标尺用同一个量程——那边如果自己再乘一遍，改了这边的
+ * 推力或力臂之后标尺就会悄悄画错，而这种错在界面上完全看不出来。
+ */
+export const RCS_MAX_TORQUE_PER_AXIS = FALCON9.rcs.thrustPerCluster * FALCON9.rcs.armFromCoM
 
 function rcsAllocate(residual: Vec3, weight: number): { torque: Vec3; firing: boolean; saturated: boolean } {
-  const maxPerAxis = FALCON9.rcs.thrustPerCluster * FALCON9.rcs.armFromCoM
+  const maxPerAxis = RCS_MAX_TORQUE_PER_AXIS
   const weighted = V.scale(residual, weight)
   const deadband = maxPerAxis * RCS_DEADBAND_FRACTION
 

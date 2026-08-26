@@ -14,17 +14,34 @@ export interface DecisionLogPanel {
   update(decisions: readonly DecisionEntry[]): void
 }
 
+export interface DecisionLogPanelOptions {
+  /** 点「展开」时触发。不传则不渲染展开按钮，与改动前行为完全一致。 */
+  onExpand?(): void
+}
+
 /** 滚动条距底部小于该阈值 (px) 视为"仍在底部"，继续自动滚动。 */
 const AUTO_SCROLL_THRESHOLD = 24
 
-export function createDecisionLogPanel(): DecisionLogPanel {
+export function createDecisionLogPanel(options?: DecisionLogPanelOptions): DecisionLogPanel {
   const element = document.createElement('section')
   element.className = 'ui-panel ui-decisionlog'
 
+  // 标题仍是单独一行的 h2（沿用 .ui-panel__title 的边框/间距），展开按钮绝对
+  // 定位挂在它右侧——不新引入一层 flex 容器，就不必改动 .ui-panel__title 这个
+  // 被所有面板共用的选择器。定位样式在 drawer.css，这里只管结构与行为。
   const title = document.createElement('h2')
   title.className = 'ui-panel__title'
   title.textContent = '▸ 算法决策日志'
   element.appendChild(title)
+
+  if (options?.onExpand) {
+    const expandButton = document.createElement('button')
+    expandButton.type = 'button'
+    expandButton.className = 'ui-button ui-decisionlog__expand'
+    expandButton.textContent = '⤢ 展开'
+    expandButton.addEventListener('click', () => options.onExpand!())
+    title.appendChild(expandButton)
+  }
 
   const scroller = document.createElement('div')
   scroller.className = 'ui-decisionlog__scroller'
