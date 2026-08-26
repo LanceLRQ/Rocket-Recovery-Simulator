@@ -167,6 +167,16 @@ describe('preciseGeodeticOffsetEnu', () => {
    * 公里级，而不是这条测试容差（±50 m）能放过的量。
    *
    * 期望值同样是用 ECEF 差分公式独立算出，不经由 world.ts 的任何函数。
+   *
+   * ⚠️ **这三个数跟着 `SITES.droneShipSolved` 走**，而那是个可重解的常量（改
+   * 质量/推力/增益/风扰后要重新解算），不是物理常数。它一动这条就会红，红的
+   * 原因是期望值过期而不是坐标变换错了——判断方法：偏差是米级（站点挪了）
+   * 还是公里级（真退回了等距圆柱近似）。重解之后必须**用 ECEF 差分公式独立
+   * 重算**这三个数，不能拿 `preciseGeodeticOffsetEnu` 的输出回填，否则这条
+   * 测试就变成用实现验自己、失去意义。
+   *
+   * 上一次重算：E55 压紧装置修正后驳船东移 769 m，三分量随之更新
+   * （旧值 −578_276 / 41_669 / −26_383）。
    */
   it('LC-39A → 已解算驳船站点的精确 ENU 偏移（ASDS 尺度，~580 km）', () => {
     const offset = preciseGeodeticOffsetEnu(
@@ -175,8 +185,8 @@ describe('preciseGeodeticOffsetEnu', () => {
       EARTH.equatorialRadius,
       EARTH.polarRadius,
     )
-    expect(offset.east).toBeCloseTo(-578_276, -2)
-    expect(offset.north).toBeCloseTo(41_669, -2)
-    expect(offset.up).toBeCloseTo(-26_383, -1)
+    expect(offset.east).toBeCloseTo(-579_045, -2)
+    expect(offset.north).toBeCloseTo(41_734, -2)
+    expect(offset.up).toBeCloseTo(-26_453, -1)
   })
 })

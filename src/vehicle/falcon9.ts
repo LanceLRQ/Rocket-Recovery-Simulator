@@ -397,9 +397,18 @@ export function defaultSimConfig(): SimConfig {
     // 要知道这个量级的漂移是预期内的。
     launchAzimuth: Math.PI / 2,
     // 不留 null：null 回退到 SITES.droneShip 那个固定典型值，与默认弹道下程
-    // 失配 178 km，用户一进界面切到 ASDS 直接跑就是 OUT_OF_FUEL。改用解算过的
-    // SITES.droneShipSolved，默认配置开箱即 SUCCESS。见该常量注释：仅对「默认
-    // 配置 + 无风」这组参数有效，改了质量/推力/风扰要重新用解算按钮求解。
+    // 失配 178 km，用户一进界面切到 ASDS 直接跑就是 OUT_OF_FUEL（落点 178,964 m、
+    // 竖速 −58.65 m/s）。改用解算过的 SITES.droneShipSolved，箭体落在驳船上
+    // （落点 5.47 m，腿距上限 9 m）。
+    //
+    // ⚠️ 判决是 HARD_LANDING 而不是 SUCCESS，这里以前写的"开箱即 SUCCESS"已过期：
+    // 落点 5.47 略过 5 m 的成功判据，而在自解算的驳船上"落点"结构上等于不动点
+    // 迭代的残差。换任何解算容差都换不来稳定的 SUCCESS——真正的缺陷是 ASDS 触地
+    // 横向余量接近零（docs/06 E68）。软着陆质量本身没问题：竖速 0.96、横速 0.10、
+    // 倾角 3.78°、余料 998 kg。
+    //
+    // 见该常量注释：仅对「默认配置 + 无风」这组参数有效，改了质量/推力/风扰要
+    // 重新用解算按钮求解。
     droneShipSite: SITES.droneShipSolved,
     payloadMass: FALCON9.payloadMass,
     gravityTurnTrigger: PHASE_TRIGGERS.gravityTurnTrigger,

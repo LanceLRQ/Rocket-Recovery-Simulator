@@ -75,47 +75,52 @@ const ARC_LABELS: Record<ArcPhase, string> = {
  * RTLS 标称 T+ (s)。
  *
  * 来源：`runFlight(defaultSimConfig())`（`defaultSimConfig()` 见
- * `src/vehicle/falcon9.ts`：`recoveryMode: 'RTLS'`, `droneShipSite: null`，
- * 即引擎默认整定，未加风扰）。判决 SUCCESS，终止于 TOUCHDOWN，命令：
- * `npx vitest run src/ui/nominalTimeline.test.ts`（该文件内的探针用例，
- * 复核时临时加的探针文件已删除，最终值以此测试文件里跑出的数为准）。
+ * `src/vehicle/falcon9.ts`：`recoveryMode: 'RTLS'`，即引擎默认整定，未加风扰）。
+ * 判决 SUCCESS，终止于 TOUCHDOWN。
+ *
+ * 最近一次重测：加入发射台压紧装置之后（docs/06 E55）。箭体不再在点火期间
+ * 下沉 1.17 m，整条弹道随之略微提前，各节点前移 0.14~1.05 s——全部远在 ±15 s
+ * 容差内，回归测试不会因此报红；这里刷新只是为了让"实测快照"这个定位名副其实。
+ * 旧值：127.65 / 150.41 / 459.12 / 489.57 / 527.59 / 548.27。
+ *
+ * LIFTOFF 记 0 是 T+0 的惯例记法，状态机实际相变在 t=0.005（第一个物理步）。
  */
 const RTLS_NOMINAL: Record<(typeof RTLS_ARC_PHASES)[number], number> = {
   LIFTOFF: 0,
-  MECO: 127.65,
-  BOOSTBACK: 150.41,
-  ENTRY_BURN: 459.12,
-  AERO_DESCENT: 489.57,
-  LANDING_BURN: 527.59,
-  TOUCHDOWN: 548.27,
+  MECO: 127.5,
+  BOOSTBACK: 150.31,
+  ENTRY_BURN: 458.07,
+  AERO_DESCENT: 488.8,
+  LANDING_BURN: 527.45,
+  TOUCHDOWN: 547.63,
 }
 
 /**
  * ASDS 标称 T+ (s)。
  *
  * 来源同上，`defaultSimConfig()` 改 `recoveryMode: 'ASDS'`。`droneShipSite`
- * 不再是 null：`defaultSimConfig()` 现在直接给 `SITES.droneShipSolved`（解算过
- * 的驳船位置，见 `src/core/constants.ts` 注释），固定典型值 `SITES.droneShip`
- * 下程失配 178 km 会让默认配置一进 ASDS 就 OUT_OF_FUEL。换成解算值后判决为
- * SUCCESS，旧表（OUT_OF_FUEL 剖面）已过期，此处按新剖面重测。
+ * 走 `SITES.droneShipSolved`（解算过的驳船位置，见 `src/core/constants.ts`
+ * 注释）——固定典型值 `SITES.droneShip` 下程失配 178 km，会让默认配置一进
+ * ASDS 就 OUT_OF_FUEL。
  *
- * 上升段与再入点不变（MECO 131.82、ENTRY_BURN 435.51 与旧表逐位相同——驳船
- * 位置不参与上升段制导）；分歧从气动段起：AERO_DESCENT +1.98 s、LANDING_BURN
- * +2.23 s，而 TOUCHDOWN 反而**提前** 17.27 s（588.35 → 571.08）。
+ * ⚠️ **本剖面的判决是 HARD_LANDING，不是 SUCCESS**（这里以前写的是 SUCCESS，
+ * 已过期）。触地实测：落点 5.47 m、竖速 0.96 m/s、横速 0.10 m/s、倾角 3.78°、
+ * 余料 998 kg——软着陆质量本身没问题，卡的是落点 5.47 略过 5 m 的成功判据，
+ * 而在自解算的驳船上"落点"结构上等于不动点迭代的残差。详见
+ * `SITES.droneShipSolved` 的注释与 docs/06 E68。**弧上的标称节点与判决无关**，
+ * 这份表照样有效。
  *
- * 提前的原因不是降得更快，而是旧剖面的着陆段跑出了一段多余的抛物线：目标点在
- * 178 km 之外，着陆制导为了够那个够不着的点一路满推，实测 t=580.02 s 推进剂
- * 耗尽时箭体在 151.8 m 高度、竖速 **+22.3 m/s（还在上升）**——刹过头飞起来了，
- * 随后无动力抛物线飞了 8.3 s 才砸回海面（−57.6 m/s，判 OUT_OF_FUEL）。新剖面
- * 着陆段只用 14.52 s（旧 34.02 s）、全程有推力、余料 970 kg，减速到 0.96 m/s 触地。
+ * 最近一次重测：加入发射台压紧装置（docs/06 E55）并按新物理重解驳船位置之后。
+ * 各节点前移 0.06~2.96 s，全部远在 ±15 s 容差内。
+ * 旧值：131.82 / 435.51 / 480.21 / 556.56 / 571.08。
  */
 const ASDS_NOMINAL: Record<(typeof ASDS_ARC_PHASES)[number], number> = {
   LIFTOFF: 0,
-  MECO: 131.82,
-  ENTRY_BURN: 435.51,
-  AERO_DESCENT: 480.21,
-  LANDING_BURN: 556.56,
-  TOUCHDOWN: 571.08,
+  MECO: 131.76,
+  ENTRY_BURN: 432.55,
+  AERO_DESCENT: 478.18,
+  LANDING_BURN: 554.38,
+  TOUCHDOWN: 569.0,
 }
 
 /**
