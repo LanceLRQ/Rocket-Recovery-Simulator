@@ -342,18 +342,20 @@ describe('阶段 4 · 风扰下的返场与落点', { timeout: 120_000 }, () => 
     // 质量指标，倾覆判据改动一个字都没动它。若这条断言哪天变成 SUCCESS，
     // 说明有人为了让风扰达标去松成功判据——那正是当时刻意避开的做法。
     //
-    // ⚠️ 载体工况会随整定漂移，本条已经因此换过一次载体：原本绑 RTLS 风 10
-    // （倾角 6.45°），修正 D8 后该工况倾角降到 1.37°，落出被测区间。现改用
-    // ASDS 风 5。判据本身的数值边界由 stateMachine.test.ts 的 tipsOver 用例
-    // 覆盖，这里只负责证明**真实弹道里确实存在这样的触地状态且没被误判**——
-    // 若将来它再次漂出区间，换一个仍落在 5~17° 的工况即可，不要放宽区间。
+    // ⚠️ 载体工况会随整定漂移，本条已经因此换过两次载体：原本绑 RTLS 风 10
+    // （倾角 6.45°），修正 D8 后该工况倾角降到 1.37°，落出被测区间；换成 ASDS
+    // 风 5 后又因发射台单边接触约束（压紧装置）修正而降到 4.48°，再次落出。
+    // 现改用 ASDS 风 9（倾角 6.25°）。判据本身的数值边界由 stateMachine.test.ts
+    // 的 tipsOver 用例覆盖，这里只负责证明**真实弹道里确实存在这样的触地状态
+    // 且没被误判**——若将来它再次漂出区间，换一个仍落在 5~17° 的工况即可，
+    // 不要放宽区间。
     const placement = solveDroneShipSite({ ...defaultSimConfig(), recoveryMode: 'ASDS' })
     const sim = createSimulation({
       ...defaultSimConfig(),
       recoveryMode: 'ASDS',
       droneShipSite: placement.site,
       windEnabled: true,
-      windSpeed: 5,
+      windSpeed: 9,
     })
     for (let i = 0; i < 400_000 && sim.stopReason === null; i++) sim.step()
     const o = sim.outcome!

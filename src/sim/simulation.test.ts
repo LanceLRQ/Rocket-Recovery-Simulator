@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { TIMING } from '@/core/constants'
+import { SITES, TIMING } from '@/core/constants'
 import { defaultSimConfig } from '@/vehicle/falcon9'
 import { createSimulation } from './simulation'
 
@@ -187,5 +187,116 @@ describe('createSimulation：配置与 reset', () => {
     expect(sim.state.t).toBe(0)
     expect(sim.state.phase).toBe('PRELAUNCH')
     expect(sim.telemetry.samples()).toEqual([])
+  })
+})
+
+describe('createSimulation：发射台单边接触约束（压紧装置）', () => {
+  /** 判断当前步是否仍处于压紧装置保持状态：竖直速度非零即已释放。 */
+  const isReleased = (sim: ReturnType<typeof createSimulation>): boolean =>
+    Math.abs(sim.derived.verticalSpeed) > 1e-6
+
+  it('保持期间每一步高度钉在台面、竖直速度为零', () => {
+    const sim = createSimulation(defaultSimConfig())
+    // 释放窗口预期在 [0.40, 0.50]（T/W 穿越 1 @ 0.435），0.35s 留出安全边际，
+    // 确保这段区间内压紧装置一直没有释放。
+    const stepsBeforeRelease = Math.round(0.35 / TIMING.physicsDt)
+    for (let i = 0; i < stepsBeforeRelease; i++) {
+      sim.step()
+      expect(sim.derived.altitude).toBeCloseTo(SITES.launchPad.elevation, 6)
+      expect(sim.derived.verticalSpeed).toBeCloseTo(0, 6)
+    }
+  })
+
+  it('释放发生在 t ∈ [0.40, 0.50]（T/W 穿越 1 @ 0.435）', () => {
+    const sim = createSimulation(defaultSimConfig())
+    const maxSteps = Math.round(1.0 / TIMING.physicsDt)
+    let releaseT: number | null = null
+    for (let i = 0; i < maxSteps; i++) {
+      sim.step()
+      if (isReleased(sim)) {
+        releaseT = sim.state.t
+        break
+      }
+    }
+    expect(releaseT).not.toBeNull()
+    expect(releaseT!).toBeGreaterThanOrEqual(0.4)
+    expect(releaseT!).toBeLessThanOrEqual(0.5)
+  })
+
+  it('释放后到 t=5s，没有任何一步 altitude 低于台面高度', () => {
+    const sim = createSimulation(defaultSimConfig())
+    const maxSteps = Math.round(5 / TIMING.physicsDt)
+    let released = false
+    for (let i = 0; i < maxSteps; i++) {
+      sim.step()
+      if (!released) {
+        if (isReleased(sim)) released = true
+        continue
+      }
+      expect(sim.derived.altitude).toBeGreaterThanOrEqual(SITES.launchPad.elevation - 1e-6)
+    }
+    expect(released).toBe(true)
+  })
+
+  it('闩锁不可复位：仍处于 LIFTOFF 阶段内丧失推力、跌回地面时不会被重新钉死', () => {
+    // 关键场景：故意只爬升到 200 m（< 500 m 的 LIFTOFF→PITCH_KICK 门限）就切断推力
+    // ——此时竖直速度约 42 m/s，切断推力后惯性滑升的峰值高度经验证仍留在 500 m
+    // 门限以下（见下面对 peakAltitude 的断言），全程停留在 LIFTOFF 阶段。这正是
+    // "按阶段门控"实现会出错的场景：阶段自始至终都是 LIFTOFF，若约束按阶段而非
+    // 闩锁状态判断，就会把跌落的箭体重新接住。
+    const sim = createSimulation(defaultSimConfig())
+    const maxClimbSteps = Math.round(20 / TIMING.physicsDt)
+    let reachedTarget = false
+    for (let i = 0; i < maxClimbSteps; i++) {
+      sim.step()
+      if (sim.derived.altitude > 200) {
+        reachedTarget = true
+        break
+      }
+    }
+    expect(reachedTarget).toBe(true)
+    expect(sim.state.phase).toBe('LIFTOFF') // 仍在 LIFTOFF 阶段内（200 < 500m 门限）
+
+    // 模拟起飞后丧失推力（不改变 recoveryMode，不触发 reset）
+    sim.updateConfig({ thrustScale: 0 })
+
+    const maxFallSteps = Math.round(60 / TIMING.physicsDt)
+    let wentBelowPad = false
+    let peakAltitude = sim.derived.altitude
+    let leftLiftoffPhase = false
+    for (let i = 0; i < maxFallSteps && sim.stopReason === null; i++) {
+      sim.step()
+      peakAltitude = Math.max(peakAltitude, sim.derived.altitude)
+      if (sim.state.phase !== 'LIFTOFF' && sim.state.phase !== 'TOUCHDOWN' && sim.state.phase !== 'FAILED') {
+        leftLiftoffPhase = true
+      }
+      if (sim.derived.altitude < SITES.launchPad.elevation) {
+        wentBelowPad = true
+        // 闩锁已释放，不应被重新钉死——竖直速度必须非零
+        expect(Math.abs(sim.derived.verticalSpeed)).toBeGreaterThan(1e-6)
+      }
+    }
+
+    // 惯性滑升峰值必须留在 500 m 门限以下、全程没有转出 LIFTOFF 阶段（除了最终
+    // 触地/失败），场景才是"阶段门控会误接住"的那种场景，而不是先转出 LIFTOFF
+    // 再掉回来（那样阶段门控版本反而也会"恰好"正确）。
+    expect(peakAltitude).toBeLessThan(500)
+    expect(leftLiftoffPhase).toBe(false)
+    expect(wentBelowPad).toBe(true)
+    expect(sim.stopReason).not.toBeNull()
+    expect(['TOUCHDOWN', 'FAILED']).toContain(sim.stopReason)
+  })
+
+  it('reset() 复位闩锁：释放之后 reset，再跑一步应重新回到台面保持', () => {
+    const sim = createSimulation(defaultSimConfig())
+    const stepsToRelease = Math.round(0.5 / TIMING.physicsDt)
+    for (let i = 0; i < stepsToRelease; i++) sim.step()
+    expect(isReleased(sim)).toBe(true) // 已释放
+
+    sim.reset()
+    sim.step()
+
+    expect(sim.derived.altitude).toBeCloseTo(SITES.launchPad.elevation, 6)
+    expect(sim.derived.verticalSpeed).toBeCloseTo(0, 6)
   })
 })

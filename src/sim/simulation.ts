@@ -28,7 +28,16 @@ import type {
 } from '@/types'
 import type { TelemetryView } from './telemetry'
 import { createTelemetryStore, formatDecision } from './telemetry'
-import { createEnvironmentModel, createGuidanceFrames, createInitialState, deriveState, makeDerivativeFn } from '@/physics'
+import {
+  altitudeOf,
+  createEnvironmentModel,
+  createGuidanceFrames,
+  createInitialState,
+  deriveState,
+  makeDerivativeFn,
+  siteEciPosition,
+  siteEciVelocity,
+} from '@/physics'
 import { rk4Step, isStateFinite } from '@/core/integrator'
 import { G0, SITES, TIMING } from '@/core/constants'
 import { V, Q } from '@/core/math'
@@ -217,6 +226,13 @@ export function createSimulation(config: SimConfig): Simulation {
   let outcome: FlightOutcome | null = null
 
   /**
+   * 发射台压紧装置：单向闩锁，一旦为 true 永不复位（除了 reset）。
+   * 不按阶段门控——LIFTOFF 阶段跨 0~500 m，按阶段门控会让 400 m 处丧失推力
+   * 掉回地面的箭体被误接住，把本该判坠毁的情形悄悄救下来。
+   */
+  let padHoldReleased = false
+
+  /**
    * 着陆点火判据（注入点 1）。
    *
    * **判据消费的是点火高度而不是点火裕度。** 两者由制导层同一次
@@ -337,6 +353,7 @@ export function createSimulation(config: SimConfig): Simulation {
     failureNote = null
     outcome = null
     ignitionLatched = false
+    padHoldReleased = false
 
     telemetry.reset()
 
@@ -392,7 +409,7 @@ export function createSimulation(config: SimConfig): Simulation {
 
     actuator = updateActuator(actuator, actuatorCmd, TIMING.physicsDt, cfg, state.mRcs)
 
-    const nextState = rk4Step(state, TIMING.physicsDt, makeDerivativeFn(actuator, cfg))
+    let nextState = rk4Step(state, TIMING.physicsDt, makeDerivativeFn(actuator, cfg))
 
     // 数值守护：出现 NaN/Inf 立即停机，记录发生在哪个阶段（用积分前已知的阶段，
     // 此时状态机尚未跑，state.phase 就是失效发生时刻的阶段）。
@@ -402,6 +419,21 @@ export function createSimulation(config: SimConfig): Simulation {
       stopReason = 'NUMERICAL'
       return
     }
+
+    // 发射台压紧装置：点火初期推重比 < 1，自由积分会让箭体从台面往下掉。
+    // 只钉 r/v，姿态与质量继续正常积分。
+    if (!padHoldReleased) {
+      if (altitudeOf(nextState.r) < SITES.launchPad.elevation) {
+        nextState = {
+          ...nextState,
+          r: siteEciPosition(SITES.launchPad, nextState.t),
+          v: siteEciVelocity(SITES.launchPad, nextState.t),
+        }
+      } else {
+        padHoldReleased = true
+      }
+    }
+
     state = nextState
 
     derived = deriveState(state, actuator, cfg, targetSite)
