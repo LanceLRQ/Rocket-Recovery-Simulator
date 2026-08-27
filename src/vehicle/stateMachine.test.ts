@@ -314,6 +314,51 @@ describe('ENTRY_BURN 出门判据（防回归）', () => {
   })
 })
 
+describe('ENTRY_BURN 出门判据 · 注入制导关机动作（防回归）', () => {
+  // 这一组守的是 BOOSTBACK 那次同款缺陷的再入段版本：制导层已经用"把节流打到 0"
+  // 表达了"烧完了"，状态机却仍在自己复述一遍判据（投影速度 / 高度），于是发动机
+  // 关闭之后箭体还要多挂在 ENTRY_BURN 名下十几二十秒才转 AERO_DESCENT。
+  // 实测滞后：RTLS 20.35 s、ASDS 14.90 s，气动段因此少掉同样长的横向修正窗口。
+  const entryBurnDone = { value: false }
+  const sm = () =>
+    createStateMachine(defaultSimConfig(), { entryBurnComplete: () => entryBurnDone.value })
+
+  it('★ 制导关机即退出，不再等高度掉到 40 km', () => {
+    entryBurnDone.value = true
+    // 58 km、1200 m/s：投影速度约 1350，两条兜底判据都远不成立，
+    // 唯一的出口就是制导的关机动作本身。
+    const { phase, events } = sm().update(
+      makeState({ phase: 'ENTRY_BURN', t: 470 }),
+      makeDerived({ altitude: 58_000, speed: 1_200 }),
+    )
+    expect(phase).toBe('AERO_DESCENT')
+    expect(events[0]?.label).toBe('Aero Descent Start')
+  })
+
+  it('★ 注入后投影速度不再是出口——只有制导说完事才算完事', () => {
+    entryBurnDone.value = false
+    // 45 km、900 m/s：投影约 953 < RTLS 门限 1000，未注入时（上一组第二条）
+    // 这一帧就会退出。注入后不退——否则又变回"同一个判据两层各写一遍"。
+    const { phase } = sm().update(
+      makeState({ phase: 'ENTRY_BURN', t: 475 }),
+      makeDerived({ altitude: 45_000, speed: 900 }),
+    )
+    expect(phase).toBe('ENTRY_BURN')
+  })
+
+  it('制导迟迟不关机时，高度安全网仍然兜住，不会带着点火状态烧穿参考高度', () => {
+    entryBurnDone.value = false
+    // 求解器不收敛（burn_duration_max 饱和）时 tBurn 会一直卡在上限、节流永不归零。
+    // 这道闸与 BOOSTBACK 的推进剂闸同性质：是安全网，不是判据，所以要标注出来。
+    const { phase, events } = sm().update(
+      makeState({ phase: 'ENTRY_BURN', t: 480 }),
+      makeDerived({ altitude: 39_000, speed: 1_500 }),
+    )
+    expect(phase).toBe('AERO_DESCENT')
+    expect(events[0]?.label).toContain('高度兜底')
+  })
+})
+
 describe('状态机 ASDS 跳过 BOOSTBACK', () => {
   it('FLIP 完成后直接进入 COAST', () => {
     const config: SimConfig = { ...defaultSimConfig(), recoveryMode: 'ASDS' }

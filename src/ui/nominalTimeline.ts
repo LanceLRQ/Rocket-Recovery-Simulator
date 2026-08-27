@@ -78,10 +78,13 @@ const ARC_LABELS: Record<ArcPhase, string> = {
  * `src/vehicle/falcon9.ts`：`recoveryMode: 'RTLS'`，即引擎默认整定，未加风扰）。
  * 判决 SUCCESS，终止于 TOUCHDOWN。
  *
- * 最近一次重测：加入发射台压紧装置之后（docs/06 E55）。箭体不再在点火期间
- * 下沉 1.17 m，整条弹道随之略微提前，各节点前移 0.14~1.05 s——全部远在 ±15 s
- * 容差内，回归测试不会因此报红；这里刷新只是为了让"实测快照"这个定位名副其实。
- * 旧值：127.65 / 150.41 / 459.12 / 489.57 / 527.59 / 548.27。
+ * 最近一次重测：ENTRY_BURN 改为消费制导层的关机动作之后。**AERO_DESCENT 前移
+ * 20.30 s**（488.80 → 468.50）——这一项独自越过了 ±15 s 容差，正是回归测试该报
+ * 红的情形：主发动机早在 t=468.50（h=57.8 km）就关了，旧判据却要等高度掉到
+ * 40 km 才转阶段，那 20 秒里发动机关着、气动段制导也还没接管。其余节点变化
+ * 在 0.01~0.02 s（LANDING_BURN 527.45 → 527.44、TOUCHDOWN 547.63 → 547.61），
+ * 触地判决仍是 SUCCESS，落点 1.18 → 0.89 m、倾角 2.25° → 2.01°。
+ * 旧值：127.5 / 150.31 / 458.07 / 488.8 / 527.45 / 547.63。
  *
  * LIFTOFF 记 0 是 T+0 的惯例记法，状态机实际相变在 t=0.005（第一个物理步）。
  */
@@ -90,9 +93,9 @@ const RTLS_NOMINAL: Record<(typeof RTLS_ARC_PHASES)[number], number> = {
   MECO: 127.5,
   BOOSTBACK: 150.31,
   ENTRY_BURN: 458.07,
-  AERO_DESCENT: 488.8,
-  LANDING_BURN: 527.45,
-  TOUCHDOWN: 547.63,
+  AERO_DESCENT: 468.5,
+  LANDING_BURN: 527.44,
+  TOUCHDOWN: 547.61,
 }
 
 /**
@@ -104,23 +107,25 @@ const RTLS_NOMINAL: Record<(typeof RTLS_ARC_PHASES)[number], number> = {
  * ASDS 就 OUT_OF_FUEL。
  *
  * ⚠️ **本剖面的判决是 HARD_LANDING，不是 SUCCESS**（这里以前写的是 SUCCESS，
- * 已过期）。触地实测：落点 5.47 m、竖速 0.96 m/s、横速 0.10 m/s、倾角 3.78°、
- * 余料 998 kg——软着陆质量本身没问题，卡的是落点 5.47 略过 5 m 的成功判据，
- * 而在自解算的驳船上"落点"结构上等于不动点迭代的残差。详见
+ * 已过期）。触地实测：落点 3.87 m、竖速 0.95 m/s、横速 1.10 m/s、倾角 3.65°、
+ * 余料 1018 kg——卡的是横速 1.10 越过成功判据要求的 1 m/s。详见
  * `SITES.droneShipSolved` 的注释与 docs/06 E68。**弧上的标称节点与判决无关**，
  * 这份表照样有效。
  *
- * 最近一次重测：加入发射台压紧装置（docs/06 E55）并按新物理重解驳船位置之后。
- * 各节点前移 0.06~2.96 s，全部远在 ±15 s 容差内。
- * 旧值：131.82 / 435.51 / 480.21 / 556.56 / 571.08。
+ * 最近一次重测：ENTRY_BURN 改为消费制导层的关机动作之后。**AERO_DESCENT 前移
+ * 14.88 s**（478.18 → 463.30，理由同 RTLS 那份表），其余节点变化 0.04~0.11 s。
+ * 触地指标同时有增有减：落点 5.47 → 3.87 m（气动段多出近 15 s 修正窗口），
+ * 横速 0.10 → 1.10 m/s（同一个窗口也让横向速度积累更多），判决仍是 HARD_LANDING
+ * 但卡住它的判据从落点换成了横速。
+ * 旧值：131.76 / 432.55 / 478.18 / 554.38 / 569.0。
  */
 const ASDS_NOMINAL: Record<(typeof ASDS_ARC_PHASES)[number], number> = {
   LIFTOFF: 0,
   MECO: 131.76,
   ENTRY_BURN: 432.55,
-  AERO_DESCENT: 478.18,
-  LANDING_BURN: 554.38,
-  TOUCHDOWN: 569.0,
+  AERO_DESCENT: 463.3,
+  LANDING_BURN: 554.42,
+  TOUCHDOWN: 568.89,
 }
 
 /**

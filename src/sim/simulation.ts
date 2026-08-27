@@ -316,6 +316,27 @@ export function createSimulation(config: SimConfig): Simulation {
     return state.mProp <= reserve
   }
 
+  /**
+   * 注入点 5：再入燃烧结束判据。与上面的 `boostbackConverged` 同构——
+   * **取制导层的关机动作，不重新推导判据**。
+   *
+   * `guidance/entry.ts` 每个制导周期反解"还需再烧多久"，`tBurn` 落到 0.05 s 以下
+   * 时把 `engineCount`/`throttle` 一起打到 0（reason 写作"当前速度已满足 40km 处
+   * 限速要求，无需点火"）。那就是"烧完了"的正式表态。
+   *
+   * 状态机原先自己复述这件事（投影速度 < 目标 或 高度 < 40 km），实测滞后
+   * RTLS 20.35 s、ASDS 14.90 s：关机后箭体在近真空里自由落体，速度不降反升
+   * （RTLS 805 → 982 m/s），速度那一支永远够不到，只能等高度掉到 40 km 才转出去。
+   * 这十几二十秒里发动机早已关闭而气动段制导尚未接管，栅格翼的横向修正窗口白丢。
+   *
+   * `command.phase` 必须一并校验：状态机与制导在同一 tick 内的推进次序不保证，
+   * 只看 `throttle === 0` 会读到上一阶段（COAST 全程无动力）残留的指令，
+   * 刚进 ENTRY_BURN 就被判定为"已烧完"。
+   */
+  function entryBurnComplete(): boolean {
+    return command.phase === 'ENTRY_BURN' && command.throttle === 0
+  }
+
   function buildOutcome(): FlightOutcome {
     const verdict = evaluateTouchdown(state, derived)
     const horizontalSpeed = Math.hypot(derived.enuVelocity.x, derived.enuVelocity.y)
@@ -348,6 +369,7 @@ export function createSimulation(config: SimConfig): Simulation {
       mecoPropellantBudget,
       shouldTriggerEntryBurn,
       boostbackConverged,
+      entryBurnComplete,
     })
 
     state = createInitialState(cfg)

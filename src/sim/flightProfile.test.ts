@@ -172,12 +172,71 @@ describe('阶段 3 · 第 6~10 项：完整回收链路', () => {
   })
 })
 
-// 这组要先解算驳船布放（本身就要跑数次全流程），再跑一次正式飞行，是本文件
-// 最慢的一组。慢的是被测对象：ASDS 的目标点不是固定站点，"落点判据"必须建立
-// 在解出来的驳船位置上，否则量的是布放误差而不是制导精度。
-describe('阶段 4 · ASDS 回收链路（docs/06 E40/E44）', { timeout: 120_000 }, () => {
-  const placement = solveDroneShipSite({ ...defaultSimConfig(), recoveryMode: 'ASDS' })
-  const profile = runFlight({ ...defaultSimConfig(), recoveryMode: 'ASDS', droneShipSite: placement.site })
+/**
+ * ⚠️ **这组测试的口径换过一次，换的理由本身就是一条结论（docs/06 E70）。**
+ *
+ * 原先它先调 `solveDroneShipSite` 解出驳船位置、再在那个位置上跑正式飞行，
+ * 全部触地质量断言都挂在解算结果上。那个前提在气动段接管时刻修正之后不再成立：
+ * ENTRY_BURN 改为消费制导层的关机动作后，气动段提前约 15 s 接管，ASDS 的落点
+ * **跟随目标点的增益逼近 1**，而 `solveDroneShipSite` 是不动点迭代——挪驳船、
+ * 落点跟着挪同样多，残差就不再下降。`droneShipPlacement.ts` 的注释预言过这一天：
+ * 「不收敛意味着弹道对目标点存在强反馈……需要换方法而不是多迭代几次」。
+ *
+ * 于是按职责拆成两组：
+ *
+ * - **本组**只管解算器自身的状态，如实断言"迭代已失效"，是一个债务标记。
+ * - 下一组用**固定驳船坐标**量触地质量——这正是 `SITES.droneShipSolved` 注释
+ *   自己给的正确口径（"要量真正的 ASDS 制导精度，得用一个不随弹道调整的固定
+ *   驳船位置"）。挂在自解算位置上时，量到的一直是迭代的收敛程度而非制导精度。
+ */
+describe('阶段 4 · ASDS 驳船布放解算器已失效（docs/06 E70）', { timeout: 120_000 }, () => {
+  /**
+   * ⚠️ **这条绿不代表系统是好的，它是一个债务标记。**
+   *
+   * 断言的是当前的失败状态：把容差收到与落点判据同量级（腿距 9 m）之后，迭代
+   * 在上限内不收敛，且残差停在腿距之上——不是"收敛得慢"，是根本不再收敛。实测：
+   *
+   *   容差 100 / 30 m       → 1 次迭代即自称收敛，残差 20.50 m（容差比判据松 2 倍以上）
+   *   容差 10 / 5 / 3 / 1 m → 20 次全部未收敛，残差一律停在 14.26 m
+   *
+   * 落点跟随增益实测（以 `SITES.droneShipSolved` 为锚点沿东向平移驳船，
+   * 量落点在锚点系里的绝对东向坐标）：
+   *
+   *   平移 −50 → −54.00 m ·  −20 → −22.34 ·  0 → −3.18 ·  +20 → +16.22 ·  +50 → +45.01
+   *
+   * 斜率 0.99。箭体几乎完全跟着目标点走，这对制导是能力**提升**（同口径下落点
+   * 从 5.47 收到 3.87 m），但它同时让不动点迭代这个布放方法失去前提。
+   *
+   * 修好布放方法之后这条会红——那正是它该做的事：届时把它改回断言收敛。
+   */
+  it('★ 收紧到腿距量级的容差下不动点迭代不收敛（落点跟随目标点的增益≈1）', () => {
+    const missLimit = FALCON9.landingLegs.span / 2
+    const tight = solveDroneShipSite(
+      { ...defaultSimConfig(), recoveryMode: 'ASDS' },
+      { tolerance: missLimit, maxIterations: 20 },
+    )
+    const detail = `实测 ${tight.iterations} 次迭代，残差 ${tight.residual.toFixed(2)} m，converged=${tight.converged}`
+    expect(tight.converged, `${detail}——布放方法若已修好，请把本条改回断言收敛`).toBe(false)
+    expect(tight.residual, detail).toBeGreaterThan(missLimit)
+  })
+})
+
+/**
+ * ASDS 的触地质量验收，口径是**固定驳船坐标**（`defaultSimConfig()` 原样切到
+ * ASDS，即 `SITES.droneShipSolved`，不做任何解算）。
+ *
+ * 用固定坐标有两重理由：
+ *
+ * 1. 这是量制导精度的唯一正确口径。挂在自解算的驳船上时，`targetMiss` 在结构上
+ *    等于不动点迭代的残差（见 `droneShipPlacement.ts` 的注释），量的是解算器
+ *    收敛到哪一步，不是制导做得多好；而那个解算器现在已经不收敛（上一组）。
+ * 2. 这条路径同时守住 `SITES.droneShipSolved` 这个预置常量：用户一进界面切 ASDS
+ *    直接跑走的就是它，一旦被改回 `null`（回退到 `SITES.droneShip` 固定典型值，
+ *    下程失配 178 km）或者坐标被改坏，落点会是几十到几百公里量级，必然
+ *    MISSED_TARGET / OUT_OF_FUEL，本组立刻报红。
+ */
+describe('阶段 4 · ASDS 触地质量（固定驳船坐标口径，docs/06 E40/E44）', { timeout: 60_000 }, () => {
+  const profile = runFlight({ ...defaultSimConfig(), recoveryMode: 'ASDS' })
 
   it('状态机走完全部回收阶段（ASDS 不做返场燃烧，无 BOOSTBACK）', () => {
     const required = ['COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'LEG_DEPLOY'] as const
@@ -192,36 +251,21 @@ describe('阶段 4 · ASDS 回收链路（docs/06 E40/E44）', { timeout: 120_00
   })
 
   /**
-   * ⚠️ **这条原本断言"落点 < 5 m"，但它量的从来不是制导精度。**
+   * ⚠️ 判据是腿距（`span/2 = 9 m`，超出即 MISSED_TARGET）而**不是**成功判据的 5 m。
    *
-   * `solveDroneShipSite` 是把驳船挪到"箭体会落到的地方"，所以在自解算的驳船上，
-   * `targetMiss` 在结构上**就等于**该不动点迭代的残差（`droneShipPlacement.ts`
-   * 的注释里已经把这件事写明并给过逐位吻合的表）。而解算器的默认容差是 100 m，
-   * 比 5 m 的成功判据松 20 倍——基线那个 3.83 m 只是迭代走一步后碰巧落在 5 的
-   * 好的一侧，压紧装置修正（E55）把弹道挪了一点，它就变成 5.47，落到坏的一侧。
-   *
-   * 收紧容差并不单调变好，实测：容差 3 m → 11 次迭代残差 2.95、但横速涨到 1.23；
-   * 容差 1 m → 25 次未收敛残差 3.69、横速 0.45。挑一个碰巧能让判决变绿的容差
-   * 是拿旋钮凑结果，没有这么做。
-   *
-   * 所以这条改成断言两件**它真正在量**的事：解算器给出的是它自己声称的收敛解，
-   * 且箭体确实落在着陆腿的落脚范围内（脱靶判据 `span/2 = 9 m`，超出即 MISSED_TARGET）。
-   * 真正该盯的横向余量问题登记在 docs/06 E68。
+   * 5 m 那条留给 `evaluateTouchdown`，这里要守的是"箭体落在驳船上"这件更粗、
+   * 但也更稳健的事——它同时兼任守住 `SITES.droneShipSolved` 预置常量的职责
+   * （见本组头部注释第 2 点），那个职责只需要几十公里量级的灵敏度。
    */
-  it('★ 落点即解算残差，且箭体落在腿距内', () => {
-    expect(profile.outcome).not.toBeNull()
-    expect(
-      placement.converged,
-      `解算器自称未收敛，残差 ${placement.residual.toFixed(2)} m`,
-    ).toBe(true)
-
-    const miss = profile.outcome!.targetMiss
-    // 结构等价：同一趟弹道的落点偏差与布放残差是同一个量
-    expect(miss, `落点 ${miss.toFixed(3)} m 与解算残差 ${placement.residual.toFixed(3)} m 不吻合`)
-      .toBeCloseTo(placement.residual, 2)
-
+  it('★ 落点在腿距内（兼守 SITES.droneShipSolved 预置常量）', () => {
+    expect(profile.outcome, '未产生终局').not.toBeNull()
+    const o = profile.outcome!
     const missLimit = FALCON9.landingLegs.span / 2
-    expect(miss, `实测 ${miss.toFixed(2)} m，腿距上限 ${missLimit} m`).toBeLessThan(missLimit)
+    expect(
+      o.targetMiss,
+      `实测 ${o.verdict}：落点 ${o.targetMiss.toFixed(2)} m，腿距上限 ${missLimit} m——` +
+        `droneShipSite 默认值是否被改回 null 或改坏？`,
+    ).toBeLessThan(missLimit)
   })
 
   it('★ 触地姿态角 < 5°——ASDS 长期卡在这一条，直到补上触地关机通路才通过', () => {
@@ -234,18 +278,18 @@ describe('阶段 4 · ASDS 回收链路（docs/06 E40/E44）', { timeout: 120_00
    * ⚠️ **这条原本断言 SUCCESS，现在只断言"判决不退化"，是有意为之。**
    *
    * ASDS 的 SUCCESS 一直是运气。E53 当初就记过"把驳船站点平移 ±10 m 足以让
-   * 判决在 SUCCESS 与 HARD_LANDING 之间翻转"，但那时把它当成一条余量薄的断言
-   * 留着了。E55（发射台压紧装置）修正后重新测量，翻转比想象的更剧烈——驳船
-   * 位置在几十米内移动，触地横速在 **0.10 ~ 1.77 m/s** 之间摆（判据 < 1）：
+   * 判决在 SUCCESS 与 HARD_LANDING 之间翻转"。E70 沿东向平移驳船重新扫过一遍，
+   * 结论不变——横速在判据 1 m/s 两侧来回穿：
    *
-   *   驳船位置                    落点      横速     判决
-   *   容差 100/10 m 解出的点      5.47 m   0.10    HARD_LANDING（落点超标）
-   *   容差 3 m 解出的点           2.95 m   1.23    HARD_LANDING（横速超标）
-   *   容差 1 m（未收敛）解出的点   3.49 m   0.45    SUCCESS
+   *   平移 −50 m → 横速 0.18 → SUCCESS
+   *   平移 −20 m → 横速 1.69 → HARD_LANDING
+   *   平移   0 m → 横速 1.10 → HARD_LANDING
+   *   平移 +20 m → 横速 0.86 → SUCCESS
+   *   平移 +50 m → 横速 0.26 → HARD_LANDING（落点 6.09 越过成功判据的 5 m）
    *
-   * 也就是说 SUCCESS 与否取决于不动点迭代**恰好停在哪一步**，而不是制导做得
-   * 多好。断言一个由米级抖动决定的复合判决，等于把一条随机结果写成验收标准：
-   * 它绿的时候不证明系统对，红的时候也不指向真正的缺陷。
+   * 也就是说 SUCCESS 与否取决于驳船恰好停在哪几十米，而不是制导做得多好。
+   * 断言一个由米级抖动决定的复合判决，等于把一条随机结果写成验收标准：它绿的
+   * 时候不证明系统对，红的时候也不指向真正的缺陷。
    *
    * 所以这条降级为断言**稳健的那部分**：判决不能退化成坠毁/倾覆/脱靶/燃料耗尽。
    * 软着陆质量本身确实是稳健的——竖速、倾角、余料三项各有独立断言且余量都很厚。
@@ -270,41 +314,6 @@ describe('阶段 4 · ASDS 回收链路（docs/06 E40/E44）', { timeout: 120_00
     expect(profile.outcome).not.toBeNull()
     const left = profile.outcome!.propellantRemaining
     expect(left, `实测 ${left.toFixed(0)} kg`).toBeGreaterThan(500)
-  })
-})
-
-/**
- * 上面那组测试显式调用了 `solveDroneShipSite` 再把解出的站点塞进配置——它验证
- * 的是"解算器本身有效"，不会因为有人把 `defaultSimConfig()` 的默认站点改回
- * `null` 或改坏而变红。这里单独锁住：不做任何解算，原样调用
- * `defaultSimConfig()` 切到 ASDS 就必须是 SUCCESS。用户一进界面切 ASDS 直接跑
- * 就是这条路径；`droneShipSite` 一旦被改回 `null`（回退到 `SITES.droneShip`
- * 固定典型值，下程失配 178 km）或者 `SITES.droneShipSolved` 被改坏，这条测试
- * 会立刻报错，而不必等到有人手动切面板去发现。
- */
-describe('阶段 4 · 默认配置开箱即落到驳船上（ASDS）', { timeout: 60_000 }, () => {
-  /**
-   * ⚠️ 这条原本断言 SUCCESS，现在断言"落在驳船上"，理由与上面那条相同：
-   * ASDS 的 SUCCESS 由米级抖动决定（见 E68），而这条测试真正的职责是**守住
-   * `SITES.droneShipSolved` 这个预置常量没被改坏**——上面那段注释写的就是它。
-   * 干这件事只需要判"箭体落在驳船上"：预置解一旦被改回 `null`（回退到
-   * `SITES.droneShip` 固定典型值，下程失配 178 km）或者被改坏，落点会是几十到
-   * 几百公里量级，必然 MISSED_TARGET / OUT_OF_FUEL，这条立刻报红。
-   * 断言 SUCCESS 对这个职责是过度要求，还把它绑上了一个随机翻转的判决。
-   */
-  it('★ defaultSimConfig() 不经解算直接切 ASDS 就落在驳船腿距内', () => {
-    const config = defaultSimConfig()
-    config.recoveryMode = 'ASDS'
-    const profile = runFlight(config)
-    expect(profile.outcome, '未产生终局').not.toBeNull()
-    const o = profile.outcome!
-    const missLimit = FALCON9.landingLegs.span / 2
-    const detail =
-      `实测 ${o.verdict}：落点 ${o.targetMiss.toFixed(2)} m、` +
-      `竖速 ${o.verticalSpeed.toFixed(2)}、横速 ${o.horizontalSpeed.toFixed(2)} m/s——` +
-      `droneShipSite 默认值是否被改回 null 或改坏？`
-    expect(o.targetMiss, detail).toBeLessThan(missLimit)
-    expect(['SUCCESS', 'HARD_LANDING'], detail).toContain(o.verdict)
   })
 })
 

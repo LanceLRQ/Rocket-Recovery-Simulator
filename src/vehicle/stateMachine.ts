@@ -46,6 +46,14 @@ export interface StateMachineOptions {
    * 下游 ZEM/ZEV 制导试图横向机动这个距离，必然失败。
    */
   boostbackConverged?: () => boolean
+  /**
+   * 再入燃烧结束判据（ENTRY_BURN → AERO_DESCENT）。语义与 `boostbackConverged`
+   * 完全同构：**取制导层的关机动作（`throttle === 0`），不在状态机里重新推导**。
+   *
+   * 未提供时退回下方 case 'ENTRY_BURN' 的投影速度 / 参考高度判据，保证状态机
+   * 单独可测。
+   */
+  entryBurnComplete?: () => boolean
 }
 
 export interface StateMachine {
@@ -307,6 +315,31 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
         }
 
         case 'ENTRY_BURN': {
+          // ---- 接线后的正常出口：制导层说烧完了 ----
+          //
+          // 与 BOOSTBACK 同款的教训（见 sim/simulation.ts 的 boostbackConverged）：
+          // **同一个判据不要在两层各写一遍**。制导层解出"还需再烧 t_burn 秒"，
+          // t_burn 归零时它把节流打到 0，那就是"我烧完了"的正式表态；状态机照着
+          // 这个动作走即可，不必也不该复述它的推理。
+          //
+          // 下面那套投影速度 / 参考高度的判据就是那份复述，代价实测量到过：
+          // 主发动机关闭后箭体仍挂在 ENTRY_BURN 名下 **RTLS 20.35 s、ASDS 14.90 s**，
+          // 全靠 `altitude < 40 km` 那一支才转出去（速度支在 ASDS 上从未成立过，
+          // 见下方口径债务说明；RTLS 则因为关机后在近真空里自由落体、速度反而
+          // 从 805 涨回 982，同样够不到门限）。这段空转期里发动机早已关闭、气动段
+          // 制导却还没接管，等于白白丢掉十几二十秒的栅格翼横向修正窗口。
+          const complete = options.entryBurnComplete
+          if (complete) {
+            if (complete()) return goTo('AERO_DESCENT', 'Aero Descent Start')
+            // 高度安全网：制导若因求解器不收敛（burn_duration_max 饱和）始终不关机，
+            // 箭体也不该带着 3 台机烧穿参考高度。与 BOOSTBACK 的推进剂闸同性质——
+            // 是兜底，不是判据，所以标签要标出来，免得看事件流时误以为是正常出口。
+            if (derived.altitude < ENTRY_REFERENCE_ALTITUDE) {
+              return goTo('AERO_DESCENT', 'Aero Descent Start (高度兜底)')
+            }
+            break
+          }
+
           // ⚠️ 出门判据必须与进门判据**同口径**——都比较"投影到参考高度的速度"，
           // 不能一端用投影、另一端用瞬时。
           //
