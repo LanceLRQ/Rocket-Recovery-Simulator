@@ -292,9 +292,20 @@ export function createParamEditorPanel(
     requestAnimationFrame(() => {
       const result = callbacks.onSolveDroneShipPlacement()
       config = { ...config, droneShipSite: result.site }
-      droneStatus.textContent = result.converged
-        ? `${describeDroneSite()}（残差 ${result.residual.toFixed(0)} m）`
-        : `${describeDroneSite()}（未收敛，残差 ${(result.residual / 1000).toFixed(1)} km）`
+      // 三种结局要分开说，因为它们对用户的含义完全不同：
+      //   收敛   —— 达标了
+      //   停滞   —— 触到残差地板（制导稳态偏差，docs/06 E70），解**可用**且已是
+      //             全程最优，再解也不会更好。残差是米级，按 km 显示会变成
+      //             "0.0 km"，还会被"未收敛"三个字误导成失败。
+      //   未收敛 —— 迭代次数用尽，残差通常还是公里级，解不可用。
+      const where = describeDroneSite()
+      if (result.converged) {
+        droneStatus.textContent = `${where}（残差 ${result.residual.toFixed(0)} m）`
+      } else if (result.stalled) {
+        droneStatus.textContent = `${where}（已达残差地板 ${result.residual.toFixed(1)} m）`
+      } else {
+        droneStatus.textContent = `${where}（未收敛，残差 ${(result.residual / 1000).toFixed(1)} km）`
+      }
       droneButton.disabled = config.recoveryMode !== 'ASDS'
     })
   })

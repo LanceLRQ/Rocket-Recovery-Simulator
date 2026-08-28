@@ -209,14 +209,20 @@ describe('阶段 4 · ASDS 驳船布放解算器已失效（docs/06 E70）', { t
    *
    * 修好布放方法之后这条会红——那正是它该做的事：届时把它改回断言收敛。
    */
-  it('★ 收紧到腿距量级的容差下不动点迭代不收敛（落点跟随目标点的增益≈1）', () => {
+  it('★ 收紧到腿距量级的容差下不动点迭代触到残差地板（落点跟随目标点的增益≈1）', () => {
     const missLimit = FALCON9.landingLegs.span / 2
     const tight = solveDroneShipSite(
       { ...defaultSimConfig(), recoveryMode: 'ASDS' },
       { tolerance: missLimit, maxIterations: 20 },
     )
-    const detail = `实测 ${tight.iterations} 次迭代，残差 ${tight.residual.toFixed(2)} m，converged=${tight.converged}`
-    expect(tight.converged, `${detail}——布放方法若已修好，请把本条改回断言收敛`).toBe(false)
+    const detail =
+      `实测 ${tight.iterations} 次迭代，残差 ${tight.residual.toFixed(2)} m，` +
+      `converged=${tight.converged} stalled=${tight.stalled}`
+
+    expect(tight.converged, `${detail}——制导稳态偏差若已消除，请把本条改回断言收敛`).toBe(false)
+    // 停滞而非迭代用尽：残差不再改善，再给多少次都没用。这一条把"原理上收不了"
+    // 与"次数给少了"区分开——后者只要调大 maxIterations 就能变绿，前者不能。
+    expect(tight.stalled, `${detail}——若变成迭代用尽，说明地板行为变了，需重查 E70`).toBe(true)
     expect(tight.residual, detail).toBeGreaterThan(missLimit)
   })
 })

@@ -102,3 +102,49 @@ describe('solveDroneShipSite', { timeout: 60_000 }, () => {
     expect(north70.latitude).toBeGreaterThan(solved.site.latitude)
   })
 })
+
+/**
+ * 不动点迭代有一个**残差地板**，地板高度是制导的稳态偏差（docs/06 E70）。
+ *
+ * 迭代找的是"落点 = 驳船"这个不动点，而 ASDS 的落点恒在驳船西南数米处——驳船挪到
+ * 哪儿，箭体都差这么多，方程在小尺度上**无解**。实测从 `droneShipSolved` 起步的
+ * 十步轨迹（站点位移相对起点，残差单位 m）：
+ *
+ *   步 0  ( +0.0,  +0.0)  3.87
+ *   步 4  (−11.6,  −8.0)  2.80  ← 全程最优
+ *   步 5  (−13.9,  −9.6)  5.63  ← 跳回去了，此后再没回到 2.80
+ *   步 9  (−30.8, −21.3)  4.31
+ *
+ * 迭代不是停在地板上，是**带着驳船往西南漂**：每步朝落点方向挪一点，落点跟着走。
+ * 跑满 20 步会漂到几百米外，那里的稳态偏差更大（实测残差反而升到 14.26 m）。
+ *
+ * 所以本组守两件事：残差不再改善时要停下来，且要交出**全程最优**的那个站点。
+ */
+describe('solveDroneShipSite · 残差地板与停滞（docs/06 E70）', { timeout: 180_000 }, () => {
+  // tolerance: 0 让绝对容差永不满足，把停止判据的职责完全交给停滞检测；
+  // seed 取已解好的位置，省掉从 297 km 外收敛过来的那几趟仿真。
+  const stalled = solveDroneShipSite(asdsConfig(), {
+    tolerance: 0,
+    maxIterations: 12,
+    stallLimit: 1,
+    seed: SITES.droneShipSolved,
+  })
+
+  it('★ 残差不再改善时停止迭代，而不是把驳船一路拖走', () => {
+    expect(stalled.converged, '容差为 0，不可能达标收敛').toBe(false)
+    expect(stalled.stalled, `实测 ${stalled.iterations} 次迭代后 stalled=${stalled.stalled}`).toBe(true)
+    // 停滞检测生效的证据：远早于迭代上限就停了
+    expect(stalled.iterations).toBeLessThan(12)
+  })
+
+  it('★ 交出的是全程最优站点，不是最后一次迭代的站点', () => {
+    // 结构性要求：返回的 residual 必须真的属于返回的 site。原实现在不收敛路径上
+    // 返回的是"挪动前测得的残差"配"挪动后的站点"，两者根本不是一对。
+    const actual = missOf(asdsConfig({ droneShipSite: stalled.site }))
+    expect(actual, `返回站点实测落点 ${actual.toFixed(2)} m，但报告残差 ${stalled.residual.toFixed(2)} m`)
+      .toBeCloseTo(stalled.residual, 2)
+
+    // 且它确实优于起点——起点 3.87 m 是轨迹表里的第 0 步
+    expect(stalled.residual).toBeLessThan(3.87)
+  })
+})

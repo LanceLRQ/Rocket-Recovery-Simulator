@@ -28,6 +28,7 @@ function makeCallbacks(overrides: Partial<UiCallbacks> = {}): UiCallbacks {
       residual: 33,
       iterations: 3,
       converged: true,
+      stalled: false,
     })),
     ...overrides,
   }
@@ -145,6 +146,7 @@ describe('参数面板 · 任务剖面', () => {
         residual: 12_345,
         iterations: 6,
         converged: false,
+        stalled: false,
       })),
     })
     const panel = mount({ ...defaultSimConfig(), recoveryMode: 'ASDS' }, callbacks)
@@ -155,6 +157,35 @@ describe('参数面板 · 任务剖面', () => {
     const status = row.querySelector('.ui-field__value') as HTMLElement
     expect(status.textContent).toContain('未收敛')
     expect(status.textContent).toContain('12.3 km')
+  })
+
+  /**
+   * 停滞与未收敛都是 `converged: false`，但对用户的含义相反：停滞是"已经到
+   * 残差地板了，这个解可用且已是全程最优"（docs/06 E70），未收敛是"迭代次数
+   * 用尽，解不可用"。
+   *
+   * 这条同时守住一个显示 bug：停滞时残差是**米级**，走未收敛那条 km 分支会
+   * 显示成"未收敛，残差 0.0 km"——数值被抹平，语义还反了。
+   */
+  it('解算停滞时按米级显示残差地板，不说成未收敛', async () => {
+    const callbacks = makeCallbacks({
+      onSolveDroneShipPlacement: vi.fn(() => ({
+        site: SOLVED_SITE,
+        residual: 2.8,
+        iterations: 5,
+        converged: false,
+        stalled: true,
+      })),
+    })
+    const panel = mount({ ...defaultSimConfig(), recoveryMode: 'ASDS' }, callbacks)
+    const row = fieldByLabel(panel.element, '驳船布放')
+    ;(row.querySelector('button') as HTMLButtonElement).click()
+    await nextFrame()
+
+    const status = row.querySelector('.ui-field__value') as HTMLElement
+    expect(status.textContent).toContain('残差地板 2.8 m')
+    expect(status.textContent).not.toContain('未收敛')
+    expect(status.textContent).not.toContain('km')
   })
 
   it('setCameraMode 只改下拉显示值，不触发 onCameraChange（防止和按键组回环）', () => {

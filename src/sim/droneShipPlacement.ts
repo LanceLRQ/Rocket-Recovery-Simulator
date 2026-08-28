@@ -7,17 +7,38 @@
  * 横向只有 6 km；这不是制导缺陷，调任何增益都修不掉。
  *
  * 解法是不动点迭代：拿当前候选站点跑一次全流程，读触地点相对该站点的 ENU 偏移，
- * 把站点按这个偏移平移，重复到偏移收敛。收敛很快，因为 ASDS 剖面对目标点几乎
- * 不敏感——不做返场燃烧，气动下降段的纠偏权能是千米量级（见 docs/06 对
- * `aLatMax` 的核算），弹道基本是弹道式的。实测：
+ * 把站点按这个偏移平移，重复到偏移收敛。大尺度上收敛很快——几百公里的下程失配
+ * 一两步就吃掉了：
  *
  *   迭代 0（固定默认值）  偏移 297.867 km
  *   迭代 1               偏移   4.181 km
  *   迭代 2               偏移   0.331 km
- *   迭代 3               偏移   0.033 km  ← 收敛
  *
  * 收敛点在下程约 699 km，正好落在真实 GTO 任务 600~700 km 的布放带内——这是
  * 一条独立的合理性佐证：解算器没有被某个建模错误带到物理上荒谬的地方。
+ *
+ * ---
+ *
+ * ⚠️ **小尺度上这个迭代不收敛，而且原理上收不了（docs/06 E70）。**
+ *
+ * 迭代找的是"落点 = 驳船"这个不动点。气动段接管时刻修正之后（ENTRY_BURN 改为
+ * 消费制导层的关机动作），ASDS 的落点**跟随目标点的增益逼近 1**——实测沿东向平移
+ * 驳船 −50/−20/0/+20/+50 m，落点绝对位置跟着走 −54.00/−22.34/−3.18/+16.22/+45.01，
+ * 斜率 0.99。落点恒在驳船西南数米处，驳船挪到哪儿箭体都差这么多。
+ *
+ * 也就是说那几米是**制导的稳态偏差**，不是布放误差，方程 `L(x) = x` 无解。继续
+ * 迭代不会收敛，只会带着驳船顺着偏移方向漂：
+ *
+ *   步 0  (  +0.0,  +0.0)  3.87 m
+ *   步 4  ( −11.6,  −8.0)  2.80 m  ← 全程最优
+ *   步 5  ( −13.9,  −9.6)  5.63 m  ← 跳回去了
+ *   步 9  ( −30.8, −21.3)  4.31 m
+ *
+ * 跑满 20 步会漂到几百米外，那里稳态偏差更大（残差反升到 14.26 m）。
+ *
+ * 所以停止判据不能只有绝对容差：容差设松了白留误差，设紧了就一路漂。这里同时
+ * 用"残差不再改善即停"（`stallLimit`）兜住地板，并且**交出全程最优的站点**——
+ * 残差沿轨迹不单调，最后一次未必最好。
  */
 
 import type { GeodeticSite, SimConfig } from '@/types'
@@ -31,11 +52,24 @@ const MAX_STEPS = 400_000
 
 export interface DroneShipPlacementResult {
   site: GeodeticSite
-  /** 最后一次迭代的残余落点偏移 (m) */
+  /**
+   * `site` 的残余落点偏移 (m)。
+   *
+   * ⚠️ 与 `site` **配对**：拿 `site` 再跑一趟全流程，落点偏差就是这个数。这一点
+   * 曾经不成立——不收敛时返回的是"挪动前测得的残差"配"挪动后的站点"，两者不是
+   * 一对，调用方据此判断解的好坏会被误导。
+   */
   residual: number
   iterations: number
   /** 是否在迭代上限内收敛到 tolerance 以内 */
   converged: boolean
+  /**
+   * 是否因**残差不再改善**而提前停止（已触到地板，见 `solveDroneShipSite` 的说明）。
+   *
+   * 与 `converged: false` 的另一种情形（迭代次数用尽）区分开：停滞意味着再迭代也
+   * 没用，交出的已经是这条轨迹上最好的站点；次数用尽则可能只是给少了。
+   */
+  stalled: boolean
 }
 
 export interface DroneShipPlacementOptions {
@@ -45,6 +79,14 @@ export interface DroneShipPlacementOptions {
   maxIterations?: number
   /** 迭代起点，默认 `SITES.droneShip` */
   seed?: GeodeticSite
+  /**
+   * 连续多少步没有刷新最优残差就判定停滞并停止，默认 2。
+   *
+   * 取 2 而不是 1，是因为残差沿轨迹不是单调的（实测第 5 步跳高、第 6~9 步又
+   * 缓降），允许一步的回升可以越过这种局部抖动；连着两步都没起色，就是真的
+   * 到地板了。
+   */
+  stallLimit?: number
 }
 
 /**
@@ -79,30 +121,28 @@ function impactOffset(config: SimConfig, site: GeodeticSite): { east: number; no
  * `createSimulation` 或 `defaultSimConfig`——由调用方显式解一次、把结果填进
  * `SimConfig.droneShipSite` 再复用。
  *
- * 迭代不收敛时如实返回 `converged: false` 与当前最好的站点，不静默当成成功：
- * 不收敛意味着弹道对目标点存在强反馈（例如未来给 ASDS 也加上返场/大范围
- * divert），那时这个不动点迭代的前提就不成立了，需要换方法而不是多迭代几次。
+ * 三种结局都如实返回，不把任何一种静默当成成功：
+ *
+ * - `converged` —— 残差达到调用方给的 `tolerance`。
+ * - `stalled` —— 残差不再改善，触到地板（见文件头）。返回的是**全程最优**站点，
+ *   再迭代不会更好。
+ * - 两者皆 false —— 迭代次数用尽，可能只是给少了，解未必可用。
  *
  * ---
  *
  * ⚠️ **`residual` 在结构上等于最终的"落点偏差"，两者不是独立的两个量。**
  *
  * 本函数把驳船挪到"箭体会落到的地方"，`residual` 是挪完之后箭体离它还有多远；
- * 而 ASDS 的落点判据量的正是同一件事。实测逐位吻合：
+ * 而 ASDS 的落点判据量的正是同一件事。所以**"ASDS 落点 3.87 m"读出来的是这个
+ * 不动点迭代停在哪一步，不是制导精度**（docs/06 E38/E53/E70）。要量真正的 ASDS
+ * 制导精度，得用一个不随弹道调整的固定驳船位置——`flightProfile.test.ts` 的
+ * "ASDS 触地质量"那一组就是这么做的。
  *
- * | 容差 | 迭代 | 布放残差 | 最终落点 |
- * |---|---|---|---|
- * | 100 / 30 / 10 m | 1 | 3.83 m | 3.83 m |
- * | 3 m | 4 | 2.92 m | 2.92 m |
- * | 1 m | 20（未收敛） | 1.33 m | 1.29 m |
- *
- * 所以**"ASDS 落点 3.83 m"读出来的是这个不动点迭代的收敛程度，不是制导精度**
- * （docs/06 E38/E53）。要量真正的 ASDS 制导精度，得用一个不随弹道调整的固定
- * 驳船位置，那要求制导具备相应的 divert 权能——是另一件事。
- *
- * 默认容差 100 m 看着很松，但实测**默认种子站点第一次迭代就落到 3.83 m**，
- * 收紧到 10 m 逐位无差别（同样 1 次迭代）。E38 当初记的"100 m 量级地板"在
- * 当前弹道下并不存在，不必为此调参数。
+ * ⚠️ 这里曾经记过一张"容差 100/3/1 m 各解出多少"的表，并据此断言"E38 记的
+ * 100 m 量级地板在当前弹道下并不存在，不必为此调参数"。**那个结论已被推翻**：
+ * 地板确实存在，只是当时的弹道下它低于当时的容差、没有显形。当前地板约 2.8 m
+ * （文件头有完整迭代轨迹），成因是制导稳态偏差而不是解算器精度。旧表的数值
+ * 一并作废——它是在气动段接管时刻修正之前测的。
  */
 export function solveDroneShipSite(
   config: SimConfig,
@@ -110,17 +150,39 @@ export function solveDroneShipSite(
 ): DroneShipPlacementResult {
   const tolerance = options.tolerance ?? 100
   const maxIterations = options.maxIterations ?? 6
+  const stallLimit = options.stallLimit ?? 2
   let site = options.seed ?? (SITES.droneShip as GeodeticSite)
 
-  let residual = Number.POSITIVE_INFINITY
+  // 全程最优而非最后一次：残差沿轨迹**不单调**，迭代越多不代表站点越好。
+  let bestSite = site
+  let bestResidual = Number.POSITIVE_INFINITY
+  let sinceImprovement = 0
   let iterations = 0
 
   for (; iterations < maxIterations; iterations++) {
     const offset = impactOffset(config, site)
-    residual = Math.hypot(offset.east, offset.north)
-    if (residual < tolerance) return { site, residual, iterations, converged: true }
+    const residual = Math.hypot(offset.east, offset.north)
+
+    if (residual < bestResidual) {
+      bestSite = site
+      bestResidual = residual
+      sinceImprovement = 0
+    } else {
+      sinceImprovement++
+    }
+
+    // 达标即停。这一支返回的是**当前**站点而非历史最优：当前站点已经满足调用方
+    // 提出的容差，交一个更早的、残差更小但仍在同一量级的站点没有意义。
+    if (residual < tolerance) {
+      return { site, residual, iterations, converged: true, stalled: false }
+    }
+
+    if (sinceImprovement >= stallLimit) {
+      return { site: bestSite, residual: bestResidual, iterations, converged: false, stalled: true }
+    }
+
     site = offsetSite(site, offset.east, offset.north)
   }
 
-  return { site, residual, iterations, converged: false }
+  return { site: bestSite, residual: bestResidual, iterations, converged: false, stalled: false }
 }

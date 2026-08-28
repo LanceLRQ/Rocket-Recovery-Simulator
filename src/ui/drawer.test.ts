@@ -158,6 +158,7 @@ function makeCallbacks(): UiCallbacks {
       residual: 33,
       iterations: 3,
       converged: true,
+      stalled: false,
     })),
   }
 }
