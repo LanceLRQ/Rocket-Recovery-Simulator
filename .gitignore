@@ -46,3 +46,8 @@ coverage/
 #
 # ⚠️ 再往 docs/references/ 加原文前，先核 abs 页底部的许可证（docs/07 §6 有清单）。
 docs/references/arXiv-2604.23013-lander-propulsion-gnc-framework.pdf
+# 它的全文中文翻译是演绎作品，许可证限制同原文，同样不入库。
+docs/references-zh/arXiv-2604.23013-lander-propulsion-gnc-framework.md
+
+# CodeGraph 本地索引（每台机器各自生成）
+.codegraph/
