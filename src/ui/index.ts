@@ -71,6 +71,8 @@ export interface UiCallbacks {
   /** 单步推进一小段仿真时间（controlBar.STEP_SECONDS）。仅在暂停时可触发。 */
   onStep(): void
   onCameraChange(mode: CameraMode): void
+  /** 夜间模式开关（设置抽屉"光照"下拉）：true = 夜间。 */
+  onNightModeChange(night: boolean): void
   /**
    * 按当前配置解算 ASDS 驳船布放位置，应用到仿真，并把结果回传给面板显示。
    *

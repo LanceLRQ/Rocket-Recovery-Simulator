@@ -10,13 +10,43 @@ import * as THREE from 'three'
 import type { GeodeticSite, RecoveryMode } from '@/types'
 import { EARTH, SITES } from '@/core/constants'
 import { preciseGeodeticOffsetEnu, enuToThreeVector3, type PreciseGeodeticOffsetEnu } from './adapters'
-import { NOZZLE_GROUND_GAP } from './rocket'
+import { buildLaunchComplex } from './launchComplex'
+import { buildCoastMaskTexture, COAST_MASK_RANGE_M } from './coastline'
+import { buildLandingZone } from './landingZone'
+import { buildDroneShip } from './droneShip'
+import { OCEAN_WAVES_GLSL, oceanNormalChunk } from './ocean'
+import { applySiteNightMode } from './siteLighting'
+import { CLOUD_DENSITY_GLSL, CLOUD_UNIFORMS, cloudShadowChunk } from './clouds'
+
+/**
+ * 地球网格整体下沉量 (m)：球半径取 `R − 本值`，球心不动（辉光壳与之同心，见 sky.ts）。
+ *
+ * 球体是 96×96 的折面，**北极顶点恰好落在 ENU 原点（着陆点）**。折面只会低于真实
+ * 球面（弦在弧下方），唯独顶点处与真实球面重合——而 RTLS 着陆区的地面画在
+ * y = −3（E56：触地判据参考面是海平面），极点顶点 y = 0 反而高出地面 3 m，扇形
+ * 三角面在着陆点周围约 190 m 内捅穿陆地色块，环境反射一开就显出一圈放射状的
+ * "楔形光带"（实机截图）。陆地/海面色块按真实球面下沉，最低处也只比真实球面
+ * 低 4 m（驳船干舷），整球下沉 20 m 就保证任何折面都压在色块之下；从太空看
+ * 20 m 不可辨。
+ */
+const EARTH_MESH_SINK_M = 20
+
+/** 地球球体直射高光的软上限（线性 HDR 渐近值），见 buildEarth。 */
+const EARTH_SPECULAR_KNEE = 0.8
+
+/** 陆地色块倾斜项的平滑开启区间（到色块圆心的距离），见 buildLandPatchGeometry。 */
+const TILT_BLEND_START_M = 2_000
+const TILT_BLEND_END_M = 8_000
 
 /** 陆地色块半径 (m)。真实数值，用于按环细分逐点下沉，见 buildLandPatchGeometry。 */
 const LAND_PATCH_RADIUS = 30_000
-/** 沿半径方向的同心环数——环越多，曲率下沉的分段越平滑，但只是装饰不必追求高保真。 */
-const LAND_PATCH_RINGS = 8
-const LAND_PATCH_SEGMENTS = 48
+/**
+ * 沿半径方向的同心环数 / 每环段数。网格只负责高度，颜色与法线都在片元里逐像素算，
+ * 所以分辨率只受"线性插值能多贴近二次曲面"约束：环距 1.25 km 时插值误差
+ * h²/(8R) ≈ 3 cm，着陆坪 8 cm 厚的板不会被地面吞掉（8 环、环距 3.75 km 时是 28 cm）。
+ */
+const LAND_PATCH_RINGS = 24
+const LAND_PATCH_SEGMENTS = 96
 
 // ============================================================
 // 程序化噪声（海陆材质 / 陆地色块共用，避免两处各写一套）
@@ -91,10 +121,14 @@ export const LAND_TEXTURE_MID_FREQUENCY = 1 / 400
 /** 远景大区域尺度：特征宽度 ~4000 m（公里量级）。 */
 export const LAND_TEXTURE_COARSE_FREQUENCY = 1 / 4_000
 
-/** 岸线基准（圆心以东多少米开始是海）与噪声扰动幅度，见 landPatchColor 曾用的同一套参数。 */
-const LAND_COAST_BOUNDARY_M = 8_000
-const LAND_COAST_NOISE_FREQUENCY = 1 / 2_500
-const LAND_COAST_NOISE_AMPLITUDE_M = 3_000
+/**
+ * 岸线细节：coastline.ts 的掩码分辨率约 117 m/纹素、多边形本身是直边，叠一档几百米
+ * 波长、几十米幅度的噪声把岸线揉出自然的弯曲。
+ */
+const LAND_COAST_WIGGLE_FREQUENCY = 1 / 700
+const LAND_COAST_WIGGLE_M = 70
+/** 潟湖（香蕉河/印第安河）水色：比外海浅、偏绿褐的内陆水。 */
+const LAND_COLOR_LAGOON = new THREE.Color(0x2c4a46)
 
 /**
  * ASDS 驳船甲板的干舷高度 (m)：甲板顶面（触地平面所在处）高出水面的量。
@@ -113,28 +147,15 @@ const LAND_COAST_NOISE_AMPLITUDE_M = 3_000
  */
 export const DRONE_SHIP_FREEBOARD_M = 4
 
+/** 驳船四周白浪带的内边界（船体水线处的半长/半宽，含艏艉斜坡外伸，见 droneShip.ts）。 */
+const DRONE_SHIP_FOAM_HALF_LENGTH_M = 51
+const DRONE_SHIP_FOAM_HALF_WIDTH_M = 26
+
 /**
- * 发射场建筑群相对发射台中心的质心方向（Three 场景 x/z 分量，y 恒 0），仅供
- * `cameras.ts` 的 PAD 机位选边使用——PAD 机位沿"发射台→目标点"连线的法向
- * 站位，两个候选法向里必须选**背离**这个方向的那个，否则镜头会被建筑群
- * （水塔/液氧煤油罐/HIF/道路……）整片挡死（实机截图确认：RTLS 下画面被三个
- * 大圆柱罐和水塔填满，箭体完全看不见）。
- *
- * 数值是 `buildLaunchPad` 里每栋建筑 `(dxM, dzM)` 局部偏移的**未加权向量和**
- * 归一化后的结果（避雷塔三塔与支座四腿因对称分布自动抵消，贡献为零，不需要
- * 手动排除）：
- *   服务塔(40,0) + 水塔/水罐(-55,-35)×2 + 液氧罐(-70,10)+(-90,10) +
- *   煤油罐(-80,35) + HIF(-260,140) + 道路(-130,70) + 脐带塔(6,0) + 摆臂(4.15,0)
- *   = (-689.85, 195.00)，归一化后约 (-0.962, 0.272)。
- *
- * 这是发射场建筑布局的固有属性，与 RTLS/ASDS 无关（两种模式下 buildLaunchPad
- * 的 (dxM,dzM) 布局本身不变，只是整体锚点不同），因此不必按 recoveryMode 分开
- * 定义。⚠️ 若以后改了 buildLaunchPad 里任何建筑的坐标，这个常量需要跟着手动
- * 重算——没有做成运行时从场景图读取，是因为那需要先构造一整个 `WorldScenery`
- * （含地球程序化贴图生成）才能拿到方向，为一个纯装饰性的相机朝向选择支付
- * 这个构造成本不值得。
+ * 发射场建筑群的质心方向，供 `cameras.ts` 的 PAD 机位选边。由 launchComplex.ts 从
+ * 建筑布局表算出（改布局只改那张表），这里转出口保持原有导入路径不变。
  */
-export const LAUNCH_PAD_CLUSTER_DIRECTION = new THREE.Vector3(-0.9622939260439879, 0, 0.27201176426553264)
+export { LAUNCH_PAD_CLUSTER_DIRECTION } from './launchComplex'
 
 /** 海面波纹的两个空间尺度：细碎涟漪 ~25 m，大尺度涌浪 ~300 m。导出供单测核对
  *  onBeforeCompile 真的把这两个常量接线进了 uniform，而不是只在 GLSL 文本里
@@ -165,6 +186,9 @@ export class WorldScenery {
     textures?: THREE.Texture[]
   }> = []
 
+  /** 海浪时间（仿真秒），岸线海域与驳船海面共用同一个 uniform 对象。 */
+  private readonly oceanTime = { value: 0 }
+
   constructor(config: WorldSceneryConfig) {
     this.buildEarth()
     this.buildLandPatch(config)
@@ -194,7 +218,7 @@ export class WorldScenery {
    * 尺度一致）保持吃雾，不受影响。
    */
   private buildEarth(): void {
-    const geometry = new THREE.SphereGeometry(EARTH.equatorialRadius, 96, 96)
+    const geometry = new THREE.SphereGeometry(EARTH.equatorialRadius - EARTH_MESH_SINK_M, 96, 96)
     const { colorMap, roughnessMap } = buildEarthSurfaceTextures()
     const material = new THREE.MeshStandardMaterial({
       map: colorMap,
@@ -203,6 +227,17 @@ export class WorldScenery {
       roughness: 1, // 实际逐像素粗糙度由 roughnessMap 决定，这里的标量只是它的乘数基准
       fog: false,
     })
+    // 直射高光软上限 s/(1 + s/k)：朝太阳方向掠射看海时，GGX 耀斑是 Bloom 阈值的几十
+    // 上百倍，这颗背景球上的耀斑一铺就是四分之一个画面，被 Bloom 晕成一整片白纱
+    // （上升段追踪实机截图）。硬上限 min() 会把这一片削成一块平坦的灰白，软上限保住
+    // 由中心向外渐暗的耀斑形状、整体压在阈值以下。近景海面（陆地色块、驳船海面）
+    // 不受影响，浪尖碎光照旧。
+    material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>\nreflectedLight.directSpecular /= 1.0 + reflectedLight.directSpecular / ${EARTH_SPECULAR_KNEE.toFixed(2)};`,
+      )
+    }
     const mesh = new THREE.Mesh(geometry, material)
     mesh.name = 'earth'
     mesh.position.set(0, -EARTH.equatorialRadius, 0)
@@ -241,15 +276,29 @@ export class WorldScenery {
     // 色块圆心离 ENU 原点 ~580 km，那条路径的二阶近似误差达 34.6 m，见
     // buildLandPatchGeometry 与 groundEnuZ 的注释）。
     const centerY = launchPadWorldPosition(config.recoveryMode, config.droneShipSite).y
-    const geometry = buildLandPatchGeometry(offset, centerY, SITES.launchPad.elevation)
+    // 回收目标点（ENU 原点）落在色块内（RTLS）时，色块远端必须贴合目标点切平面
+    // 下的真实球面，见 buildLandPatchGeometry 的 tiltBlend 说明。
+    const targetInsidePatch = Math.hypot(offset.x, offset.z) < LAND_PATCH_RADIUS
+    const geometry = buildLandPatchGeometry(offset, centerY, SITES.launchPad.elevation, targetInsidePatch)
+    const coastMask = buildCoastMaskTexture(targetSite(config), new THREE.Vector2(offset.x, offset.z), LAND_PATCH_RADIUS)
     const material = new THREE.MeshStandardMaterial({ roughness: 0.92 })
 
     material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
+      Object.assign(shader.uniforms, CLOUD_UNIFORMS)
       shader.uniforms.uLandPatchCenter = { value: new THREE.Vector2(offset.x, offset.z) }
       shader.uniforms.uLandPatchRadius = { value: LAND_PATCH_RADIUS }
-      shader.uniforms.uCoastBoundaryM = { value: LAND_COAST_BOUNDARY_M }
-      shader.uniforms.uCoastNoiseFrequency = { value: LAND_COAST_NOISE_FREQUENCY }
-      shader.uniforms.uCoastNoiseAmplitudeM = { value: LAND_COAST_NOISE_AMPLITUDE_M }
+      shader.uniforms.uCoastMask = { value: coastMask }
+      shader.uniforms.uCoastMaskHalfSize = { value: LAND_PATCH_RADIUS }
+      shader.uniforms.uCoastMaskRange = { value: COAST_MASK_RANGE_M }
+      shader.uniforms.uCoastWiggleFrequency = { value: LAND_COAST_WIGGLE_FREQUENCY }
+      shader.uniforms.uCoastWiggleM = { value: LAND_COAST_WIGGLE_M }
+      shader.uniforms.uLagoonColor = { value: LAND_COLOR_LAGOON }
+      shader.uniforms.uRimLandColor = { value: EARTH_LAND_LOW_COLOR }
+      // 逐像素法线的曲率中心：色块圆心正下方一个地球半径（圆心附近地面"局部水平"
+      // 的口径，与箭体在发射台上竖直绘制一致）。RTLS 远端真实球面与之相差 0.13°，
+      // 法线上不可辨。
+      shader.uniforms.uCurvatureCenter = { value: new THREE.Vector3(offset.x, centerY - EARTH.equatorialRadius, offset.z) }
+      shader.uniforms.uOceanTime = this.oceanTime
       shader.uniforms.uFineFrequency = { value: LAND_TEXTURE_FINE_FREQUENCY }
       shader.uniforms.uMidFrequency = { value: LAND_TEXTURE_MID_FREQUENCY }
       shader.uniforms.uCoarseFrequency = { value: LAND_TEXTURE_COARSE_FREQUENCY }
@@ -264,241 +313,29 @@ export class WorldScenery {
     const mesh = new THREE.Mesh(geometry, material)
     mesh.name = 'land-patch'
     this.object.add(mesh)
-    this.track(geometry, material)
+    this.track(geometry, material, [coastMask])
   }
 
   /**
-   * 发射场建筑群，按 LC-39A 的真实布局简化：固定勤务塔、避雷塔三角、水塔、
-   * 液氧/煤油储罐、水平总装厂房 HIF、连接 HIF 与发射台的道路、火焰导流道
-   * （示意为扁平色带而非真挖的凹槽——凹槽会让底面低于所在地面，与「建筑不许
-   * 陷进地里」的校验冲突，扁平示意足以传达视觉意图）。
-   *
-   * 所有建筑都放进一个具名子 Group，方便测试单独定位这一簇、并与地球/陆地色块
-   * /着陆区区分开。每栋建筑的落地高度都用 groundYAt 单独按自己的水平位置算，
-   * 不复用发射台中心的单一下沉量——半径几百米的建筑群跨度上曲率下沉的差异虽然
-   * 是厘米级，但「每栋建筑各自贴合自己脚下的地面」比「整群共用一个值」更严谨，
-   * 也是 groundEnuZ 本来的用法。
-   *
-   * ⚠️ 整簇的**基准**（`padBaseY`）必须锚在 `launchPadWorldPosition` 给出的
-   * 精确 `up`，不能再用 `groundEnuZ(到 ENU 原点的距离, …)` 反推——那条路径在
-   * ASDS 尺度（发射场距驳船 ~600 km）会把距离上的微小误差经 `d²/(2R)` 平方
-   * 放大成上百米的竖向错位（见 launchPadWorldPosition 注释）。组内每栋建筑
-   * 相对 `padBaseY` 的**局部**下沉差异（半径几百米量级）用 `groundEnuZ` 的
-   * 二阶近似仍然成立——这里的 `groundYAtLocal` 因此拆成两截：精确基准 +
-   * 只吃"到发射台中心的局部偏移"（而不是"到 ENU 原点的全程距离"）的曲率差分。
+   * 发射场（launchComplex.ts）。整簇的**基准**锚在 `launchPadWorldPosition` 给出的
+   * 精确 `up`，不能用 `groundEnuZ(到 ENU 原点的距离, …)` 反推——那条路径在 ASDS
+   * 尺度（发射场距驳船 ~600 km）会把距离上的微小误差经 `d²/(2R)` 平方放大成上百米
+   * 的竖向错位。组内每个设施相对发射台中心的**局部**下沉（半径几百米）用
+   * `groundEnuZ` 的二阶近似仍然成立：基准 + 只吃局部偏移的曲率差分。
    */
   private buildLaunchPad(config: WorldSceneryConfig): void {
-    const offset = launchPadOffset(config)
     const padBaseY = launchPadWorldPosition(config.recoveryMode, config.droneShipSite).y
     const siteElevationM = SITES.launchPad.elevation
-
-    const group = new THREE.Group()
-    group.name = 'launch-pad-complex'
-
-    // 注意入参是「到发射台中心的局部偏移」（dxM/dzM 本身），不是「到 ENU 原点
-    // 的距离」——后者才是原来那条在 ASDS 尺度会出问题的路径。这里
-    // siteElevationM 传两次（等价于只取 −d²/(2R) 的纯曲率项）：组内建筑都
-    // 假定与发射台中心同一名义海拔，彼此的差异只来自曲率，不来自海拔。
+    // siteElevationM 传两次（等价于只取 −d²/(2R) 的纯曲率项）：组内设施都假定与
+    // 发射台中心同一名义海拔，彼此的差异只来自曲率。
     const groundYAtLocal = (dxM: number, dzM: number): number =>
       padBaseY + groundEnuZ(Math.hypot(dxM, dzM), siteElevationM, siteElevationM)
-
-    const addBox = (
-      dxM: number,
-      dzM: number,
-      sizeX: number,
-      sizeY: number,
-      sizeZ: number,
-      color: number,
-      rotationY = 0,
-      // 底面离地的额外抬升 (m)，默认 0（贴地放置）。火焰导流道要用非零值
-      // 避开发射台圆盘的共面 z-fighting，见调用处注释。
-      riseM = 0,
-      // mesh 名称，默认空——只有需要单测按 name 定位的几栋（发射台面/
-      // 火焰导流道）才传，其余建筑不需要被单独取用。
-      name = '',
-    ): void => {
-      const geometry = new THREE.BoxGeometry(sizeX, sizeY, sizeZ)
-      const material = new THREE.MeshStandardMaterial({ color, metalness: 0.2, roughness: 0.75 })
-      const mesh = new THREE.Mesh(geometry, material)
-      mesh.name = name
-      mesh.rotation.y = rotationY
-      mesh.position.set(offset.x + dxM, groundYAtLocal(dxM, dzM) + riseM + sizeY / 2, offset.z + dzM)
-      group.add(mesh)
-      this.track(geometry, material)
-    }
-
-    const addCylinder = (dxM: number, dzM: number, radius: number, height: number, color: number): void => {
-      const geometry = new THREE.CylinderGeometry(radius, radius, height, 16)
-      const material = new THREE.MeshStandardMaterial({ color, metalness: 0.25, roughness: 0.6 })
-      const mesh = new THREE.Mesh(geometry, material)
-      mesh.position.set(offset.x + dxM, groundYAtLocal(dxM, dzM) + height / 2, offset.z + dzM)
-      group.add(mesh)
-      this.track(geometry, material)
-    }
-
-    // 固定勤务塔：原来贴在箭体旁 15 m，跟随相机视角下把整根火箭挡了大半
-    // （实机截图核实），挪远到 40 m 外，箭体在主流机位下能露出来
-    addBox(40, 0, 6, 90, 6, 0x555555)
-
-    // 发射台面
-    const padGeometry = new THREE.CircleGeometry(40, 32)
-    const padMaterial = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.9 })
-    const pad = new THREE.Mesh(padGeometry, padMaterial)
-    pad.name = 'launch-pad-surface'
-    pad.rotation.x = -Math.PI / 2
-    pad.position.set(offset.x, groundYAtLocal(0, 0) + 0.3, offset.z)
-    group.add(pad)
-    this.track(padGeometry, padMaterial)
-
-    // 火焰导流道：扁平深色带示意（见函数注释，不建模为凹槽）。
-    //
-    // ⚠️ 必须让导流道**整段**（底面到顶面）都高于发射台圆盘顶面，不能只是
-    // "往上抬一点"：圆盘顶面在 groundYAtLocal(0,0)+0.3（0 厚度的
-    // CircleGeometry），若只把导流道的底面从贴地（+0）抬到 +0.1，0.3 厚的
-    // 导流道占据 [+0.1, +0.4]，仍与圆盘的 +0.3 相交——那是比共面更糟的
-    // 实体穿插，第一版返工的 riseM=0.1 就踩了这个坑（`底面 = ground+riseM`，
-    // 忘了跟圆盘顶面的 +0.3 比较，只跟裸地比较）。riseM=0.35 让导流道占据
-    // [+0.35, +0.65]，底面已经比圆盘顶面（+0.3）高出 0.05 m，整段都在圆盘
-    // 之上——量级参考旁边着陆坪同心圆相对坪面的 +0.05 m 增量（pad+0.15 →
-    // ring+0.2）。
-    addBox(0, 0, 70, 0.3, 12, 0x1a1a1a, 0, 0.35, 'flame-trench')
-
-    // 避雷塔三角：真实 LC-39A 由三根塔围成三角形保护发射台，半径约 180 m、
-    // 塔高约 180 m（原来半径 90/塔高 120 偏小，实机在跟随视角下还糊到镜头
-    // 边缘——按真实数值放大后三塔间距更开，不会顶到相机近裁面）
-    const lightningTowerRadiusM = 180
-    const lightningTowerHeightM = 180
-    // 三塔按方位角（bearing，正北=0°，顺时针）均匀分布 0° / 120° / 240°：
-    // 东向偏移 = R·sin(bearing)，北向偏移 = R·cos(bearing)，Three 场景
-    // dz = -北向偏移（adapters.ts 的 ENU 约定）
-    const lightningTowerOffsets: Array<[number, number]> = [0, (2 * Math.PI) / 3, (4 * Math.PI) / 3].map(
-      (bearing): [number, number] => [
-        lightningTowerRadiusM * Math.sin(bearing),
-        -lightningTowerRadiusM * Math.cos(bearing),
-      ],
-    )
-    for (const [dxM, dzM] of lightningTowerOffsets) {
-      addCylinder(dxM, dzM, 1.5, lightningTowerHeightM, 0x888888)
-    }
-
-    // 水塔：支撑柱 + 球罐
-    addCylinder(-55, -35, 3, 15, 0x999999)
-    const waterTankGeometry = new THREE.SphereGeometry(7, 16, 12)
-    const waterTankMaterial = new THREE.MeshStandardMaterial({ color: 0xaaaaaa, metalness: 0.2, roughness: 0.5 })
-    const waterTank = new THREE.Mesh(waterTankGeometry, waterTankMaterial)
-    waterTank.position.set(offset.x - 55, groundYAtLocal(-55, -35) + 15 + 7, offset.z - 35)
-    group.add(waterTank)
-    this.track(waterTankGeometry, waterTankMaterial)
-
-    // 液氧 / 煤油储罐
-    addCylinder(-70, 10, 9, 18, 0xd6d6d6)
-    addCylinder(-90, 10, 9, 18, 0xd6d6d6)
-    addCylinder(-80, 35, 7, 14, 0xc4bfa8)
-
-    // 水平总装厂房 HIF，发射台西南方向
-    addBox(-260, 140, 90, 22, 45, 0xb8b8b8)
-
-    // 连接 HIF 与发射台的道路：长条盒子，旋转到指向 HIF 的方向，居中在两点中点
-    const roadDxM = -260
-    const roadDzM = 140
-    const roadLength = Math.hypot(roadDxM, roadDzM)
-    // Three 绕 Y 轴转角 θ 后 +X 方向变为 (cosθ, 0, -sinθ)；要让它指向 (dx,dz)
-    // （即 atan2(dz,dx)=φ 方向），需要 θ = -φ
-    const roadAngle = -Math.atan2(roadDzM, roadDxM)
-    addBox(roadDxM / 2, roadDzM / 2, roadLength, 0.2, 8, 0x4a4a4a, roadAngle)
-
-    this.buildLaunchMount(group, offset, groundYAtLocal)
-
-    this.object.add(group)
-  }
-
-  /**
-   * 发射台支座（launch mount）：箭体触地平面（着陆腿脚底定义）天然在箭体本体
-   * 上方 GROUND_CLEARANCE，收起腿时最低几何（喷管出口）离触地平面还有
-   * NOZZLE_GROUND_GAP——发射台圆盘（上面 `pad`，仅抬高 0.3 m）与之间留了一段
-   * 可见悬空。真实猎鹰 9 发射前是坐在支座（launch mount）上的，钟罩离甲板本就
-   * 有数米，所以正确做法是把这段支座画出来，而不是压低箭体或改 rocket.ts 的
-   * 任何数值（那样会牵动仿真判据）。
-   *
-   * 支座顶面高度直接从 rocket.ts 的 NOZZLE_GROUND_GAP 反解：`groundYAtLocal(0,0)`
-   * 是触地平面本身的世界高度，+NOZZLE_GROUND_GAP 就是收起态喷管出口的世界高度
-   * ——支座顶面画在这里，箭体最低几何恰好落在支座上，不多不少。
-   *
-   * 顶面用环形（而非实心圆盘）：内孔让发动机喷口有开孔感，不会看起来像一块
-   * 铁板糊住了喷管。四条腿的落地高度各自调用 groundYAtLocal(dx,dz)，与本函数
-   * 其余建筑用同一套下沉基准，不单独另起一份。
-   */
-  private buildLaunchMount(
-    group: THREE.Group,
-    offset: THREE.Vector3,
-    groundYAtLocal: (dxM: number, dzM: number) => number,
-  ): void {
-    const mountTopY = groundYAtLocal(0, 0) + NOZZLE_GROUND_GAP
-
-    const mountGroup = new THREE.Group()
-    mountGroup.name = 'launch-mount'
-
-    // 四条支腿按 45°/135°/225°/315° 方位角分布在支座中心外 2.4 m——箭体收起态
-    // 着陆腿贴着箭体外壁（半径 ~1.83 m），支腿再往外错开一点，视觉上不会和
-    // 收起的着陆腿重叠。
-    const legOffsetM = 2.4
-    const legHalfSizeM = 0.35
-    const legBearings = [Math.PI / 4, (3 * Math.PI) / 4, (5 * Math.PI) / 4, (7 * Math.PI) / 4]
-    const legMaterial = new THREE.MeshStandardMaterial({ color: 0x4a4a4a, metalness: 0.4, roughness: 0.6 })
-    for (const bearing of legBearings) {
-      const legDx = legOffsetM * Math.sin(bearing)
-      const legDz = -legOffsetM * Math.cos(bearing)
-      const legBaseY = groundYAtLocal(legDx, legDz)
-      const legHeight = mountTopY - legBaseY
-      const legGeometry = new THREE.BoxGeometry(legHalfSizeM * 2, legHeight, legHalfSizeM * 2)
-      const leg = new THREE.Mesh(legGeometry, legMaterial)
-      leg.position.set(offset.x + legDx, legBaseY + legHeight / 2, offset.z + legDz)
-      mountGroup.add(leg)
-      this.track(legGeometry, legMaterial)
-    }
-
-    // 支座顶面：环形，内孔半径 2.0 m（大于外圈发动机的最大展布半径，喷管不会
-    // 穿模），外沿 3.2 m。
-    const topGeometry = new THREE.RingGeometry(2.0, 3.2, 24)
-    const topMaterial = new THREE.MeshStandardMaterial({
-      color: 0x555555,
-      metalness: 0.5,
-      roughness: 0.55,
-      side: THREE.DoubleSide,
+    const group = buildLaunchComplex({
+      offset: launchPadOffset(config),
+      groundYAtLocal,
+      track: (geometry, material, textures) => this.track(geometry, material, textures),
     })
-    const top = new THREE.Mesh(topGeometry, topMaterial)
-    top.name = 'launch-mount-top'
-    top.rotation.x = -Math.PI / 2
-    top.position.set(offset.x, mountTopY, offset.z)
-    mountGroup.add(top)
-    this.track(topGeometry, topMaterial)
-
-    // 简化脐带塔 + 摆臂：紧贴支座一侧，示意发射前给箭体供气/供电/复位的连接结构。
-    const umbilicalDxM = 6
-    const umbilicalMastHeightM = 34
-    const umbilicalMastBaseY = groundYAtLocal(umbilicalDxM, 0)
-    const mastGeometry = new THREE.BoxGeometry(1.2, umbilicalMastHeightM, 1.2)
-    const mastMaterial = new THREE.MeshStandardMaterial({ color: 0x666666, metalness: 0.4, roughness: 0.6 })
-    const mast = new THREE.Mesh(mastGeometry, mastMaterial)
-    mast.position.set(offset.x + umbilicalDxM, umbilicalMastBaseY + umbilicalMastHeightM / 2, offset.z)
-    mountGroup.add(mast)
-    this.track(mastGeometry, mastMaterial)
-
-    // 摆臂：从脐带塔水平伸向箭体，落在箭体中段高度（触地平面以上约 20 m）
-    const armHeightAboveGroundM = 20
-    const armLengthM = umbilicalDxM - 2.3 // 伸到箭体外壁（半径 1.83 m）外一点
-    const armGeometry = new THREE.BoxGeometry(armLengthM, 0.6, 0.6)
-    const armMaterial = new THREE.MeshStandardMaterial({ color: 0x777777, metalness: 0.4, roughness: 0.6 })
-    const arm = new THREE.Mesh(armGeometry, armMaterial)
-    arm.position.set(
-      offset.x + umbilicalDxM - armLengthM / 2,
-      groundYAtLocal(0, 0) + armHeightAboveGroundM,
-      offset.z,
-    )
-    mountGroup.add(arm)
-    this.track(armGeometry, armMaterial)
-
-    group.add(mountGroup)
+    this.object.add(group)
   }
 
   private buildTargetSite(config: WorldSceneryConfig): void {
@@ -518,203 +355,18 @@ export class WorldScenery {
     const groundY = -targetElevationM
     const recoveryMode = config.recoveryMode
 
-    const group = new THREE.Group()
-    group.name = 'target-site-complex'
-
     if (recoveryMode === 'RTLS') {
-      const padGeometry = new THREE.CircleGeometry(45, 32)
-      const padMaterial = new THREE.MeshStandardMaterial({ color: 0x444444, roughness: 0.9 })
-      const pad = new THREE.Mesh(padGeometry, padMaterial)
-      pad.rotation.x = -Math.PI / 2
-      pad.position.y = groundY + 0.15
-      group.add(pad)
-      this.track(padGeometry, padMaterial)
-
-      // 着陆坪同心圆标识（真实 LZ-1 坪面有同心圆引导标线，纯装饰）
-      const ringRadii: Array<[number, number]> = [
-        [40, 41.5],
-        [25, 26.5],
-      ]
-      for (const [inner, outer] of ringRadii) {
-        const ringGeometry = new THREE.RingGeometry(inner, outer, 48)
-        const ringMaterial = new THREE.MeshStandardMaterial({
-          color: 0xdedede,
-          roughness: 0.8,
-          side: THREE.DoubleSide,
-        })
-        const ring = new THREE.Mesh(ringGeometry, ringMaterial)
-        ring.rotation.x = -Math.PI / 2
-        ring.position.y = groundY + 0.2
-        group.add(ring)
-        this.track(ringGeometry, ringMaterial)
-      }
-
-      // 附属建筑：控制室 + 小型设备棚，落在坪外围
-      const controlRoomGeometry = new THREE.BoxGeometry(8, 6, 6)
-      const controlRoomMaterial = new THREE.MeshStandardMaterial({ color: 0x777777, roughness: 0.7 })
-      const controlRoom = new THREE.Mesh(controlRoomGeometry, controlRoomMaterial)
-      controlRoom.position.set(60, groundY + 3, 20)
-      group.add(controlRoom)
-      this.track(controlRoomGeometry, controlRoomMaterial)
-
-      const equipmentShedGeometry = new THREE.BoxGeometry(5, 4, 4)
-      const equipmentShedMaterial = new THREE.MeshStandardMaterial({ color: 0x8a8a8a, roughness: 0.7 })
-      const equipmentShed = new THREE.Mesh(equipmentShedGeometry, equipmentShedMaterial)
-      equipmentShed.position.set(-55, groundY + 2, -25)
-      group.add(equipmentShed)
-      this.track(equipmentShedGeometry, equipmentShedMaterial)
-    } else {
-      // 甲板顶面**必须**钉死在触地平面 groundY——这是箭体与甲板的真实接触面，
-      // 不能像早前实现那样另起一个 +4（复核实测：甲板顶面在 +4、箭体脚底在
-      // 0，箭体落下来整个发动机段陷进甲板 4 m）。甲板本体因此改为向下
-      // 延伸（顶面 groundY，底面 groundY − DRONE_SHIP_FREEBOARD_M），船体
-      // 吃水接着往下排，见下方 hull。
-      const deckTopY = groundY
-      const deckThicknessM = DRONE_SHIP_FREEBOARD_M
-      const deckBottomY = deckTopY - deckThicknessM
-
-      // 真实 ASDS 甲板约 91×52 m，现有 90×50 已经贴近，不改。
-      const deckGeometry = new THREE.BoxGeometry(90, deckThicknessM, 50)
-      const deckMaterial = new THREE.MeshStandardMaterial({ color: 0x1c1c1c, roughness: 0.85 })
-      const deck = new THREE.Mesh(deckGeometry, deckMaterial)
-      deck.name = 'drone-ship-deck'
-      deck.position.y = deckTopY - deckThicknessM / 2
-      group.add(deck)
-      this.track(deckGeometry, deckMaterial)
-
-      this.buildSeaPatch(targetElevationM)
-
-      // 舷侧吃水：船体从甲板底面（deckBottomY，不再是 groundY——甲板本身现在
-      // 就占了 groundY 以下一段厚度）继续向下延伸一截，避免看起来像贴在水面
-      // 上的一张纸片。真实驳船大半船体在水下，这里只示意一小段露出的舷侧
-      // （6 m），不追求精确排水量几何。
-      const hullDraftM = 6
-      const hullGeometry = new THREE.BoxGeometry(92, hullDraftM, 52)
-      const hullMaterial = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.8, metalness: 0.1 })
-      const hull = new THREE.Mesh(hullGeometry, hullMaterial)
-      hull.name = 'drone-ship-hull-draft'
-      hull.position.y = deckBottomY - hullDraftM / 2
-      group.add(hull)
-      this.track(hullGeometry, hullMaterial)
-
-      // 着陆标线：中心圆环 + 十字标记，真实 ASDS 甲板正是白色圆环 + 中心标记
-      const markingY = deckTopY + 0.03 // 略高于甲板面，避免 z-fighting
-      const markingMaterial = new THREE.MeshStandardMaterial({ color: 0xe8e8e8, roughness: 0.7 })
-      const markingRingGeometry = new THREE.RingGeometry(17, 18.5, 48)
-      const markingRing = new THREE.Mesh(markingRingGeometry, markingMaterial)
-      markingRing.rotation.x = -Math.PI / 2
-      markingRing.position.y = markingY
-      group.add(markingRing)
-      this.track(markingRingGeometry, markingMaterial)
-
-      const crossBarLength = 8
-      const crossBarWidth = 0.8
-      const crossGeometryA = new THREE.BoxGeometry(crossBarLength, 0.05, crossBarWidth)
-      const crossA = new THREE.Mesh(crossGeometryA, markingMaterial)
-      crossA.position.y = markingY
-      group.add(crossA)
-      this.track(crossGeometryA, markingMaterial)
-
-      const crossGeometryB = new THREE.BoxGeometry(crossBarWidth, 0.05, crossBarLength)
-      const crossB = new THREE.Mesh(crossGeometryB, markingMaterial)
-      crossB.position.y = markingY
-      group.add(crossB)
-      this.track(crossGeometryB, markingMaterial)
-
-      // 甲板边缘黄黑警戒条纹：沿四条边分段铺设，颜色交替
-      this.buildDeckHazardStripes(group, deckTopY)
-
-      // 艏艉推进器舱：真实 ASDS 靠艏艉两组方位推进器（azimuth thruster）自主
-      // 保持船位，示意为半沉在船体两端的圆柱舱——锚在新的船体（hull）顶面
-      // 往下一点，而不是甲板，方位推进器本来就装在船体上，不在甲板上。
-      const thrusterGeometry = new THREE.CylinderGeometry(2, 2, 3, 12)
-      const thrusterMaterial = new THREE.MeshStandardMaterial({ color: 0x2f2f2f, metalness: 0.3, roughness: 0.6 })
-      for (const dxM of [42, -42]) {
-        const thruster = new THREE.Mesh(thrusterGeometry, thrusterMaterial)
-        thruster.name = 'drone-ship-thruster'
-        thruster.position.set(dxM, deckBottomY - 1, 0)
-        group.add(thruster)
-      }
-      this.track(thrusterGeometry, thrusterMaterial)
-
-      // 集装箱 / 设备箱：散落在着陆标线外围，不挡在中心标线上
-      const containerMaterial = new THREE.MeshStandardMaterial({ color: 0xb5541f, roughness: 0.75 })
-      const containerLayout: Array<[number, number, number, number, number]> = [
-        [-32, -18, 6, 2.5, 2.5],
-        [-32, -12, 6, 2.5, 2.5],
-        [28, 16, 5, 2.2, 8],
-        [-28, 18, 4, 2, 4],
-      ]
-      for (const [dxM, dzM, sizeX, sizeY, sizeZ] of containerLayout) {
-        const containerGeometry = new THREE.BoxGeometry(sizeX, sizeY, sizeZ)
-        const container = new THREE.Mesh(containerGeometry, containerMaterial)
-        container.position.set(dxM, deckTopY + sizeY / 2, dzM)
-        group.add(container)
-        this.track(containerGeometry, containerMaterial)
-      }
-
-      // 甲板室（原有的控制/设备房）：甲板顶面下移 4 m 后，房子的落地高度
-      // 跟着从 groundY+10 降到 groundY+6，房高本身不变（12 m）。
-      const houseGeometry = new THREE.BoxGeometry(10, 12, 14)
-      const houseMaterial = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.7 })
-      const house = new THREE.Mesh(houseGeometry, houseMaterial)
-      house.position.set(-30, deckTopY + 6, 15)
-      group.add(house)
-      this.track(houseGeometry, houseMaterial)
+      this.object.add(buildLandingZone(groundY, (geometry, material, textures) => this.track(geometry, material, textures)))
+      return
     }
 
-    this.object.add(group)
-  }
-
-  /**
-   * 甲板边缘黄黑警戒条纹：真实 ASDS/直升机甲板边缘常见的施工安全标线。
-   * 沿四条边分段铺设短条（每段 9 m），颜色按段序交替，而不是画一整条纯色
-   * 长条——那样看不出"条纹"，只是换了个边框颜色。
-   */
-  private buildDeckHazardStripes(group: THREE.Group, deckTopY: number): void {
-    const halfLengthM = 45
-    const halfWidthM = 25
-    // 条纹本身有 0.05 m 的竖向厚度（下方 addSegment 的 BoxGeometry），中心
-    // 抬高到 deckTopY + 0.03 才能让底面（-0.025）仍留在甲板面以上，不然会
-    // 有 5 mm 探进甲板以下，踩了"不许低于地面"的检验（见 markingY 同一处理）。
-    const stripeY = deckTopY + 0.03
-    const stripeThicknessM = 1.5
-    const segmentLengthM = 9
-    const colors = [0xf2c14e, 0x1a1a1a]
-
-    const addSegment = (centerX: number, centerZ: number, length: number, rotationY: number, colorIndex: number): void => {
-      const geometry = new THREE.BoxGeometry(length, 0.05, stripeThicknessM)
-      const material = new THREE.MeshStandardMaterial({ color: colors[colorIndex % 2], roughness: 0.8 })
-      const mesh = new THREE.Mesh(geometry, material)
-      mesh.rotation.y = rotationY
-      mesh.position.set(centerX, stripeY, centerZ)
-      group.add(mesh)
-      this.track(geometry, material)
-    }
-
-    // 沿 X 的两条长边（南北两侧）
-    for (const edgeZ of [-halfWidthM + stripeThicknessM / 2, halfWidthM - stripeThicknessM / 2]) {
-      let x = -halfLengthM
-      let index = 0
-      while (x < halfLengthM - 1e-6) {
-        const length = Math.min(segmentLengthM, halfLengthM - x)
-        addSegment(x + length / 2, edgeZ, length, 0, index)
-        x += length
-        index += 1
-      }
-    }
-
-    // 沿 Z 的两条短边（艏艉两端）
-    for (const edgeX of [-halfLengthM + stripeThicknessM / 2, halfLengthM - stripeThicknessM / 2]) {
-      let z = -halfWidthM
-      let index = 0
-      while (z < halfWidthM - 1e-6) {
-        const length = Math.min(segmentLengthM, halfWidthM - z)
-        addSegment(edgeX, z + length / 2, length, Math.PI / 2, index)
-        z += length
-        index += 1
-      }
-    }
+    // ASDS：驳船（droneShip.ts）+ 周围海面。甲板顶面**必须**钉死在触地平面 groundY
+    // ——那是箭体与甲板的真实接触面；甲板本体向下延伸一个干舷，海面整体下移同样
+    // 的量（见 DRONE_SHIP_FREEBOARD_M 与 buildSeaPatch）。
+    this.object.add(
+      buildDroneShip(groundY, DRONE_SHIP_FREEBOARD_M, (geometry, material, textures) => this.track(geometry, material, textures)),
+    )
+    this.buildSeaPatch(targetElevationM)
   }
 
   /**
@@ -738,10 +390,16 @@ export class WorldScenery {
    * 逐像素叠加两个尺度的噪声（细碎涟漪 + 大尺度涌浪），做出可辨的明暗变化。
    */
   private buildSeaPatch(targetElevationM: number): void {
-    const geometry = buildLandPatchGeometry(new THREE.Vector3(0, 0, 0), -targetElevationM, 0)
-    const material = new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.05 })
+    const geometry = buildLandPatchGeometry(new THREE.Vector3(0, 0, 0), -targetElevationM, 0, false)
+    // 粗糙度由着色器按距离给（ocean.ts），这里的标量只是占位
+    const material = new THREE.MeshStandardMaterial({ roughness: 0.1, metalness: 0 })
+    const seaLevelY = -targetElevationM - DRONE_SHIP_FREEBOARD_M
 
     material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
+      Object.assign(shader.uniforms, CLOUD_UNIFORMS)
+      shader.uniforms.uOceanTime = this.oceanTime
+      shader.uniforms.uSeaCurvatureCenter = { value: new THREE.Vector3(0, seaLevelY - EARTH.equatorialRadius, 0) }
+      shader.uniforms.uShipFoamHalfExtent = { value: new THREE.Vector2(DRONE_SHIP_FOAM_HALF_LENGTH_M, DRONE_SHIP_FOAM_HALF_WIDTH_M) }
       shader.uniforms.uSeaPatchRadius = { value: LAND_PATCH_RADIUS }
       shader.uniforms.uSeaRippleFrequency = { value: SEA_RIPPLE_FREQUENCY }
       shader.uniforms.uSeaSwellFrequency = { value: SEA_SWELL_FREQUENCY }
@@ -755,6 +413,16 @@ export class WorldScenery {
     mesh.position.y = -DRONE_SHIP_FREEBOARD_M
     this.object.add(mesh)
     this.track(geometry, material)
+  }
+
+  /** 每帧调用：推进海浪（吃仿真时间，暂停时浪也停）。 */
+  update(simTimeS: number): void {
+    this.oceanTime.value = simTimeS
+  }
+
+  /** 场站灯头与泛光灯切到昼/夜参数（见 siteLighting.ts）。 */
+  setNightMode(night: boolean): void {
+    applySiteNightMode(this.object, night)
   }
 
   dispose(): void {
@@ -858,7 +526,7 @@ function launchPadOffset(config: WorldSceneryConfig): THREE.Vector3 {
  * `d²/(2R)` 平方放大（ASDS 尺度上实测放大成 104.7 m 的竖向错位，装不下箭体，
  * 见交付报告）。凡是要跟箭体/触地判据严格对齐的量都必须走这条路径。
  *
- * 供 PAD 相机机位与发射台支座（buildLaunchMount）使用——PAD 机位需要在发射台
+ * 供 PAD 相机机位与发射台支座（launchComplex.ts buildLaunchMount）使用——PAD 机位需要在发射台
  * 与着陆区两个候选点间按距火箭远近切换（见 cameras.ts selectPadSite），这里只
  * 负责给出前者的真实坐标，后者（着陆区）就是 ENU 原点，调用方直接用
  * `Vector3(0, 0, 0)` 即可，不需要另开函数。
@@ -910,11 +578,26 @@ export function simGroundElevation(
  *   埋进地里）。
  * @param siteElevationM 圆心处的名义海拔，用于 `simGroundElevation` 的岸线
  *   海拔渐变（圆心→ENU 原点方向上，从 `siteElevationM` 线性过渡到 0）。
+ * @param tiltBlend 色块远端是否过渡到"目标点切平面下的真实球面"。
+ *
+ * `centerY + groundEnuZ(到圆心的局部距离, …)` 求的是**圆心处切平面**里的曲率下沉，
+ * 而场景坐标系是**回收目标点（ENU 原点）处**的切平面，两者之间差一个线性倾斜项
+ * `−(P−C)·C / R`（二阶展开 −|P|²/2R 与 −|C|²/2R − |P−C|²/2R 之差）。只用局部下沉
+ * 时，RTLS 色块在着陆区一侧比真实地面低 34.6 m（着陆区周围根本没有陆地，露出的
+ * 是地球球体的海洋贴图），最远处差 69.6 m；ASDS 色块边缘差 2.7 km（实测探针）。
+ *
+ * 但发射台附近必须保持"局部水平"：箭体按仿真姿态在场景里竖直绘制，ASDS 下发射场
+ * 离原点 580 km，真实球面在场景里倾斜 5.2°，照搬会让箭体与地面肉眼可见地歪斜，
+ * 建筑群也按局部水平落地（launchComplex.ts）。所以倾斜项按到圆心的距离平滑开启：
+ * 2 km 内为 0（与建筑群、箭体一致），8 km 外全量（目标点附近与 −|P|²/2R 精确一致）。
+ * 只有目标点落在色块内（RTLS）时才开——ASDS 的目标点远在色块外，色块只服务
+ * 发射场一带，保持局部水平即可。
  */
 function buildLandPatchGeometry(
   center: THREE.Vector3,
   centerY: number,
   siteElevationM: number,
+  tiltBlend: boolean,
 ): THREE.BufferGeometry {
   const positions: number[] = []
   const indices: number[] = []
@@ -937,7 +620,12 @@ function buildLandPatchGeometry(
     // 在这里传两次（等价于只取曲率项），因为圆心本身的海拔差异已经通过
     // centerY 精确给出，不需要 groundEnuZ 再算一遍。
     const localDistanceM = Math.hypot(worldX - center.x, worldZ - center.z)
-    const y = centerY + groundEnuZ(localDistanceM, elevation, siteElevationM)
+    let y = centerY + groundEnuZ(localDistanceM, elevation, siteElevationM)
+    if (tiltBlend) {
+      const t = Math.min(1, Math.max(0, (localDistanceM - TILT_BLEND_START_M) / (TILT_BLEND_END_M - TILT_BLEND_START_M)))
+      const weight = t * t * (3 - 2 * t)
+      y -= (weight * ((worldX - center.x) * center.x + (worldZ - center.z) * center.z)) / EARTH.equatorialRadius
+    }
     positions.push(worldX, y, worldZ)
   }
 
@@ -1036,9 +724,11 @@ export function buildEarthSurfaceTextures(): {
       const landColor = EARTH_LAND_LOW_COLOR.clone().lerp(EARTH_LAND_HIGH_COLOR, landElevation)
 
       const color = seaColor.lerp(landColor, landness)
-      // 海面镜面感强（低粗糙度）、陆地暗哑，按同一个 landness 连续过渡，
-      // 免得粗糙度在交界处跳变、又造出一圈新的硬边。
-      const roughness = (0.15 + 0.1 * oceanDepth) * (1 - landness) + 0.95 * landness
+      // 海面比陆地光滑、陆地暗哑，按同一个 landness 连续过渡，免得粗糙度在交界处
+      // 跳变、又造出一圈新的硬边。海面粗糙度不按近看的水面给：这颗球只在几十公里
+      // 外被看到，一个像素盖住几百米海面，像素内的浪把耀斑摊开（同 ocean.ts 的
+      // footprint 粗糙度）。耀斑亮度另由 buildEarth 的直射高光上限压住。
+      const roughness = (0.3 + 0.08 * oceanDepth) * (1 - landness) + 0.95 * landness
 
       const idx = (row * width + col) * 4
       // 必须显式取 sRGB 分量再写字节，不能直接用 color.r/g/b。
@@ -1141,17 +831,25 @@ float landFbm(vec2 p) {
 const LAND_PATCH_COLOR_GLSL = /* glsl */ `
 uniform vec2 uLandPatchCenter;
 uniform float uLandPatchRadius;
-uniform float uCoastBoundaryM;
-uniform float uCoastNoiseFrequency;
-uniform float uCoastNoiseAmplitudeM;
+uniform vec3 uCurvatureCenter;
+uniform sampler2D uCoastMask;
+uniform float uCoastMaskHalfSize;
+uniform float uCoastMaskRange;
+uniform float uCoastWiggleFrequency;
+uniform float uCoastWiggleM;
 uniform float uFineFrequency;
 uniform float uMidFrequency;
 uniform float uCoarseFrequency;
 uniform vec3 uShallowSeaColor;
 uniform vec3 uOceanDeepColor;
+uniform vec3 uLagoonColor;
+uniform vec3 uRimLandColor;
 uniform vec3 uVegetationColor;
 uniform vec3 uWetlandColor;
 uniform vec3 uSandColor;
+
+/** 本像素是陆地的程度 [0,1]，由 landPatchSurfaceColor 写出，供后面的粗糙度注入读取。 */
+float landPatchLandness = 1.0;
 
 /**
  * 把 fbm 的输出重新拉伸到接近满量程 [0,1]。
@@ -1168,42 +866,46 @@ float landContrast(float noise) {
 
 vec3 landPatchSurfaceColor(vec2 worldXZ) {
   vec2 offset = worldXZ - uLandPatchCenter;
-  float eastOffsetM = offset.x;
 
-  float coastNoise = landFbm(offset * uCoastNoiseFrequency);
-  float coastBoundaryM = uCoastBoundaryM + (coastNoise - 0.5) * 2.0 * uCoastNoiseAmplitudeM;
+  // 岸线：coastline.ts 烘焙的有符号距离（陆地正、水域负），再叠一档几百米波长的
+  // 噪声把多边形直边揉弯。
+  vec4 mask = texture2D(uCoastMask, (offset + uCoastMaskHalfSize) / (2.0 * uCoastMaskHalfSize));
+  float coastDistM = (mask.r * 255.0 - 128.0) / 127.0 * uCoastMaskRange;
+  coastDistM += (landFbm(worldXZ * uCoastWiggleFrequency) - 0.5) * 2.0 * uCoastWiggleM;
+  bool lagoon = mask.g > 0.5;
 
-  vec3 color;
-  if (eastOffsetM > coastBoundaryM) {
-    float oceanDepthT = clamp((eastOffsetM - coastBoundaryM) / 6000.0, 0.0, 1.0);
-    color = mix(uShallowSeaColor, uOceanDeepColor, oceanDepthT);
-  } else {
-    // 内陆的**色相**必须由地貌尺度的噪声驱动（几十米到几百米），不能只用
-    // 岸线那一档低频——低频噪声在跟随相机看到的几百米范围内几乎是常数，
-    // 混出来整片都是同一个色，正是「一大片纯绿」这个问题本身。
-    float inlandNoise = landFbm(worldXZ * uMidFrequency) * 0.7
-                      + landFbm(worldXZ * uFineFrequency) * 0.3;
-    float coastalness = clamp((eastOffsetM - coastBoundaryM + 4000.0) / 4000.0, 0.0, 1.0);
-    color = mix(uVegetationColor, uWetlandColor, landContrast(inlandNoise));
-    // 沙地/裸土斑块由独立的公里级噪声决定，不是只有靠近海岸才有——偏移
-    // 常数让它与 inlandNoise 取到噪声场的不同区域，避免两者同相位联动。
-    float sandPatch = landContrast(landFbm(worldXZ * uCoarseFrequency + 17.0));
-    color = mix(color, uSandColor, max(coastalness * 0.7, sandPatch * 0.45));
-  }
+  // 水色：外海离岸 2.5 km 内由浅转深，潟湖浅而偏绿褐、很快到底。
+  float depthT = clamp(-coastDistM / (lagoon ? 800.0 : 2500.0), 0.0, 1.0);
+  vec3 water = lagoon
+    ? mix(uLagoonColor * 1.15, uLagoonColor * 0.8, depthT)
+    : mix(uShallowSeaColor, uOceanDeepColor, depthT);
 
-  // 三个尺度的明暗扰动。系数看着偏大是因为 landContrast 之前的原始 fbm
-  // 只有 ±0.215 的有效摆幅（见 landContrast 注释），乘完才落到 ±15% 左右。
+  // 陆地：植被/湿地按地貌尺度噪声混合（色相必须由几十~几百米尺度驱动，低频噪声在
+  // 跟随相机看到的几百米内几乎是常数，会混成整片同一个色）；沙地/裸土斑块由独立的
+  // 公里级噪声决定；临海一条几十米宽的沙滩。
+  float inlandNoise = landFbm(worldXZ * uMidFrequency) * 0.7
+                    + landFbm(worldXZ * uFineFrequency) * 0.3;
+  vec3 land = mix(uVegetationColor, uWetlandColor, landContrast(inlandNoise));
+  float sandPatch = landContrast(landFbm(worldXZ * uCoarseFrequency + 17.0));
+  float beach = 1.0 - smoothstep(25.0, 110.0, coastDistM);
+  land = mix(land, uSandColor, max(beach * 0.85, sandPatch * 0.4));
+
+  // 水陆交界 30 m 内软过渡，避免一条锯齿硬边
+  landPatchLandness = smoothstep(-15.0, 15.0, coastDistM);
+  vec3 color = mix(water, land, landPatchLandness);
+
+  // 三个尺度的明暗扰动（只作用于陆地，水面另由法线与反射提供变化）。
   float fineDetail = landContrast(landFbm(worldXZ * uFineFrequency)) - 0.5;
   float midDetail = landContrast(landFbm(worldXZ * uMidFrequency)) - 0.5;
   float coarseDetail = landContrast(landFbm(worldXZ * uCoarseFrequency)) - 0.5;
   float detail = fineDetail * 0.10 + midDetail * 0.14 + coarseDetail * 0.16;
-  color *= (1.0 + detail);
+  color *= 1.0 + detail * landPatchLandness;
 
+  // 色块外缘渐隐：陆地向深绿、水域向深海——外面是程序化地球，按各自的类别收口，
+  // 不再一律收成一圈海色（西侧大片陆地突然变成一道环形海岸）。
   float edgeFade = clamp(length(offset) / uLandPatchRadius, 0.0, 1.0);
-  if (edgeFade > 0.6) {
-    float fadeT = clamp((edgeFade - 0.6) / 0.4, 0.0, 1.0);
-    color = mix(color, uOceanDeepColor, fadeT);
-  }
+  float fadeT = smoothstep(0.75, 1.0, edgeFade);
+  color = mix(color, mix(uOceanDeepColor, uRimLandColor, landPatchLandness), fadeT);
 
   return color;
 }
@@ -1228,11 +930,22 @@ export function injectLandPatchShaderCode(shader: { vertexShader: string; fragme
   shader.fragmentShader = shader.fragmentShader
     .replace(
       '#include <common>',
-      `varying vec3 vLandWorldPosition;\n${LAND_PATCH_NOISE_GLSL}\n${LAND_PATCH_COLOR_GLSL}\n#include <common>`,
+      `varying vec3 vLandWorldPosition;\nuniform float uOceanTime;\n${LAND_PATCH_NOISE_GLSL}\n${OCEAN_WAVES_GLSL}\n${CLOUD_DENSITY_GLSL}\n${LAND_PATCH_COLOR_GLSL}\n#include <common>`,
     )
     .replace(
       '#include <color_fragment>',
-      `#include <color_fragment>\ndiffuseColor.rgb = landPatchSurfaceColor(vLandWorldPosition.xz);`,
+      `#include <color_fragment>\ndiffuseColor.rgb = landPatchSurfaceColor(vLandWorldPosition.xz);\n${cloudShadowChunk('vLandWorldPosition')}`,
+    )
+    // 水面低粗糙度（随距离抬高，见 ocean.ts）：吃环境贴图得到天空反射与菲涅尔，陆地保持哑光
+    .replace(
+      '#include <roughnessmap_fragment>',
+      `#include <roughnessmap_fragment>\nroughnessFactor = mix(oceanRoughness(oceanFootprint(vLandWorldPosition)), roughnessFactor, landPatchLandness);`,
+    )
+    // 逐像素曲率法线 + 水域叠海浪坡度：网格每个三角形跨一公里多，插值法线在低粗糙度
+    // 水面上会显出一块块折面高光；直接按"指向曲率中心的反方向"算，任何尺度都光滑。
+    .replace(
+      '#include <normal_fragment_begin>',
+      `#include <normal_fragment_begin>\n${oceanNormalChunk('vLandWorldPosition', 'uCurvatureCenter', '1.0 - landPatchLandness')}`,
     )
 }
 
@@ -1256,21 +969,41 @@ uniform float uSeaRippleFrequency;
 uniform float uSeaSwellFrequency;
 uniform vec3 uSeaShallowColor;
 uniform vec3 uSeaDeepColor;
+uniform vec2 uShipFoamHalfExtent;
+uniform float uOceanTime;
+
+/** 本像素的白沫覆盖率 [0,1]：船体四周的一圈白浪 + 浪尖零星碎浪。粗糙度注入也读它。 */
+float seaFoam = 0.0;
 
 vec3 seaPatchSurfaceColor(vec2 worldXZ) {
-  float swell = landContrast(landFbm(worldXZ * uSeaSwellFrequency));
-  float landContrastRipple = landContrast(landFbm(worldXZ * uSeaRippleFrequency));
-  vec3 color = mix(uSeaDeepColor, uSeaShallowColor, swell);
+  // 值噪声的格子沿坐标轴排列，从几公里高空俯视会拼出一块块直角迷宫纹（实机截图）：
+  // 采样域转一个角度并不做对比度拉伸，只留柔和的深浅起伏
+  vec2 colorXZ = mat2(0.8, 0.6, -0.6, 0.8) * worldXZ;
+  float swell = landFbm(colorXZ * uSeaSwellFrequency);
+  vec3 color = mix(uSeaDeepColor, uSeaShallowColor, 0.38 + swell * 0.24);
 
   // 涟漪只调明暗（±12%），不改变色相——真实水面近距离看是同一片水在闪，
-  // 不是深浅两种颜色的马赛克。
-  color *= 1.0 + (landContrastRipple - 0.5) * 0.24;
+  // 不是深浅两种颜色的马赛克。像素覆盖超过几米就淡出：远处的细节交给海浪法线
+  float ripple = landContrast(landFbm(colorXZ * uSeaRippleFrequency));
+  float rippleKeep = 1.0 - smoothstep(1.0, 3.0, oceanFootprint(vSeaWorldPosition));
+  color *= 1.0 + (ripple - 0.5) * 0.24 * rippleKeep;
 
   float edgeFade = clamp(length(worldXZ) / uSeaPatchRadius, 0.0, 1.0);
   if (edgeFade > 0.6) {
     float fadeT = clamp((edgeFade - 0.6) / 0.4, 0.0, 1.0);
     color = mix(color, uSeaDeepColor, fadeT);
   }
+
+  // 船体四周白浪：贴着船壳 1~7 m 内，被噪声撕成断续的一圈、向外淡出（整圈实心时
+  // 像船浮在冰上，实机截图）
+  vec2 outside = max(abs(worldXZ) - uShipFoamHalfExtent, vec2(0.0));
+  float hullDistance = length(outside);
+  float churn = landFbm(worldXZ * 0.22 + vec2(uOceanTime * 0.35, -uOceanTime * 0.2));
+  float wake = (1.0 - smoothstep(1.0, 7.0, hullDistance)) * smoothstep(0.45, 0.7, churn) * 0.8;
+  // 浪尖碎浪：低频涌浪噪声的高位 × 高频噪声，只留零星小块
+  float crest = smoothstep(0.74, 0.84, landFbm(worldXZ * 0.02 + uOceanTime * 0.01)) * smoothstep(0.66, 0.86, landFbm(worldXZ * 0.35));
+  seaFoam = clamp(max(wake, crest * 0.35), 0.0, 1.0);
+  color = mix(color, vec3(0.86, 0.9, 0.92), seaFoam);
 
   return color;
 }
@@ -1296,10 +1029,19 @@ export function injectSeaPatchShaderCode(shader: { vertexShader: string; fragmen
   shader.fragmentShader = shader.fragmentShader
     .replace(
       '#include <common>',
-      `varying vec3 vSeaWorldPosition;\n${LAND_PATCH_NOISE_GLSL}\nfloat landContrast(float noise) { return smoothstep(0.285, 0.715, noise); }\n${SEA_PATCH_COLOR_GLSL}\n#include <common>`,
+      `varying vec3 vSeaWorldPosition;\nuniform vec3 uSeaCurvatureCenter;\n${LAND_PATCH_NOISE_GLSL}\n${OCEAN_WAVES_GLSL}\n${CLOUD_DENSITY_GLSL}\nfloat landContrast(float noise) { return smoothstep(0.285, 0.715, noise); }\n${SEA_PATCH_COLOR_GLSL}\n#include <common>`,
     )
     .replace(
       '#include <color_fragment>',
-      `#include <color_fragment>\ndiffuseColor.rgb = seaPatchSurfaceColor(vSeaWorldPosition.xz);`,
+      `#include <color_fragment>\ndiffuseColor.rgb = seaPatchSurfaceColor(vSeaWorldPosition.xz);\n${cloudShadowChunk('vSeaWorldPosition')}`,
+    )
+    // 白沫是哑光的，其余水面按距离给粗糙度（ocean.ts）
+    .replace(
+      '#include <roughnessmap_fragment>',
+      `#include <roughnessmap_fragment>\nroughnessFactor = mix(oceanRoughness(oceanFootprint(vSeaWorldPosition)), 0.9, seaFoam);`,
+    )
+    .replace(
+      '#include <normal_fragment_begin>',
+      `#include <normal_fragment_begin>\n${oceanNormalChunk('vSeaWorldPosition', 'uSeaCurvatureCenter', '1.0 - seaFoam * 0.7')}`,
     )
 }

@@ -18,6 +18,7 @@
 | [09-ui-redesign-broadcast.md](./09-ui-redesign-broadcast.md) | 新版 UI 方案初版（**已被 11 取代**，保留为过程记录） | 设计令牌、组件规格、落地路径；配套可交互 Demo 见 [`ui-demo/index.html`](./ui-demo/index.html) |
 | [10-ui-design-directions.md](./10-ui-design-directions.md) | UI 设计方向三选一 + "AI 味"成因复盘（**已选定 C · 电影级 FUI**） | 同一时刻的三版满保真静帧对比，见 [`ui-demo/design-demos/`](./ui-demo/design-demos/) |
 | [11-ui-c-deepening.md](./11-ui-c-deepening.md) | C 方案深化：广播层 + 工程抽屉 + **旋转自适应弧形事件轴**（**已实施**） | 含旋转弧的几何推导与两处自激振荡的踩坑记录；文首列出实施时的三处偏离；Demo 见 [`ui-demo/index-v2.html`](./ui-demo/index-v2.html) |
+| [12-render-modernization.md](./12-render-modernization.md) | 3D 渲染现代化改造：WebGL2 后期管线、程序化贴图、箭体/发射场/LZ/驳船重建模、海面、尾焰、粒子、云层、夜间模式（**已实施**） | §6 列出与规格的偏离、性能实测与已知局限；渲染层新缺陷 E71~E75 记在 docs/06 |
 
 ## 项目定位
 

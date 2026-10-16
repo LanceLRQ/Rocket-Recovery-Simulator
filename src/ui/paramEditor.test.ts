@@ -22,6 +22,7 @@ function makeCallbacks(overrides: Partial<UiCallbacks> = {}): UiCallbacks {
     onTogglePause: vi.fn(),
     onStep: vi.fn(),
     onCameraChange: vi.fn(),
+    onNightModeChange: vi.fn(),
     onExportRun: vi.fn(),
     onSolveDroneShipPlacement: vi.fn(() => ({
       site: SOLVED_SITE,
@@ -197,5 +198,19 @@ describe('参数面板 · 任务剖面', () => {
 
     expect(select.value).toBe('ORBIT')
     expect(callbacks.onCameraChange).not.toHaveBeenCalled()
+  })
+
+  it('夜间模式勾选框：默认白天，勾选/取消分别回调 true/false', () => {
+    const callbacks = makeCallbacks()
+    const panel = mount(defaultSimConfig(), callbacks)
+    const checkbox = [...panel.element.querySelectorAll('label')]
+      .find((l) => l.textContent === '夜间模式')!
+      .querySelector('input') as HTMLInputElement
+
+    expect(checkbox.checked).toBe(false)
+    checkbox.click()
+    expect(callbacks.onNightModeChange).toHaveBeenLastCalledWith(true)
+    checkbox.click()
+    expect(callbacks.onNightModeChange).toHaveBeenLastCalledWith(false)
   })
 })

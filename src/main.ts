@@ -85,6 +85,9 @@ const ui = createUi(app, config, {
   onCameraChange(mode) {
     renderer?.setCameraMode(mode)
   },
+  onNightModeChange(night) {
+    renderer?.setNightMode(night)
+  },
   onExportRun(kind) {
     // 配置读 simulation.config 而不是本文件那份镜像：Simulation 可能对入参限幅
     // 或自行重置，导出的应当是"当时真正在跑的那份配置"。

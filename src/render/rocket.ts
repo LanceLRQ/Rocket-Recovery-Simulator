@@ -1,15 +1,31 @@
 /**
- * 箭体模型：一级 + 9 台喷管 + 4 片栅格翼 + 4 条着陆腿 + 二级/整流罩。
+ * 箭体模型：一级（箭体 + 级间段 + 9 台梅林 + 4 片栅格翼 + 4 条着陆腿）+ 二级/整流罩。
  *
- * 不追求外观精细，追求动作可读（docs/04 第 6.2 节）。
- * 尺寸标注 [docs/01] 的数值直接取自该文档；未标注的均为渲染层自定的
- * 视觉比例，不作为物理事实使用，也不导入 vehicle/falcon9.ts（render 层
- * 依赖仅限 core + types，见 docs/04 第 8 节依赖矩阵）。
+ * 外形参照猎鹰 9 号 Block 5 的公开外形量级、**中性涂装**（不带任何标识，
+ * docs/12 §2.7）。零件几何在 rocketGeometry.ts，这里只负责组装、材质与动画。
+ * 尺寸标注 [docs/01] 的数值直接取自该文档；未标注的均为渲染层自定的视觉比例，
+ * 不作为物理事实使用，也不导入 vehicle/falcon9.ts（render 层依赖仅限 core +
+ * types，见 docs/04 第 8 节依赖矩阵）。
  */
 
 import * as THREE from 'three'
 import type { ActuatorState, DerivedState, Phase, VehicleState } from '@/types'
 import { attitudeToThreeQuaternion, enuToThreeVector3 } from './adapters'
+import {
+  bellNozzleGeometry,
+  fairingGeometry,
+  gridFinGeometry,
+  heatShieldGeometry,
+  legPanelGeometry,
+  tankDomeGeometry,
+} from './rocketGeometry'
+import { mergeAll } from './structureGeometry'
+import {
+  carbonWeaveTextures,
+  paintedMetalTextures,
+  tileableNoiseTexture,
+  type SurfaceTextures,
+} from './textures'
 
 // ============================================================
 // 尺寸常量
@@ -31,18 +47,30 @@ const GRIDFIN_SPAN = 1.5
 // 以下为渲染层视觉比例，不引自任何文档
 const NOZZLE_OUTER_RADIUS = 1.15
 const NOZZLE_HEIGHT = 1.1
-const NOZZLE_EXIT_RADIUS = 0.34
+const NOZZLE_THROAT_RADIUS = 0.17
+/**
+ * 喷管出口半径。外圈 8 台中心相距 2·1.15·sin(22.5°) = 0.88 m，出口直径 0.80 m
+ * 留 8 cm 间隙；中心机与外圈相隔 1.15 − 2·0.40 = 0.35 m；外圈出口外沿 1.55 m，
+ * 仍在箭体半径 1.83 m 以内（俯视时喷管不出箭体轮廓，与真实八角结构一致）。
+ */
+const NOZZLE_EXIT_RADIUS = 0.4
 
 // 喷管出口离触地平面的净空——渲染层自定的视觉比例，不是文档数值。
 // 真实猎鹰9着陆时是着陆腿把箭体撑起来，发动机钟罩离地约1m，不是插进坪面。
 //
 // 导出供 world.ts 的发射台支座使用：支座顶面必须恰好托住箭体收起态最低几何
 // （喷管出口），这个高度只能从这里算，不能在 world.ts 里另猜一个数
-// （见 world.ts buildLaunchPad 内的推导注释）。
+// （见 launchComplex.ts buildLaunchMount 的推导注释）。
 export const NOZZLE_GROUND_GAP = 1.0
 const GROUND_CLEARANCE = NOZZLE_HEIGHT + NOZZLE_GROUND_GAP // = 2.1
 
-const GRIDFIN_MOUNT_Y = STAGE1_HALF - 3.5
+/** 级间段长度：Block 5 的黑色碳纤维级间段，栅格翼与 RCS 都装在它上面。 */
+const INTERSTAGE_LENGTH = 6.5
+/** 栅格翼铰链高度（hull 系）：收起时翼面朝上贴着级间段，顶端距级间段上沿 0.7 m。 */
+const GRIDFIN_MOUNT_Y = STAGE1_HALF - 2.2
+const GRIDFIN_DEPTH = 0.25
+/** 栅格翼偏转轴相对铰链的径向外移：收起时格栅整体落在箭体外壁之外。 */
+const GRIDFIN_PIVOT_OFFSET = 0.16
 const LEG_MOUNT_Y = -STAGE1_HALF + 3.0
 
 // 着陆腿几何由三点反解，不写魔数：
@@ -52,7 +80,7 @@ const LEG_MOUNT_Y = -STAGE1_HALF + 3.0
 //   GROUND_CLEARANCE 后，LEG_MOUNT_Y（相对 hull 的坐标）不用变，但它对应的世界
 //   高度跟着抬高了，而箭底（触地平面）本身没有动，两者的落差因此要多算上
 //   GROUND_CLEARANCE，脚底才能恰好落在箭底平面（触地平面）上，而不是悬空或
-//   探入地下。（原值 3.0，抬高后 = 5.1）
+//   探入地下。
 const LEG_FOOT_RADIAL_DELTA = LEG_FOOT_RADIUS - BODY_RADIUS
 const LEG_VERTICAL_DROP = LEG_MOUNT_Y + STAGE1_HALF + GROUND_CLEARANCE
 const LEG_STRUT_LENGTH = Math.hypot(LEG_FOOT_RADIAL_DELTA, LEG_VERTICAL_DROP)
@@ -60,7 +88,7 @@ const LEG_STRUT_LENGTH = Math.hypot(LEG_FOOT_RADIAL_DELTA, LEG_VERTICAL_DROP)
 // deployPivot 绕局部 Z 轴旋转 θ 时，脚底（挂在 deployPivot 下方 -Y 方向
 // LEG_STRUT_LENGTH 处）相对 mountPivot 的偏移是 (L·sinθ, -L·cosθ)，其中
 // +X 是 mountPivot 局部系下的径向朝外方向（mountPivot.rotation.y = angle 之后）。
-// θ = π（支柱指向 +Y，即贴箭体外壁朝上）时偏移为 (0, L)——收起态，脚底与安装点
+// θ = π（主腿指向 +Y，即贴箭体外壁朝上）时偏移为 (0, L)——收起态，脚底与安装点
 // 同径向、只是被抬高，绝不会探到箭底以下。
 const LEG_STOWED_ANGLE = Math.PI
 // θ 从反正切解出，使 (L·sinθ, -L·cosθ) = (LEG_FOOT_RADIAL_DELTA, -LEG_VERTICAL_DROP)，
@@ -68,63 +96,261 @@ const LEG_STOWED_ANGLE = Math.PI
 // 脚底恰好比安装点低 LEG_VERTICAL_DROP、与箭底齐平。
 const LEG_DEPLOYED_ANGLE = Math.atan2(LEG_FOOT_RADIAL_DELTA, LEG_VERTICAL_DROP)
 
-// 支柱是圆台（CylinderGeometry(radiusTop, radiusBottom, ...)），局部 +Y 端对应
-// radiusTop，-Y 端对应 radiusBottom；支柱挂在 deployPivot 下、mesh.position.y =
-// -length/2，几何从局部 y=0（挂载点，靠近 mountPivot 原点）延伸到 y=-length（脚垫
-// 端），故脚垫这一端是 radiusBottom。
-const LEG_STRUT_RADIUS_TOP = 0.12
-const LEG_STRUT_RADIUS_BOTTOM = 0.08
+/**
+ * 主腿面板截面（碳纤维蜂窝梁）：根部宽而厚，向脚端收窄收薄。截面关于局部 x=0
+ * 对称（见 rocketGeometry.legPanelGeometry）。
+ */
+const LEG_PANEL_ROOT_WIDTH = 1.25
+const LEG_PANEL_TIP_WIDTH = 0.6
+const LEG_PANEL_ROOT_THICKNESS = 0.34
+const LEG_PANEL_TIP_THICKNESS = 0.2
 
-// 全展开后 deployPivot 的支柱轴线相对竖直方向倾斜 LEG_DEPLOYED_ANGLE（θ）。
+// 全展开后主腿轴线相对竖直方向倾斜 LEG_DEPLOYED_ANGLE（θ）。
 //
 // 验收测试量的不是网格实际顶点，而是 geometry.boundingBox 的 8 个局部角点变换到
-// 世界系后的最小 y（轴对齐包围盒，AABB）——这个包围盒比圆台实际形状更「肥」：
-// 局部 x/z 方向上不区分是靠近哪一端，一律取两端半径中较大者
-// max(LEG_STRUT_RADIUS_TOP, LEG_STRUT_RADIUS_BOTTOM) 作为极值，哪怕这个 x 极值
-// 实际只出现在半径较大的那一端（挂载端）的顶点上，和最小 y（半径较小的脚垫端）
-// 并不共存于任何一个真实顶点——但 AABB 角点组合允许这种「虚角点」。绕局部 Z 轴
-// 旋转 θ 时，某局部角点 (x, y, z) 的世界 Y 分量偏移是 x·sinθ + y·cosθ（Z 轴旋转
-// 不改变 z 分量，因此这里与 z 无关；父级 mountPivot 只做绕 Y 轴的方位角自转，
-// 同样不改变 Y 分量）。为让最坏角点（x = -rMax，y = -H，其中 H 是支柱视觉长度）
-// 变换后的世界 Y 不低于设计锚点，需要
+// 世界系后的最小 y（轴对齐包围盒，AABB）。绕局部 Z 轴旋转 θ 时，某局部角点
+// (x, y, z) 的世界 Y 偏移是 x·sinθ + y·cosθ（父级 mountPivot 只做绕 Y 轴的方位
+// 自转，不改变 Y 分量）。最坏角点是 x = -rMax、y = -H（H 是面板视觉长度），要它
+// 不低于设计锚点需要
 //   H · cosθ <= LEG_VERTICAL_DROP - rMax·sinθ = LEG_STRUT_LENGTH·cosθ - rMax·sinθ
 //   => H <= LEG_STRUT_LENGTH - rMax·tanθ
-// 即缩短量 Δ = rMax·tanθ，rMax 取两端半径较大者（本例是挂载端 0.12，不是脚垫端
-// 0.08——这与「支柱下端半径 0.08 更细」的直觉相反，是 AABB 检测口径决定的，
-// 用代码实测验证：按此 Δ 缩短后，包围盒角点变换出的最坏世界 Y 与设计锚点之差
-// < 1e-14（浮点噪声量级），见交付报告实测数据与「偏离方案之处」说明。
-const LEG_STRUT_MAX_RADIUS = Math.max(LEG_STRUT_RADIUS_TOP, LEG_STRUT_RADIUS_BOTTOM)
-const LEG_STRUT_TILT_OVERHANG_FIX = LEG_STRUT_MAX_RADIUS * Math.tan(LEG_DEPLOYED_ANGLE)
-// 仅用于绘制支柱网格的视觉长度——脚垫锚点（footPivot 挂载位置）仍用未缩短的
-// LEG_STRUT_LENGTH，理由见 buildLeg() 内注释与交付报告「偏离方案之处」。
-const LEG_STRUT_VISUAL_LENGTH = LEG_STRUT_LENGTH - LEG_STRUT_TILT_OVERHANG_FIX
+// rMax 取截面半厚的最大值（根部 LEG_PANEL_ROOT_THICKNESS/2）——AABB 不区分这个
+// 极值出现在哪一端，根部的厚度会和端部的 y 组合成一个"虚角点"。
+const LEG_PANEL_MAX_HALF_THICKNESS = LEG_PANEL_ROOT_THICKNESS / 2
+const LEG_PANEL_TILT_OVERHANG_FIX = LEG_PANEL_MAX_HALF_THICKNESS * Math.tan(LEG_DEPLOYED_ANGLE)
+// 仅用于绘制主腿面板的视觉长度——脚垫锚点（footPivot）仍用未缩短的
+// LEG_STRUT_LENGTH：它是三点反解出的几何设计目标本身，不随面板缩短而偏移。
+const LEG_PANEL_VISUAL_LENGTH = LEG_STRUT_LENGTH - LEG_PANEL_TILT_OVERHANG_FIX
 
 const LEG_FOOT_PAD_RADIUS = 0.5 // 渲染层视觉比例，脚垫外观半径
 const LEG_FOOT_PAD_HEIGHT = 0.15 // 渲染层视觉比例，脚垫厚度
 
+/**
+ * 伸缩支柱（主展开/锁定支柱）：连接**主腿端部**与箭体侧壁高处——Block 5 着陆腿
+ * 的承力三角就是"箭体—主腿—支柱"。收起时腿端翻到上方、几乎贴着支柱上挂点，
+ * 支柱缩到最短藏在腿下；展开后被拉成一根多级套筒，斜撑在箭体与脚端之间。
+ * 上挂点（mountPivot 系）取收起态腿端略上方，下挂点在主腿上距铰链 0.9L 处。
+ */
+const LEG_STRUT_UPPER_ATTACH = new THREE.Vector3(0.06, LEG_STRUT_LENGTH + 0.6, 0)
+const LEG_STRUT_LOWER_DISTANCE = LEG_STRUT_LENGTH * 0.9
+const LEG_STRUT_STAGE_RADII = [0.14, 0.12, 0.1, 0.085]
+/** 铰链处的短推杆：展开初段给主腿一个外推（之后由重力与主支柱阻尼接管）。 */
+const LEG_PUSHER_UPPER_ATTACH = new THREE.Vector3(0.06, 1.7, 0)
+const LEG_PUSHER_LOWER_DISTANCE = 1.3
+const LEG_PUSHER_STAGE_RADII = [0.09, 0.065]
+
+/**
+ * 上面级分段（自二级底面起）：二级贮箱 12.6 + 船尾锥 1.5 + 罩圆柱段 6.9 + 头锥
+ * 6.4 = 27.4 m = UPPER_LENGTH。整流罩直径 5.2 m（比箭体粗）是猎鹰 9 号的标志轮廓。
+ */
+const STAGE2_TANK_LENGTH = 12.6
+const FAIRING_RADIUS = 2.6
+const FAIRING_BOATTAIL = 1.5
+const FAIRING_CYLINDER = 6.9
+const FAIRING_NOSE = UPPER_LENGTH - STAGE2_TANK_LENGTH - FAIRING_BOATTAIL - FAIRING_CYLINDER
+/** 真空版梅林（MVac）喷管：分离前藏在级间段里，分离后从二级底部露出。 */
+const MVAC_LENGTH = 3.0
+const MVAC_EXIT_RADIUS = 1.55
+
 const ENGINE_ANGLES = Array.from({ length: 8 }, (_, i) => (i / 8) * Math.PI * 2)
 
 // ============================================================
-// 材质（模块级复用，dispose() 统一释放）
+// 积碳 / 再入加热
 // ============================================================
 
-function buildMaterials() {
-  return {
-    hull: new THREE.MeshStandardMaterial({ color: 0xe8e8ec, metalness: 0.4, roughness: 0.45 }),
-    interstage: new THREE.MeshStandardMaterial({ color: 0x2c2f36, metalness: 0.5, roughness: 0.4 }),
-    nozzle: new THREE.MeshStandardMaterial({ color: 0x8a8f99, metalness: 0.85, roughness: 0.35 }),
-    gridfin: new THREE.MeshStandardMaterial({
-      color: 0x5a5f66,
-      metalness: 0.6,
-      roughness: 0.5,
-      side: THREE.DoubleSide,
-    }),
-    leg: new THREE.MeshStandardMaterial({ color: 0x3a3d42, metalness: 0.5, roughness: 0.55 }),
-    fairing: new THREE.MeshStandardMaterial({ color: 0xf2f2f4, metalness: 0.2, roughness: 0.5 }),
+/** 复用过的箭体出厂即带一层旧烟炱。 */
+const SOOT_INITIAL = 0.12
+const SOOT_MAX = 0.88
+/** 各阶段发动机点火时每秒新增的积碳量：再入燃烧箭体逆着自己的尾焰下冲，最脏。 */
+const SOOT_RATE_PER_SECOND: Partial<Record<Phase, number>> = {
+  BOOSTBACK: 0.004,
+  ENTRY_BURN: 0.026,
+  LANDING_BURN: 0.012,
+  LEG_DEPLOY: 0.012,
+}
+/** 只有下降段才算再入加热：上升段 Max-Q 的 q·v 也不小，但真实箭体那时不发光。 */
+const HEATING_PHASES: ReadonlySet<Phase> = new Set<Phase>(['ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN'])
+/** 气动加热 ∝ ρv³ = 2·q·v；按再入峰值量级（q ~ 30 kPa、v ~ 1.5 km/s）归一。 */
+const HEATING_QV_START = 5e6
+const HEATING_QV_FULL = 4e7
+
+/** 再入加热把 q·v 映射成 [0,1] 的发光强度（纯函数，供单测）。 */
+export function heatingLevel(phase: Phase, dynamicPressure: number, airSpeed: number): number {
+  if (!HEATING_PHASES.has(phase)) return 0
+  const t = (dynamicPressure * airSpeed - HEATING_QV_START) / (HEATING_QV_FULL - HEATING_QV_START)
+  const c = Math.min(1, Math.max(0, t))
+  return c * c * (3 - 2 * c)
+}
+
+/**
+ * 给喷漆箭体材质注入积碳与再入加热。积碳按贴图纵向坐标（v=0 箭底）自下而上
+ * 变淡，叠加竖向条纹噪声（烟炱顺着气流在箭体上拉出的流痕），把基色压暗、
+ * 粗糙度抬高、清漆层削弱；加热只在箭底一段发橙红自发光（HDR，可触发 Bloom）。
+ */
+function injectSootAndHeat(
+  material: THREE.MeshPhysicalMaterial,
+  uniforms: { uSoot: { value: number }; uHeat: { value: number }; uSootNoise: { value: THREE.Texture } },
+  sootReach: number,
+): void {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uSoot = uniforms.uSoot
+    shader.uniforms.uHeat = uniforms.uHeat
+    shader.uniforms.uSootNoise = uniforms.uSootNoise
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uSoot;
+uniform float uHeat;
+uniform sampler2D uSootNoise;`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+// 竖向流痕：u 方向高频、v 方向低频地查噪声
+float sootStreak = texture2D(uSootNoise, vec2(vMapUv.x * 5.0, vMapUv.y * 0.35)).b;
+float sootPatch = texture2D(uSootNoise, vMapUv * vec2(2.0, 0.6)).g;
+float sootHeight = pow(clamp(1.0 - vMapUv.y / ${sootReach.toFixed(3)}, 0.0, 1.0), 1.4);
+float sootMask = clamp((sootHeight * 1.25 + (sootStreak - 0.5) * 0.9 + (sootPatch - 0.5) * 0.4) * uSoot * 1.6, 0.0, 1.0);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.04, 0.036), sootMask);`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+roughnessFactor = mix(roughnessFactor, 0.92, sootMask);`,
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        `#include <lights_physical_fragment>
+#ifdef USE_CLEARCOAT
+material.clearcoat *= 1.0 - sootMask;
+#endif`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+float heatMask = pow(clamp(1.0 - vMapUv.y / 0.16, 0.0, 1.0), 2.0) * (0.75 + sootStreak * 0.5);
+totalEmissiveRadiance += vec3(3.2, 0.9, 0.25) * uHeat * heatMask;`,
+      )
   }
 }
 
-type Materials = ReturnType<typeof buildMaterials>
+// ============================================================
+// 材质
+// ============================================================
+
+function texturesOf(t: SurfaceTextures): THREE.Texture[] {
+  return [t.map, t.roughnessMap, ...(t.normalMap ? [t.normalMap] : [])]
+}
+
+function buildMaterials() {
+  // 一级箭体：贴图 v 沿箭体全长 36.1 m（不含级间段）。焊缝环大致落在贮箱筒段的
+  // 拼接处（每 ~2.6 m 一段）与共底附近，纵向 4 道浅接缝。
+  const bodyLength = STAGE1_LENGTH - INTERSTAGE_LENGTH
+  const seamRows = Array.from({ length: 13 }, (_, i) => (1.2 + i * 2.6) / bodyLength)
+  const hullTex = paintedMetalTextures({
+    baseColor: 0xf1f1ef,
+    width: 512,
+    height: 2048,
+    seamRows,
+    seamColumns: 4,
+    grime: 0.35,
+    seed: 101,
+  })
+  const stage2Tex = paintedMetalTextures({
+    baseColor: 0xf2f2f0,
+    width: 512,
+    height: 512,
+    seamRows: [0.2, 0.45, 0.7, 0.95],
+    seamColumns: 2,
+    grime: 0.15,
+    seed: 103,
+  })
+  // 整流罩两半的分离线：lathe 的 u 沿周向，seamColumns 2 = u=0 与 0.5 两道
+  const fairingTex = paintedMetalTextures({
+    baseColor: 0xf4f4f2,
+    width: 512,
+    height: 512,
+    seamRows: [],
+    seamColumns: 2,
+    grime: 0.1,
+    seed: 105,
+  })
+  const carbonTex = carbonWeaveTextures({ repeatCells: 20 })
+  const sootNoise = tileableNoiseTexture({ size: 256, seed: 107 })
+
+  const sootUniforms = { uSoot: { value: SOOT_INITIAL }, uHeat: { value: 0 }, uSootNoise: { value: sootNoise as THREE.Texture } }
+
+  const hull = new THREE.MeshPhysicalMaterial({
+    map: hullTex.map,
+    roughnessMap: hullTex.roughnessMap,
+    normalMap: hullTex.normalMap ?? null,
+    roughness: 1,
+    metalness: 0,
+    clearcoat: 0.35,
+    clearcoatRoughness: 0.35,
+  })
+  injectSootAndHeat(hull, sootUniforms, 1.0)
+
+  // 薄而粗的清漆：亚光碳纤维。清漆层太光滑时，大块平板（着陆腿面板）会把太阳
+  // 镜面高光推过 Bloom 阈值，整条腿闪出一道白光（实机截图里出现过）。
+  const carbon = (side: THREE.Side): THREE.MeshPhysicalMaterial =>
+    new THREE.MeshPhysicalMaterial({
+      map: carbonTex.map,
+      roughnessMap: carbonTex.roughnessMap,
+      normalMap: carbonTex.normalMap ?? null,
+      roughness: 1,
+      metalness: 0.1,
+      clearcoat: 0.2,
+      clearcoatRoughness: 0.55,
+      side,
+    })
+
+  const materials = {
+    hull,
+    raceway: new THREE.MeshStandardMaterial({ color: 0xd9d9d6, roughness: 0.55, metalness: 0.1 }),
+    // 开口筒，双面——分离后从开口能看见内壁与贮箱顶盖
+    interstage: carbon(THREE.DoubleSide),
+    interstageLip: new THREE.MeshStandardMaterial({ color: 0x2b2d30, metalness: 0.7, roughness: 0.4 }),
+    tankDome: new THREE.MeshStandardMaterial({ color: 0xb9bcc0, metalness: 0.75, roughness: 0.35 }),
+    heatShield: new THREE.MeshStandardMaterial({ color: 0x232322, roughness: 0.95, metalness: 0.05 }),
+    engineBoot: new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.9 }),
+    // 梅林 1D：上段再生冷却管束（暗铜）+ 下段延伸段（经受高温后带蓝紫回火色的金属）
+    nozzleRegen: new THREE.MeshStandardMaterial({ color: 0x6b4630, metalness: 0.85, roughness: 0.42, side: THREE.DoubleSide }),
+    nozzleExtension: new THREE.MeshStandardMaterial({ color: 0x5c5f6a, metalness: 0.9, roughness: 0.33, side: THREE.DoubleSide }),
+    gridfin: new THREE.MeshStandardMaterial({ color: 0x6c6862, metalness: 0.85, roughness: 0.55 }),
+    gridfinHousing: new THREE.MeshStandardMaterial({ color: 0x2a2c2f, metalness: 0.5, roughness: 0.5 }),
+    leg: carbon(THREE.FrontSide),
+    legFoot: new THREE.MeshStandardMaterial({ color: 0x3c3e42, metalness: 0.6, roughness: 0.5 }),
+    legStrut: new THREE.MeshStandardMaterial({ color: 0x2f3236, metalness: 0.65, roughness: 0.38 }),
+    legHinge: new THREE.MeshStandardMaterial({ color: 0x45484d, metalness: 0.6, roughness: 0.45 }),
+    rcsPod: new THREE.MeshStandardMaterial({ color: 0x2c2e31, metalness: 0.4, roughness: 0.6 }),
+    stage2: new THREE.MeshPhysicalMaterial({
+      map: stage2Tex.map,
+      roughnessMap: stage2Tex.roughnessMap,
+      normalMap: stage2Tex.normalMap ?? null,
+      roughness: 1,
+      clearcoat: 0.35,
+      clearcoatRoughness: 0.35,
+    }),
+    adapterRing: new THREE.MeshStandardMaterial({ color: 0x2a2b2d, metalness: 0.6, roughness: 0.45 }),
+    fairing: new THREE.MeshPhysicalMaterial({
+      map: fairingTex.map,
+      roughnessMap: fairingTex.roughnessMap,
+      normalMap: fairingTex.normalMap ?? null,
+      roughness: 1,
+      clearcoat: 0.45,
+      clearcoatRoughness: 0.3,
+    }),
+    mvacRegen: new THREE.MeshStandardMaterial({ color: 0x5e3f2c, metalness: 0.85, roughness: 0.4, side: THREE.DoubleSide }),
+    // 铌合金辐射冷却延伸段：深灰带一点青铜
+    mvacExtension: new THREE.MeshStandardMaterial({ color: 0x45403a, metalness: 0.8, roughness: 0.38, side: THREE.DoubleSide }),
+  }
+  const textures = [...[hullTex, stage2Tex, fairingTex, carbonTex].flatMap(texturesOf), sootNoise]
+  return { materials, textures, sootUniforms }
+}
+
+type Materials = ReturnType<typeof buildMaterials>['materials']
 
 interface EngineRig {
   mount: THREE.Object3D
@@ -139,27 +365,37 @@ interface GridfinRig {
   deployRatio: number
 }
 
+/** 一根多级伸缩杆：各级套筒每帧按两端点重新定位、等分长度。 */
+interface TelescopeRig {
+  stages: THREE.Mesh[]
+  upper: THREE.Vector3
+  lowerDistance: number
+}
+
 interface LegRig {
   mountPivot: THREE.Object3D
   deployPivot: THREE.Object3D
   footPivot: THREE.Object3D
   foot: THREE.Mesh
+  strut: TelescopeRig
+  pusher: TelescopeRig
 }
+
+const UP = new THREE.Vector3(0, 1, 0)
 
 export class RocketModel {
   readonly object = new THREE.Group()
 
   private readonly materials: Materials
+  private readonly ownedTextures: THREE.Texture[]
+  private readonly sootUniforms: { uSoot: { value: number }; uHeat: { value: number } }
   /**
    * `stage1` 的原点是箭底（着陆腿触地平面）——`derived.enuPosition` 追踪的就是这一点
    * [见 render-contract §0 实测]，`update()` 直接把它当 `stage1.position` 用。
    *
-   * 但箭体几何（喷管、栅格翼、着陆腿……）天然是围绕**几何中心**布置的，把它们全部
-   * 改写成相对箭底的坐标既繁琐又容易算错某一处。所以用 `hull` 这一层内部分组：
-   * 它是 `stage1` 的子节点，局部原点固定偏移 `+STAGE1_HALF`（即几何中心相对箭底的
-   * 位置），箭体全部子件仍按原来「以几何中心为原点」的坐标挂在 `hull` 下——
-   * 相当于把整根箭体「整体上移 STAGE1_HALF」，而不是逐个常量手动加偏移。
-   * `stage1` 旋转时 `hull` 随之绕 `stage1` 的原点（箭底）转动，这正是我们要的效果。
+   * 箭体几何天然围绕**几何中心**布置，所以用 `hull` 这一层内部分组：它是 `stage1`
+   * 的子节点，局部原点固定偏移 `+STAGE1_HALF + GROUND_CLEARANCE`，箭体全部子件按
+   * 「以几何中心为原点」的坐标挂在 `hull` 下。`stage1` 旋转时 `hull` 随之绕箭底转动。
    */
   private readonly stage1 = new THREE.Group()
   private readonly hull = new THREE.Group()
@@ -172,8 +408,7 @@ export class RocketModel {
   /**
    * 自建的 geometry 显式登记，dispose() 只释放这里登记的对象。
    * 不用 object.traverse() 盲扫场景树——羽流系统会把自己的网格挂到本类暴露的
-   * 挂载点（exhaustExit / rcsMounts）上，traverse 会连带碰到那些外部资源，
-   * 造成跨模块的释放耦合。
+   * 挂载点（exhaustExit / rcsMounts）上，traverse 会连带碰到那些外部资源。
    */
   private readonly ownedGeometries: THREE.BufferGeometry[] = []
 
@@ -183,78 +418,148 @@ export class RocketModel {
   private readonly stage2SeparationQuaternion = new THREE.Quaternion()
   private stage2SeparationTime = 0
   private legDeployRatioSmoothed = 0
+  private soot = SOOT_INITIAL
 
   /** getBodyPosition() 每帧被相机消费，热路径不 new，复用这个暂存向量。 */
   private readonly bodyPositionScratch = new THREE.Vector3()
+  private readonly telescopeLower = new THREE.Vector3()
+  private readonly telescopeDirection = new THREE.Vector3()
 
   constructor() {
-    this.materials = buildMaterials()
+    const built = buildMaterials()
+    this.materials = built.materials
+    this.ownedTextures = built.textures
+    this.sootUniforms = built.sootUniforms
     this.buildStage1()
     this.buildStage2()
     this.object.add(this.stage1)
     this.object.add(this.stage2)
+    this.updateLegs()
   }
 
   /** 创建网格并登记其 geometry 供 dispose() 释放。 */
-  private trackMesh(geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh {
+  private trackMesh(geometry: THREE.BufferGeometry, material: THREE.Material | THREE.Material[], name = ''): THREE.Mesh {
     this.ownedGeometries.push(geometry)
-    return new THREE.Mesh(geometry, material)
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.name = name
+    return mesh
   }
 
   private buildStage1(): void {
     // hull 局部原点 = 几何中心相对箭底的偏移，见类字段注释。额外加上
-    // GROUND_CLEARANCE 把整根箭体抬高，给挂在 hull 下的发动机喷管让出离地间隙
-    // （否则发动机挂载点仍固定在几何中心以下 STAGE1_HALF，喷管出口会插进箭底
-    // 以下——喷管相对 hull 的挂载坐标本身不用改，见 buildCenterEngine/
-    // buildOuterEngine 与该常量定义处的推导注释）。
+    // GROUND_CLEARANCE 把整根箭体抬高，给挂在 hull 下的发动机喷管让出离地间隙。
     this.hull.position.set(0, STAGE1_HALF + GROUND_CLEARANCE, 0)
     this.stage1.add(this.hull)
 
-    const bodyGeometry = new THREE.CylinderGeometry(BODY_RADIUS, BODY_RADIUS, STAGE1_LENGTH, 24, 1, true)
-    const body = this.trackMesh(bodyGeometry, this.materials.hull)
+    const bodyLength = STAGE1_LENGTH - INTERSTAGE_LENGTH
+    const bodyTopY = STAGE1_HALF - INTERSTAGE_LENGTH
+    const body = this.trackMesh(new THREE.CylinderGeometry(BODY_RADIUS, BODY_RADIUS, bodyLength, 64, 1, true), this.materials.hull, 'stage1-body')
+    body.position.y = -STAGE1_HALF + bodyLength / 2
     this.hull.add(body)
 
-    const interstageGeometry = new THREE.CylinderGeometry(BODY_RADIUS * 1.01, BODY_RADIUS, 3, 24, 1, true)
-    const interstage = this.trackMesh(interstageGeometry, this.materials.interstage)
-    interstage.position.y = STAGE1_HALF - 1.5
+    // 电缆走线槽（raceway）：沿箭体 0° 方位一条主槽 + 180° 方位一条细槽，避开
+    // 45° 系列的着陆腿与级间段上的栅格翼。
+    const raceways = mergeAll([
+      this.racewayGeometry(0, 0.34, 0.17, -STAGE1_HALF + 3.6, bodyTopY),
+      this.racewayGeometry(Math.PI, 0.2, 0.12, -STAGE1_HALF + 3.6, bodyTopY),
+    ])
+    this.hull.add(this.trackMesh(raceways, this.materials.raceway, 'raceway'))
+
+    // 级间段：开口碳纤维筒（材质双面，见 buildMaterials）
+    const interstageGeometry = new THREE.CylinderGeometry(BODY_RADIUS + 0.01, BODY_RADIUS + 0.01, INTERSTAGE_LENGTH, 64, 1, true)
+    const interstage = this.trackMesh(interstageGeometry, this.materials.interstage, 'interstage')
+    interstage.position.y = STAGE1_HALF - INTERSTAGE_LENGTH / 2
     this.hull.add(interstage)
 
-    for (let i = 0; i < 8; i++) {
-      this.engines.push(this.buildOuterEngine(ENGINE_ANGLES[i]!))
-    }
-    this.engines.unshift(this.buildCenterEngine())
+    const lip = this.trackMesh(new THREE.TorusGeometry(BODY_RADIUS + 0.02, 0.05, 8, 64), this.materials.interstageLip)
+    lip.rotation.x = Math.PI / 2
+    lip.position.y = STAGE1_HALF - 0.05
+    this.hull.add(lip)
 
-    for (let i = 0; i < 4; i++) {
-      this.gridfins.push(this.buildGridfin((i / 4) * Math.PI * 2))
-    }
-    for (let i = 0; i < 4; i++) {
-      this.legs.push(this.buildLeg((i / 4) * Math.PI * 2 + Math.PI / 4))
-    }
+    const dome = this.trackMesh(tankDomeGeometry(BODY_RADIUS - 0.02, 0.95), this.materials.tankDome, 'tank-dome')
+    dome.position.y = bodyTopY
+    this.hull.add(dome)
 
-    // 冷气 RCS 推力器组，安装于箭体上部周向 [docs/01 §2.5]，位置为渲染层视觉估计
-    const rcsY = STAGE1_HALF - 1.0
+    // 底部：热防护板（按 9 台发动机开孔）+ 每台发动机的柔性热防护套
+    const enginePositions: Array<[number, number]> = [
+      [0, 0],
+      ...ENGINE_ANGLES.map((a): [number, number] => [NOZZLE_OUTER_RADIUS * Math.cos(a), NOZZLE_OUTER_RADIUS * Math.sin(a)]),
+    ]
+    const shield = this.trackMesh(heatShieldGeometry(BODY_RADIUS, enginePositions, 0.3), this.materials.heatShield, 'heat-shield')
+    shield.position.y = -STAGE1_HALF
+    this.hull.add(shield)
+    const boots = mergeAll(
+      enginePositions.map(([x, z]) => {
+        const boot = new THREE.CylinderGeometry(0.3, 0.2, 0.28, 20, 1, true)
+        boot.translate(x, -STAGE1_HALF - 0.14, z)
+        return boot
+      }),
+    )
+    this.hull.add(this.trackMesh(boots, this.materials.engineBoot, 'engine-boots'))
+
+    const nozzleGeometry = bellNozzleGeometry({
+      height: NOZZLE_HEIGHT,
+      throatRadius: NOZZLE_THROAT_RADIUS,
+      exitRadius: NOZZLE_EXIT_RADIUS,
+    })
+    this.ownedGeometries.push(nozzleGeometry)
+    this.engines.push(this.buildCenterEngine(nozzleGeometry))
+    for (let i = 0; i < 8; i++) this.engines.push(this.buildOuterEngine(nozzleGeometry, ENGINE_ANGLES[i]!))
+
+    const finGeometry = gridFinGeometry({ span: GRIDFIN_SPAN, chord: GRIDFIN_CHORD, depth: GRIDFIN_DEPTH })
+    this.ownedGeometries.push(finGeometry)
+    const housings: THREE.BufferGeometry[] = []
     for (let i = 0; i < 4; i++) {
       const angle = (i / 4) * Math.PI * 2
+      this.gridfins.push(this.buildGridfin(finGeometry, angle))
+      // 铰链作动器整流罩：固定在级间段外壁、翼根正下方
+      const housing = new THREE.BoxGeometry(0.42, 0.75, 0.8)
+      housing.translate(BODY_RADIUS + 0.2, GRIDFIN_MOUNT_Y - 0.45, 0)
+      housing.rotateY(angle)
+      housings.push(housing)
+    }
+    this.hull.add(this.trackMesh(mergeAll(housings), this.materials.gridfinHousing, 'gridfin-housings'))
+
+    for (let i = 0; i < 4; i++) this.legs.push(this.buildLeg((i / 4) * Math.PI * 2 + Math.PI / 4))
+
+    // 冷气 RCS 推力器组：级间段上部，方位与栅格翼错开 45°（同方位会压在收起的
+    // 翼面上）[docs/01 §2.5，位置为渲染层视觉估计]
+    const rcsY = STAGE1_HALF - 1.0
+    const pods: THREE.BufferGeometry[] = []
+    for (let i = 0; i < 4; i++) {
+      const angle = (i / 4) * Math.PI * 2 + Math.PI / 4
       const mount = new THREE.Object3D()
       mount.position.set(BODY_RADIUS * Math.cos(angle), rcsY, -BODY_RADIUS * Math.sin(angle))
       mount.rotation.y = angle
       this.hull.add(mount)
       this.rcsMounts.push(mount)
+      const pod = new THREE.BoxGeometry(0.3, 0.55, 0.6)
+      pod.translate(BODY_RADIUS + 0.1, rcsY, 0)
+      pod.rotateY(angle)
+      pods.push(pod)
     }
+    this.hull.add(this.trackMesh(mergeAll(pods), this.materials.rcsPod, 'rcs-pods'))
   }
 
-  private buildNozzleMesh(): THREE.Mesh {
-    const geometry = new THREE.ConeGeometry(NOZZLE_EXIT_RADIUS, NOZZLE_HEIGHT, 14, 1, true)
-    const mesh = this.trackMesh(geometry, this.materials.nozzle)
-    mesh.position.y = -NOZZLE_HEIGHT / 2
+  /** 沿箭体外壁、方位 `angle` 的一条矩形截面走线槽，y 范围 [y0, y1]（hull 系）。 */
+  private racewayGeometry(angle: number, width: number, thickness: number, y0: number, y1: number): THREE.BufferGeometry {
+    const geometry = new THREE.BoxGeometry(thickness, y1 - y0, width)
+    geometry.translate(BODY_RADIUS + thickness / 2 - 0.02, (y0 + y1) / 2, 0)
+    geometry.rotateY(angle)
+    return geometry
+  }
+
+  private buildNozzleMesh(geometry: THREE.BufferGeometry): THREE.Mesh {
+    // 几何本身占 y ∈ [-NOZZLE_HEIGHT, 0]，挂载点就是喷管顶（喉部）
+    const mesh = new THREE.Mesh(geometry, [this.materials.nozzleRegen, this.materials.nozzleExtension])
+    mesh.name = 'engine-nozzle'
     return mesh
   }
 
-  private buildCenterEngine(): EngineRig {
+  private buildCenterEngine(geometry: THREE.BufferGeometry): EngineRig {
     const gimbalPivot = new THREE.Group()
     gimbalPivot.position.set(0, -STAGE1_HALF, 0)
-    const nozzle = this.buildNozzleMesh()
-    gimbalPivot.add(nozzle)
+    gimbalPivot.add(this.buildNozzleMesh(geometry))
     const exhaustExit = new THREE.Object3D()
     exhaustExit.position.y = -NOZZLE_HEIGHT
     gimbalPivot.add(exhaustExit)
@@ -262,15 +567,10 @@ export class RocketModel {
     return { mount: gimbalPivot, gimbalPivot, exhaustExit }
   }
 
-  private buildOuterEngine(angle: number): EngineRig {
+  private buildOuterEngine(geometry: THREE.BufferGeometry, angle: number): EngineRig {
     const mount = new THREE.Object3D()
-    mount.position.set(
-      NOZZLE_OUTER_RADIUS * Math.cos(angle),
-      -STAGE1_HALF,
-      NOZZLE_OUTER_RADIUS * Math.sin(angle),
-    )
-    const nozzle = this.buildNozzleMesh()
-    mount.add(nozzle)
+    mount.position.set(NOZZLE_OUTER_RADIUS * Math.cos(angle), -STAGE1_HALF, NOZZLE_OUTER_RADIUS * Math.sin(angle))
+    mount.add(this.buildNozzleMesh(geometry))
     const exhaustExit = new THREE.Object3D()
     exhaustExit.position.y = -NOZZLE_HEIGHT
     mount.add(exhaustExit)
@@ -278,7 +578,14 @@ export class RocketModel {
     return { mount, exhaustExit }
   }
 
-  private buildGridfin(angle: number): GridfinRig {
+  /**
+   * 栅格翼。层级：mountPivot（铰链，绕箭轴的方位）→ deployPivot（绕切向轴 z 展开
+   * 90°）→ deflectPivot（径向外移 GRIDFIN_PIVOT_OFFSET，绕翼展轴 y 偏转）→ 格栅。
+   *
+   * 格栅几何的面法线沿局部 x（见 rocketGeometry.gridFinGeometry）：收起时 x 是
+   * 径向，格栅面贴着级间段；展开后 x 转到 −箭轴方向，格栅面正对来流。
+   */
+  private buildGridfin(geometry: THREE.BufferGeometry, angle: number): GridfinRig {
     const mountPivot = new THREE.Object3D()
     mountPivot.position.set(BODY_RADIUS * Math.cos(angle), GRIDFIN_MOUNT_Y, -BODY_RADIUS * Math.sin(angle))
     mountPivot.rotation.y = angle
@@ -288,14 +595,25 @@ export class RocketModel {
     mountPivot.add(deployPivot)
 
     const deflectPivot = new THREE.Object3D()
+    deflectPivot.position.x = GRIDFIN_PIVOT_OFFSET
     deployPivot.add(deflectPivot)
 
-    const finGeometry = new THREE.BoxGeometry(GRIDFIN_CHORD, GRIDFIN_SPAN, 0.06)
-    const fin = this.trackMesh(finGeometry, this.materials.gridfin)
-    fin.position.y = GRIDFIN_SPAN / 2
+    // 几何四片共享，已在 buildStage1 里单独登记，这里不再走 trackMesh
+    const fin = new THREE.Mesh(geometry, this.materials.gridfin)
+    fin.name = 'grid-fin'
     deflectPivot.add(fin)
-
     return { mountPivot, deployPivot, deflectPivot, deployRatio: 0 }
+  }
+
+  private buildTelescope(parent: THREE.Object3D, radii: readonly number[], upper: THREE.Vector3, lowerDistance: number): TelescopeRig {
+    const stages = radii.map((radius, k) => {
+      // 单位高度的圆柱，每帧按当前长度在 y 方向缩放
+      const geometry = new THREE.CylinderGeometry(radius, radius, 1, 14)
+      const mesh = this.trackMesh(geometry, this.materials.legStrut, k === 0 ? 'leg-strut-sleeve' : 'leg-strut-stage')
+      parent.add(mesh)
+      return mesh
+    })
+    return { stages, upper, lowerDistance }
   }
 
   private buildLeg(angle: number): LegRig {
@@ -304,78 +622,102 @@ export class RocketModel {
     mountPivot.rotation.y = angle
     this.hull.add(mountPivot)
 
+    const hinge = this.trackMesh(new THREE.BoxGeometry(0.36, 0.7, 1.0), this.materials.legHinge, 'leg-hinge')
+    hinge.position.set(0.1, 0.1, 0)
+    mountPivot.add(hinge)
+
     const deployPivot = new THREE.Object3D()
     mountPivot.add(deployPivot)
 
-    // 支柱视觉长度比几何反解出的 LEG_STRUT_LENGTH 短一点（LEG_STRUT_TILT_OVERHANG_FIX），
-    // 抵消展开后支柱下端面（圆台，脚垫这端半径 LEG_STRUT_RADIUS_BOTTOM）因轴线倾斜
-    // 而探出脚垫落点以下的量，见该常量定义处的推导。
-    const strutGeometry = new THREE.CylinderGeometry(
-      LEG_STRUT_RADIUS_TOP,
-      LEG_STRUT_RADIUS_BOTTOM,
-      LEG_STRUT_VISUAL_LENGTH,
-      8,
+    // 主腿面板视觉长度比几何反解出的 LEG_STRUT_LENGTH 短 LEG_PANEL_TILT_OVERHANG_FIX，
+    // 抵消展开后面板截面因轴线倾斜而探出脚底落点以下的量，见该常量推导。
+    const panel = this.trackMesh(
+      legPanelGeometry({
+        length: LEG_PANEL_VISUAL_LENGTH,
+        rootWidth: LEG_PANEL_ROOT_WIDTH,
+        tipWidth: LEG_PANEL_TIP_WIDTH,
+        rootThickness: LEG_PANEL_ROOT_THICKNESS,
+        tipThickness: LEG_PANEL_TIP_THICKNESS,
+      }),
+      this.materials.leg,
+      'leg-panel',
     )
-    const strut = this.trackMesh(strutGeometry, this.materials.leg)
-    strut.position.y = -LEG_STRUT_VISUAL_LENGTH / 2
-    deployPivot.add(strut)
+    deployPivot.add(panel)
 
-    // footPivot 的落地锚点用未缩短的 LEG_STRUT_LENGTH——它是三点反解出的几何设计
-    // 目标本身（脚底半径 = LEG_FOOT_RADIUS、脚底 y = 箭底），不应因支柱视觉缩短而
-    // 跟着偏移，否则脚垫会被顶高出容差范围（实测验证见交付报告「偏离方案之处」）。
+    // footPivot 的落地锚点用未缩短的 LEG_STRUT_LENGTH——三点反解出的设计目标本身。
     const footPivot = new THREE.Object3D()
     footPivot.position.set(0, -LEG_STRUT_LENGTH, 0)
     deployPivot.add(footPivot)
 
-    const footGeometry = new THREE.CylinderGeometry(LEG_FOOT_PAD_RADIUS, LEG_FOOT_PAD_RADIUS, LEG_FOOT_PAD_HEIGHT, 12)
-    const foot = this.trackMesh(footGeometry, this.materials.leg)
-    // footPivot 局部系里 rotation.z 已被 update() 抵消（见 footPivot.rotation.z =
-    // -deployPivot.rotation.z），+Y 与箭体轴向对齐；脚垫要“平放”，即让脚垫的底面
-    // （而非几何中心）落在 footPivot 原点，故上移半个厚度。
+    const foot = this.trackMesh(
+      new THREE.CylinderGeometry(LEG_FOOT_PAD_RADIUS, LEG_FOOT_PAD_RADIUS, LEG_FOOT_PAD_HEIGHT, 24),
+      this.materials.legFoot,
+      'leg-foot',
+    )
+    // footPivot 局部系里 rotation.z 已被 update() 抵消，+Y 与箭体轴向对齐；脚垫要
+    // "平放"，即让脚垫的底面（而非几何中心）落在 footPivot 原点，故上移半个厚度。
     foot.position.y = LEG_FOOT_PAD_HEIGHT / 2
     footPivot.add(foot)
 
-    return { mountPivot, deployPivot, footPivot, foot }
+    const strut = this.buildTelescope(mountPivot, LEG_STRUT_STAGE_RADII, LEG_STRUT_UPPER_ATTACH, LEG_STRUT_LOWER_DISTANCE)
+    const pusher = this.buildTelescope(mountPivot, LEG_PUSHER_STAGE_RADII, LEG_PUSHER_UPPER_ATTACH, LEG_PUSHER_LOWER_DISTANCE)
+    return { mountPivot, deployPivot, footPivot, foot, strut, pusher }
   }
 
   private buildStage2(): void {
-    const bodyGeometry = new THREE.CylinderGeometry(BODY_RADIUS * 0.98, BODY_RADIUS, UPPER_LENGTH * 0.55, 20)
-    const body = this.trackMesh(bodyGeometry, this.materials.fairing)
-    body.position.y = (UPPER_LENGTH * 0.55) / 2
-    this.stage2.add(body)
+    const tank = this.trackMesh(
+      new THREE.CylinderGeometry(BODY_RADIUS, BODY_RADIUS, STAGE2_TANK_LENGTH, 64, 1, true),
+      this.materials.stage2,
+      'stage2-tank',
+    )
+    tank.position.y = STAGE2_TANK_LENGTH / 2
+    this.stage2.add(tank)
 
-    const noseGeometry = new THREE.ConeGeometry(BODY_RADIUS * 0.98, UPPER_LENGTH * 0.45, 20)
-    const nose = this.trackMesh(noseGeometry, this.materials.fairing)
-    nose.position.y = UPPER_LENGTH * 0.55 + (UPPER_LENGTH * 0.45) / 2
-    this.stage2.add(nose)
+    // 二级底面（分离后从下方可见）+ MVac 喷管
+    const bottom = this.trackMesh(new THREE.CircleGeometry(BODY_RADIUS, 48), this.materials.adapterRing)
+    bottom.rotation.x = Math.PI / 2
+    this.stage2.add(bottom)
+    const mvac = this.trackMesh(
+      bellNozzleGeometry({ height: MVAC_LENGTH, throatRadius: 0.22, exitRadius: MVAC_EXIT_RADIUS, regenFraction: 0.22, wallThickness: 0.015 }),
+      [this.materials.mvacRegen, this.materials.mvacExtension],
+      'mvac-nozzle',
+    )
+    this.stage2.add(mvac)
+
+    const adapter = this.trackMesh(new THREE.CylinderGeometry(BODY_RADIUS + 0.02, BODY_RADIUS + 0.02, 0.3, 64, 1, true), this.materials.adapterRing)
+    adapter.position.y = STAGE2_TANK_LENGTH - 0.15
+    this.stage2.add(adapter)
+
+    const fairing = this.trackMesh(
+      fairingGeometry({
+        bodyRadius: BODY_RADIUS,
+        fairingRadius: FAIRING_RADIUS,
+        boattailLength: FAIRING_BOATTAIL,
+        cylinderLength: FAIRING_CYLINDER,
+        noseLength: FAIRING_NOSE,
+      }),
+      this.materials.fairing,
+      'fairing',
+    )
+    fairing.position.y = STAGE2_TANK_LENGTH
+    this.stage2.add(fairing)
   }
 
   /**
    * 机载相机安装点，**相对 `getBodyPosition()`（一级几何中心）** 的箭体固连偏移。
    *
    * ⚠️ 参照系必须是几何中心，不是箭底：`cameras.ts` 拿到的 `CameraTarget.position`
-   * 就是 `getBodyPosition()`，它把本方法的返回值直接加在那上面。旧实现这里写的是
-   * 箭底系坐标（`STAGE1_HALF + GRIDFIN_MOUNT_Y + 1.5`）却被加到中心上，实测整体
-   * 高出设计值 21.3 m（= STAGE1_HALF），相机跑到箭顶上方十几米朝外看，画面里根本
-   * 没有箭体——两处参照系混用是这个缺陷的全部成因，所以本方法与 getOnboardCameraAim
-   * 一律用中心系表述，箭底系的量在这里显式减掉 STAGE1_HALF。
+   * 就是 `getBodyPosition()`，它把本方法的返回值直接加在那上面。
    *
    * 取值意图是「箭顶外侧回望箭尾」：横向 8 m、箭底以上 58 m（即箭顶 42.6 m 之上
-   * 15.4 m）。旧方案贴箭体外壁只有 1.2 m，而栅格翼弦长 1.2 m、展长 1.5 m 就装在
-   * 同一高度，扫过来必然穿模；退到 8 m 外、抬到箭顶之上，远离栅格翼/着陆腿/发动机
-   * 等一切活动部件。此时相机到几何中心 37.6 m，70° FOV 下可见高度 52.7 m，42.6 m
-   * 全箭完整入画且四周留边。
+   * 15.4 m），远离栅格翼/着陆腿/发动机等一切活动部件。此时相机到几何中心 37.6 m，
+   * 70° FOV 下可见高度 52.7 m，42.6 m 全箭完整入画且四周留边。
    */
   getOnboardCameraOffset(): THREE.Vector3 {
     return new THREE.Vector3(8, 58 - STAGE1_HALF, 0)
   }
 
-  /**
-   * 机载相机的瞄准点：一级几何中心本身，故在中心系里是原点（参照系的理由同
-   * `getOnboardCameraOffset`）。与安装点一起决定默认观察方向
-   * （`(aim - offset).normalize()`，见 cameras.ts），构图上让箭体竖直居中、
-   * 机头朝上、箭尾朝下——即「稍微倾斜地向尾端拍摄」。
-   */
+  /** 机载相机的瞄准点：一级几何中心本身，故在中心系里是原点。 */
   getOnboardCameraAim(): THREE.Vector3 {
     return new THREE.Vector3(0, 0, 0)
   }
@@ -385,17 +727,19 @@ export class RocketModel {
     return this.engines.map((e) => e.exhaustExit)
   }
 
-  /** 供 PlumeSystem 挂载 RCS 喷气效果，4 组，绕箭体上部周向均布。 */
+  /** 供 PlumeSystem 挂载 RCS 喷气效果，4 组，绕级间段上部周向均布。 */
   getRcsMounts(): THREE.Object3D[] {
     return this.rcsMounts
   }
 
+  /** 当前积碳程度 [0,1]（供单测与调试读取）。 */
+  getSootLevel(): number {
+    return this.soot
+  }
+
   /**
-   * 一级几何中心的世界坐标（供相机跟随使用）。
-   *
-   * `stage1.position` 现在是箭底，不是中心——中心沿箭体纵轴（本地 +Y，见
-   * adapters.ts 的机头约定）偏移 `STAGE1_HALF`，随姿态一起旋转。60 fps 热路径，
-   * 复用 `bodyPositionScratch`，不每帧 new。
+   * 一级几何中心的世界坐标（供相机跟随使用）。60 fps 热路径，复用
+   * `bodyPositionScratch`，不每帧 new。
    */
   getBodyPosition(): THREE.Vector3 {
     return this.bodyPositionScratch
@@ -428,37 +772,65 @@ export class RocketModel {
 
     for (let i = 0; i < this.gridfins.length; i++) {
       const fin = this.gridfins[i]!
-      // gridfinDeployRatio 是连续量（[0,1]），直接作为展开动画的目标值——
-      // 不再是布尔切换后本地插值，作动器层的展开过程在这里如实可见。
+      // gridfinDeployRatio 是连续量（[0,1]），直接作为展开动画的目标值。
       fin.deployRatio = actuator.gridfinDeployRatio
       fin.deployPivot.rotation.z = -(Math.PI / 2) * fin.deployRatio
-      const deflect = actuator.gridfinActual[i] ?? 0
-      fin.deflectPivot.rotation.x = deflect
+      // 偏转绕翼展轴（局部 y，展开后即径向）——栅格翼的转轴就是它自己的翼展方向
+      fin.deflectPivot.rotation.y = actuator.gridfinActual[i] ?? 0
     }
 
-    this.legDeployRatioSmoothed +=
-      (actuator.legDeployRatio - this.legDeployRatioSmoothed) * Math.min(1, dt * 6)
-    for (const leg of this.legs) {
-      // 从收起角线性插值到展开角，中途会经过 90°（水平外展）再落到 LEG_DEPLOYED_ANGLE，
-      // 与真实猎鹰 9 着陆腿的展开动作一致。
-      leg.deployPivot.rotation.z =
-        LEG_STOWED_ANGLE + (LEG_DEPLOYED_ANGLE - LEG_STOWED_ANGLE) * this.legDeployRatioSmoothed
-      // 脚垫要始终“平放”（法线沿箭体轴），用 footPivot 反向抵消 deployPivot 的
-      // z 旋转——mountPivot.rotation.y = angle 只是绕箭体轴的方位角自转，不影响
-      // 这里的 z 轴抵消逻辑。
-      leg.footPivot.rotation.z = -leg.deployPivot.rotation.z
+    this.legDeployRatioSmoothed += (actuator.legDeployRatio - this.legDeployRatioSmoothed) * Math.min(1, dt * 6)
+    this.updateLegs()
+
+    const rate = SOOT_RATE_PER_SECOND[state.phase]
+    if (rate !== undefined && actuator.enginesFiring > 0 && actuator.throttleActual > 0) {
+      this.soot = Math.min(SOOT_MAX, this.soot + rate * dt)
     }
+    this.sootUniforms.uSoot.value = this.soot
+    this.sootUniforms.uHeat.value = heatingLevel(state.phase, derived.dynamicPressure, derived.groundSpeed)
 
     this.updateStage2Separation(state.phase, state.t, derived)
+  }
+
+  private updateLegs(): void {
+    for (const leg of this.legs) {
+      // 从收起角线性插值到展开角，中途会经过 90°（水平外展）再落到 LEG_DEPLOYED_ANGLE。
+      leg.deployPivot.rotation.z =
+        LEG_STOWED_ANGLE + (LEG_DEPLOYED_ANGLE - LEG_STOWED_ANGLE) * this.legDeployRatioSmoothed
+      // 脚垫始终"平放"：footPivot 反向抵消 deployPivot 的 z 旋转。
+      leg.footPivot.rotation.z = -leg.deployPivot.rotation.z
+      this.updateTelescope(leg.strut, leg.deployPivot.rotation.z)
+      this.updateTelescope(leg.pusher, leg.deployPivot.rotation.z)
+    }
+  }
+
+  /**
+   * 把一根伸缩杆摆到"上挂点 → 主腿上距铰链 lowerDistance 处"之间（mountPivot 系）。
+   * 主腿沿 deployPivot 的 −y，绕 z 转 φ 后该点为 (d·sinφ, −d·cosφ)。各级套筒等分
+   * 总长并互相搭接 6%，粗的一级在上（固定在箭体上的外筒）。
+   */
+  private updateTelescope(rig: TelescopeRig, deployAngle: number): void {
+    const lower = this.telescopeLower.set(rig.lowerDistance * Math.sin(deployAngle), -rig.lowerDistance * Math.cos(deployAngle), 0)
+    const direction = this.telescopeDirection.subVectors(lower, rig.upper)
+    const length = direction.length()
+    direction.divideScalar(Math.max(length, 1e-6))
+    const n = rig.stages.length
+    const segment = length / n
+    for (let k = 0; k < n; k++) {
+      const mesh = rig.stages[k]!
+      const start = Math.max(0, k * segment - segment * 0.06)
+      const end = Math.min(length, (k + 1) * segment + segment * 0.06)
+      mesh.position.copy(rig.upper).addScaledVector(direction, (start + end) / 2)
+      mesh.quaternion.setFromUnitVectors(UP, direction)
+      mesh.scale.set(1, Math.max(end - start, 1e-3), 1)
+    }
   }
 
   /**
    * 二级 + 整流罩分离前与一级刚性固连（挂在一级顶部）；分离后独立运动。
    *
-   * 契约未提供二级自身的 VehicleState（VehicleState 只描述可回收的一级），
-   * 分离后的二级运动因此只能是渲染层自行编造的示意性漂移——记录分离瞬间的
-   * 位置、姿态与速度方向，此后按恒定速度外推，不再跟随一级后续的返场/
-   * 再入/着陆运动。见交付报告「契约问题」。
+   * 契约未提供二级自身的 VehicleState，分离后的二级运动只能是渲染层自行编造的
+   * 示意性漂移——记录分离瞬间的位置、姿态与速度方向，此后按恒定速度外推。
    */
   private updateStage2Separation(phase: Phase, t: number, derived: DerivedState): void {
     const shouldBeSeparated =
@@ -472,12 +844,8 @@ export class RocketModel {
       this.stage2Separated = true
       this.stage2SeparationTime = t
 
-      // 二级挂载点在一级顶端 = 箭底 + GROUND_CLEARANCE + 一级全长（stage1 原点现在是
-      // 箭底，不再是中心；hull/箭体整体因离地间隙抬高了 GROUND_CLEARANCE，箭顶随之
-      // 一起抬高，见 hull.position 的推导注释）
-      const mountOffset = new THREE.Vector3(0, STAGE1_LENGTH + GROUND_CLEARANCE, 0).applyQuaternion(
-        this.stage1.quaternion,
-      )
+      // 二级挂载点在一级顶端 = 箭底 + GROUND_CLEARANCE + 一级全长
+      const mountOffset = new THREE.Vector3(0, STAGE1_LENGTH + GROUND_CLEARANCE, 0).applyQuaternion(this.stage1.quaternion)
       this.stage2SeparationPosition.copy(this.stage1.position).add(mountOffset)
       this.stage2SeparationQuaternion.copy(this.stage1.quaternion)
 
@@ -487,38 +855,35 @@ export class RocketModel {
     }
 
     if (!this.stage2Separated) {
-      const mountOffset = new THREE.Vector3(0, STAGE1_LENGTH + GROUND_CLEARANCE, 0).applyQuaternion(
-        this.stage1.quaternion,
-      )
+      const mountOffset = new THREE.Vector3(0, STAGE1_LENGTH + GROUND_CLEARANCE, 0).applyQuaternion(this.stage1.quaternion)
       this.stage2.position.copy(this.stage1.position).add(mountOffset)
       this.stage2.quaternion.copy(this.stage1.quaternion)
       return
     }
 
     const elapsed = t - this.stage2SeparationTime
-    this.stage2.position
-      .copy(this.stage2SeparationPosition)
-      .addScaledVector(this.stage2DriftVelocity, elapsed)
+    this.stage2.position.copy(this.stage2SeparationPosition).addScaledVector(this.stage2DriftVelocity, elapsed)
     this.stage2.quaternion.copy(this.stage2SeparationQuaternion)
   }
 
-  /** 重跑仿真时把二级放回一级顶部，恢复初始装配状态。 */
+  /** 重跑仿真时把二级放回一级顶部、积碳归位，恢复初始装配状态。 */
   reset(): void {
     this.stage2Separated = false
     this.legDeployRatioSmoothed = 0
+    this.soot = SOOT_INITIAL
+    this.sootUniforms.uSoot.value = SOOT_INITIAL
+    this.sootUniforms.uHeat.value = 0
     for (const fin of this.gridfins) {
       fin.deployRatio = 0
       fin.deployPivot.rotation.z = 0
-      fin.deflectPivot.rotation.x = 0
+      fin.deflectPivot.rotation.y = 0
     }
+    this.updateLegs()
   }
 
   dispose(): void {
-    for (const geometry of this.ownedGeometries) {
-      geometry.dispose()
-    }
-    for (const material of Object.values(this.materials)) {
-      material.dispose()
-    }
+    for (const geometry of this.ownedGeometries) geometry.dispose()
+    for (const material of Object.values(this.materials)) material.dispose()
+    for (const texture of this.ownedTextures) texture.dispose()
   }
 }

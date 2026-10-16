@@ -1,0 +1,458 @@
+/**
+ * 粒子：起飞水汽云、上升尾迹烟、着陆扬尘/水汽、RCS 冷气（docs/12 §4 S8）。
+ *
+ * 单池、单 draw call：一个实例化四边形 + 每实例属性（位置/尺寸、颜色/透明度、
+ * 旋转/种子），顶点着色器里做朝向相机的公告板。活粒子在数组前部紧密排列
+ * （死粒子与末尾交换），`instanceCount` 只画活的那段。
+ *
+ * 两条约定（docs/12 §2）：
+ *   - 伪随机走确定性 PRNG（mulberry32），`reset()` 时重新播种——同一次仿真每次
+ *     重跑画面相同；
+ *   - 时间吃仿真 dt：暂停时 dt = 0，粒子既不生成也不动；单步 +0.5 s 时整段积分。
+ */
+
+import * as THREE from 'three'
+import type { Phase } from '@/types'
+import { tileableNoiseTexture } from './textures'
+
+export const MAX_PARTICLES = 4000
+
+/** 确定性 PRNG（mulberry32），输出 [0,1)。 */
+export function createRandom(seed: number): () => number {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296
+  }
+}
+
+/** 每帧喂给粒子系统的场景状态（全部是 Three 世界坐标）。 */
+export interface ParticleContext {
+  phase: Phase
+  /** 仿真步长 (s)，暂停时为 0 */
+  dt: number
+  /** 箭底（触地平面）世界坐标 */
+  rocketBase: THREE.Vector3
+  /** 箭体纵轴（机头方向）单位向量 */
+  rocketAxis: THREE.Vector3
+  enginesFiring: number
+  throttle: number
+  /** 箭体所在处的海拔 (m)，决定尾迹烟是否还在稠密大气里 */
+  altitude: number
+  rcsFiring: boolean
+  /** RCS 喷口世界坐标与朝外方向（4 组） */
+  rcsNozzles: ReadonlyArray<{ position: THREE.Vector3; direction: THREE.Vector3 }>
+  /** 发射台中心世界坐标（y 为台面地面） */
+  launchPad: THREE.Vector3
+  /** 回收目标处的地面/甲板世界 y（场景原点处） */
+  targetGroundY: number
+  /** 着陆面是驳船甲板（白色水汽）还是陆地（黄褐尘土） */
+  seaLanding: boolean
+}
+
+interface Emission {
+  x: number
+  y: number
+  z: number
+  vx: number
+  vy: number
+  vz: number
+  life: number
+  startSize: number
+  endSize: number
+  r: number
+  g: number
+  b: number
+  alpha: number
+  /** 竖直浮力加速度 (m/s²)，水汽上升为正 */
+  buoyancy: number
+  /** 速度指数衰减率 (1/s) */
+  drag: number
+}
+
+const PARTICLE_VERTEX_SHADER = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute vec4 iPositionSize;
+attribute vec4 iColorAlpha;
+attribute vec2 iSpin;
+uniform vec3 uGlowPosition;
+uniform float uGlowStrength;
+uniform float uAmbient;
+varying vec2 vUv;
+varying vec4 vColor;
+varying float vSeed;
+
+void main() {
+  vUv = uv;
+  vSeed = iSpin.y;
+  // 尾焰附近的烟/汽被发动机光染暖：按到箭底的距离指数衰减
+  float glow = uGlowStrength * exp(-distance(iPositionSize.xyz, uGlowPosition) / 35.0);
+  vColor = vec4(iColorAlpha.rgb * uAmbient + vec3(1.0, 0.55, 0.2) * glow, iColorAlpha.a);
+
+  vec4 mvPosition = modelViewMatrix * vec4(iPositionSize.xyz, 1.0);
+  float c = cos(iSpin.x);
+  float s = sin(iSpin.x);
+  vec2 corner = vec2(c * position.x - s * position.y, s * position.x + c * position.y);
+  mvPosition.xy += corner * iPositionSize.w;
+  gl_Position = projectionMatrix * mvPosition;
+  #include <logdepthbuf_vertex>
+}
+`
+
+const PARTICLE_FRAGMENT_SHADER = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+uniform sampler2D uNoise;
+varying vec2 vUv;
+varying vec4 vColor;
+varying float vSeed;
+
+void main() {
+  #include <logdepthbuf_fragment>
+  vec2 p = vUv - 0.5;
+  // 团状外形：径向衰减被噪声揉出不规则的边缘
+  float n = texture2D(uNoise, vUv * 0.6 + vSeed).g;
+  float puff = smoothstep(0.5, 0.12, length(p) + (n - 0.5) * 0.28);
+  // 伪光照：上半边亮、下半边暗，配合噪声给出体积感
+  float shade = 0.72 + 0.35 * vUv.y + 0.25 * (n - 0.5);
+  float alpha = puff * vColor.a;
+  if (alpha < 0.004) discard;
+  gl_FragColor = vec4(vColor.rgb * shade, alpha);
+}
+`
+
+export class ParticleSystem {
+  readonly object: THREE.Mesh
+
+  private readonly geometry: THREE.InstancedBufferGeometry
+  private readonly material: THREE.ShaderMaterial
+  private readonly noise: THREE.DataTexture
+  private readonly positionSize: THREE.InstancedBufferAttribute
+  private readonly colorAlpha: THREE.InstancedBufferAttribute
+  private readonly spin: THREE.InstancedBufferAttribute
+
+  // 每粒子状态（结构数组）
+  private readonly px = new Float32Array(MAX_PARTICLES)
+  private readonly py = new Float32Array(MAX_PARTICLES)
+  private readonly pz = new Float32Array(MAX_PARTICLES)
+  private readonly vx = new Float32Array(MAX_PARTICLES)
+  private readonly vy = new Float32Array(MAX_PARTICLES)
+  private readonly vz = new Float32Array(MAX_PARTICLES)
+  private readonly age = new Float32Array(MAX_PARTICLES)
+  private readonly life = new Float32Array(MAX_PARTICLES)
+  private readonly size0 = new Float32Array(MAX_PARTICLES)
+  private readonly size1 = new Float32Array(MAX_PARTICLES)
+  private readonly color = new Float32Array(MAX_PARTICLES * 3)
+  private readonly alpha0 = new Float32Array(MAX_PARTICLES)
+  private readonly buoyancy = new Float32Array(MAX_PARTICLES)
+  private readonly drag = new Float32Array(MAX_PARTICLES)
+  private readonly spinRate = new Float32Array(MAX_PARTICLES)
+  private count = 0
+
+  private random = createRandom(0x5eed)
+  /** 每个发射源的小数生成量累加器（按速率 × dt 生成，余数留到下一帧） */
+  private readonly carry = new Map<string, number>()
+
+  constructor() {
+    const quad = new THREE.PlaneGeometry(1, 1)
+    this.geometry = new THREE.InstancedBufferGeometry()
+    this.geometry.index = quad.index
+    this.geometry.setAttribute('position', quad.getAttribute('position'))
+    this.geometry.setAttribute('uv', quad.getAttribute('uv'))
+    this.positionSize = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 4), 4)
+    this.colorAlpha = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 4), 4)
+    this.spin = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 2), 2)
+    for (const attribute of [this.positionSize, this.colorAlpha, this.spin]) attribute.setUsage(THREE.DynamicDrawUsage)
+    this.geometry.setAttribute('iPositionSize', this.positionSize)
+    this.geometry.setAttribute('iColorAlpha', this.colorAlpha)
+    this.geometry.setAttribute('iSpin', this.spin)
+    this.geometry.instanceCount = 0
+
+    this.noise = tileableNoiseTexture({ size: 256, seed: 307 })
+    this.material = new THREE.ShaderMaterial({
+      vertexShader: PARTICLE_VERTEX_SHADER,
+      fragmentShader: PARTICLE_FRAGMENT_SHADER,
+      uniforms: {
+        uNoise: { value: this.noise },
+        uGlowPosition: { value: new THREE.Vector3() },
+        uGlowStrength: { value: 0 },
+        uAmbient: { value: 1 },
+      },
+      transparent: true,
+      depthWrite: false,
+    })
+    this.object = new THREE.Mesh(this.geometry, this.material)
+    this.object.name = 'particles'
+    // 实例散布在整个场景里，单位四边形的包围盒代表不了它们
+    this.object.frustumCulled = false
+  }
+
+  /**
+   * 环境照度系数：粒子不走场景光照，颜色是按白天整定的固定值，夜间不压下来的话
+   * 一团团白汽会在黑夜里自己发亮。尾焰附近的暖色染色不受影响（那是发动机光）。
+   */
+  setAmbientLevel(level: number): void {
+    this.material.uniforms.uAmbient!.value = level
+  }
+
+  /** 当前活粒子数（供单测与性能观测）。 */
+  get liveCount(): number {
+    return this.count
+  }
+
+  reset(): void {
+    this.count = 0
+    this.random = createRandom(0x5eed)
+    this.carry.clear()
+    this.geometry.instanceCount = 0
+  }
+
+  update(context: ParticleContext): void {
+    const dt = context.dt
+    if (dt > 0) {
+      this.emitAll(context)
+      this.integrate(dt)
+    }
+    const glow = this.material.uniforms.uGlowPosition!.value as THREE.Vector3
+    glow.copy(context.rocketBase)
+    this.material.uniforms.uGlowStrength!.value = context.enginesFiring > 0 ? 0.9 * context.throttle : 0
+    this.upload()
+  }
+
+  // ------------------------------------------------------------
+  // 发射源
+  // ------------------------------------------------------------
+
+  private emitAll(c: ParticleContext): void {
+    const firing = c.enginesFiring > 0 && c.throttle > 0
+    const ascent = c.phase === 'LIFTOFF' || c.phase === 'PITCH_KICK' || c.phase === 'GRAVITY_TURN'
+    const landing = c.phase === 'LANDING_BURN' || c.phase === 'LEG_DEPLOY'
+
+    // 起飞水汽：导流槽两端出口 + 台面一圈。箭底离台面 300 m 内才有（尾焰够得着导流槽）
+    const padDistance = c.rocketBase.distanceTo(c.launchPad)
+    if (firing && ascent && padDistance < 300) {
+      const strength = 1 - padDistance / 300
+      for (const side of [-1, 1]) {
+        this.emit(`trench${side}`, 55 * strength, c.dt, () => ({
+          x: c.launchPad.x + side * 36,
+          y: c.launchPad.y + 2,
+          z: c.launchPad.z + (this.random() - 0.5) * 10,
+          vx: side * (14 + this.random() * 18),
+          vy: 3 + this.random() * 6,
+          vz: (this.random() - 0.5) * 12,
+          life: 9 + this.random() * 7,
+          startSize: 6,
+          endSize: 40 + this.random() * 20,
+          r: 0.93,
+          g: 0.93,
+          b: 0.94,
+          alpha: 0.5,
+          buoyancy: 0.6,
+          drag: 0.25,
+        }))
+      }
+      this.emit('padring', 30 * strength, c.dt, () => {
+        const a = this.random() * Math.PI * 2
+        const speed = 10 + this.random() * 12
+        return {
+          x: c.launchPad.x + Math.cos(a) * 6,
+          y: c.launchPad.y + 1,
+          z: c.launchPad.z + Math.sin(a) * 6,
+          vx: Math.cos(a) * speed,
+          vy: 2 + this.random() * 4,
+          vz: Math.sin(a) * speed,
+          life: 7 + this.random() * 5,
+          startSize: 5,
+          endSize: 28,
+          r: 0.9,
+          g: 0.9,
+          b: 0.9,
+          alpha: 0.45,
+          buoyancy: 0.5,
+          drag: 0.35,
+        }
+      })
+    }
+
+    // 上升尾迹：稠密大气里（18 km 以下）沿弹道留下逐渐扩散的浅灰烟迹，原地不动
+    if (firing && ascent && c.altitude < 18_000) {
+      const thin = c.altitude / 18_000
+      this.emit('trail', 28, c.dt, () => {
+        const back = 6 + this.random() * 10
+        return {
+          x: c.rocketBase.x - c.rocketAxis.x * back + (this.random() - 0.5) * 3,
+          y: c.rocketBase.y - c.rocketAxis.y * back + (this.random() - 0.5) * 3,
+          z: c.rocketBase.z - c.rocketAxis.z * back + (this.random() - 0.5) * 3,
+          vx: (this.random() - 0.5) * 2,
+          vy: (this.random() - 0.5) * 2,
+          vz: (this.random() - 0.5) * 2,
+          life: 22 + this.random() * 8,
+          startSize: 5,
+          endSize: 30 + thin * 50,
+          r: 0.84,
+          g: 0.84,
+          b: 0.86,
+          alpha: 0.38 * (1 - thin * 0.6),
+          buoyancy: 0,
+          drag: 0.5,
+        }
+      })
+    }
+
+    // 着陆扬尘/水汽：发动机点火、箭底离着陆面 60 m 内，从箭底正下方贴地径向扩散
+    const heightAboveTarget = c.rocketBase.y - c.targetGroundY
+    const nearTarget = Math.hypot(c.rocketBase.x, c.rocketBase.z) < 500
+    if (firing && landing && nearTarget && heightAboveTarget < 60) {
+      const strength = 1 - Math.max(0, heightAboveTarget) / 60
+      const [r, g, b] = c.seaLanding ? [0.9, 0.92, 0.95] : [0.74, 0.67, 0.56]
+      // 速率、尺寸、不透明度都压着给：160/s × 0.5 时几百团 20 m 的烟叠成一整团
+      // 不透明的棉花，盖住半条船（实机截图）
+      this.emit('touchdown', 70 * strength, c.dt, () => {
+        const a = this.random() * Math.PI * 2
+        const speed = 18 + this.random() * 26
+        return {
+          x: c.rocketBase.x + Math.cos(a) * 2,
+          y: c.targetGroundY + 0.6,
+          z: c.rocketBase.z + Math.sin(a) * 2,
+          vx: Math.cos(a) * speed,
+          vy: 1 + this.random() * 3,
+          vz: Math.sin(a) * speed,
+          life: 2.5 + this.random() * 2,
+          startSize: 2.5,
+          endSize: 10 + this.random() * 6,
+          r,
+          g,
+          b,
+          alpha: 0.22,
+          buoyancy: c.seaLanding ? 0.8 : 0.2,
+          drag: 0.9,
+        }
+      })
+    }
+
+    // RCS 冷气：喷口处短促白雾，沿喷口朝外方向喷出
+    if (c.rcsFiring) {
+      c.rcsNozzles.forEach((nozzle, k) => {
+        this.emit(`rcs${k}`, 45, c.dt, () => {
+          const speed = 25 + this.random() * 15
+          return {
+            x: nozzle.position.x,
+            y: nozzle.position.y,
+            z: nozzle.position.z,
+            vx: nozzle.direction.x * speed + (this.random() - 0.5) * 4,
+            vy: nozzle.direction.y * speed + (this.random() - 0.5) * 4,
+            vz: nozzle.direction.z * speed + (this.random() - 0.5) * 4,
+            life: 0.6 + this.random() * 0.4,
+            startSize: 0.5,
+            endSize: 4,
+            r: 0.95,
+            g: 0.97,
+            b: 1,
+            alpha: 0.55,
+            buoyancy: 0,
+            drag: 2.5,
+          }
+        })
+      })
+    }
+  }
+
+  /** 按速率 × dt 生成；小数部分累加到下一帧。池满时丢弃新粒子（老粒子先走完）。 */
+  private emit(key: string, ratePerSecond: number, dt: number, make: () => Emission): void {
+    const total = (this.carry.get(key) ?? 0) + ratePerSecond * dt
+    const n = Math.floor(total)
+    this.carry.set(key, total - n)
+    for (let k = 0; k < n && this.count < MAX_PARTICLES; k++) {
+      const e = make()
+      const i = this.count++
+      this.px[i] = e.x
+      this.py[i] = e.y
+      this.pz[i] = e.z
+      this.vx[i] = e.vx
+      this.vy[i] = e.vy
+      this.vz[i] = e.vz
+      this.age[i] = 0
+      this.life[i] = e.life
+      this.size0[i] = e.startSize
+      this.size1[i] = e.endSize
+      this.color[i * 3] = e.r
+      this.color[i * 3 + 1] = e.g
+      this.color[i * 3 + 2] = e.b
+      this.alpha0[i] = e.alpha
+      this.buoyancy[i] = e.buoyancy
+      this.drag[i] = e.drag
+      this.spinRate[i] = (this.random() - 0.5) * 0.6
+      this.spin.setXY(i, this.random() * Math.PI * 2, this.random())
+    }
+  }
+
+  private integrate(dt: number): void {
+    let i = 0
+    while (i < this.count) {
+      this.age[i]! += dt
+      if (this.age[i]! >= this.life[i]!) {
+        this.swapRemove(i)
+        continue
+      }
+      const damping = Math.exp(-this.drag[i]! * dt)
+      this.vx[i]! *= damping
+      this.vy[i] = this.vy[i]! * damping + this.buoyancy[i]! * dt
+      this.vz[i]! *= damping
+      this.px[i]! += this.vx[i]! * dt
+      this.py[i]! += this.vy[i]! * dt
+      this.pz[i]! += this.vz[i]! * dt
+      this.spin.setX(i, this.spin.getX(i) + this.spinRate[i]! * dt)
+      i++
+    }
+  }
+
+  /** 用末尾的活粒子填补 i 位置，保持活粒子紧密排在数组前部。 */
+  private swapRemove(i: number): void {
+    const last = --this.count
+    if (i === last) return
+    this.px[i] = this.px[last]!
+    this.py[i] = this.py[last]!
+    this.pz[i] = this.pz[last]!
+    this.vx[i] = this.vx[last]!
+    this.vy[i] = this.vy[last]!
+    this.vz[i] = this.vz[last]!
+    this.age[i] = this.age[last]!
+    this.life[i] = this.life[last]!
+    this.size0[i] = this.size0[last]!
+    this.size1[i] = this.size1[last]!
+    this.color[i * 3] = this.color[last * 3]!
+    this.color[i * 3 + 1] = this.color[last * 3 + 1]!
+    this.color[i * 3 + 2] = this.color[last * 3 + 2]!
+    this.alpha0[i] = this.alpha0[last]!
+    this.buoyancy[i] = this.buoyancy[last]!
+    this.drag[i] = this.drag[last]!
+    this.spinRate[i] = this.spinRate[last]!
+    this.spin.setXY(i, this.spin.getX(last), this.spin.getY(last))
+  }
+
+  private upload(): void {
+    for (let i = 0; i < this.count; i++) {
+      const t = this.age[i]! / this.life[i]!
+      // 尺寸先快后慢地长大（膨胀的烟团），透明度淡入后线性淡出
+      const grow = 1 - (1 - t) * (1 - t)
+      const size = this.size0[i]! + (this.size1[i]! - this.size0[i]!) * grow
+      const fade = Math.min(1, t * 8) * (1 - t)
+      this.positionSize.setXYZW(i, this.px[i]!, this.py[i]!, this.pz[i]!, size)
+      this.colorAlpha.setXYZW(i, this.color[i * 3]!, this.color[i * 3 + 1]!, this.color[i * 3 + 2]!, this.alpha0[i]! * fade)
+    }
+    this.geometry.instanceCount = this.count
+    this.positionSize.needsUpdate = true
+    this.colorAlpha.needsUpdate = true
+    this.spin.needsUpdate = true
+  }
+
+  dispose(): void {
+    this.geometry.dispose()
+    this.material.dispose()
+    this.noise.dispose()
+  }
+}

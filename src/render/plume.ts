@@ -1,8 +1,14 @@
 /**
- * 发动机羽流 + RCS 冷气喷气效果。
+ * 发动机尾焰 + 发动机光源（docs/12 §4 S7）。RCS 冷气由 particles.ts 的粒子表现。
  *
- * 长度 ∝ 节流，扩张角 ∝ 1/大气密度：真空中 Merlin 羽流呈巨大球状扩散，
- * 海平面则是紧凑锥形（docs/04 第 6.2 节）。
+ * 尾焰是自写着色器的伪体积：一根单位圆筒在顶点着色器里按"沿轴距离 s"拉成尾焰
+ * 外形，片元里叠沿轴亮度梯度、视角相关的软边、海平面马赫环与按仿真时间流动的
+ * 湍流。外形与亮度由三个驱动量决定（语义与改造前一致）：
+ *   - 节流 → 长度与亮度；
+ *   - 大气密度 → 形状在"海平面紧凑锥 + 马赫环"与"真空大球状扩张"之间插值；
+ *   - 点火台数 → 哪几台出焰（`firingEngineIndices`），9 台齐开时单台减亮，免得
+ *     九层加色叠成一片死白。
+ * 核心亮度是 HDR（> 1），由 Bloom 晕开（docs/12 §3 HDR 约定）。
  */
 
 import * as THREE from 'three'
@@ -10,17 +16,24 @@ import type { ActuatorState, DerivedState } from '@/types'
 import { ATMOSPHERE } from '@/core/constants'
 import { clamp, lerp } from '@/core/math'
 import type { RocketModel } from './rocket'
+import { tileableNoiseTexture } from './textures'
 
 // 以下均为渲染层视觉参数，不引自任何文档
-const PLUME_MIN_LENGTH = 2.5
-const PLUME_MAX_LENGTH = 22
-const PLUME_EXIT_RADIUS = 0.34
-const EXPANSION_SEA_LEVEL = 1.4
-const EXPANSION_VACUUM = 9.0
-const LENGTH_VACUUM_BOOST = 1.3
+const PLUME_MIN_LENGTH = 4
+const PLUME_MAX_LENGTH = 42
+/** 与 rocket.ts 的喷管出口半径一致 */
+const PLUME_EXIT_RADIUS = 0.4
+const LENGTH_VACUUM_BOOST = 1.6
+/** 海平面马赫环个数（沿尾焰全长） */
+const MACH_DIAMOND_COUNT = 6
 
-const RCS_PUFF_LENGTH = 1.6
-const RCS_PUFF_RADIUS = 0.18
+/**
+ * 发动机光源：箭底一盏橙色点光，照亮发射台、甲板、着陆坪。强度 ∝ 节流 × √台数
+ * （多台尾焰互相遮挡，总亮度不按台数线性涨）。单位是坎德拉，距地 30 m 时
+ * 1500 cd 给出约 1.7 的照度——太阳是 4.5，白天能看出一层暖色，又不至于盖过太阳。
+ */
+const ENGINE_LIGHT_INTENSITY = 1500
+const ENGINE_LIGHT_RANGE_M = 600
 
 /** 发动机点火台数 -> 参与点火的发动机索引（0 = 中心机，1~8 = 外圈八台）。 */
 export function firingEngineIndices(count: 0 | 1 | 3 | 9): number[] {
@@ -30,102 +43,198 @@ export function firingEngineIndices(count: 0 | 1 | 3 | 9): number[] {
     case 1:
       return [0]
     case 3:
-      return [0, 1, 5] // 中心机 + 对称两台（docs/02 §2 “3 台点火”）
+      return [0, 1, 5] // 中心机 + 对称两台（docs/02 §2 "3 台点火"）
     case 9:
       return Array.from({ length: 9 }, (_, i) => i)
   }
 }
 
+/** 单台尾焰的亮度系数：台数越多单台越暗（加色叠加会把总亮度推得过高）。 */
+export function perEngineIntensity(count: 0 | 1 | 3 | 9): number {
+  return count === 9 ? 0.55 : count === 3 ? 0.8 : 1
+}
+
+const PLUME_VERTEX_SHADER = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+uniform float uLength;
+uniform float uExitRadius;
+uniform float uExpansion;
+uniform float uDiamondCount;
+varying float vS;
+varying float vAngle;
+varying vec3 vViewNormal;
+varying vec3 vViewDir;
+
+void main() {
+  // 几何是 y ∈ [-1, 0] 的单位开口圆筒；s = 0 在喷口，s = 1 在尾端
+  float s = -position.y;
+  // 海平面：缓慢张开，马赫环处轻微收腰；真空：出口外迅速鼓成大泡
+  // 海平面斜率 0.9：九台齐开时尾焰尾部合成一根比箭体还粗的火柱（起飞画面的标志外形）
+  float seaShape = 1.0 + 0.9 * s - 0.08 * (1.0 - s) * (0.5 + 0.5 * cos(s * 6.2831853 * uDiamondCount));
+  float vacuumShape = 1.0 + 7.0 * (1.0 - exp(-4.0 * s));
+  float shape = mix(seaShape, vacuumShape, uExpansion);
+  // 尾端收口，免得截面在尾部突然断掉
+  shape *= mix(1.0, 0.55, smoothstep(0.8, 1.0, s));
+  vec3 p = vec3(position.x * uExitRadius * shape, -s * uLength, position.z * uExitRadius * shape);
+
+  vS = s;
+  vAngle = atan(position.z, position.x) / 6.2831853 + 0.5;
+  vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
+  vViewNormal = normalize(normalMatrix * vec3(position.x, 0.0, position.z));
+  vViewDir = normalize(-mvPosition.xyz);
+  gl_Position = projectionMatrix * mvPosition;
+  #include <logdepthbuf_vertex>
+}
+`
+
+const PLUME_FRAGMENT_SHADER = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+uniform float uIntensity;
+uniform float uExpansion;
+uniform float uDiamondCount;
+uniform float uDiamondStrength;
+uniform float uTime;
+uniform vec3 uCoreColor;
+uniform vec3 uBodyColor;
+uniform sampler2D uNoise;
+varying float vS;
+varying float vAngle;
+varying vec3 vViewNormal;
+varying vec3 vViewDir;
+
+void main() {
+  #include <logdepthbuf_fragment>
+  // 视角软边：正对视线处最厚、轮廓处趋于 0——加色混合下近似一根发光的体积柱
+  float facing = abs(dot(normalize(vViewNormal), normalize(vViewDir)));
+  float body = pow(facing, 1.4);
+
+  // 湍流：噪声沿轴向尾端流动（仿真时间驱动，暂停即冻结）
+  float turbulence = texture2D(uNoise, vec2(vAngle * 2.0, vS * 2.5 - uTime * 3.0)).g;
+  float flicker = texture2D(uNoise, vec2(uTime * 0.7, 0.37)).b;
+
+  float tail = 1.0 - smoothstep(0.45, 1.0, vS);
+  float core = exp(-vS * 8.0);
+  float diamonds = pow(max(0.0, cos(vS * 6.2831853 * uDiamondCount)), 16.0) * (1.0 - vS) * uDiamondStrength;
+
+  vec3 color = uBodyColor * tail * (0.55 + 0.7 * turbulence)
+             + uCoreColor * (core * 2.5 + diamonds * 2.0);
+  // 真空大泡又宽又薄：单位面积亮度按膨胀程度降下来——但不能降太多，高空再入燃烧
+  // 的尾焰在实拍里是一团清晰可见的大火球（降到 0.35 时实机只剩一缕淡烟）
+  color *= body * uIntensity * (0.85 + 0.3 * flicker) * mix(1.0, 0.65, uExpansion);
+  gl_FragColor = vec4(color, 1.0);
+}
+`
+
+interface PlumeUniforms {
+  [key: string]: THREE.IUniform
+  uLength: THREE.IUniform<number>
+  uExitRadius: THREE.IUniform<number>
+  uExpansion: THREE.IUniform<number>
+  uDiamondCount: THREE.IUniform<number>
+  uDiamondStrength: THREE.IUniform<number>
+  uIntensity: THREE.IUniform<number>
+  uTime: THREE.IUniform<number>
+  uCoreColor: THREE.IUniform<THREE.Color>
+  uBodyColor: THREE.IUniform<THREE.Color>
+  uNoise: THREE.IUniform<THREE.Texture>
+}
+
+// 颜色是线性 HDR：海平面煤油焰核心近白黄、主体橙；真空更淡、偏粉橙（稀薄环境下的煤油焰）
+const SEA_LEVEL_CORE = new THREE.Color(1.0, 0.86, 0.6)
+const SEA_LEVEL_BODY = new THREE.Color(1.0, 0.42, 0.1)
+const VACUUM_CORE = new THREE.Color(1.0, 0.9, 0.8)
+const VACUUM_BODY = new THREE.Color(0.85, 0.55, 0.42)
+
 export class PlumeSystem {
+  private readonly geometry: THREE.CylinderGeometry
+  private readonly noise: THREE.DataTexture
   private readonly plumeMeshes: THREE.Mesh[]
-  private readonly plumeMaterials: THREE.MeshBasicMaterial[]
-  private readonly rcsPuffs: THREE.Mesh[]
-  private readonly rcsMaterial: THREE.MeshBasicMaterial
+  private readonly plumeMaterials: THREE.ShaderMaterial[]
+  private readonly engineLight: THREE.PointLight
 
   constructor(rocket: RocketModel) {
+    this.geometry = new THREE.CylinderGeometry(1, 1, 1, 28, 48, true)
+    this.geometry.translate(0, -0.5, 0)
+    this.noise = tileableNoiseTexture({ size: 256, seed: 211 })
+
     const exhaustMounts = rocket.getEngineExhaustMounts()
     this.plumeMeshes = []
     this.plumeMaterials = []
     for (const mount of exhaustMounts) {
-      const geometry = new THREE.ConeGeometry(PLUME_EXIT_RADIUS, 1, 16, 1, true)
-      const material = new THREE.MeshBasicMaterial({
-        color: 0xffb060,
+      const uniforms: PlumeUniforms = {
+        uLength: { value: PLUME_MIN_LENGTH },
+        uExitRadius: { value: PLUME_EXIT_RADIUS },
+        uExpansion: { value: 0 },
+        uDiamondCount: { value: MACH_DIAMOND_COUNT },
+        uDiamondStrength: { value: 1 },
+        uIntensity: { value: 1 },
+        uTime: { value: 0 },
+        uCoreColor: { value: SEA_LEVEL_CORE.clone() },
+        uBodyColor: { value: SEA_LEVEL_BODY.clone() },
+        uNoise: { value: this.noise },
+      }
+      const material = new THREE.ShaderMaterial({
+        uniforms,
+        vertexShader: PLUME_VERTEX_SHADER,
+        fragmentShader: PLUME_FRAGMENT_SHADER,
         transparent: true,
-        opacity: 0.75,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
-        toneMapped: false,
-        side: THREE.DoubleSide,
       })
-      const mesh = new THREE.Mesh(geometry, material)
+      const mesh = new THREE.Mesh(this.geometry, material)
+      mesh.name = 'engine-plume'
+      // 外形在顶点着色器里拉伸，几何包围盒只有单位大小：不关视锥裁剪的话，喷口
+      // 一出画面整根尾焰就消失
+      mesh.frustumCulled = false
       mesh.visible = false
       mount.add(mesh)
       this.plumeMeshes.push(mesh)
       this.plumeMaterials.push(material)
     }
 
-    const rcsMounts = rocket.getRcsMounts()
-    this.rcsMaterial = new THREE.MeshBasicMaterial({
-      color: 0xcfe8ff,
-      transparent: true,
-      opacity: 0.6,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false,
-    })
-    this.rcsPuffs = rcsMounts.map((mount) => {
-      const geometry = new THREE.ConeGeometry(RCS_PUFF_RADIUS, RCS_PUFF_LENGTH, 10, 1, true)
-      const mesh = new THREE.Mesh(geometry, this.rcsMaterial)
-      // mount 的局部 +X 是径向外侧（见 rocket.ts 的挂载点约定）。
-      // 绕 Z 转 +90° 把锥体尖端（局部 +Y）转到 -X（贴近箭体），底面（宽口）转到 +X（向外喷）。
-      mesh.rotation.z = Math.PI / 2
-      mesh.position.x = RCS_PUFF_LENGTH / 2
-      mesh.visible = false
-      mount.add(mesh)
-      return mesh
-    })
+    // 发动机光源常驻（强度为 0 时等于关闭）：灯的数量变化会让所有材质重新编译，
+    // 每次点火/关机都会卡一帧
+    this.engineLight = new THREE.PointLight(0xffa860, 0, ENGINE_LIGHT_RANGE_M, 2)
+    this.engineLight.position.y = -2
+    exhaustMounts[0]!.add(this.engineLight)
   }
 
-  update(derived: DerivedState, actuator: ActuatorState): void {
+  update(derived: DerivedState, actuator: ActuatorState, simTimeS: number): void {
     const densityRatio = clamp(derived.airDensity / ATMOSPHERE.seaLevelDensity, 0, 1)
-    const expansion = lerp(EXPANSION_VACUUM, EXPANSION_SEA_LEVEL, densityRatio)
-    const lengthBoost = lerp(LENGTH_VACUUM_BOOST, 1, densityRatio)
+    // 膨胀程度按密度的平方根插值：真空泡在 30~40 km 以上才真正鼓起来，海平面附近
+    // 维持紧凑锥形
+    const expansion = 1 - Math.sqrt(densityRatio)
     const throttle = actuator.throttleActual
-    const length = lerp(PLUME_MIN_LENGTH, PLUME_MAX_LENGTH, throttle) * lengthBoost
-    const exitColor = new THREE.Color().lerpColors(
-      new THREE.Color(0xaad4ff),
-      new THREE.Color(0xffa040),
-      densityRatio,
-    )
-
-    const firing = new Set(firingEngineIndices(actuator.enginesFiring))
+    const length = lerp(PLUME_MIN_LENGTH, PLUME_MAX_LENGTH, throttle) * lerp(LENGTH_VACUUM_BOOST, 1, densityRatio)
+    const firingIndices = firingEngineIndices(actuator.enginesFiring)
+    const firing = new Set(firingIndices)
+    const intensity = (0.6 + 0.6 * throttle) * perEngineIntensity(actuator.enginesFiring)
 
     for (let i = 0; i < this.plumeMeshes.length; i++) {
       const mesh = this.plumeMeshes[i]!
-      const material = this.plumeMaterials[i]!
       const active = firing.has(i) && throttle > 0
       mesh.visible = active
       if (!active) continue
-
-      mesh.scale.set(expansion, length, expansion)
-      mesh.position.y = -length / 2
-      material.color.copy(exitColor)
-      material.opacity = 0.55 + 0.35 * throttle
+      const u = this.plumeMaterials[i]!.uniforms as PlumeUniforms
+      u.uLength.value = length
+      u.uExpansion.value = expansion
+      u.uDiamondStrength.value = densityRatio
+      u.uIntensity.value = intensity
+      u.uTime.value = simTimeS + i * 0.37 // 各台相位错开，免得九台同步闪烁
+      u.uCoreColor.value.lerpColors(VACUUM_CORE, SEA_LEVEL_CORE, densityRatio)
+      u.uBodyColor.value.lerpColors(VACUUM_BODY, SEA_LEVEL_BODY, densityRatio)
     }
 
-    for (const puff of this.rcsPuffs) {
-      puff.visible = actuator.rcsFiring
-    }
+    this.engineLight.intensity =
+      firingIndices.length > 0 ? ENGINE_LIGHT_INTENSITY * throttle * Math.sqrt(firingIndices.length) : 0
   }
 
   dispose(): void {
-    for (let i = 0; i < this.plumeMeshes.length; i++) {
-      this.plumeMeshes[i]!.geometry.dispose()
-      this.plumeMaterials[i]!.dispose()
-    }
-    for (const puff of this.rcsPuffs) {
-      puff.geometry.dispose()
-    }
-    this.rcsMaterial.dispose()
+    this.geometry.dispose()
+    this.noise.dispose()
+    for (const material of this.plumeMaterials) material.dispose()
+    this.engineLight.dispose()
   }
 }

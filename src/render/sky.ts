@@ -35,6 +35,12 @@ export interface SkyColor {
   b: number
 }
 
+/**
+ * 太阳方向（单位向量，指向太阳；Three 坐标 +X 东、+Y 上、−Z 北）。高度角约 29°，
+ * 从东偏南照来。光照（scene.ts）、天空太阳盘、云层迎光面与地面云影共用这一个。
+ */
+export const SUN_DIRECTION = new THREE.Vector3(1, 0.6, 0.4).normalize()
+
 /** 大气标高 (m)。US1976 海平面附近密度剖面的单指数拟合值，见文件头注释。 */
 export const ATMOSPHERE_SCALE_HEIGHT_M = 8_500
 
@@ -50,6 +56,12 @@ const GROUND_ZENITH: SkyColor = { r: 0.3, g: 0.5, b: 0.85 }
  * 选错就等于把每一次发射都画成黄昏（实测暖橙版起飞画面天空带是 #efa467）。
  */
 const GROUND_HORIZON: SkyColor = { r: 0.72, g: 0.8, b: 0.88 }
+/**
+ * 夜间模式的地面天顶/地平线色（显示值）：天顶近黑的深蓝，地平线留一圈稍亮的
+ * 蓝灰——晴夜的天光与远处城镇光污染在贴地几度内抬起的那点亮度。
+ */
+const NIGHT_ZENITH: SkyColor = { r: 0.02, g: 0.035, b: 0.09 }
+const NIGHT_HORIZON: SkyColor = { r: 0.07, g: 0.1, b: 0.17 }
 /** 大气浓度趋近于 0 时的颜色——太空黑，不是纯 0，留一点点色温避免死黑一片。 */
 const SPACE_COLOR: SkyColor = { r: 0.01, g: 0.01, b: 0.02 }
 
@@ -137,6 +149,33 @@ export function starVisibility(altitudeM: number): number {
 // ============================================================
 
 /**
+ * 天空（穹顶 + 辉光壳叠加后）亮度上限，线性 HDR、按 Bloom 高通同一组 Rec.601
+ * 权重算的亮度。docs/12 §3 约定天空 < Bloom 阈值 1.0：穹顶自己压到 0.68，
+ * 辉光壳最亮处（掠射 fresnel=1）加色贡献约 0.30，两者叠加仍 < 1。
+ * 地面地平线色转线性后亮度约 0.58，不受这道上限影响；真正被压住的只有高空
+ * 星点（原先是 1.0 的纯白，进线性管线后会越过阈值触发 Bloom）。
+ */
+export const SKY_MAX_LUMINANCE = 0.68
+
+/**
+ * 配色常量（GROUND_ZENITH 等）按"显示值"（sRGB 编码后的值）整定——当初是直接
+ * 写进屏幕帧缓冲、肉眼对着调的。现在场景先画进线性 HDR 目标，再由 OutputPass
+ * 统一做色调映射与 sRGB 编码，若着色器继续输出显示值，会被再编码一次而整体发白。
+ * 所以片元末尾把颜色按 sRGB EOTF 解码回线性。
+ *
+ * 用精确的分段式 EOTF（IEC 61966-2-1）而不是 pow(c, 2.2)：两者在亮部差别很小，
+ * 但暗部分歧大——太空色 0.01 落在线性段，精确解码为 7.7e-4，pow 2.2 会压到
+ * 4e-5，等于把 SPACE_COLOR 注释里"留一点色温避免死黑"的那点底色抹掉。
+ */
+const SRGB_TO_LINEAR_GLSL = /* glsl */ `
+vec3 skySrgbToLinear(vec3 c) {
+  vec3 lo = c / 12.92;
+  vec3 hi = pow((c + 0.055) / 1.055, vec3(2.4));
+  return mix(lo, hi, step(vec3(0.04045), c));
+}
+`
+
+/**
  * 天空穹顶点着色器。
  *
  * 穹顶几何体每帧跟随相机平移（见 SkyAtmosphere.update），因此顶点在模型
@@ -170,7 +209,11 @@ uniform vec3 uSpaceColor;
 uniform float uStarFadeStart;
 uniform float uStarFadeEnd;
 uniform float uHorizonFalloff;
-
+uniform float uMaxLuminance;
+uniform float uNight;
+uniform vec3 uSunDirection;
+uniform vec3 uSunDiskColor;
+${SRGB_TO_LINEAR_GLSL}
 /** hash 噪声：只用来撒星点，不追求密码学质量，够用即可。 */
 float hash(vec3 p) {
   p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
@@ -187,16 +230,42 @@ void main() {
   float horizonWeight = pow(1.0 - clamp(abs(vViewDir.y), 0.0, 1.0), uHorizonFalloff);
   vec3 color = mix(zenith, horizon, horizonWeight);
 
-  // 星点：只在大气稀薄（高空）时显现，用视线方向做噪声种子，让星点
-  // 固定在"天球"上不随相机平移而闪烁跳动。
-  float starVisible = smoothstep(uStarFadeStart, uStarFadeEnd, h);
+  // 星点：只在大气稀薄（高空）或夜间显现，用视线方向做噪声种子，让星点
+  // 固定在"天球"上不随相机平移而闪烁跳动。夜间贴地平线的星被大气消光淡掉。
+  float starVisible = max(smoothstep(uStarFadeStart, uStarFadeEnd, h), uNight * smoothstep(0.0, 0.2, vViewDir.y));
   if (starVisible > 0.0) {
-    float n = hash(floor(vViewDir * 400.0));
-    float star = step(0.9975, n) * starVisible;
+    vec3 starGrid = vViewDir * 400.0;
+    vec3 cell = floor(starGrid);
+    float n = hash(cell);
+    // 星画成格内随机位置的一个点，半径按像素（fwidth）而不是按格子：整格点亮时，
+    // 地面机位的长焦镜头把每颗星放大成一块块方形/三角形的亮斑（实机截图）
+    vec3 center = vec3(hash(cell + 3.1), hash(cell + 7.7), hash(cell + 11.3)) * 0.6 + 0.2;
+    float pixel = length(fwidth(starGrid));
+    float point = 1.0 - smoothstep(0.4 * pixel, 1.2 * pixel, length(fract(starGrid) - center));
+    // 亮度按第二个哈希分档：少数亮星、多数暗星，不是满天一样亮的白点
+    float magnitude = 0.25 + 0.75 * pow(hash(cell + 17.0), 3.0);
+    float star = step(0.9975, n) * point * starVisible * magnitude;
     color += vec3(star);
   }
 
-  gl_FragColor = vec4(color, 1.0);
+  // 显示值 → 线性（原因见 SRGB_TO_LINEAR_GLSL），再按亮度等比压到上限以内：
+  // 等比缩放保住色相，不会像逐分量钳位那样把星点以外的颜色掰偏。
+  vec3 linearColor = skySrgbToLinear(color);
+  float luminance = dot(linearColor, vec3(0.299, 0.587, 0.114));
+  linearColor *= min(1.0, uMaxLuminance / max(luminance, 1e-4));
+
+  // 太阳盘（夜间是月亮）：在亮度上限之后叠加——它是 HDR 光源，应当越过 Bloom
+  // 阈值晕开（docs/12 §3 HDR 约定里允许 > 1 的少数几样之一）。视半径 0.3°，
+  // 边缘按像素宽度柔化；外围一圈窄的日晕只在白天有。
+  vec3 viewDir = normalize(vViewDir);
+  float sunCos = dot(viewDir, uSunDirection);
+  // |cross| = sin(夹角)，小角度时就是夹角本身；不用 acos——它在盘心导数发散，fwidth 失真
+  float sunAngle = length(cross(viewDir, uSunDirection));
+  float edge = max(fwidth(sunAngle), 1e-5);
+  float disk = (1.0 - smoothstep(0.0052 - edge, 0.0052 + edge, sunAngle)) * step(0.0, sunCos);
+  float halo = pow(max(sunCos, 0.0), 2000.0) * 0.6 * (1.0 - uNight);
+  linearColor += uSunDiskColor * disk + vec3(1.0, 0.92, 0.8) * halo;
+  gl_FragColor = vec4(linearColor, 1.0);
 }
 `
 
@@ -227,7 +296,7 @@ uniform vec3 uCameraPosition;
 uniform vec3 uGlowColor;
 uniform float uGlowPower;
 uniform float uGlowVisibility;
-
+${SRGB_TO_LINEAR_GLSL}
 void main() {
   vec3 viewDir = normalize(uCameraPosition - vWorldPosition);
   // SphereGeometry 的顶点法线朝外（背离球心）。BackSide 渲染时看到的是壳的
@@ -243,13 +312,22 @@ void main() {
   // uGlowVisibility 由观察者高度门控（见 TS 侧 glowVisibility）：还在大气层内时
   // 天空穹已经建模了同一层散射，辉光壳必须让位，否则两层叠加会把地平线推过曝。
   float intensity = pow(fresnel, uGlowPower) * uGlowVisibility;
-  gl_FragColor = vec4(uGlowColor * intensity, intensity);
+  // uGlowColor 同样是显示值，解码回线性（同穹顶）。alpha 是混合权重不是颜色，不解码。
+  gl_FragColor = vec4(skySrgbToLinear(uGlowColor) * intensity, intensity);
 }
 `
 
 // ============================================================
 // 场景对象
 // ============================================================
+
+/**
+ * 太阳盘线性 HDR 颜色：越过 Bloom 阈值晕出一圈光，但不能太亮——取 40 时太阳刚出
+ * 画面边缘，Bloom 最粗一级 mip 就在半个画面上铺一层白纱（实机截图）。月亮只略过
+ * 阈值，淡淡一圈。
+ */
+const SUN_DISK_COLOR = new THREE.Color(10, 9.3, 8.3)
+const MOON_DISK_COLOR = new THREE.Color(1.6, 1.65, 1.75)
 
 /** 天空穹半径 (m)：远大于场景跨度（0~140 km），让"顶点方向≈视线方向"的近似成立。 */
 const SKY_DOME_RADIUS_M = 400_000
@@ -285,6 +363,10 @@ export class SkyAtmosphere {
         uStarFadeStart: { value: STAR_FADE_START_M },
         uStarFadeEnd: { value: STAR_FADE_END_M },
         uHorizonFalloff: { value: HORIZON_FALLOFF_EXPONENT },
+        uMaxLuminance: { value: SKY_MAX_LUMINANCE },
+        uNight: { value: 0 },
+        uSunDirection: { value: SUN_DIRECTION.clone() },
+        uSunDiskColor: { value: SUN_DISK_COLOR.clone() },
       },
     })
     this.domeMesh = new THREE.Mesh(this.domeGeometry, this.domeMaterial)
@@ -330,6 +412,17 @@ export class SkyAtmosphere {
     this.domeMaterial.uniforms.uAltitude.value = altitude
     ;(this.glowMaterial.uniforms.uCameraPosition.value as THREE.Vector3).copy(cameraPosition)
     this.glowMaterial.uniforms.uGlowVisibility.value = glowVisibility(altitude)
+  }
+
+  /** 夜间：地面天顶/地平线换成夜空配色（高空仍按同一条公式过渡到太空黑），星点常显。 */
+  setNightMode(night: boolean): void {
+    const zenith = night ? NIGHT_ZENITH : GROUND_ZENITH
+    const horizon = night ? NIGHT_HORIZON : GROUND_HORIZON
+    const uniforms = this.domeMaterial.uniforms
+    ;(uniforms.uGroundZenith.value as THREE.Vector3).set(zenith.r, zenith.g, zenith.b)
+    ;(uniforms.uGroundHorizon.value as THREE.Vector3).set(horizon.r, horizon.g, horizon.b)
+    uniforms.uNight.value = night ? 1 : 0
+    ;(uniforms.uSunDiskColor.value as THREE.Color).copy(night ? MOON_DISK_COLOR : SUN_DISK_COLOR)
   }
 
   dispose(): void {

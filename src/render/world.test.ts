@@ -14,6 +14,7 @@ import {
   type WorldSceneryConfig,
 } from './world'
 import { NOZZLE_GROUND_GAP, RocketModel } from './rocket'
+import { coastSignedDistance, waterPolygonsInScene } from './coastline'
 import { SITES } from '@/core/constants'
 import type { GeodeticSite, SimConfig } from '@/types'
 import { createSimulation } from '@/sim/simulation'
@@ -372,8 +373,8 @@ describe('WorldScenery 场景几何', () => {
     expect(fakeShader.fragmentShader).toContain(
       'diffuseColor.rgb = seaPatchSurfaceColor(vSeaWorldPosition.xz);',
     )
-    expect(fakeShader.fragmentShader).toContain('landFbm(worldXZ * uSeaSwellFrequency)')
-    expect(fakeShader.fragmentShader).toContain('landFbm(worldXZ * uSeaRippleFrequency)')
+    expect(fakeShader.fragmentShader).toContain('landFbm(colorXZ * uSeaSwellFrequency)')
+    expect(fakeShader.fragmentShader).toContain('landFbm(colorXZ * uSeaRippleFrequency)')
     expect(fakeShader.uniforms.uSeaRippleFrequency?.value).toBeCloseTo(SEA_RIPPLE_FREQUENCY, 12)
     expect(fakeShader.uniforms.uSeaSwellFrequency?.value).toBeCloseTo(SEA_SWELL_FREQUENCY, 12)
   })
@@ -404,7 +405,7 @@ describe('WorldScenery 场景几何', () => {
     expect(group).toBeTruthy()
 
     const deckTopY = -SITES.droneShip.elevation
-    const belowDeckTopNames = new Set(['drone-ship-deck', 'drone-ship-hull-draft', 'drone-ship-thruster'])
+    const belowDeckTopNames = new Set(['drone-ship-deck', 'drone-ship-hull-draft', 'drone-ship-thruster', 'drone-ship-hull-shell'])
     let meshCount = 0
     group!.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return
@@ -426,7 +427,7 @@ describe('WorldScenery 场景几何', () => {
     expect(group).toBeTruthy()
 
     const deckTopY = -SITES.droneShip.elevation
-    const belowDeckTopNames = new Set(['drone-ship-deck', 'drone-ship-hull-draft', 'drone-ship-thruster'])
+    const belowDeckTopNames = new Set(['drone-ship-deck', 'drone-ship-hull-draft', 'drone-ship-thruster', 'drone-ship-hull-shell'])
     // 防 z-fighting 的抬升量级：markingY/stripeY 都取 deckTopY+0.02~0.03，
     // 留 0.1 m 容差——足以放过这些刻意的微小抬升，又能抓住"悬在半空"这类
     // 量级完全不同的真实回归（比如误把某个 sizeY 算错导致漂在几米高处）。
@@ -456,6 +457,18 @@ describe('WorldScenery 场景几何', () => {
     // 6 m（见 buildTargetSite 里的 hullDraftM），不多不少
     expect(box.max.y).toBeCloseTo(deckBottomY, 1)
     expect(box.min.y).toBeCloseTo(deckBottomY - 6, 1)
+  })
+
+  it('艏艉斜坡船壳（刻意占据甲板以下空间的例外）整体不高于甲板顶面、不深于船底——例外名单不能变成随便放东西的口袋', () => {
+    const world = new WorldScenery(asdsConfig())
+    world.object.updateMatrixWorld(true)
+    const shell = world.object.getObjectByName('drone-ship-hull-shell')
+    expect(shell).toBeInstanceOf(THREE.Mesh)
+    const box = new THREE.Box3().setFromObject(shell as THREE.Mesh)
+    const deckTopY = -SITES.droneShip.elevation
+    const hullBottomY = deckTopY - DRONE_SHIP_FREEBOARD_M - 6
+    expect(box.max.y).toBeLessThanOrEqual(deckTopY + 1e-6)
+    expect(box.min.y).toBeGreaterThanOrEqual(hullBottomY - 1e-6)
   })
 
   it('海面色块圆心低于甲板顶面，差值等于设计的干舷高度 DRONE_SHIP_FREEBOARD_M——这是把 E56 类不自洽从"箭体-甲板"这个主体推给海面这个装饰量的实现', () => {
@@ -599,5 +612,72 @@ describe('地球贴图的色彩空间编码', () => {
   it('粗糙度贴图不做色彩空间转换（它是标量，不是颜色）', () => {
     const { roughnessMap } = buildEarthSurfaceTextures()
     expect(roughnessMap.colorSpace).toBe(THREE.NoColorSpace)
+  })
+})
+
+describe('卡纳维拉尔角岸线与陆地色块高度（S5）', () => {
+  it('发射台与 LZ-1 都在陆地上，LZ-1 正东 3 km 内是大西洋（改造前 LZ-1 落在"以发射台为圆心的圆形海岸"之外的海里）', () => {
+    const water = waterPolygonsInScene(SITES.landingZone)
+    const pad = launchPadWorldPosition('RTLS')
+    expect(coastSignedDistance(pad.x, pad.z, water).distance).toBeGreaterThan(500)
+    // 场景原点就是 LZ-1
+    expect(coastSignedDistance(0, 0, water).distance).toBeGreaterThan(200)
+    const east = coastSignedDistance(3_000, 0, water)
+    expect(east.distance).toBeLessThan(0)
+    expect(east.lagoon).toBe(false)
+  })
+
+  it('发射台西南的香蕉河是潟湖而不是外海', () => {
+    const water = waterPolygonsInScene(SITES.landingZone)
+    // 香蕉河中段约 (28.48, -80.62)：换到 LZ-1 的场景坐标约西 7.4 km、北 0 km 附近
+    let found = false
+    for (let x = -9_000; x <= -6_000 && !found; x += 250) {
+      const sample = coastSignedDistance(x, 0, water)
+      if (sample.distance < 0 && sample.lagoon) found = true
+    }
+    expect(found).toBe(true)
+  })
+
+  /** 从高处向下打一条射线，返回与陆地色块的交点 y。 */
+  function landPatchHeightAt(world: WorldScenery, x: number, z: number): number {
+    world.object.updateMatrixWorld(true)
+    const mesh = world.object.children.find((child) => child.name === 'land-patch') as THREE.Mesh
+    const raycaster = new THREE.Raycaster(new THREE.Vector3(x, 10_000, z), new THREE.Vector3(0, -1, 0))
+    const hit = raycaster.intersectObject(mesh)[0]
+    if (!hit) throw new Error('射线没有打到陆地色块')
+    return hit.point.y
+  }
+
+  it('RTLS：着陆区（场景原点）处的陆地表面就在触地平面 y = −3 上，而不是低 34.6 m（漏掉切平面倾斜项时的实测值）', () => {
+    const world = new WorldScenery(rtlsConfig())
+    expect(landPatchHeightAt(world, 0, 0)).toBeCloseTo(-SITES.landingZone.elevation, 1)
+  })
+
+  it('RTLS：着陆区 2 km 外的陆地也贴合目标点切平面下的真实球面（误差 < 0.2 m）', () => {
+    const world = new WorldScenery(rtlsConfig())
+    for (const [x, z] of [
+      [2_000, 0],
+      [0, 2_000],
+      [-1_500, -1_500],
+    ] as const) {
+      const expected = -SITES.landingZone.elevation - (x * x + z * z) / (2 * 6_378_137)
+      // simGroundElevation 的 3 m 斜坡在 2 km 处只贡献 ~0.4 m，留作容差内的已知偏移
+      expect(Math.abs(landPatchHeightAt(world, x, z) - expected)).toBeLessThan(0.6)
+    }
+  })
+
+  it('ASDS：发射台 2 km 内保持"局部水平"（箭体在场景里竖直绘制，地面不能随真实球面倾斜 5.2°）', () => {
+    const site = SITES.droneShipSolved
+    const world = new WorldScenery(asdsConfig(site))
+    const pad = launchPadWorldPosition('ASDS', site)
+    const center = landPatchHeightAt(world, pad.x, pad.z)
+    // 沿任意方向 1 km：局部水平时只差曲率 −d²/2R ≈ −0.08 m；若按真实球面倾斜会差 ~90 m
+    for (const [dx, dz] of [
+      [1_000, 0],
+      [0, 1_000],
+      [-1_000, 0],
+    ] as const) {
+      expect(Math.abs(landPatchHeightAt(world, pad.x + dx, pad.z + dz) - center)).toBeLessThan(0.5)
+    }
   })
 })

@@ -16,6 +16,11 @@ import { CameraRig } from './cameras'
 import type { CameraMode } from './cameras'
 import { enuToThreeVector3 } from './adapters'
 import { SkyAtmosphere } from './sky'
+import { CloudLayer } from './clouds'
+import { ParticleSystem, type ParticleContext } from './particles'
+import { SITES } from '@/core/constants'
+import { PostProcessingPipeline } from './postprocessing'
+import { applyShadowFlags } from './shadowRig'
 
 export type { CameraMode } from './cameras'
 
@@ -41,6 +46,8 @@ export interface Renderer {
    * 参数面板改动都重来一次。
    */
   applyConfig(config: SimConfig): void
+  /** 夜间模式（docs/12 S9b）：关掉太阳、天空转夜空，场景靠发动机光与场站灯照明。 */
+  setNightMode(night: boolean): void
 }
 
 export function createRenderer(container: HTMLElement, config: SimConfig): Renderer {
@@ -52,10 +59,18 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
   let world = new WorldScenery({ recoveryMode: config.recoveryMode, droneShipSite: config.droneShipSite })
   const trail = new TrajectoryTrail()
   const sky = new SkyAtmosphere()
+  const clouds = new CloudLayer()
+  const particles = new ParticleSystem()
+  const postprocessing = new PostProcessingPipeline(sceneContext.renderer, sceneContext.scene)
+  // 尾焰网格挂在箭体的发动机挂点下，必须在 PlumeSystem 构造之后再设阴影标志
+  // ——applyShadowFlags 按"半透明不参与"把它们排除（见该函数注释）。
+  applyShadowFlags(rocket.object)
+  applyShadowFlags(world.object)
 
   // 记录布景当前依据的两个字段，applyConfig 靠它判断"要不要重建"——地球
   // 程序化贴图生成不便宜，不能每次面板改动都重来一次（见 Renderer.applyConfig
   // 的接口注释）。
+  let nightMode = false
   let appliedRecoveryMode = config.recoveryMode
   let appliedDroneShipSite = config.droneShipSite
 
@@ -65,6 +80,8 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
   sceneContext.scene.add(world.object)
   sceneContext.scene.add(rocket.object)
   sceneContext.scene.add(trail.object)
+  sceneContext.scene.add(clouds.object)
+  sceneContext.scene.add(particles.object)
 
   // PAD 机位在发射台与着陆区两个候选点间按距火箭远近硬切（见 cameras.ts
   // selectPadSite）。着陆区就是 ENU 原点——场景以当前回收任务的目标着陆点
@@ -87,6 +104,27 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
    */
   let lastFrameMs: number | null = null
 
+  /**
+   * 粒子系统每帧的输入。向量一次分配、每帧原地改写（60 fps 热路径）；与布景相关的
+   * 三项（发射台位置、着陆面高度、海/陆）随 applyConfig 一起更新。
+   */
+  const rcsNozzles = rocket.getRcsMounts().map(() => ({ position: new THREE.Vector3(), direction: new THREE.Vector3() }))
+  const particleContext: ParticleContext = {
+    phase: 'PRELAUNCH',
+    dt: 0,
+    rocketBase: new THREE.Vector3(),
+    rocketAxis: new THREE.Vector3(),
+    enginesFiring: 0,
+    throttle: 0,
+    altitude: 0,
+    rcsFiring: false,
+    rcsNozzles,
+    launchPad: launchPadWorldPosition(config.recoveryMode, config.droneShipSite),
+    targetGroundY: touchdownGroundY(config.recoveryMode, config.droneShipSite),
+    seaLanding: config.recoveryMode === 'ASDS',
+  }
+  const rcsWorldQuaternion = new THREE.Quaternion()
+
   function resize(): void {
     const width = Math.max(1, container.clientWidth)
     const height = Math.max(1, container.clientHeight)
@@ -98,20 +136,27 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
   }
   resize()
 
+  /** render() 热路径复用的相机世界坐标暂存。 */
+  const cameraWorldPosition = new THREE.Vector3()
+
   function render(): void {
     const active = cameraRig.getActiveCameras()
-    const renderer = sceneContext.renderer
-    const useScissor = active.length > 1
-    renderer.setScissorTest(useScissor)
-    for (const { camera, viewport } of active) {
+    // 箭体几何中心：阴影窗口的焦点。返回的是 RocketModel 内部复用的暂存向量，只读。
+    const focus = rocket.getBodyPosition()
+    active.forEach(({ camera, viewport }, index) => {
       // 天空按当前相机各更新一次：分屏时两个相机高度可能差很多（例如 PAD
       // 机位在地面、ORBIT 机位跟着箭体飞到几十公里高空），共用一份 uniform
       // 会让其中一个视口的天空错成另一台相机的高度。
       sky.update(camera)
-      renderer.setViewport(viewport.x, viewport.y, viewport.width, viewport.height)
-      if (useScissor) renderer.setScissor(viewport.x, viewport.y, viewport.width, viewport.height)
-      renderer.render(sceneContext.scene, camera)
-    }
+      // 阴影窗口同理按当前相机的观察距离各摆一次：three 每次 render 都会重画
+      // 阴影贴图（shadowMap.autoUpdate），分屏两个视口各自得到匹配自己距离的窗口，
+      // 不多花一次阴影绘制。
+      camera.getWorldPosition(cameraWorldPosition)
+      clouds.updateForCamera(cameraWorldPosition)
+      sceneContext.shadowRig.update(focus, cameraWorldPosition.distanceTo(focus))
+      postprocessing.renderViewport(index, camera, viewport)
+    })
+    postprocessing.releaseSlotsFrom(active.length)
   }
 
   function update(state: VehicleState, derived: DerivedState, actuator: ActuatorState): void {
@@ -119,10 +164,31 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
     lastT = state.t
 
     rocket.update(state, derived, actuator, dt)
-    plume.update(derived, actuator)
+    plume.update(derived, actuator, state.t)
+    world.update(state.t)
+    clouds.update(state.t)
 
     const position = enuToThreeVector3(derived.enuPosition)
     trail.recordSample(position, state.phase)
+
+    particleContext.phase = state.phase
+    particleContext.dt = dt
+    particleContext.rocketBase.copy(rocket.getBasePosition())
+    particleContext.rocketAxis.set(0, 1, 0).applyQuaternion(rocket.getBodyQuaternion())
+    particleContext.enginesFiring = actuator.enginesFiring
+    particleContext.throttle = actuator.throttleActual
+    particleContext.altitude = derived.altitude
+    particleContext.rcsFiring = actuator.rcsFiring
+    if (actuator.rcsFiring) {
+      rocket.object.updateMatrixWorld()
+      rocket.getRcsMounts().forEach((mount, k) => {
+        const nozzle = rcsNozzles[k]!
+        mount.getWorldPosition(nozzle.position)
+        // 挂载点局部 +X 是径向朝外（rocket.ts 的约定）
+        nozzle.direction.set(1, 0, 0).applyQuaternion(mount.getWorldQuaternion(rcsWorldQuaternion))
+      })
+    }
+    particles.update(particleContext)
 
     // 上限 0.1 s：切走标签页再切回来时两帧间隔可能是几秒，不限幅会让相机瞬移。
     const nowMs = performance.now()
@@ -159,6 +225,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
   function resetTrajectory(): void {
     trail.reset()
     rocket.reset()
+    particles.reset()
     lastT = null
   }
 
@@ -175,11 +242,29 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
     sceneContext.scene.remove(world.object)
     world.dispose()
     world = new WorldScenery({ recoveryMode: appliedRecoveryMode, droneShipSite: appliedDroneShipSite })
+    applyShadowFlags(world.object)
+    world.setNightMode(nightMode)
     sceneContext.scene.add(world.object)
 
     // PAD 机位的发射台锚点绑死在构造时那次 launchPadWorldPosition，布景重建后
     // 必须同步告诉 CameraRig，否则镜头继续盯着旧坐标（见该方法注释）。
     cameraRig.updateLaunchPadAnchor(launchPadWorldPosition(appliedRecoveryMode, appliedDroneShipSite))
+    particleContext.launchPad.copy(launchPadWorldPosition(appliedRecoveryMode, appliedDroneShipSite))
+    particleContext.targetGroundY = touchdownGroundY(appliedRecoveryMode, appliedDroneShipSite)
+    particleContext.seaLanding = appliedRecoveryMode === 'ASDS'
+    particles.reset()
+  }
+
+  /** 夜间粒子的环境照度系数：只剩月光与场站灯，白汽应是暗灰而不是自己发亮。 */
+  const NIGHT_PARTICLE_AMBIENT = 0.12
+
+  function setNightMode(night: boolean): void {
+    nightMode = night
+    sceneContext.setNightMode(night)
+    sky.setNightMode(night)
+    clouds.setNightMode(night)
+    world.setNightMode(night)
+    particles.setAmbientLevel(night ? NIGHT_PARTICLE_AMBIENT : 1)
   }
 
   function dispose(): void {
@@ -187,12 +272,15 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
     plume.dispose()
     world.dispose()
     trail.dispose()
+    particles.dispose()
     sky.dispose()
+    clouds.dispose()
     cameraRig.dispose()
+    postprocessing.dispose()
     sceneContext.dispose()
   }
 
-  return { update, setCameraMode, resize, dispose, setPredictedPath, setImpactError, resetTrajectory, applyConfig }
+  return { update, setCameraMode, resize, dispose, setPredictedPath, setImpactError, resetTrajectory, applyConfig, setNightMode }
 }
 
 /**
@@ -205,4 +293,13 @@ function geodeticSiteEquals(a: GeodeticSite | null, b: GeodeticSite | null): boo
   if (a === b) return true
   if (a === null || b === null) return false
   return a.latitude === b.latitude && a.longitude === b.longitude && a.elevation === b.elevation
+}
+
+/**
+ * 回收目标处触地面的世界 y（场景原点）：仿真把触地判据钉在海平面，场景原点锚在
+ * 目标点名义地表，所以触地面在 y = −站点海拔（E56，与 world.ts buildTargetSite 同口径）。
+ */
+function touchdownGroundY(recoveryMode: SimConfig['recoveryMode'], droneShipSite: GeodeticSite | null): number {
+  const site = recoveryMode === 'RTLS' ? SITES.landingZone : (droneShipSite ?? SITES.droneShip)
+  return -site.elevation
 }

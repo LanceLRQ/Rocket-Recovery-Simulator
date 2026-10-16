@@ -1,0 +1,572 @@
+/**
+ * 发射场（docs/12 §4 S4）：参照 LC-39A 布局的通用发射工位，不复制任何标识。
+ *
+ * 由 `world.ts::WorldScenery` 调用。坐标约定：`(dx, dz)` 是相对发射台中心的
+ * 场景水平偏移（Three x/z，dz = −北向，见 adapters.ts），每个设施的**落地高度**
+ * 都按它自己的锚点调用 `groundYAtLocal(dx, dz)`——曲率口径见 world.ts
+ * `groundEnuZ` 的用法审计（基准锚精确 up，组内只做局部差分）。
+ *
+ * 所有静态几何都是"合并 + 变换烘焙进顶点"的（见 structureGeometry.ts 文件头），
+ * 网格本身只有平移，不带旋转——布景测试用 `Box3.setFromObject` 量"不入地"，
+ * 带旋转的网格包围盒角点会虚假下探。唯一的例外是沿 y 轴转的道路：绕竖轴转
+ * 不改变包围盒的最低 y。
+ */
+
+import * as THREE from 'three'
+import { NOZZLE_GROUND_GAP } from './rocket'
+import { addFloodlight, nightLampMaterial } from './siteLighting'
+import {
+  beamGeometry,
+  catenaryPoints,
+  latticeTowerGeometry,
+  mergeAll,
+  pipeGeometry,
+  polylinesToSegments,
+  triangularMastGeometry,
+  worldScaledBoxGeometry,
+} from './structureGeometry'
+import {
+  concreteTextures,
+  corrugatedTextures,
+  paintedMetalTextures,
+  rustySteelTextures,
+  scorchDecalTexture,
+  type SurfaceTextures,
+} from './textures'
+
+/** 布景资源登记：几何、材质、贴图由 WorldScenery.dispose() 统一释放。 */
+export type TrackResource = (geometry: THREE.BufferGeometry, material: THREE.Material, textures?: THREE.Texture[]) => void
+
+// ============================================================
+// 布局（相对发射台中心的场景偏移，m）
+// ============================================================
+
+/** 固定勤务塔：放在 40 m 外，跟随机位下不挡箭体（实机截图核实过的教训）。 */
+const FSS_ANCHOR = [40, 0] as const
+/** 起竖架（strongback）中心：箭体与 2.6 m 半径整流罩之外留 0.8 m 间隙。 */
+const STRONGBACK_FACE_X = 3.4
+const STRONGBACK_DEPTH_X = 2.4
+const STRONGBACK_ANCHOR = [STRONGBACK_FACE_X + STRONGBACK_DEPTH_X / 2, 0] as const
+const WATER_TOWER_ANCHOR = [-55, -35] as const
+const LOX_SPHERE_ANCHOR = [-80, 10] as const
+const RP1_TANK_ANCHORS = [
+  [-82, 30],
+  [-82, 37],
+] as const
+const HELIUM_BANK_ANCHOR = [-60, 32] as const
+const TANK_APRON_ANCHOR = [-75, 22] as const
+const PIPE_RACK_START = [-62, 18] as const
+const PIPE_RACK_END = [-8, 9] as const
+const HIF_ANCHOR = [-260, 140] as const
+const HIF_ANNEX_ANCHOR = [-260, 182] as const
+
+/**
+ * 建筑群的非对称锚点（用于 PAD 机位选边，见 `LAUNCH_PAD_CLUSTER_DIRECTION`）。
+ * 对称分布的设施（避雷塔三角、支座四腿、灯杆环）合力为零，不列入。
+ * **改布局时只改上面的常量**，方向由下面从这张表算出，不再手抄数值。
+ */
+const ASYMMETRIC_ANCHORS: ReadonlyArray<readonly [number, number]> = [
+  FSS_ANCHOR,
+  STRONGBACK_ANCHOR,
+  WATER_TOWER_ANCHOR,
+  LOX_SPHERE_ANCHOR,
+  ...RP1_TANK_ANCHORS,
+  HELIUM_BANK_ANCHOR,
+  TANK_APRON_ANCHOR,
+  [(PIPE_RACK_START[0] + PIPE_RACK_END[0]) / 2, (PIPE_RACK_START[1] + PIPE_RACK_END[1]) / 2],
+  HIF_ANCHOR,
+  HIF_ANNEX_ANCHOR,
+  [HIF_ANCHOR[0] / 2, HIF_ANCHOR[1] / 2], // 道路中点
+]
+
+/**
+ * 发射场建筑群相对发射台中心的质心方向（Three x/z，y 恒 0），供 `cameras.ts`
+ * 的 PAD 机位选边：两个候选法向里选**背离**这个方向的那个，否则镜头会被储罐、
+ * 水塔、厂房整片挡死。取各非对称锚点偏移的未加权向量和再归一化。
+ */
+export const LAUNCH_PAD_CLUSTER_DIRECTION = (() => {
+  let x = 0
+  let z = 0
+  for (const [dx, dz] of ASYMMETRIC_ANCHORS) {
+    x += dx
+    z += dz
+  }
+  return new THREE.Vector3(x, 0, z).normalize()
+})()
+
+// ============================================================
+// 构建
+// ============================================================
+
+export interface LaunchComplexContext {
+  /** 发射台中心的场景水平坐标（y 分量不用） */
+  offset: THREE.Vector3
+  /** 相对发射台中心偏移 (dx, dz) 处的地面世界 y */
+  groundYAtLocal: (dxM: number, dzM: number) => number
+  track: TrackResource
+}
+
+function surfaceMaterial(textures: SurfaceTextures, params: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    map: textures.map,
+    roughnessMap: textures.roughnessMap,
+    normalMap: textures.normalMap ?? null,
+    roughness: 1,
+    ...params,
+  })
+}
+
+function texturesOf(textures: SurfaceTextures): THREE.Texture[] {
+  return [textures.map, textures.roughnessMap, ...(textures.normalMap ? [textures.normalMap] : [])]
+}
+
+/**
+ * 建发射场，返回名为 `launch-pad-complex` 的组（其中支座子组名 `launch-mount`）。
+ */
+export function buildLaunchComplex(context: LaunchComplexContext): THREE.Group {
+  const { offset, groundYAtLocal, track } = context
+  const group = new THREE.Group()
+  group.name = 'launch-pad-complex'
+
+  // ---- 材质（同类设施共享一份，dispose 重复调用无害）----
+  const concreteTex = concreteTextures({ slabs: 4, stains: 0.6 })
+  const asphaltTex = concreteTextures({ baseColor: 0x3b3c3d, slabs: 0, stains: 0.3, seed: 7 })
+  const tankTex = paintedMetalTextures({
+    baseColor: 0xecece8,
+    width: 256,
+    height: 256,
+    seamRows: [0.25, 0.5, 0.75],
+    seamColumns: 8,
+    grime: 0.45,
+    seed: 11,
+  })
+  const pipeTex = rustySteelTextures({ baseColor: 0x7a7e83, rust: 0.35 })
+  const wallTex = corrugatedTextures({ baseColor: 0xd6d6d0 })
+
+  const concrete = surfaceMaterial(concreteTex)
+  const asphalt = surfaceMaterial(asphaltTex)
+  const tankPaint = surfaceMaterial(tankTex, { metalness: 0.15 })
+  const pipeSteel = surfaceMaterial(pipeTex, { metalness: 0.5 })
+  const hangarWall = surfaceMaterial(wallTex, { metalness: 0.3 })
+  const towerSteel = new THREE.MeshStandardMaterial({ color: 0x8d9197, metalness: 0.55, roughness: 0.55 })
+  const strongbackSteel = new THREE.MeshStandardMaterial({ color: 0xd2d4d6, metalness: 0.45, roughness: 0.5 })
+  const darkSteel = new THREE.MeshStandardMaterial({ color: 0x3e4247, metalness: 0.5, roughness: 0.6 })
+  const sootFloor = new THREE.MeshStandardMaterial({ color: 0x1b1b1b, roughness: 0.95 })
+  const doorPanel = new THREE.MeshStandardMaterial({ color: 0x5b5f63, metalness: 0.4, roughness: 0.6 })
+  const roofPanel = new THREE.MeshStandardMaterial({ color: 0x9b9d9f, metalness: 0.4, roughness: 0.55 })
+  const lampHead = nightLampMaterial(0xfff1d0, 0.4, 8)
+  const markingYellow = new THREE.MeshStandardMaterial({ color: 0xd8a524, roughness: 0.7 })
+
+  const textures = [concreteTex, asphaltTex, tankTex, pipeTex, wallTex].flatMap(texturesOf)
+  let texturesTracked = false
+
+  /** 加一个网格：几何是"以锚点地面为 y=0"的局部坐标，这里只做平移落位。 */
+  const add = (
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    dxM: number,
+    dzM: number,
+    name = '',
+    parent: THREE.Object3D = group,
+  ): THREE.Mesh => {
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.name = name
+    mesh.position.set(offset.x + dxM, groundYAtLocal(dxM, dzM), offset.z + dzM)
+    parent.add(mesh)
+    // 贴图只登记一次（随第一个网格），避免同一贴图对象被重复 dispose 时的无谓开销
+    track(geometry, material, texturesTracked ? undefined : textures)
+    texturesTracked = true
+    return mesh
+  }
+
+  // ---- 发射台场坪 ----
+  // 0.3 m 厚混凝土板：顶面 +0.3，与原圆盘同高（火焰导流道 +0.35 起才在它之上）。
+  const padSize = 140
+  const pad = worldScaledBoxGeometry(padSize, 0.3, padSize, 17.5)
+  pad.translate(0, 0.15, 0)
+  add(pad, concrete, 0, 0, 'launch-pad-surface')
+
+  // 烧灼贴花：比场坪顶面高 5 mm，透明叠加，不写深度
+  const scorchTexture = scorchDecalTexture({ seed: 71 })
+  const scorchMaterial = new THREE.MeshStandardMaterial({
+    map: scorchTexture,
+    transparent: true,
+    depthWrite: false,
+    roughness: 1,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  })
+  const scorch = new THREE.PlaneGeometry(56, 40)
+  scorch.rotateX(-Math.PI / 2)
+  scorch.translate(0, 0.305, 0)
+  add(scorch, scorchMaterial, 0, 0, 'launch-pad-scorch')
+  track(scorch, scorchMaterial, [scorchTexture])
+
+  // ---- 火焰导流道 ----
+  // 槽底（`flame-trench`）整段高于场坪顶面（+0.35~+0.65），不变量见 world.test。
+  const trench = new THREE.BoxGeometry(70, 0.3, 12)
+  trench.translate(0, 0.35 + 0.15, 0)
+  add(trench, sootFloor, 0, 0, 'flame-trench')
+  // 两侧混凝土挡墙 + 墙顶喷水管（导流槽的消声喷水系统）
+  for (const side of [-1, 1]) {
+    const wall = worldScaledBoxGeometry(70, 2.2, 1.0, 4)
+    wall.translate(0, 0.35 + 1.1, side * 6.5)
+    add(wall, concrete, 0, 0)
+    const deluge = pipeGeometry(new THREE.Vector3(-34, 2.8, side * 6.2), new THREE.Vector3(34, 2.8, side * 6.2), 0.25)
+    add(deluge, pipeSteel, 0, 0)
+  }
+
+  buildLaunchMount(group, add, groundYAtLocal, darkSteel)
+  buildStrongback(add, strongbackSteel, darkSteel)
+
+  // ---- 固定勤务塔 ----
+  {
+    const [dx, dz] = FSS_ANCHOR
+    add(
+      latticeTowerGeometry({ width: 10, depth: 10, height: 80, bayHeight: 6.5, columnSize: 0.7, braceSize: 0.28, platformEvery: 2 }),
+      towerSteel,
+      dx,
+      dz,
+    )
+    const core = worldScaledBoxGeometry(3.2, 80, 3.2, 6)
+    core.translate(0, 40, 0)
+    add(core, hangarWall, dx, dz)
+    const mast = pipeGeometry(new THREE.Vector3(0, 80, 0), new THREE.Vector3(0, 102, 0), 0.35)
+    add(mast, towerSteel, dx, dz)
+    // 机组通道臂：收起态，朝远离箭体的 -z 方向伸出
+    const arm = worldScaledBoxGeometry(2.6, 3.0, 18, 4)
+    arm.translate(-3.5, 66, -5 - 9)
+    add(arm, hangarWall, dx, dz)
+  }
+
+  // ---- 避雷塔三角 + 悬链避雷线 ----
+  {
+    const radius = 180
+    const height = 180
+    const tops: THREE.Vector3[] = []
+    const lines: THREE.Vector3[][] = []
+    const bearings = [0, (2 * Math.PI) / 3, (4 * Math.PI) / 3]
+    for (const bearing of bearings) {
+      const dx = radius * Math.sin(bearing)
+      const dz = -radius * Math.cos(bearing)
+      add(
+        triangularMastGeometry({ baseSide: 4, topSide: 1.6, height, bayHeight: 6, columnSize: 0.4, braceSize: 0.16 }),
+        towerSteel,
+        dx,
+        dz,
+      )
+      add(pipeGeometry(new THREE.Vector3(0, height, 0), new THREE.Vector3(0, height + 8, 0), 0.15), towerSteel, dx, dz)
+      const groundY = groundYAtLocal(dx, dz)
+      tops.push(new THREE.Vector3(offset.x + dx, groundY + height, offset.z + dz))
+      // 每塔向外一根落地拉线 + 混凝土地锚
+      const anchorDx = (radius + 90) * Math.sin(bearing)
+      const anchorDz = -(radius + 90) * Math.cos(bearing)
+      const anchorGeometry = worldScaledBoxGeometry(3, 1.2, 3, 3)
+      anchorGeometry.translate(0, 0.6, 0)
+      add(anchorGeometry, concrete, anchorDx, anchorDz)
+      lines.push(
+        catenaryPoints(
+          tops[tops.length - 1]!,
+          new THREE.Vector3(offset.x + anchorDx, groundYAtLocal(anchorDx, anchorDz) + 1.2, offset.z + anchorDz),
+          0.03,
+        ),
+      )
+    }
+    for (let i = 0; i < 3; i++) lines.push(catenaryPoints(tops[i]!, tops[(i + 1) % 3]!, 0.06))
+    const wireGeometry = polylinesToSegments(lines)
+    const wireMaterial = new THREE.LineBasicMaterial({ color: 0x2e3033 })
+    const wires = new THREE.LineSegments(wireGeometry, wireMaterial)
+    wires.name = 'lightning-catenary'
+    group.add(wires)
+    track(wireGeometry, wireMaterial)
+  }
+
+  // ---- 水塔：收分格构腿 + 椭球水箱 + 中央立管 ----
+  {
+    const [dx, dz] = WATER_TOWER_ANCHOR
+    const legHeight = 46
+    add(
+      latticeTowerGeometry({ width: 11, depth: 11, height: legHeight, taper: 0.55, bayHeight: 7.5, columnSize: 0.6, braceSize: 0.22 }),
+      towerSteel,
+      dx,
+      dz,
+    )
+    add(pipeGeometry(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, legHeight, 0), 0.8, 12), tankPaint, dx, dz)
+    const tankRadius = 9
+    const tank = new THREE.SphereGeometry(tankRadius, 32, 20)
+    tank.scale(1, 0.75, 1)
+    tank.translate(0, legHeight + tankRadius * 0.75, 0)
+    add(tank, tankPaint, dx, dz)
+  }
+
+  // ---- 储罐区：混凝土场地、液氧球罐、煤油卧罐、氦气瓶组、管廊 ----
+  {
+    const apron = worldScaledBoxGeometry(56, 0.2, 44, 14)
+    apron.translate(0, 0.1, 0)
+    add(apron, concrete, TANK_APRON_ANCHOR[0], TANK_APRON_ANCHOR[1])
+
+    const [lx, lz] = LOX_SPHERE_ANCHOR
+    const skirt = new THREE.CylinderGeometry(5.5, 6, 4.5, 24)
+    skirt.translate(0, 2.45, 0)
+    add(skirt, tankPaint, lx, lz)
+    const sphere = new THREE.SphereGeometry(9, 40, 28)
+    sphere.translate(0, 0.2 + 3.6 + 9, 0)
+    add(sphere, tankPaint, lx, lz)
+
+    for (const [tx, tz] of RP1_TANK_ANCHORS) {
+      const tankLength = 18
+      const tankRadius = 2.6
+      const body = new THREE.CylinderGeometry(tankRadius, tankRadius, tankLength, 28)
+      body.rotateZ(Math.PI / 2)
+      body.translate(0, 0.2 + 1.3 + tankRadius, 0)
+      add(body, tankPaint, tx, tz)
+      for (const end of [-1, 1]) {
+        const cap = new THREE.SphereGeometry(tankRadius, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2)
+        cap.scale(1, 0.35, 1)
+        cap.rotateZ(-end * (Math.PI / 2))
+        cap.translate(end * (tankLength / 2), 0.2 + 1.3 + tankRadius, 0)
+        add(cap, tankPaint, tx, tz)
+      }
+      for (const sx of [-6, 0, 6]) {
+        const saddle = worldScaledBoxGeometry(1.0, 2.0, 4.2, 2)
+        saddle.translate(sx, 0.2 + 1.0, 0)
+        add(saddle, concrete, tx, tz)
+      }
+    }
+
+    {
+      const [hx, hz] = HELIUM_BANK_ANCHOR
+      const bottles: THREE.BufferGeometry[] = []
+      for (let row = 0; row < 2; row++) {
+        for (let k = 0; k < 4; k++) {
+          const y = 0.2 + 0.9 + row * 1.35
+          bottles.push(pipeGeometry(new THREE.Vector3(-5, y, k * 1.35 - 2), new THREE.Vector3(5, y, k * 1.35 - 2), 0.6, 14))
+        }
+      }
+      add(mergeAll(bottles), tankPaint, hx, hz)
+      const rack: THREE.BufferGeometry[] = []
+      for (const sx of [-4, 0, 4]) {
+        rack.push(beamGeometry(new THREE.Vector3(sx, 0.2, -3), new THREE.Vector3(sx, 3.2, -3), 0.25))
+        rack.push(beamGeometry(new THREE.Vector3(sx, 0.2, 3), new THREE.Vector3(sx, 3.2, 3), 0.25))
+        rack.push(beamGeometry(new THREE.Vector3(sx, 3.2, -3), new THREE.Vector3(sx, 3.2, 3), 0.25))
+      }
+      add(mergeAll(rack), darkSteel, hx, hz)
+    }
+
+    // 管廊：储罐区 → 支座北侧，避开导流槽挡墙（|z| ≤ 7）。几何以起点地面为基准，
+    // 沿途曲率差（百米内毫米级）忽略。
+    {
+      const [sx, sz] = PIPE_RACK_START
+      const [ex, ez] = PIPE_RACK_END
+      const length = Math.hypot(ex - sx, ez - sz)
+      const dirX = (ex - sx) / length
+      const dirZ = (ez - sz) / length
+      const parts: THREE.BufferGeometry[] = []
+      const supports = Math.floor(length / 8)
+      for (let k = 0; k <= supports; k++) {
+        const along = (k / supports) * length
+        const px = dirX * along
+        const pz = dirZ * along
+        parts.push(beamGeometry(new THREE.Vector3(px, 0.15, pz), new THREE.Vector3(px, 3.2, pz), 0.3))
+        parts.push(
+          beamGeometry(
+            new THREE.Vector3(px - dirZ * 1.1, 3.2, pz + dirX * 1.1),
+            new THREE.Vector3(px + dirZ * 1.1, 3.2, pz - dirX * 1.1),
+            0.25,
+          ),
+        )
+      }
+      add(mergeAll(parts), darkSteel, sx, sz)
+      const pipes: THREE.BufferGeometry[] = []
+      for (const [side, radius] of [
+        [-0.5, 0.28],
+        [0.5, 0.2],
+      ] as const) {
+        const ox = -dirZ * side
+        const oz = dirX * side
+        pipes.push(
+          pipeGeometry(
+            new THREE.Vector3(ox, 3.35 + radius, oz),
+            new THREE.Vector3(ox + dirX * length, 3.35 + radius, oz + dirZ * length),
+            radius,
+            10,
+          ),
+        )
+      }
+      add(mergeAll(pipes), pipeSteel, sx, sz)
+    }
+  }
+
+  // ---- 水平总装厂房 HIF：波纹墙 + 山墙屋顶 + 朝发射台的大门 + 附楼 ----
+  {
+    const [hx, hz] = HIF_ANCHOR
+    const hall = worldScaledBoxGeometry(90, 20, 45, 8)
+    hall.translate(0, 10, 0)
+    add(hall, hangarWall, hx, hz)
+    const roofShape = new THREE.Shape()
+    roofShape.moveTo(-22.5, 0)
+    roofShape.lineTo(22.5, 0)
+    roofShape.lineTo(0, 4.5)
+    roofShape.closePath()
+    const roof = new THREE.ExtrudeGeometry(roofShape, { depth: 90, bevelEnabled: false })
+    // 形状在 XY、沿 +Z 拉伸；绕 Y 转 90° 后拉伸方向变成 +X，三角截面落在 Z-Y 平面
+    roof.rotateY(Math.PI / 2)
+    roof.translate(-45, 20, 0)
+    add(roof, roofPanel, hx, hz)
+    const door = new THREE.BoxGeometry(0.4, 17, 32)
+    door.translate(45.2, 8.5, 0)
+    add(door, doorPanel, hx, hz)
+    const [ax, az] = HIF_ANNEX_ANCHOR
+    const annex = worldScaledBoxGeometry(34, 9, 18, 8)
+    annex.translate(0, 4.5, 0)
+    add(annex, hangarWall, ax, az)
+  }
+
+  // ---- 道路：HIF → 发射台（沥青 + 中线）----
+  {
+    const [roadDx, roadDz] = HIF_ANCHOR
+    const roadLength = Math.hypot(roadDx, roadDz)
+    // 绕 Y 转 θ 后 +X 指向 (cosθ, 0, −sinθ)；要指向 (dx, dz) 方向需 θ = −atan2(dz, dx)
+    const roadAngle = -Math.atan2(roadDz, roadDx)
+    const road = worldScaledBoxGeometry(roadLength, 0.2, 9, 9)
+    road.translate(0, 0.1, 0)
+    const roadMesh = add(road, asphalt, roadDx / 2, roadDz / 2)
+    roadMesh.rotation.y = roadAngle
+    const centerLine = new THREE.BoxGeometry(roadLength - 20, 0.02, 0.18)
+    centerLine.translate(0, 0.21, 0)
+    const lineMesh = add(centerLine, markingYellow, roadDx / 2, roadDz / 2)
+    lineMesh.rotation.y = roadAngle
+  }
+
+  // ---- 场坪灯杆环 ----
+  for (let k = 0; k < 6; k++) {
+    const a = (k / 6) * Math.PI * 2 + Math.PI / 6
+    const dx = 78 * Math.cos(a)
+    const dz = 78 * Math.sin(a)
+    add(pipeGeometry(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 24, 0), 0.25), darkSteel, dx, dz)
+    const head = new THREE.BoxGeometry(1.4, 0.5, 0.9)
+    head.translate(0, 24.25, 0)
+    add(head, lampHead, dx, dz)
+    // 隔一根杆装一盏泛光灯，照向箭体中段：夜间发射时被照亮的白色箭体是画面主角
+    if (k % 2 === 0) {
+      const mountY = groundYAtLocal(0, 0)
+      addFloodlight(
+        group,
+        new THREE.Vector3(offset.x + dx, groundYAtLocal(dx, dz) + 24, offset.z + dz),
+        new THREE.Vector3(offset.x, mountY + 20, offset.z),
+        4000,
+        0.45,
+      )
+    }
+  }
+
+  return group
+}
+
+/**
+ * 支座：箭体收起态最低几何（喷管出口）坐在支座顶面上，顶面高度只能从
+ * rocket.ts 的 `NOZZLE_GROUND_GAP` 反解（见 world.test 的对齐断言）。
+ *
+ * 结构：四条箱形支腿 + 腿间横撑 + 顶面环（`launch-mount-top`，零厚度、恰在设计
+ * 高度）+ 环下裙板 + 四个压紧装置（hold-down clamp）。压紧装置立在顶面环上、
+ * 高度恰好够到一级箭体底面（`GROUND_CLEARANCE − NOZZLE_GROUND_GAP` = 1.1 m），
+ * 留 2 cm 缝——箭体看起来是被夹住的，而不是悬在环上方。方位与收起的着陆腿
+ * （45° 系列）错开，取 0°/90°/180°/270°。
+ */
+function buildLaunchMount(
+  parentGroup: THREE.Group,
+  add: (geometry: THREE.BufferGeometry, material: THREE.Material, dxM: number, dzM: number, name?: string, parent?: THREE.Object3D) => THREE.Mesh,
+  groundYAtLocal: (dxM: number, dzM: number) => number,
+  steel: THREE.Material,
+): void {
+  const mountGroup = new THREE.Group()
+  mountGroup.name = 'launch-mount'
+  parentGroup.add(mountGroup)
+
+  const groundY = groundYAtLocal(0, 0)
+  const mountTop = NOZZLE_GROUND_GAP // 相对支座中心地面
+
+  const legOffset = 2.4
+  const legSize = 0.7
+  const legBearings = [Math.PI / 4, (3 * Math.PI) / 4, (5 * Math.PI) / 4, (7 * Math.PI) / 4]
+  for (const bearing of legBearings) {
+    const dx = legOffset * Math.sin(bearing)
+    const dz = -legOffset * Math.cos(bearing)
+    // 腿顶对齐支座顶面的绝对高度——腿脚落在各自地面上，高度差由曲率决定
+    const legHeight = groundY + mountTop - groundYAtLocal(dx, dz) - 0.01
+    const leg = new THREE.BoxGeometry(legSize, legHeight, legSize)
+    leg.translate(0, legHeight / 2, 0)
+    add(leg, steel, dx, dz, '', mountGroup)
+  }
+
+  // 环下裙板：开口圆管，从环下 0.5 m 到环下 1 cm（不与零厚度的顶面环共面）
+  const skirt = new THREE.CylinderGeometry(3.2, 3.2, 0.49, 32, 1, true)
+  skirt.translate(0, mountTop - 0.01 - 0.245, 0)
+  add(skirt, steel, 0, 0, 'launch-mount-skirt', mountGroup)
+
+  const topGeometry = new THREE.RingGeometry(2.0, 3.2, 32)
+  topGeometry.rotateX(-Math.PI / 2)
+  topGeometry.translate(0, mountTop, 0)
+  const topMaterial = new THREE.MeshStandardMaterial({ color: 0x55585c, metalness: 0.55, roughness: 0.5, side: THREE.DoubleSide })
+  add(topGeometry, topMaterial, 0, 0, 'launch-mount-top', mountGroup)
+
+  // 压紧装置：径向 1.9 → 2.7 m，高 1.08 m（够到箭体底面，留 2 cm）
+  const clampHeight = 2.1 - NOZZLE_GROUND_GAP - 0.02
+  for (const bearing of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+    const clamp = new THREE.BoxGeometry(0.8, clampHeight, 0.55)
+    clamp.translate(2.3, mountTop + 0.005 + clampHeight / 2, 0)
+    clamp.rotateY(bearing)
+    add(clamp, steel, 0, 0, '', mountGroup)
+  }
+}
+
+/**
+ * 起竖架（strongback）：箭体旁的格构立架，发射前后倾约 1.5° 让开箭体，带一级、
+ * 二级两道脐带臂。
+ *
+ * 后倾绕**远离箭体那条底边**转，所以整个架子只会抬起、不会有任何顶点压到地面
+ * 以下；倾角写进顶点（见文件头）。
+ */
+function buildStrongback(
+  add: (geometry: THREE.BufferGeometry, material: THREE.Material, dxM: number, dzM: number, name?: string) => THREE.Mesh,
+  steel: THREE.Material,
+  darkSteel: THREE.Material,
+): void {
+  const height = 72
+  const tilt = (1.5 * Math.PI) / 180
+  const farEdgeX = STRONGBACK_FACE_X + STRONGBACK_DEPTH_X
+
+  const frame = latticeTowerGeometry({
+    width: STRONGBACK_DEPTH_X,
+    depth: 3.0,
+    height,
+    bayHeight: 3.6,
+    columnSize: 0.35,
+    braceSize: 0.14,
+  })
+  frame.translate(STRONGBACK_ANCHOR[0], 0, 0)
+  frame.translate(-farEdgeX, 0, 0)
+  frame.rotateZ(-tilt) // 负角：顶端向 +x（远离箭体）偏
+  frame.translate(farEdgeX, 0, 0)
+  add(frame, steel, 0, 0, 'strongback')
+
+  // 底部铰座
+  const hinge = new THREE.BoxGeometry(3.2, 1.6, 3.6)
+  hinge.translate(STRONGBACK_ANCHOR[0], 0.8, 0)
+  add(hinge, darkSteel, 0, 0)
+
+  // 脐带臂：从立架近箭面水平伸到箭体外壁外 0.15 m。立架后倾后近箭面随高度外移。
+  const arms: THREE.BufferGeometry[] = []
+  for (const armHeight of [16, 50]) {
+    const faceX = STRONGBACK_FACE_X + (armHeight * Math.sin(tilt) - (farEdgeX - STRONGBACK_FACE_X) * (1 - Math.cos(tilt)))
+    const tipX = 1.83 + 0.15
+    for (const z of [-0.6, 0.6]) {
+      arms.push(beamGeometry(new THREE.Vector3(faceX, armHeight, z), new THREE.Vector3(tipX, armHeight, z), 0.25))
+    }
+    const plate = new THREE.BoxGeometry(0.3, 1.2, 1.6)
+    plate.translate(tipX + 0.15, armHeight, 0)
+    arms.push(plate)
+  }
+  add(mergeAll(arms), darkSteel, 0, 0)
+}

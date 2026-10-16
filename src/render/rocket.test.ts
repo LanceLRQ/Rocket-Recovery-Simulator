@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import * as THREE from 'three'
 import type { ActuatorState, DerivedState, VehicleState } from '@/types'
-import { RocketModel } from './rocket'
+import { RocketModel, heatingLevel } from './rocket'
 import { enuToThreeVector3 } from './adapters'
 
 // STAGE1_LENGTH [docs/01]，与 rocket.ts 内部常量保持一致，测试独立复制一份避免
@@ -378,5 +378,136 @@ describe('RocketModel 机载相机安装点与瞄准点', () => {
     expect(aim.distanceTo(center)).toBeCloseTo(0, 6)
     // 刚体旋转不改变距离——这条锁死「偏移被当成世界系常量」之类的回归。
     expect(mount.distanceTo(center)).toBeCloseTo(Math.hypot(8, 36.7), 4)
+  })
+})
+
+describe('RocketModel 栅格翼朝向（修正旧实现：格栅面曾侧对来流）', () => {
+  /** 每片栅格翼格栅面的世界法线（几何局部 +x）与箭轴（stage1 局部 +y）夹角的 |cos|。 */
+  function finAxisAlignment(rocket: RocketModel): number[] {
+    rocket.object.updateMatrixWorld(true)
+    const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(rocket.getBodyQuaternion())
+    const result: number[] = []
+    rocket.object.traverse((child) => {
+      if (child.name !== 'grid-fin') return
+      const q = child.getWorldQuaternion(new THREE.Quaternion())
+      const faceNormal = new THREE.Vector3(1, 0, 0).applyQuaternion(q)
+      result.push(Math.abs(faceNormal.dot(axis)))
+    })
+    return result
+  }
+
+  it('展开后（ratio=1、偏角 0）四片格栅面法线都与箭轴平行（夹角 < 1°）：气流沿箭轴穿过格子', () => {
+    const rocket = new RocketModel()
+    rocket.update(
+      makeVehicleState({ phase: 'AERO_DESCENT' }),
+      makeDerivedState({ pitch: Math.PI / 2 - 0.3, yaw: 0.4 }),
+      makeActuatorState({ gridfinDeployRatio: 1 }),
+      0.1,
+    )
+    const alignment = finAxisAlignment(rocket)
+    expect(alignment).toHaveLength(4)
+    for (const cos of alignment) expect(cos).toBeGreaterThan(Math.cos((1 * Math.PI) / 180))
+  })
+
+  it('收起时（ratio=0）格栅面贴着箭体：法线垂直于箭轴', () => {
+    const rocket = new RocketModel()
+    rocket.update(makeVehicleState(), makeDerivedState(), makeActuatorState({ gridfinDeployRatio: 0 }), 0.1)
+    for (const cos of finAxisAlignment(rocket)) expect(cos).toBeLessThan(Math.sin((1 * Math.PI) / 180))
+  })
+
+  it('偏转是绕翼展轴转：展开后偏转 10° 时，格栅面法线偏离箭轴恰好 10°', () => {
+    const rocket = new RocketModel()
+    const deflect = (10 * Math.PI) / 180
+    rocket.update(
+      makeVehicleState({ phase: 'AERO_DESCENT' }),
+      makeDerivedState(),
+      makeActuatorState({ gridfinDeployRatio: 1, gridfinActual: [deflect, deflect, deflect, deflect] }),
+      0.1,
+    )
+    for (const cos of finAxisAlignment(rocket)) expect(cos).toBeCloseTo(Math.cos(deflect), 6)
+  })
+})
+
+describe('RocketModel 着陆腿伸缩支柱', () => {
+  /** 某条腿最下一级支柱套筒的下端（世界坐标）与对应脚垫的距离。 */
+  function strutReach(rocket: RocketModel): { lowerEnd: THREE.Vector3; foot: THREE.Vector3 } {
+    rocket.object.updateMatrixWorld(true)
+    const stages: THREE.Mesh[] = []
+    const feet: THREE.Mesh[] = []
+    rocket.object.traverse((child) => {
+      if (child.name === 'leg-strut-stage' || child.name === 'leg-strut-sleeve') stages.push(child as THREE.Mesh)
+      if (child.name === 'leg-foot') feet.push(child as THREE.Mesh)
+    })
+    // 每条腿 4 级主支柱 + 2 级推杆；取第一条腿的主支柱末级（第 4 个）。
+    // 套筒的局部 +y 被转到"上挂点 → 下挂点"方向，所以下端是局部 +0.5。
+    const last = stages[3]!
+    const lowerEnd = new THREE.Vector3(0, 0.5, 0).applyMatrix4(last.matrixWorld)
+    return { lowerEnd, foot: feet[0]!.getWorldPosition(new THREE.Vector3()) }
+  }
+
+  it('展开后主支柱下端落在主腿脚端附近（距脚垫 < 1.5 m）：承力三角是"箭体—主腿—支柱"', () => {
+    const rocket = new RocketModel()
+    rocket.update(makeVehicleState({ phase: 'TOUCHDOWN' }), makeDerivedState(), makeActuatorState({ legDeployRatio: 1 }), 10)
+    const { lowerEnd, foot } = strutReach(rocket)
+    expect(lowerEnd.distanceTo(foot)).toBeLessThan(1.5)
+  })
+
+  it('支柱随展开伸长：全展开时的总长远大于收起时', () => {
+    const lengthOf = (ratio: number): number => {
+      const rocket = new RocketModel()
+      rocket.update(makeVehicleState(), makeDerivedState(), makeActuatorState({ legDeployRatio: ratio }), 10)
+      let total = 0
+      let count = 0
+      rocket.object.traverse((child) => {
+        if ((child.name === 'leg-strut-stage' || child.name === 'leg-strut-sleeve') && count < 4) {
+          total += child.scale.y
+          count++
+        }
+      })
+      return total
+    }
+    expect(lengthOf(1)).toBeGreaterThan(lengthOf(0) * 5)
+  })
+})
+
+describe('RocketModel 积碳与再入加热', () => {
+  it('再入燃烧期间积碳随点火时长单调上升，重跑后回到初值', () => {
+    const rocket = new RocketModel()
+    const initial = rocket.getSootLevel()
+    const levels: number[] = []
+    for (let i = 0; i < 20; i++) {
+      rocket.update(
+        makeVehicleState({ phase: 'ENTRY_BURN', t: 380 + i }),
+        makeDerivedState(),
+        makeActuatorState({ enginesFiring: 3, throttleActual: 0.8 }),
+        1,
+      )
+      levels.push(rocket.getSootLevel())
+    }
+    expect(levels[0]!).toBeGreaterThan(initial)
+    for (let i = 1; i < levels.length; i++) expect(levels[i]!).toBeGreaterThan(levels[i - 1]!)
+    rocket.reset()
+    expect(rocket.getSootLevel()).toBe(initial)
+  })
+
+  it('发动机关机时不积碳；上升段点火不算（上升段尾焰在箭体下方，不熏箭体）', () => {
+    const rocket = new RocketModel()
+    const initial = rocket.getSootLevel()
+    rocket.update(makeVehicleState({ phase: 'ENTRY_BURN' }), makeDerivedState(), makeActuatorState({ enginesFiring: 0 }), 5)
+    rocket.update(
+      makeVehicleState({ phase: 'GRAVITY_TURN' }),
+      makeDerivedState(),
+      makeActuatorState({ enginesFiring: 9, throttleActual: 1 }),
+      5,
+    )
+    expect(rocket.getSootLevel()).toBe(initial)
+  })
+
+  it('再入加热只在下降段出现，且随 q·v 单调、上限 1', () => {
+    expect(heatingLevel('GRAVITY_TURN', 30_000, 1_500)).toBe(0)
+    const levels = [0, 2e3, 1e4, 2e4, 4e4].map((q) => heatingLevel('ENTRY_BURN', q, 1_500))
+    expect(levels[0]).toBe(0)
+    for (let i = 1; i < levels.length; i++) expect(levels[i]!).toBeGreaterThanOrEqual(levels[i - 1]!)
+    expect(levels[levels.length - 1]).toBe(1)
   })
 })

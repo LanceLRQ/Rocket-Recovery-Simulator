@@ -368,6 +368,10 @@ export function createParamEditorPanel(
   })
   cameraSelect.classList.add(CAMERA_SELECT_CLASS)
 
+  addCheckbox(body, '夜间模式', false, (checked) => {
+    callbacks.onNightModeChange(checked)
+  })
+
   function setCameraMode(mode: CameraMode): void {
     cameraSelect.value = mode
   }
