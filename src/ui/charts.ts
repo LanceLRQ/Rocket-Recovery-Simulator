@@ -9,14 +9,14 @@
 
 import type { FlightEvent, TelemetrySample } from '@/types'
 import type { TelemetryView } from '@/sim/telemetry'
-import { FALCON9 } from '@/vehicle/falcon9'
+import type { VehicleSpec } from '@/vehicle/spec'
 import { G0 } from '@/core/constants'
 import { PHASE_COLORS } from './panels'
 
 export interface ChartsPanel {
   element: HTMLElement
   /** @param landingEngineCount 当前配置的着陆发动机台数，供速度-高度图的边界曲线使用 */
-  update(view: TelemetryView, landingEngineCount: 1 | 3): void
+  update(view: TelemetryView, landingEngineCount: 1 | 3, spec: VehicleSpec): void
   dispose(): void
 }
 
@@ -40,6 +40,7 @@ const REDRAW_INTERVAL = 4
  * 减速到零"的解），返回 NaN，图表在该高度不绘制曲线。
  */
 export function suicideBurnSpeed(
+  spec: VehicleSpec,
   altitude: number,
   mass: number,
   landingEngineCount: 1 | 3,
@@ -47,7 +48,7 @@ export function suicideBurnSpeed(
   if (!Number.isFinite(altitude) || altitude < 0) return NaN
   if (!Number.isFinite(mass) || mass <= 0) return NaN
   const thrustAccel =
-    (FALCON9.stage1.thrustSeaLevel * landingEngineCount * FALCON9.stage1.throttleMax) / mass
+    (spec.engine.thrustSeaLevel * landingEngineCount * spec.engine.throttleMax) / mass
   const netDecel = thrustAccel - G0
   if (netDecel <= 0) return NaN
   return Math.sqrt(2 * netDecel * altitude)
@@ -91,6 +92,7 @@ export interface SpeedAltitudeSeries {
  * 要等 h≈1 km 阻力衰减殆尽，弹道才压到边界上。
  */
 export function speedAltitudeSeries(
+  spec: VehicleSpec,
   samples: readonly TelemetrySample[],
   landingEngineCount: 1 | 3,
   boundarySteps = 48,
@@ -110,7 +112,7 @@ export function speedAltitudeSeries(
   for (let i = 0; i <= boundarySteps; i++) {
     const altitude = aMin + ((aMax - aMin) * i) / boundarySteps
     if (altitude < 0) continue
-    const speed = suicideBurnSpeed(altitude, latestMass, landingEngineCount)
+    const speed = suicideBurnSpeed(spec, altitude, latestMass, landingEngineCount)
     if (!Number.isFinite(speed)) continue
     boundary.push({ altitude, speed })
   }
@@ -298,13 +300,14 @@ export function createChartsPanel(): ChartsPanel {
   function drawSpeedAltitudeChart(
     samples: readonly TelemetrySample[],
     landingEngineCount: 1 | 3,
+    spec: VehicleSpec,
   ): void {
     const ctx = speedAltitudeChart.canvas.getContext('2d')
     if (!ctx || samples.length === 0) return
     const { width, height } = syncCanvasSize(speedAltitudeChart.canvas, ctx)
     const { plotLeft, plotTop, plotWidth, plotHeight } = clearAndFrame(ctx, width, height)
 
-    const series = speedAltitudeSeries(samples, landingEngineCount)
+    const series = speedAltitudeSeries(spec, samples, landingEngineCount)
     const [aMin, aMax] = series.altitudeDomain
     const [vMin, vMax] = series.speedDomain
     const scaleX = makeScale(aMin, aMax, plotLeft, plotLeft + plotWidth)
@@ -319,7 +322,7 @@ export function createChartsPanel(): ChartsPanel {
     drawAxisLabels(ctx, plotLeft, plotTop, plotHeight, vMin, vMax, (v) => `${Math.round(v)}m/s`)
   }
 
-  function drawThrottleChart(samples: readonly TelemetrySample[]): void {
+  function drawThrottleChart(samples: readonly TelemetrySample[], spec: VehicleSpec): void {
     const ctx = throttleChart.canvas.getContext('2d')
     if (!ctx || samples.length === 0) return
     const { width, height } = syncCanvasSize(throttleChart.canvas, ctx)
@@ -330,8 +333,8 @@ export function createChartsPanel(): ChartsPanel {
     const scaleX = makeScale(tMin, tMax, plotLeft, plotLeft + plotWidth)
     const scaleY = makeScale(0, 100, plotTop + plotHeight, plotTop)
 
-    const throttleMinPct = FALCON9.stage1.throttleMin * 100
-    const throttleMaxPct = FALCON9.stage1.throttleMax * 100
+    const throttleMinPct = spec.engine.throttleMin * 100
+    const throttleMaxPct = spec.engine.throttleMax * 100
     for (const pct of [throttleMinPct, throttleMaxPct]) {
       const y = scaleY(pct)
       ctx.save()
@@ -395,7 +398,7 @@ export function createChartsPanel(): ChartsPanel {
     drawAxisLabels(ctx, plotLeft, plotTop, plotHeight, qMin, qMax, (v) => `${Math.round(v)}kPa`)
   }
 
-  function update(view: TelemetryView, landingEngineCount: 1 | 3): void {
+  function update(view: TelemetryView, landingEngineCount: 1 | 3, spec: VehicleSpec): void {
     frame++
     if (frame % REDRAW_INTERVAL !== 1) return
 
@@ -404,8 +407,8 @@ export function createChartsPanel(): ChartsPanel {
     const events = view.events()
 
     drawAltitudeChart(samples, events)
-    drawSpeedAltitudeChart(samples, landingEngineCount)
-    drawThrottleChart(samples)
+    drawSpeedAltitudeChart(samples, landingEngineCount, spec)
+    drawThrottleChart(samples, spec)
     drawDynamicPressureChart(samples)
   }
 

@@ -11,7 +11,7 @@
 
 import type { Vec3 } from '@/types'
 import { clamp } from '@/core/math'
-import { FALCON9 } from './falcon9'
+import type { VehicleSpec } from './spec'
 
 export type GridFinAngles = [number, number, number, number]
 
@@ -34,7 +34,7 @@ function scaleToLimit(angles: GridFinAngles, maxDeflect: number): GridFinAngles 
 }
 
 /** 三轴力矩指令（BODY 系：x=roll, y=pitch, z=yaw）反解到 4 片偏角。 */
-export function allocateGridFinAngles(torqueCmd: Vec3, maxDeflect = FALCON9.gridFin.maxDeflect): GridFinAngles {
+export function allocateGridFinAngles(torqueCmd: Vec3, maxDeflect: number): GridFinAngles {
   const raw: GridFinAngles = [
     torqueCmd.x + torqueCmd.y,
     torqueCmd.x + torqueCmd.z,
@@ -55,8 +55,9 @@ export function updateGridFin(
   targetAngles: GridFinAngles,
   deploy: boolean,
   dt: number,
+  spec: VehicleSpec,
 ): GridFinState {
-  const { maxDeflect, rate, deployDuration } = FALCON9.gridFin
+  const { maxDeflect, rate, deployDuration } = spec.gridFin
 
   const deployRate = 1 / deployDuration
   const deployTarget = deploy ? 1 : current.deployRatio

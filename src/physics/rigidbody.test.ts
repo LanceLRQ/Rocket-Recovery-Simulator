@@ -9,7 +9,7 @@ import {
 import { gravityAcceleration, gravityMagnitude } from './gravity'
 import { V, Q } from '@/core/math'
 import { rk4Step } from '@/core/integrator'
-import { FALCON9 } from '@/vehicle/falcon9'
+import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import { SITES, TIMING } from '@/core/constants'
 import { defaultSimConfig } from '@/vehicle/falcon9'
 import type { ActuatorState, SimConfig, VehicleState } from '@/types'
@@ -36,7 +36,7 @@ describe('massProperties（一级自身，SEPARATION 阶段，不含上面级）
   const phase = 'SEPARATION'
 
   it('满箭与空箭质心位置有可见差异', () => {
-    const full = massProperties(FALCON9.stage1.propellantMass, config, phase)
+    const full = massProperties(FALCON9_SPEC.propellantMass, config, phase)
     const empty = massProperties(0, config, phase)
     // 贮箱底部偏移（3.5m）把满箱时推进剂柱体的自身质心拉到接近箭体中点，
     // 与空箱（纯干重壳体，质心恰在箭体中点）天然更接近，故量级比"液面从
@@ -48,7 +48,7 @@ describe('massProperties（一级自身，SEPARATION 阶段，不含上面级）
     const samples = 100
     const offsets: number[] = []
     for (let i = 0; i <= samples; i++) {
-      offsets.push(massProperties((FALCON9.stage1.propellantMass * i) / samples, config, phase).comOffset)
+      offsets.push(massProperties((FALCON9_SPEC.propellantMass * i) / samples, config, phase).comOffset)
     }
     const emptyOffset = offsets[0]!
     const fullOffset = offsets[samples]!
@@ -67,14 +67,14 @@ describe('massProperties（一级自身，SEPARATION 阶段，不含上面级）
   })
 
   it('满箭与空箭转动惯量差异显著', () => {
-    const full = massProperties(FALCON9.stage1.propellantMass, config, phase)
+    const full = massProperties(FALCON9_SPEC.propellantMass, config, phase)
     const empty = massProperties(0, config, phase)
     expect(full.inertia.y).toBeGreaterThan(empty.inertia.y * 1.5)
     expect(full.mass).toBeGreaterThan(empty.mass)
   })
 
   it('滚转惯量远小于横向惯量', () => {
-    const mid = massProperties(FALCON9.stage1.propellantMass * 0.5, config, phase)
+    const mid = massProperties(FALCON9_SPEC.propellantMass * 0.5, config, phase)
     expect(mid.inertia.x).toBeLessThan(mid.inertia.y * 0.1)
   })
 
@@ -87,7 +87,7 @@ describe('massProperties（一级自身，SEPARATION 阶段，不含上面级）
 
 describe('massProperties（上面级叠加，按阶段门控）', () => {
   const config = defaultSimConfig()
-  const fullProp = FALCON9.stage1.propellantMass
+  const fullProp = FALCON9_SPEC.propellantMass
 
   it('PRELAUNCH/LIFTOFF 阶段满推进剂时总质量为 563,100 kg（含上面级）', () => {
     const prelaunch = massProperties(fullProp, config, 'PRELAUNCH')
@@ -117,7 +117,7 @@ describe('massProperties（上面级叠加，按阶段门控）', () => {
 
   it('起飞总质量对应的推重比落在验收区间 1.3~1.5', () => {
     const mass = massProperties(fullProp, config, 'PRELAUNCH').mass
-    const thrust = FALCON9.stage1.thrustSeaLevel * FALCON9.stage1.engineCount
+    const thrust = FALCON9_SPEC.engine.thrustSeaLevel * FALCON9_SPEC.engine.count
     const twr = thrust / (mass * 9.80665)
     expect(twr).toBeGreaterThan(1.3)
     expect(twr).toBeLessThan(1.5)
@@ -191,7 +191,7 @@ describe('computeForceMoment', () => {
       const props = massProperties(state.mProp, config, state.phase)
       // 全推力沿箭轴的量值：摆角只改方向不改大小，可用零摆角时的合力矩为零反推，
       // 这里直接按海平面推力算，与 computeThrust 同口径。
-      const thrustMagnitude = 9 * FALCON9.stage1.thrustSeaLevel * config.thrustScale
+      const thrustMagnitude = 9 * FALCON9_SPEC.engine.thrustSeaLevel * config.thrustScale
 
       const expected = props.comOffset * thrustMagnitude * Math.sin(deg3)
       // 相对容差 1e-3：海平面推力随环境压强有微小修正，量级核对到千分之一即可
@@ -219,8 +219,8 @@ describe('deriveState', () => {
     expect(derived.altitude).toBeCloseTo(SITES.launchPad.elevation, 0)
     expect(derived.pitch).toBeCloseTo(Math.PI / 2, 3)
     // PRELAUNCH 阶段上面级仍附着，总质量须含二级 + 整流罩/载荷
-    const upperStageMass = FALCON9.stage2.dryMass + FALCON9.stage2.propellantMass + FALCON9.payloadMass
-    expect(derived.mass).toBeCloseTo(config.dryMass + FALCON9.stage1.propellantMass + upperStageMass, 3)
+    const upperStageMass = FALCON9_SPEC.upperStage.dryMass + FALCON9_SPEC.upperStage.propellantMass + FALCON9_SPEC.payloadMass
+    expect(derived.mass).toBeCloseTo(config.dryMass + FALCON9_SPEC.propellantMass + upperStageMass, 3)
     expect(derived.comOffset).toBeGreaterThan(0)
     expect(derived.inertia.y).toBeGreaterThan(0)
   })
@@ -241,7 +241,7 @@ describe('deriveState', () => {
 
     const firing = deriveState(state, idleActuator({ throttleActual: 1, enginesFiring: 9 }), config, SITES.landingZone)
     const mass = massProperties(state.mProp, config, state.phase).mass
-    const expectedTwr = (FALCON9.stage1.thrustSeaLevel * 9) / (mass * 9.80665)
+    const expectedTwr = (FALCON9_SPEC.engine.thrustSeaLevel * 9) / (mass * 9.80665)
     expect(firing.axialAccel).toBeCloseTo(expectedTwr, 1)
   })
 

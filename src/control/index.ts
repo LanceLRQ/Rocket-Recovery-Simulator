@@ -15,7 +15,7 @@ import type {
 import { computeAttitudeTorque } from './attitude'
 import { allocateControl } from './allocation'
 import { computeThrottle } from './throttle'
-import { FALCON9 } from '@/vehicle/falcon9'
+import { rcsMaxTorquePerAxis, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
 
 export interface Controller {
   /**
@@ -53,16 +53,21 @@ const LEG_DEPLOY_PHASES = new Set<Phase>(['LEG_DEPLOY', 'TOUCHDOWN'])
  * RCS 单轴 16 kN·m 配上分离后约 8e6 kg·m² 的惯量，实际只有 0.12°/s²，
  * 与曾经写死的 5°/s² 差 40 倍，直接导致翻转机动刹不住。
  */
-function availableAngularAccel(derived: DerivedState, cmd: GuidanceCommand, config: SimConfig): number {
-  const rcsTorque = FALCON9.rcs.thrustPerCluster * FALCON9.rcs.armFromCoM
+function availableAngularAccel(
+  spec: VehicleSpec,
+  derived: DerivedState,
+  cmd: GuidanceCommand,
+  config: SimConfig,
+): number {
+  const rcsTorque = rcsMaxTorquePerAxis(spec)
 
   const engineOn = cmd.engineCount > 0 && cmd.throttle > 0
   const tvcTorque = engineOn
     ? cmd.engineCount *
-      FALCON9.stage1.thrustSeaLevel *
+      spec.engine.thrustSeaLevel *
       cmd.throttle *
       config.thrustScale *
-      Math.sin(FALCON9.stage1.gimbalMax) *
+      Math.sin(spec.engine.gimbalMax) *
       derived.comOffset
     : 0
 
@@ -85,6 +90,7 @@ function availableAngularAccel(derived: DerivedState, cmd: GuidanceCommand, conf
  * 缩放，保持合成力矩方向不变——逐片钳位会扭转方向。
  */
 function combineGridfinCommand(
+  spec: VehicleSpec,
   feedback: [number, number, number, number],
   feedforward: [number, number, number, number] | undefined,
 ): [number, number, number, number] {
@@ -96,7 +102,7 @@ function combineGridfinCommand(
     feedback[2] + feedforward[2],
     feedback[3] + feedforward[3],
   ]
-  const maxDeflect = FALCON9.gridFin.maxDeflect
+  const maxDeflect = spec.gridFin.maxDeflect
   const maxAbs = Math.max(Math.abs(sum[0]), Math.abs(sum[1]), Math.abs(sum[2]), Math.abs(sum[3]))
   if (maxAbs <= maxDeflect) return sum
 
@@ -105,6 +111,7 @@ function combineGridfinCommand(
 }
 
 export function createController(config: SimConfig): Controller {
+  const spec = vehicleSpec(config.vehicle)
   function compute(
     state: VehicleState,
     derived: DerivedState,
@@ -118,7 +125,7 @@ export function createController(config: SimConfig): Controller {
       phase: cmd.phase,
       gains: config.gains,
       dynamicPressure: derived.dynamicPressure,
-      maxAngularAccel: availableAngularAccel(derived, cmd, config),
+      maxAngularAccel: availableAngularAccel(spec, derived, cmd, config),
     })
 
     // 指令层面的"该不该展开"仍按阶段判定，但分配层要用的是**实际展开进度**：
@@ -127,6 +134,7 @@ export function createController(config: SimConfig): Controller {
     const gridfinDeployed = GRIDFIN_DEPLOYED_PHASES.has(cmd.phase)
 
     const allocation = allocateControl({
+      spec,
       angularAccelCmd: attitude.angularAccelCmd,
       comOffset: derived.comOffset,
       inertia: derived.inertia,
@@ -140,6 +148,7 @@ export function createController(config: SimConfig): Controller {
     })
 
     const throttleResult = computeThrottle({
+      spec,
       aCmd: cmd.aCmd,
       mass: derived.mass,
       engineCount: cmd.engineCount,
@@ -153,7 +162,7 @@ export function createController(config: SimConfig): Controller {
       engineCount: throttleResult.engineCount,
       gimbalPitch: allocation.gimbalPitch,
       gimbalYaw: allocation.gimbalYaw,
-      gridfin: gridfinDeployed ? combineGridfinCommand(allocation.gridfin, cmd.gridfinCmd) : allocation.gridfin,
+      gridfin: gridfinDeployed ? combineGridfinCommand(spec, allocation.gridfin, cmd.gridfinCmd) : allocation.gridfin,
       rcsTorque: allocation.rcsTorque,
       // 与传给 allocateControl 的 gridfinDeployed 同源：级间分离后即展开。
       deployGridfins: gridfinDeployed,

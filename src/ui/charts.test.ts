@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
+import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import type {
   ActuatorState,
   DerivedState,
@@ -22,7 +23,7 @@ describe('suicideBurnSpeed', () => {
     //       netDecel = 28.16666...7 - 9.80665 = 18.360016...7 m/s²
     //       v = sqrt(2*18.360016...7*200) ≈ 85.6972 m/s
     // 若实现误用推力加速度本身（未减重力），会得到 ≈106.1446 m/s，两者相差超过 20。
-    const result = suicideBurnSpeed(200, 30_000, 1)
+    const result = suicideBurnSpeed(FALCON9_SPEC, 200, 30_000, 1)
     expect(result).toBeCloseTo(85.6972, 3)
     expect(Math.abs(result - 106.1446)).toBeGreaterThan(15)
   })
@@ -31,24 +32,24 @@ describe('suicideBurnSpeed', () => {
     // 手算：thrustAccel = 845000*3*1.0/120000 = 21.125 m/s²
     //       netDecel = 21.125 - 9.80665 = 11.31835 m/s²
     //       v = sqrt(2*11.31835*500) ≈ 106.3877 m/s
-    const result = suicideBurnSpeed(500, 120_000, 3)
+    const result = suicideBurnSpeed(FALCON9_SPEC, 500, 120_000, 3)
     expect(result).toBeCloseTo(106.3877, 3)
   })
 
   it('净减速度 <= 0（推力不足以克服重力）时返回 NaN', () => {
     // thrustAccel = 845000*1*1.0/300000 ≈ 2.8167 m/s² < g0，无解
-    expect(Number.isNaN(suicideBurnSpeed(200, 300_000, 1))).toBe(true)
+    expect(Number.isNaN(suicideBurnSpeed(FALCON9_SPEC, 200, 300_000, 1))).toBe(true)
   })
 
   it('高度为 0 时边界速度为 0（净减速度为正的前提下）', () => {
-    expect(suicideBurnSpeed(0, 30_000, 1)).toBeCloseTo(0, 6)
+    expect(suicideBurnSpeed(FALCON9_SPEC, 0, 30_000, 1)).toBeCloseTo(0, 6)
   })
 
   it('非法输入（负高度 / 非正质量 / NaN）返回 NaN', () => {
-    expect(Number.isNaN(suicideBurnSpeed(-10, 30_000, 1))).toBe(true)
-    expect(Number.isNaN(suicideBurnSpeed(200, 0, 1))).toBe(true)
-    expect(Number.isNaN(suicideBurnSpeed(200, NaN, 1))).toBe(true)
-    expect(Number.isNaN(suicideBurnSpeed(NaN, 30_000, 1))).toBe(true)
+    expect(Number.isNaN(suicideBurnSpeed(FALCON9_SPEC, -10, 30_000, 1))).toBe(true)
+    expect(Number.isNaN(suicideBurnSpeed(FALCON9_SPEC, 200, 0, 1))).toBe(true)
+    expect(Number.isNaN(suicideBurnSpeed(FALCON9_SPEC, 200, NaN, 1))).toBe(true)
+    expect(Number.isNaN(suicideBurnSpeed(FALCON9_SPEC, NaN, 30_000, 1))).toBe(true)
   })
 })
 
@@ -68,24 +69,24 @@ describe('speedAltitudeSeries', () => {
       makeSample(0, { altitude: 1_000, speed: 600, groundSpeed: 200 }),
       makeSample(1, { altitude: 500, speed: 550, groundSpeed: 150 }),
     ]
-    const series = speedAltitudeSeries(samples, 1)
+    const series = speedAltitudeSeries(FALCON9_SPEC, samples, 1)
     expect(series.trajectory.map((p) => p.speed)).toEqual([200, 150])
   })
 
   it('速度域按对地速度定标，不被 ECI 速度撑大', () => {
     const samples = [makeSample(0, { altitude: 1_000, speed: 2_000, groundSpeed: 100 })]
-    const [, vMax] = speedAltitudeSeries(samples, 1).speedDomain
+    const [, vMax] = speedAltitudeSeries(FALCON9_SPEC, samples, 1).speedDomain
     expect(vMax).toBeLessThan(200)
   })
 
   it('边界曲线沿高度域采样，且落在净减速度有解的高度上', () => {
     const samples = [makeSample(0, { altitude: 2_000, groundSpeed: 300 })]
-    const series = speedAltitudeSeries(samples, 1, 8)
+    const series = speedAltitudeSeries(FALCON9_SPEC, samples, 1, 8)
     expect(series.boundary.length).toBeGreaterThan(0)
     for (const p of series.boundary) {
       expect(p.altitude).toBeGreaterThanOrEqual(0)
       expect(Number.isFinite(p.speed)).toBe(true)
-      expect(p.speed).toBeCloseTo(suicideBurnSpeed(p.altitude, 30_000, 1), 6)
+      expect(p.speed).toBeCloseTo(suicideBurnSpeed(FALCON9_SPEC, p.altitude, 30_000, 1), 6)
     }
   })
 
@@ -98,9 +99,9 @@ describe('speedAltitudeSeries', () => {
     const samples = [2_000, 1_500, 1_000, 500, 100, 0].map((h, i) =>
       makeSample(i, { altitude: h, groundSpeed: Math.sqrt(2 * netDecel * h), mass }),
     )
-    const series = speedAltitudeSeries(samples, 1)
+    const series = speedAltitudeSeries(FALCON9_SPEC, samples, 1)
     for (const p of series.trajectory) {
-      const boundary = suicideBurnSpeed(p.altitude, mass, 1)
+      const boundary = suicideBurnSpeed(FALCON9_SPEC, p.altitude, mass, 1)
       expect(Math.abs(p.speed - boundary)).toBeLessThan(1e-6)
     }
   })
@@ -224,7 +225,7 @@ describe('createChartsPanel', () => {
 
   it('update() 在无样本时不抛出异常', () => {
     const panel = createChartsPanel()
-    expect(() => panel.update(makeFakeView([]), 1)).not.toThrow()
+    expect(() => panel.update(makeFakeView([]), 1, FALCON9_SPEC)).not.toThrow()
   })
 
   it('update() 在有样本、jsdom 缺少 2D 画布后端时仍不抛出异常', () => {
@@ -232,14 +233,14 @@ describe('createChartsPanel', () => {
     const view = makeFakeView(makeSamples(30), [
       { t: 1, phase: 'AERO_DESCENT', label: '气动下降开始', snapshot: { altitude: 5000, speed: 200, mach: 0.6, dynamicPressure: 8000, mass: 30000 } },
     ])
-    expect(() => panel.update(view, 1)).not.toThrow()
+    expect(() => panel.update(view, 1, FALCON9_SPEC)).not.toThrow()
   })
 
   it('update() 幂等：同一快照连续多次调用不抛出异常、不重复创建画布', () => {
     const panel = createChartsPanel()
     const view = makeFakeView(makeSamples(20))
     for (let i = 0; i < 6; i++) {
-      panel.update(view, 3)
+      panel.update(view, 3, FALCON9_SPEC)
     }
     expect(panel.element.querySelectorAll('.ui-chart__canvas').length).toBe(4)
   })

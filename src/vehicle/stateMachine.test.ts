@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import type { DerivedState, VehicleState, SimConfig } from '@/types'
 import { DEG, Q, V } from '@/core/math'
-import { defaultSimConfig, staticTipOverAngle, tipsOver } from './falcon9'
+import { FALCON9_SPEC, defaultSimConfig } from './falcon9'
+import { staticTipOverAngle, tipsOver } from './spec'
 import { createStateMachine, evaluateTouchdown } from './stateMachine'
 
 function makeState(overrides: Partial<VehicleState> = {}): VehicleState {
@@ -62,7 +63,7 @@ describe('触地结局判定 evaluateTouchdown', () => {
       comOffset: 20.63,
       inertia: { x: 45_500, y: 4_220_000, z: 4_220_000 },
     })
-    return evaluateTouchdown(state, derived)
+    return evaluateTouchdown(FALCON9_SPEC, state, derived)
   }
 
   it('全部条件满足 → SUCCESS', () => {
@@ -113,7 +114,7 @@ describe('倾覆判据 tipsOver', () => {
   const touchdown = { mass: 26_600, comHeight: 20.63, transverseInertia: 4_220_000 }
 
   it('静态倾覆角按最不利倾覆轴（相邻两腿连线）算得 17.1°', () => {
-    expect((staticTipOverAngle(20.63) * 180) / Math.PI).toBeCloseTo(17.14, 1)
+    expect((staticTipOverAngle(FALCON9_SPEC, 20.63) * 180) / Math.PI).toBeCloseTo(17.14, 1)
     // 若误用"朝腿方向"的力臂 9 m，会得到 23.6°，偏危险侧 1.4 倍。
     expect((Math.atan2(9, 20.63) * 180) / Math.PI).toBeCloseTo(23.57, 1)
   })
@@ -124,7 +125,7 @@ describe('倾覆判据 tipsOver', () => {
       let hi = 20
       for (let i = 0; i < 60; i += 1) {
         const mid = (lo + hi) / 2
-        if (tipsOver({ ...touchdown, tiltAngle: tiltDeg * DEG, horizontalSpeed: mid })) hi = mid
+        if (tipsOver(FALCON9_SPEC, { ...touchdown, tiltAngle: tiltDeg * DEG, horizontalSpeed: mid })) hi = mid
         else lo = mid
       }
       return (lo + hi) / 2
@@ -138,11 +139,11 @@ describe('倾覆判据 tipsOver', () => {
   it('余料越多质心越低，越不容易倾覆', () => {
     // 余料 5 t：质心 18.43 m，静态倾覆角 19.05°，均优于 1 t 的 20.63 m / 17.14°。
     const heavy = { mass: 30_600, comHeight: 18.43, transverseInertia: 5_210_000 }
-    expect(staticTipOverAngle(heavy.comHeight)).toBeGreaterThan(staticTipOverAngle(touchdown.comHeight))
+    expect(staticTipOverAngle(FALCON9_SPEC, heavy.comHeight)).toBeGreaterThan(staticTipOverAngle(FALCON9_SPEC, touchdown.comHeight))
     // 17.5° 落在两者的静态倾覆角之间（1 t 为 17.14°，5 t 为 19.05°）
     const arg = { tiltAngle: 17.5 * DEG, horizontalSpeed: 0 }
-    expect(tipsOver({ ...touchdown, ...arg })).toBe(true)
-    expect(tipsOver({ ...heavy, ...arg })).toBe(false)
+    expect(tipsOver(FALCON9_SPEC, { ...touchdown, ...arg })).toBe(true)
+    expect(tipsOver(FALCON9_SPEC, { ...heavy, ...arg })).toBe(false)
   })
 })
 

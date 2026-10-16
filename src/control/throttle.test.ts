@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { V } from '@/core/math'
-import { FALCON9 } from '@/vehicle/falcon9'
+import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import { computeThrottle, type ThrottleInput } from './throttle'
 
 function baseInput(overrides: Partial<ThrottleInput> = {}): ThrottleInput {
   return {
+    spec: FALCON9_SPEC,
     aCmd: V.zero(),
     mass: 30_000,
     engineCount: 1,
@@ -31,7 +32,7 @@ describe('computeThrottle', () => {
     const mass = 27_000
     const aMag = 22 // m/s²，使需求节流落在 (throttleMin, 1) 区间内
     const result = computeThrottle(baseInput({ mass, aCmd: V.create(0, 0, aMag) }))
-    const expectedThrottle = (mass * aMag) / FALCON9.stage1.thrustSeaLevel
+    const expectedThrottle = (mass * aMag) / FALCON9_SPEC.engine.thrustSeaLevel
     expect(expectedThrottle).toBeGreaterThan(0.4)
     expect(expectedThrottle).toBeLessThan(1.0)
     expect(result.throttle).toBeCloseTo(expectedThrottle, 6)
@@ -60,7 +61,7 @@ describe('computeThrottle', () => {
     const triple = computeThrottle(baseInput({ engineCount: 3, mass, aCmd: V.create(0, 0, aMag) }))
     expect(single.throttle).toBe(1.0)
     expect(single.saturated).toContain('throttle_max')
-    const expectedTriple = (mass * aMag) / (3 * FALCON9.stage1.thrustSeaLevel)
+    const expectedTriple = (mass * aMag) / (3 * FALCON9_SPEC.engine.thrustSeaLevel)
     expect(triple.throttle).toBeCloseTo(expectedTriple, 6)
     expect(triple.saturated).toEqual([])
   })

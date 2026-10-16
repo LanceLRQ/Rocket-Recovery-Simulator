@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { DerivedState, EnvironmentModel, SimConfig, Vec3, VehicleState } from '@/types'
 import { V, Q, solveQuarticReal } from '@/core/math'
-import { FALCON9, defaultSimConfig, engineIsp, engineThrust, massFlowRate } from '@/vehicle/falcon9'
+import { FALCON9_SPEC, defaultSimConfig } from '@/vehicle/falcon9'
+import { engineIsp, engineThrust, massFlowRate } from '@/vehicle/spec'
 import {
   applyLateralFeasibilityGate,
   applyThrustConstraints,
@@ -191,7 +192,7 @@ describe('suicide burn 点火判据', () => {
     const v = predictTouchdownVelocity(
       { altitude: 50, verticalSpeed: 200, mass: 28_600 },
       env,
-      { engineCount: 1, throttle: 1.0, dryMass: FALCON9.stage1.dryMass },
+      { spec: FALCON9_SPEC, engineCount: 1, throttle: 1.0, dryMass: FALCON9_SPEC.dryMass },
     )
     expect(v).toBeGreaterThan(50)
   })
@@ -201,7 +202,7 @@ describe('suicide burn 点火判据', () => {
     const v = predictTouchdownVelocity(
       { altitude: 20_000, verticalSpeed: 10, mass: 28_600 },
       env,
-      { engineCount: 1, throttle: 1.0, dryMass: FALCON9.stage1.dryMass },
+      { spec: FALCON9_SPEC, engineCount: 1, throttle: 1.0, dryMass: FALCON9_SPEC.dryMass },
     )
     expect(Number.isFinite(v)).toBe(true)
     expect(v).toBeLessThan(0)
@@ -209,7 +210,7 @@ describe('suicide burn 点火判据', () => {
 
   it('predictTouchdownVelocity 沿高度单调：越晚点火（起始高度越低）触地速度越大', () => {
     const env = idealEnvironment(9.81)
-    const opts = { engineCount: 1, throttle: 1.0, dryMass: FALCON9.stage1.dryMass }
+    const opts = { spec: FALCON9_SPEC, engineCount: 1, throttle: 1.0, dryMass: FALCON9_SPEC.dryMass }
     // 燃料余量给足（35,600kg，干重 25,600kg），避免半程耗尽燃料这一独立失效模式
     // 掩盖本测试真正要验证的"点火时机"单调性
     const high = predictTouchdownVelocity({ altitude: 5000, verticalSpeed: 200, mass: 35_600 }, env, opts)
@@ -220,7 +221,7 @@ describe('suicide burn 点火判据', () => {
   it('★ solveIgnitionAltitude 求得的点火高度，触地速度 < 2 m/s（残差过零点）', () => {
     const env = idealEnvironment(9.81)
     const current = { altitude: 3000, verticalSpeed: 200, mass: 35_600 }
-    const opts = { engineCount: 1, throttle: 1.0, dryMass: FALCON9.stage1.dryMass }
+    const opts = { spec: FALCON9_SPEC, engineCount: 1, throttle: 1.0, dryMass: FALCON9_SPEC.dryMass }
 
     const ignition = solveIgnitionAltitude(current, env, opts)
     expect(ignition.converged).toBe(true)
@@ -255,7 +256,7 @@ describe('suicide burn 点火判据', () => {
     // 自由落体触地 229.6 m/s；判据带负余量时则条件恒不成立、全程不点火。
     const env = idealEnvironment(9.81)
     const highAndFast = { altitude: 60_000, verticalSpeed: 970, mass: 34_500 }
-    const opts = { engineCount: 3, throttle: 1.0, dryMass: FALCON9.stage1.dryMass }
+    const opts = { spec: FALCON9_SPEC, engineCount: 3, throttle: 1.0, dryMass: FALCON9_SPEC.dryMass }
 
     // 前提：当前高度立即点火确实是 +∞（燃料不够烧完这段）
     expect(Number.isFinite(predictTouchdownVelocity(highAndFast, env, opts))).toBe(false)
@@ -270,7 +271,7 @@ describe('suicide burn 点火判据', () => {
   it('残差有限（窗口已打开）时仍照常二分求解，上一条不能把正常路径一起挡掉', () => {
     const env = idealEnvironment(9.81)
     const current = { altitude: 3000, verticalSpeed: 200, mass: 35_600 }
-    const opts = { engineCount: 1, throttle: 1.0, dryMass: FALCON9.stage1.dryMass }
+    const opts = { spec: FALCON9_SPEC, engineCount: 1, throttle: 1.0, dryMass: FALCON9_SPEC.dryMass }
     expect(Number.isFinite(predictTouchdownVelocity(current, env, opts))).toBe(true)
 
     const ignition = solveIgnitionAltitude(current, env, opts)
@@ -281,8 +282,8 @@ describe('suicide burn 点火判据', () => {
   it('单台机着陆模式的点火高度高于三台机（推力弱，需要更早点火留出减速距离）', () => {
     const env = idealEnvironment(9.81)
     const current = { altitude: 3000, verticalSpeed: 200, mass: 35_600 }
-    const single = solveIgnitionAltitude(current, env, { engineCount: 1, throttle: 1.0, dryMass: FALCON9.stage1.dryMass })
-    const triple = solveIgnitionAltitude(current, env, { engineCount: 3, throttle: 1.0, dryMass: FALCON9.stage1.dryMass })
+    const single = solveIgnitionAltitude(current, env, { spec: FALCON9_SPEC, engineCount: 1, throttle: 1.0, dryMass: FALCON9_SPEC.dryMass })
+    const triple = solveIgnitionAltitude(current, env, { spec: FALCON9_SPEC, engineCount: 3, throttle: 1.0, dryMass: FALCON9_SPEC.dryMass })
     expect(single.altitude).toBeGreaterThan(triple.altitude)
   })
 })
@@ -618,9 +619,10 @@ describe('createLandingGuidance.compute', () => {
       { altitude: derived.altitude, verticalSpeed: 765, mass: derived.mass },
       env,
       {
+        spec: FALCON9_SPEC,
         engineCount: 3,
         throttle: 1.0,
-        dryMass: FALCON9.stage1.dryMass,
+        dryMass: FALCON9_SPEC.dryMass,
         thrustScale: Math.cos((20 * Math.PI) / 180),
       },
     )
@@ -664,7 +666,7 @@ describe('createLandingGuidance.compute', () => {
     // 解算，故此处不再断言 tGo，改为直接断言本用例真正关心的那件事：
     // 竖直推力必须拿满，一点都不分给那个不可达的横向目标。
     // （tGo 钳位本身的守卫搬到了下一条用例，那里 ZEM/ZEV 确实是活跃律。）
-    const maxAccel = (3 * FALCON9.stage1.thrustSeaLevel) / derived.mass
+    const maxAccel = (3 * FALCON9_SPEC.engine.thrustSeaLevel) / derived.mass
     expect(cmd.aCmd.z).toBeGreaterThan(maxAccel * 0.85)
     expect(Math.hypot(cmd.aCmd.x, cmd.aCmd.y)).toBeLessThan(maxAccel * 0.05)
   })
@@ -771,8 +773,8 @@ describe('着陆燃烧闭环仿真：不同入口速度下的可行域', () => {
         const cmd = guidance.compute({ ...dummyState(), t, phase: 'LANDING_BURN' }, derived)
         totalA = V.add(cmd.aCmd, gVec)
         const pressure = 101_325
-        const thrust = cmd.throttle * cmd.engineCount * engineThrust(pressure, config.thrustScale)
-        const isp = engineIsp(pressure)
+        const thrust = cmd.throttle * cmd.engineCount * engineThrust(FALCON9_SPEC, pressure, config.thrustScale)
+        const isp = engineIsp(FALCON9_SPEC, pressure)
         mass = Math.max(config.dryMass, mass - massFlowRate(thrust, isp) * dt)
       } else {
         totalA = gVec
@@ -811,7 +813,7 @@ describe('着陆燃烧闭环仿真：不同入口速度下的可行域', () => {
 
   // 推进剂给足（干重 25.6t 之上再留 20t），本测试要验证的是点火判据与 ZEM/ZEV
   // 执行是否自洽，不是 MECO 留料预算够不够——那是 docs/06 链 1，另一条链的缺陷。
-  const ENTRY_MASS = FALCON9.stage1.dryMass + 20_000
+  const ENTRY_MASS = FALCON9_SPEC.dryMass + 20_000
 
   it.each([
     { label: '200 m/s（修复后 RTLS 名义入口量级）', speed: 200 },

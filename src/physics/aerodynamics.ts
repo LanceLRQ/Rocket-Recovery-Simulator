@@ -1,7 +1,7 @@
 /**
  * 气动力与气动力矩。
  *
- * 气动系数来自 vehicle/falcon9.ts（细长圆柱体经验曲线，标记为工程近似）。
+ * 气动系数表在各箭型参数里（猎鹰 9 号见 vehicle/falcon9.ts，细长圆柱体经验曲线，标记为工程近似）。
  * 力矩由压心与质心的力臂产生——跨音速时压心前移约 8% 箭长，静稳定裕度剧变，
  * 这是姿态环增益必须按动压调度的物理来源。
  *
@@ -12,7 +12,7 @@
 
 import type { Quat, AtmosphereState, MassProperties, Vec3 } from '@/types'
 import { V, Q } from '@/core/math'
-import { FALCON9, dragCoefficient } from '@/vehicle/falcon9'
+import { dragCoefficient, type VehicleSpec } from '@/vehicle/spec'
 import {
   X_AXIS,
   aeroLeverArm,
@@ -23,6 +23,8 @@ import {
 import { atmosphereAt } from './atmosphere'
 
 export interface AeroInput {
+  /** 箭型：参考面积、气动系数表、栅格翼与着陆腿参数 */
+  spec: VehicleSpec
   /** ECI 位置 (m) */
   rEci: Vec3
   /** 相对大气的速度 (m/s，ECI 系)，已扣除自转牵连与风 */
@@ -58,7 +60,7 @@ export interface AeroResult {
 export function aerodynamics(input: AeroInput): AeroResult {
   // rEci 在完整气动模型里未使用——密度/声速已经通过 atmosphere 传入，
   // 位置只在气动之外的重力等模块里需要，这里保留字段只为满足 AeroInput 的通用契约。
-  const { vAir, q, atmosphere, gridfinDeflections, gridfinDeployRatio, legDeployRatio, massProps } = input
+  const { spec, vAir, q, atmosphere, gridfinDeflections, gridfinDeployRatio, legDeployRatio, massProps } = input
 
   const speed = V.length(vAir)
   const mach = atmosphere.speedOfSound > 0 ? speed / atmosphere.speedOfSound : 0
@@ -69,21 +71,21 @@ export function aerodynamics(input: AeroInput): AeroResult {
 
   const aoa = angleOfAttackFromBodyAirflow(vAirBody)
 
-  const legDrag = legDeployRatio * FALCON9.landingLegs.extraDragCoefficient
-  const cdTotal = dragCoefficient(mach) + legDrag
+  const legDrag = legDeployRatio * spec.landingLegs.extraDragCoefficient
+  const cdTotal = dragCoefficient(spec, mach) + legDrag
 
   // 轴向力沿箭体轴，方向与轴向相对气流分量相反（阻碍箭体沿轴向的运动，
   // 无论箭头还是箭尾在前）。
   const axialSign = vAirBody.x >= 0 ? 1 : -1
-  const axialForceBody = V.scale(X_AXIS, -axialSign * cdTotal * dynamicPressure * FALCON9.stage1.refArea)
+  const axialForceBody = V.scale(X_AXIS, -axialSign * cdTotal * dynamicPressure * spec.refArea)
 
-  const normalForce = normalForceBody(vAirBody, dynamicPressure)
+  const normalForce = normalForceBody(spec, vAirBody, dynamicPressure)
   const forceBody = V.add(axialForceBody, normalForce)
   const force = Q.rotate(q, forceBody)
 
-  let moment = V.cross(aeroLeverArm(mach, massProps.comOffset), normalForce)
+  let moment = V.cross(aeroLeverArm(spec, mach, massProps.comOffset), normalForce)
   if (gridfinDeployRatio > 0) {
-    moment = V.add(moment, gridfinMoment(gridfinDeflections, dynamicPressure, gridfinDeployRatio))
+    moment = V.add(moment, gridfinMoment(spec, gridfinDeflections, dynamicPressure, gridfinDeployRatio))
   }
 
   return { force, moment, aoa, mach, dynamicPressure }
@@ -96,11 +98,11 @@ export function aerodynamics(input: AeroInput): AeroResult {
  * suicide burn 点火判据与落点预报每周期要跑数百步积分，用不起完整的
  * 姿态相关气动计算，这里按零攻角的纯轴向阻力估算。
  */
-export function dragAcceleration(altitude: number, speed: number, mass: number): number {
+export function dragAcceleration(spec: VehicleSpec, altitude: number, speed: number, mass: number): number {
   if (mass <= 0 || speed <= 0) return 0
   const atmosphere = atmosphereAt(altitude)
   const mach = atmosphere.speedOfSound > 0 ? speed / atmosphere.speedOfSound : 0
   const dynamicPressure = 0.5 * atmosphere.density * speed * speed
-  const dragForce = dragCoefficient(mach) * dynamicPressure * FALCON9.stage1.refArea
+  const dragForce = dragCoefficient(spec, mach) * dynamicPressure * spec.refArea
   return dragForce / mass
 }

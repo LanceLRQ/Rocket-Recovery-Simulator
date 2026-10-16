@@ -11,6 +11,7 @@
 import type { EnvironmentModel, SimConfig } from '@/types'
 import { atmosphereAt, windAt } from './atmosphere'
 import { gravityMagnitude } from './gravity'
+import { vehicleSpec } from '@/vehicle/spec'
 import { dragAcceleration } from './aerodynamics'
 import { enuVectorToEci, eciVectorToEnu } from './frames'
 
@@ -32,9 +33,10 @@ export * from './rigidbody'
  * `rebuildAlgorithms`），不能像以前那样在飞行开始时建一次就一直用。
  */
 export function createEnvironmentModel(config: SimConfig): EnvironmentModel {
+  const spec = vehicleSpec(config.vehicle)
   return {
     gravityMagnitude,
-    dragAcceleration,
+    dragAcceleration: (altitude, speed, mass) => dragAcceleration(spec, altitude, speed, mass),
     atmosphere: atmosphereAt,
     wind: (altitude) => {
       const scale = config.windEstimateScale

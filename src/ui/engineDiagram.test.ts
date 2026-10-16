@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
+import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import type { ActuatorState } from '@/types'
 import { createEngineDiagramPanel } from './engineDiagram'
 
@@ -42,32 +43,32 @@ describe('发动机工作示意图', () => {
   it('按 enginesFiring 点亮对应数量的灯，0/1/3/9 台均正确', () => {
     const panel = createEngineDiagramPanel()
 
-    panel.update(makeActuatorState({ enginesFiring: 0 }))
+    panel.update(makeActuatorState({ enginesFiring: 0 }), FALCON9_SPEC)
     expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(0)
 
-    panel.update(makeActuatorState({ enginesFiring: 1 }))
+    panel.update(makeActuatorState({ enginesFiring: 1 }), FALCON9_SPEC)
     expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(1)
 
-    panel.update(makeActuatorState({ enginesFiring: 3 }))
+    panel.update(makeActuatorState({ enginesFiring: 3 }), FALCON9_SPEC)
     expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(3)
 
-    panel.update(makeActuatorState({ enginesFiring: 9 }))
+    panel.update(makeActuatorState({ enginesFiring: 9 }), FALCON9_SPEC)
     expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(9)
   })
 
   it('汇总行文本为「点火 N / 9 台」', () => {
     const panel = createEngineDiagramPanel()
-    panel.update(makeActuatorState({ enginesFiring: 3 }))
+    panel.update(makeActuatorState({ enginesFiring: 3 }), FALCON9_SPEC)
     expect(panel.element.textContent).toContain('点火 3 / 9 台')
 
-    panel.update(makeActuatorState({ enginesFiring: 0 }))
+    panel.update(makeActuatorState({ enginesFiring: 0 }), FALCON9_SPEC)
     expect(panel.element.textContent).toContain('点火 0 / 9 台')
   })
 
   it('各台节流列表：点火中的台显示 throttleActual，未点火的台显示 0——全局统一节流，没有每台独立通道', () => {
     const panel = createEngineDiagramPanel()
     // enginesFiring=3 时点亮索引 [0,1,5]，对应 M1/M2/M6；其余台未点火。
-    panel.update(makeActuatorState({ enginesFiring: 3, throttleActual: 0.42 }))
+    panel.update(makeActuatorState({ enginesFiring: 3, throttleActual: 0.42 }), FALCON9_SPEC)
 
     expect(readEngineRowValue(panel.element, 'M1')).toBe('42%')
     expect(readEngineRowValue(panel.element, 'M2')).toBe('42%')
@@ -103,7 +104,7 @@ describe('发动机工作示意图', () => {
 
   it('throttleActual 为 NaN 时不会把 "NaN" 写进 style.width，数值文本显示占位符', () => {
     const panel = createEngineDiagramPanel()
-    panel.update(makeActuatorState({ enginesFiring: 1, throttleActual: NaN }))
+    panel.update(makeActuatorState({ enginesFiring: 1, throttleActual: NaN }), FALCON9_SPEC)
 
     const rows = Array.from(panel.element.querySelectorAll('.ui-enginediagram__bar-fill')) as HTMLElement[]
     for (const fill of rows) {
@@ -127,11 +128,11 @@ describe('发动机工作示意图', () => {
     const panel = createEngineDiagramPanel()
     const status = panel.element.querySelector('.ui-enginediagram__rcs-status') as HTMLElement
 
-    panel.update(makeActuatorState({ rcsFiring: false }))
+    panel.update(makeActuatorState({ rcsFiring: false }), FALCON9_SPEC)
     expect(status.textContent).toContain('关闭')
     expect(status.classList.contains('ui-enginediagram__rcs-status--on')).toBe(false)
 
-    panel.update(makeActuatorState({ rcsFiring: true }))
+    panel.update(makeActuatorState({ rcsFiring: true }), FALCON9_SPEC)
     expect(status.textContent).toContain('喷气中')
     expect(status.classList.contains('ui-enginediagram__rcs-status--on')).toBe(true)
   })
@@ -141,8 +142,7 @@ describe('发动机工作示意图', () => {
     // 量程 ±16000 N·m（RCS_MAX_TORQUE_PER_AXIS = 1000 N × 16 m）。
     // 取半量程 8000：轨道半宽是 50%，故填充应为 25%。
     panel.update(
-      makeActuatorState({ rcsFiring: true, rcsTorque: { x: 8000, y: -8000, z: 0 } }),
-    )
+      makeActuatorState({ rcsFiring: true, rcsTorque: { x: 8000, y: -8000, z: 0 } }), FALCON9_SPEC,)
     const axes = Array.from(panel.element.querySelectorAll('.ui-enginediagram__axis'))
     const [roll, pitch, yaw] = axes.map((a) => ({
       fill: a.querySelector('.ui-enginediagram__axis-fill') as HTMLElement,
@@ -166,7 +166,7 @@ describe('发动机工作示意图', () => {
 
   it('力矩超出单轴上限时夹到满量程，不会画出轨道之外', () => {
     const panel = createEngineDiagramPanel()
-    panel.update(makeActuatorState({ rcsFiring: true, rcsTorque: { x: 99_999, y: -99_999, z: 0 } }))
+    panel.update(makeActuatorState({ rcsFiring: true, rcsTorque: { x: 99_999, y: -99_999, z: 0 } }), FALCON9_SPEC)
     const fills = Array.from(
       panel.element.querySelectorAll('.ui-enginediagram__axis-fill'),
     ) as HTMLElement[]
@@ -178,7 +178,7 @@ describe('发动机工作示意图', () => {
 
   it('力矩为 NaN 时不会把 "NaN" 写进 style.left/width', () => {
     const panel = createEngineDiagramPanel()
-    panel.update(makeActuatorState({ rcsTorque: { x: NaN, y: NaN, z: NaN } }))
+    panel.update(makeActuatorState({ rcsTorque: { x: NaN, y: NaN, z: NaN } }), FALCON9_SPEC)
     const fills = Array.from(
       panel.element.querySelectorAll('.ui-enginediagram__axis-fill'),
     ) as HTMLElement[]
@@ -191,14 +191,14 @@ describe('发动机工作示意图', () => {
   it('连续调用 update 两次后 DOM 节点总数不变，不重建 DOM', () => {
     const panel = createEngineDiagramPanel()
     const actuator = makeActuatorState()
-    panel.update(actuator)
+    panel.update(actuator, FALCON9_SPEC)
     const firstCount = panel.element.querySelectorAll('*').length
-    panel.update(actuator)
+    panel.update(actuator, FALCON9_SPEC)
     const secondCount = panel.element.querySelectorAll('*').length
     expect(secondCount).toBe(firstCount)
     // innerHTML 幂等，进一步确认没有重建导致的属性顺序抖动。
     const html = panel.element.innerHTML
-    panel.update(actuator)
+    panel.update(actuator, FALCON9_SPEC)
     expect(panel.element.innerHTML).toBe(html)
   })
 })

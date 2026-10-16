@@ -19,7 +19,7 @@
 
 import type { Vec3 } from '@/types'
 import { V } from '@/core/math'
-import { FALCON9, centerOfPressureRatio, normalForceCoefficient } from './falcon9'
+import { centerOfPressureRatio, normalForceCoefficient, type VehicleSpec } from './spec'
 
 /** 箭体 +X 轴，即箭体纵轴在 BODY 系下的固定表示。 */
 export const X_AXIS: Vec3 = { x: 1, y: 0, z: 0 }
@@ -42,10 +42,10 @@ export function angleOfAttackFromBodyAirflow(vAirBody: Vec3): number {
  * 与横流同向意味着对侧滑做正功、凭空注入能量，且会把力矩符号整体翻转，
  * 使静稳定性反号——气动力恒为阻碍相对运动的力。
  */
-export function normalForceBody(vAirBody: Vec3, dynamicPressure: number): Vec3 {
+export function normalForceBody(spec: VehicleSpec, vAirBody: Vec3, dynamicPressure: number): Vec3 {
   const cn = normalForceCoefficient(angleOfAttackFromBodyAirflow(vAirBody))
   const crossflowDir = V.normalize({ x: 0, y: vAirBody.y, z: vAirBody.z })
-  return V.scale(crossflowDir, -cn * dynamicPressure * FALCON9.stage1.refArea)
+  return V.scale(crossflowDir, -cn * dynamicPressure * spec.refArea)
 }
 
 /**
@@ -54,8 +54,8 @@ export function normalForceBody(vAirBody: Vec3, dynamicPressure: number): Vec3 {
  * 力臂只在纵轴上有分量，意味着压心视为恰好位于纵轴上——轴向力与力臂共线，
  * 对质心不产生力矩，只有法向力参与力矩计算。
  */
-export function aeroLeverArm(mach: number, comOffset: number): Vec3 {
-  return { x: centerOfPressureRatio(mach) * FALCON9.stage1.length - comOffset, y: 0, z: 0 }
+export function aeroLeverArm(spec: VehicleSpec, mach: number, comOffset: number): Vec3 {
+  return { x: centerOfPressureRatio(spec, mach) * spec.length - comOffset, y: 0, z: 0 }
 }
 
 /**
@@ -66,8 +66,14 @@ export function aeroLeverArm(mach: number, comOffset: number): Vec3 {
  * 力矩、箭头朝前是发散力矩。这正是猎鹰 9 号必须箭尾朝前再入、而上升段只能
  * 靠 TVC 稳定的物理原因，见 aerodynamics.test.ts 的静稳定性用例组。
  */
-export function bodyAeroMoment(vAirBody: Vec3, mach: number, dynamicPressure: number, comOffset: number): Vec3 {
-  return V.cross(aeroLeverArm(mach, comOffset), normalForceBody(vAirBody, dynamicPressure))
+export function bodyAeroMoment(
+  spec: VehicleSpec,
+  vAirBody: Vec3,
+  mach: number,
+  dynamicPressure: number,
+  comOffset: number,
+): Vec3 {
+  return V.cross(aeroLeverArm(spec, mach, comOffset), normalForceBody(spec, vAirBody, dynamicPressure))
 }
 
 /**
@@ -76,8 +82,8 @@ export function bodyAeroMoment(vAirBody: Vec3, mach: number, dynamicPressure: nu
  * docs/03 第 4.2 节的量级近似。按 deployRatio 线性折减：未完全展开的栅格翼
  * 气动有效面积不足，力矩贡献连续过渡，而非展开/未展开的布尔跳变。
  */
-function gridfinMomentGain(dynamicPressure: number, deployRatio: number): number {
-  const { area, liftSlope, armFromCoM } = FALCON9.gridFin
+function gridfinMomentGain(spec: VehicleSpec, dynamicPressure: number, deployRatio: number): number {
+  const { area, liftSlope, armFromCoM } = spec.gridFin
   return dynamicPressure * area * liftSlope * armFromCoM * deployRatio
 }
 
@@ -90,12 +96,13 @@ function gridfinMomentGain(dynamicPressure: number, deployRatio: number): number
  * 曾经对"单轴力臂力"各写各的，控制分配比物理真值大了一倍（见 docs/06 D10）。
  */
 export function gridfinMoment(
+  spec: VehicleSpec,
   deflections: [number, number, number, number],
   dynamicPressure: number,
   deployRatio: number,
 ): Vec3 {
   const [d1, d2, d3, d4] = deflections
-  const k = gridfinMomentGain(dynamicPressure, deployRatio)
+  const k = gridfinMomentGain(spec, dynamicPressure, deployRatio)
   return {
     x: k * ((d1 + d2 + d3 + d4) / 4),
     y: k * ((d1 - d3) / 2),
@@ -108,11 +115,12 @@ export function gridfinMoment(
  * 不做限幅——限幅策略（整组等比缩放 / 逐片钳位）由调用方按用途决定。
  */
 export function gridfinDeflectionsForMoment(
+  spec: VehicleSpec,
   momentBody: Vec3,
   dynamicPressure: number,
   deployRatio: number,
 ): [number, number, number, number] {
-  const k = gridfinMomentGain(dynamicPressure, deployRatio)
+  const k = gridfinMomentGain(spec, dynamicPressure, deployRatio)
   if (k <= 1e-9) return [0, 0, 0, 0]
   const dRoll = momentBody.x / k
   const dPitch = momentBody.y / k

@@ -11,7 +11,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { defaultSimConfig } from '@/vehicle/falcon9'
-import { FALCON9 } from '@/vehicle/falcon9'
+import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import { G0 } from '@/core/constants'
 import { massProperties } from '@/physics/rigidbody'
 import { runFlight } from './flightProfile'
@@ -47,8 +47,8 @@ describe('阶段 3 · 第 1 项：跑完不崩', () => {
 
 describe('阶段 3 · 第 2 项：起飞与引力转弯', () => {
   it('起飞推重比落在 1.3~1.5（docs/06 E8：参数表自洽值 1.377）', () => {
-    const mass = massProperties(FALCON9.stage1.propellantMass, defaultSimConfig(), 'PRELAUNCH').mass
-    const twr = (FALCON9.stage1.thrustSeaLevel * FALCON9.stage1.engineCount) / (mass * G0)
+    const mass = massProperties(FALCON9_SPEC.propellantMass, defaultSimConfig(), 'PRELAUNCH').mass
+    const twr = (FALCON9_SPEC.engine.thrustSeaLevel * FALCON9_SPEC.engine.count) / (mass * G0)
     expect(twr).toBeGreaterThan(1.3)
     expect(twr).toBeLessThan(1.5)
   })
@@ -110,8 +110,8 @@ describe('阶段 3 · 第 4 项：MECO', () => {
 
     // 判据取"可用 Δv vs 需求 Δv"，而不是某个绝对吨位——绝对值随干质量、
     // 比冲、弹道形状而变，定死一个数只是把当前实现的现状固化成断言。
-    const ve = FALCON9.stage1.ispVacuum * G0
-    const dryMass = FALCON9.stage1.dryMass
+    const ve = FALCON9_SPEC.engine.ispVacuum * G0
+    const dryMass = FALCON9_SPEC.dryMass
     const availableDv = ve * Math.log((dryMass + meco.mProp) / dryMass)
 
     // 需求：boostback（按 ascent.ts 的 0.8×水平速度经验比例）+ entry 650 + landing 425
@@ -210,7 +210,7 @@ describe('阶段 4 · ASDS 驳船布放解算器已失效（docs/06 E70）', { t
    * 修好布放方法之后这条会红——那正是它该做的事：届时把它改回断言收敛。
    */
   it('★ 收紧到腿距量级的容差下不动点迭代触到残差地板（落点跟随目标点的增益≈1）', () => {
-    const missLimit = FALCON9.landingLegs.span / 2
+    const missLimit = FALCON9_SPEC.landingLegs.span / 2
     const tight = solveDroneShipSite(
       { ...defaultSimConfig(), recoveryMode: 'ASDS' },
       { tolerance: missLimit, maxIterations: 20 },
@@ -266,7 +266,7 @@ describe('阶段 4 · ASDS 触地质量（固定驳船坐标口径，docs/06 E40
   it('★ 落点在腿距内（兼守 SITES.droneShipSolved 预置常量）', () => {
     expect(profile.outcome, '未产生终局').not.toBeNull()
     const o = profile.outcome!
-    const missLimit = FALCON9.landingLegs.span / 2
+    const missLimit = FALCON9_SPEC.landingLegs.span / 2
     expect(
       o.targetMiss,
       `实测 ${o.verdict}：落点 ${o.targetMiss.toFixed(2)} m，腿距上限 ${missLimit} m——` +

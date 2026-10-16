@@ -12,7 +12,7 @@
 import type { DerivedState, FlightEvent, Phase, SimConfig, TouchdownVerdict, VehicleState } from '@/types'
 import { DEG, V, Q } from '@/core/math'
 import { ENTRY_TARGET_SPEED, PHASE_TRIGGERS } from '@/core/constants'
-import { FALCON9, tipsOver } from './falcon9'
+import { tipsOver, vehicleSpec, type VehicleSpec } from './spec'
 
 export interface StateMachineOptions {
   /**
@@ -123,7 +123,7 @@ function defaultIgnitionEstimate(state: VehicleState, derived: DerivedState, con
   if (derived.verticalSpeed >= 0) return false
 
   const engineCount = config.landingEngineCount
-  const thrust = FALCON9.stage1.thrustSeaLevel * engineCount * config.throttleMin
+  const thrust = vehicleSpec(config.vehicle).engine.thrustSeaLevel * engineCount * config.throttleMin
   const g = 9.80665
   const decel = thrust / derived.mass - g
   if (decel <= 0) return true // 物理上无法减速，越早点火越好
@@ -135,33 +135,33 @@ function defaultIgnitionEstimate(state: VehicleState, derived: DerivedState, con
 
 function defaultMecoBudget(config: SimConfig): number {
   const ratio = config.recoveryMode === 'RTLS' ? 0.3 : 0.15
-  return FALCON9.stage1.propellantMass * ratio
+  return vehicleSpec(config.vehicle).propellantMass * ratio
 }
 
 /**
  * 成功着陆允许的最大触地倾角 (rad)，docs/02 第 6 节"成功着陆"行。
  *
  * 这是**质量指标**，不是生存指标：5° 表示"落得端正"，而箭体真正翻倒要到 17° 左右
- * （见 falcon9.tipsOver）。两者差 3.4 倍，必须分开用——docs/02 原先把倾覆写成
+ * （见 spec.tipsOver）。两者差 3.4 倍，必须分开用——docs/02 原先把倾覆写成
  * 「倾斜角 > 5°，或触地后倾覆力矩超限」，前半句实际是本常量的补集，被误当成了
  * 倾覆判据，导致一次 5.3° 的软着陆在严重度阶梯上排到脱靶和硬着陆之上。
  */
 const MAX_SUCCESS_TILT = 5 * DEG
 
 /** 触地结局判定，docs/02 第 6 节的 6 种结局，按严重程度排序。 */
-export function evaluateTouchdown(state: VehicleState, derived: DerivedState): TouchdownVerdict {
+export function evaluateTouchdown(spec: VehicleSpec, state: VehicleState, derived: DerivedState): TouchdownVerdict {
   const verticalSpeed = Math.abs(derived.verticalSpeed)
   const enuV = derived.enuVelocity
   const horizontalSpeed = Math.hypot(enuV.x, enuV.y)
   const enuP = derived.enuPosition
   const targetMiss = Math.hypot(enuP.x, enuP.y)
   const tiltAngle = V.angleBetween(bodyXAxisEci(state), localUpEci(state))
-  const missLimit = FALCON9.landingLegs.span / 2
+  const missLimit = spec.landingLegs.span / 2
 
   if (state.mProp <= 0) return 'OUT_OF_FUEL'
   if (verticalSpeed > 6) return 'CRASH'
   if (
-    tipsOver({
+    tipsOver(spec, {
       mass: derived.mass,
       comHeight: derived.comOffset,
       transverseInertia: derived.inertia.y,
@@ -228,7 +228,7 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
         state.phase !== 'TOUCHDOWN' &&
         state.phase !== 'FAILED'
       ) {
-        return goTo('TOUCHDOWN', `Touchdown - ${evaluateTouchdown(state, derived)}`)
+        return goTo('TOUCHDOWN', `Touchdown - ${evaluateTouchdown(vehicleSpec(config.vehicle), state, derived)}`)
       }
 
       switch (state.phase) {

@@ -77,6 +77,15 @@ export const PHASES: readonly Phase[] = [
 /** 回收剖面：返回发射场 / 海上驳船。 */
 export type RecoveryMode = 'RTLS' | 'ASDS'
 
+/** 箭型。参数见 `vehicle/spec.ts::vehicleSpec`。 */
+export type VehicleId = 'FALCON9'
+
+/**
+ * 点火台数，0 表示关机。合法取值随箭型而定（`VehicleSpec.engineCounts`），
+ * 由 `vehicle/engine.ts::updateEngine` 在入口校验。
+ */
+export type EngineCount = number
+
 /** 触地判定结果。判定标准见 docs/02-flight-profile.md 第 6 节。 */
 export type TouchdownVerdict =
   | 'SUCCESS'
@@ -192,7 +201,7 @@ export interface GuidanceCommand {
   /** 期望姿态四元数 BODY → ECI */
   qCmd: Quat
   /** 期望点火台数。0 表示关机 */
-  engineCount: 0 | 1 | 3 | 9
+  engineCount: EngineCount
   /** 期望节流 [throttleMin, 1]，关机时为 0 */
   throttle: number
   /** 4 片栅格翼期望偏角 (rad)，仅气动段有效 */
@@ -249,7 +258,7 @@ export interface ActuatorCommand {
   /** 期望节流 [0, 1] */
   throttle: number
   /** 期望点火台数 */
-  engineCount: 0 | 1 | 3 | 9
+  engineCount: EngineCount
   /** TVC 俯仰摆角指令 (rad) */
   gimbalPitch: number
   /** TVC 偏航摆角指令 (rad) */
@@ -269,7 +278,7 @@ export interface ActuatorState {
   /** 实际节流 [0, 1] */
   throttleActual: number
   /** 实际点火台数。与 ActuatorCommand.engineCount / GuidanceCommand.engineCount 同域 */
-  enginesFiring: 0 | 1 | 3 | 9
+  enginesFiring: EngineCount
   /** TVC 实际俯仰摆角 (rad)，限 ±5° */
   gimbalPitch: number
   /** TVC 实际偏航摆角 (rad) */
@@ -389,6 +398,8 @@ export interface ControlGains {
 
 /** 仿真配置，全部由参数面板开放调节。 */
 export interface SimConfig {
+  /** 箭型 */
+  vehicle: VehicleId
   /** 回收剖面 */
   recoveryMode: RecoveryMode
   /** 着陆点火使用的发动机台数（1 或 3-1 模式） */
@@ -456,7 +467,7 @@ export interface SimConfig {
    */
   droneShipSite: GeodeticSite | null
   /**
-   * 载荷质量 (kg)，默认 `FALCON9.payloadMass`。
+   * 载荷质量 (kg)，默认 `VehicleSpec.payloadMass`。
    *
    * **区分两种回收剖面的主要物理旋钮**：载荷越重，上升段同样的推进剂能换到的
    * 速度越低、一级能留给回收的余料越少，重载荷任务因此只能走 ASDS。真实猎鹰 9 号

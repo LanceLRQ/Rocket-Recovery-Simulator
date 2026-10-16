@@ -6,7 +6,7 @@
 import type { DerivedState, GuidanceCommand, GuidanceDebug, RecoveryMode, Vec3, VehicleState } from '@/types'
 import { V, bisect } from '@/core/math'
 import { ENTRY_TARGET_SPEED } from '@/core/constants'
-import { engineIsp, engineThrust, massFlowRate } from '@/vehicle/falcon9'
+import { engineIsp, engineThrust, massFlowRate, vehicleSpec } from '@/vehicle/spec'
 import {
   attitudeFromEnuThrustDirection,
   predictImpactPoint,
@@ -41,6 +41,7 @@ function simulateEntryBurn(
   burnDuration: number,
   ctx: GuidanceContext,
 ): BallisticState {
+  const spec = vehicleSpec(ctx.config.vehicle)
   let pos = V.clone(position)
   let vel = V.clone(velocity)
   let m = mass
@@ -52,8 +53,8 @@ function simulateEntryBurn(
     const dt = Math.min(BURN_STEP_DT, remaining)
     const altitude = Math.max(0, pos.z)
     const pressure = ctx.env.atmosphere(altitude).pressure
-    const thrust = ENGINE_COUNT * engineThrust(pressure, ctx.config.thrustScale)
-    const isp = engineIsp(pressure)
+    const thrust = ENGINE_COUNT * engineThrust(spec, pressure, ctx.config.thrustScale)
+    const isp = engineIsp(spec, pressure)
     const g = ctx.env.gravityMagnitude(altitude)
     // 阻力沿气流相对速度（见 predictor.ts ballisticAccel 的说明）。
     // ⚠️ 推力方向仍取**对地速度**的反向：再入燃烧是 retrograde 减速，

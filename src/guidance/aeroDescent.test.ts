@@ -3,7 +3,8 @@ import type { DerivedState, EnvironmentModel, GeodeticSite, SimConfig, Vec3, Veh
 import { V, Q, DEG } from '@/core/math'
 import { aerodynamics } from '@/physics/aerodynamics'
 import { normalForceBody } from '@/vehicle/aeroModel'
-import { defaultSimConfig, normalForceCoefficient } from '@/vehicle/falcon9'
+import { FALCON9_SPEC, defaultSimConfig } from '@/vehicle/falcon9'
+import { normalForceCoefficient } from '@/vehicle/spec'
 import {
   angleOfAttackForLateralAccel,
   computeLateralAccelCommand,
@@ -146,6 +147,7 @@ describe('trimGridfinDeflections · 符号与量级', () => {
     const speed = V.length(vAirBody)
     const density = (2 * dynamicPressure) / (speed * speed)
     return aerodynamics({
+      spec: FALCON9_SPEC,
       rEci: V.zero(),
       vAir: vAirBody,
       q: Q.identity(),
@@ -177,7 +179,7 @@ describe('trimGridfinDeflections · 符号与量级', () => {
     // 是 20° 限幅内的最大整数攻角档。真实可配平上限见下一条用例。
     for (const aoaDeg of [3, 5, 8]) {
       const vAir = tailFirstAirflow(aoaDeg * DEG)
-      const trim = trimGridfinDeflections(vAir, MACH, COM_OFFSET)
+      const trim = trimGridfinDeflections(FALCON9_SPEC, vAir, MACH, COM_OFFSET)
       expect(trim.saturated, `${aoaDeg}° 不该饱和`).toBe(false)
 
       const bare = V.length(momentFrom(vAir, [0, 0, 0, 0]))
@@ -189,10 +191,10 @@ describe('trimGridfinDeflections · 符号与量级', () => {
   it('横流换一个方向，配平力矩跟着换通道', () => {
     const aoa = 8 * DEG
     const [d1, d2, d3, d4] = trimGridfinDeflections(
+      FALCON9_SPEC,
       V.create(-SPEED * Math.cos(aoa), SPEED * Math.sin(aoa), 0),
       MACH,
-      COM_OFFSET,
-    ).deflections
+      COM_OFFSET,).deflections
     // 力矩 = 力臂(+x) × 法向力。横流在 +y ⇒ 法向力在 −y ⇒ 力矩绕 −z，
     // 由**偏航**通道 (d2−d4)/2 配平，俯仰通道为零。这个交叉关系是叉乘的
     // 几何结果，不是通道命名的巧合——写错方向的前馈正是从这里开始发散。
@@ -200,7 +202,7 @@ describe('trimGridfinDeflections · 符号与量级', () => {
     expect(Math.abs((d2 - d4) / 2)).toBeGreaterThan(1 * DEG)
 
     const vAirZ = V.create(-SPEED * Math.cos(aoa), 0, SPEED * Math.sin(aoa))
-    const alt = trimGridfinDeflections(vAirZ, MACH, COM_OFFSET).deflections
+    const alt = trimGridfinDeflections(FALCON9_SPEC, vAirZ, MACH, COM_OFFSET).deflections
     // 横流转到 +z ⇒ 法向力在 −z ⇒ 力矩绕 +y，改由**俯仰**通道承担
     expect((alt[1] - alt[3]) / 2).toBeCloseTo(0, 9)
     expect(Math.abs((alt[0] - alt[2]) / 2)).toBeGreaterThan(1 * DEG)
@@ -211,20 +213,20 @@ describe('trimGridfinDeflections · 符号与量级', () => {
     // docs/08 原先算出"最坏工况 15.2°、全部落在 20° 以内"，是错的——那个解析式
     // 的分母 2·S_fin 抄自 control/allocation.ts 当时的错误系数（D10），使配平
     // 需求整体低估一半。真实可配平攻角只有文档所称的一半，这条用例把它钉住。
-    const hold = (aoaDeg: number) => !trimGridfinDeflections(tailFirstAirflow(aoaDeg * DEG), 1.2, COM_OFFSET).saturated
+    const hold = (aoaDeg: number) => !trimGridfinDeflections(FALCON9_SPEC, tailFirstAirflow(aoaDeg * DEG), 1.2, COM_OFFSET).saturated
     expect(hold(8)).toBe(true)
     expect(hold(10)).toBe(true)
     expect(hold(12)).toBe(false)
 
     // 质心越低（推进剂越多）力臂越长，可配平攻角进一步缩小
-    const holdLowCom = (aoaDeg: number) => !trimGridfinDeflections(tailFirstAirflow(aoaDeg * DEG), 1.2, 12).saturated
+    const holdLowCom = (aoaDeg: number) => !trimGridfinDeflections(FALCON9_SPEC, tailFirstAirflow(aoaDeg * DEG), 1.2, 12).saturated
     expect(holdLowCom(5)).toBe(true)
     expect(holdLowCom(8)).toBe(false)
   })
 
   it('配平偏角与动压无关——恢复力矩与栅格翼力矩同比于 q̄，约分掉了', () => {
     const vAir = tailFirstAirflow(10 * DEG)
-    const trim = trimGridfinDeflections(vAir, MACH, COM_OFFSET)
+    const trim = trimGridfinDeflections(FALCON9_SPEC, vAir, MACH, COM_OFFSET)
 
     // 同一攻角、同一几何，在相差 100 倍的动压下解出同一组偏角
     for (const q of [500, 50_000]) {
@@ -235,7 +237,7 @@ describe('trimGridfinDeflections · 符号与量级', () => {
   it('攻角大到栅格翼配不平时整组等比缩放并标记饱和，不扭转力矩方向', () => {
     // 跨音速压心最靠前（力臂最长），配平需求最大；再把攻角推到 CN 峰值附近
     const vAir = tailFirstAirflow(45 * DEG)
-    const trim = trimGridfinDeflections(vAir, 1.0, 7.5)
+    const trim = trimGridfinDeflections(FALCON9_SPEC, vAir, 1.0, 7.5)
     expect(trim.saturated).toBe(true)
 
     const maxDeflect = 20 * DEG
@@ -272,7 +274,7 @@ describe('createAeroDescentGuidance · 横向力方向', () => {
 
     // 指令姿态下的体轴系气流 → 法向力 → 转回 ENU 取水平分量
     const vAirEci = approximateFrames.enuVectorToEci(derived.enuVelocity, SITE, state.t)
-    const nBody = normalForceBody(Q.rotateInverse(cmd.qCmd, vAirEci), derived.dynamicPressure)
+    const nBody = normalForceBody(FALCON9_SPEC, Q.rotateInverse(cmd.qCmd, vAirEci), derived.dynamicPressure)
     const nEnu = approximateFrames.eciVectorToEnu(Q.rotate(cmd.qCmd, nBody), SITE, state.t)
 
     const nLat = V.create(nEnu.x, nEnu.y, 0)

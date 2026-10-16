@@ -14,15 +14,17 @@
 
 import type { Vec3 } from '@/types'
 import { V, clamp } from '@/core/math'
-import { FALCON9 } from '@/vehicle/falcon9'
+import type { EngineCount } from '@/types'
+import { isValidEngineCount, type VehicleSpec } from '@/vehicle/spec'
 
 export interface ThrottleInput {
+  spec: VehicleSpec
   /** 制导给出的期望加速度（ENU，m/s²） */
   aCmd: Vec3
   /** 当前总质量 (kg) */
   mass: number
   /** 制导给出的点火台数 */
-  engineCount: 0 | 1 | 3 | 9
+  engineCount: EngineCount
   throttleMin: number
   thrustScale: number
   /**
@@ -35,20 +37,19 @@ export interface ThrottleInput {
 
 export interface ThrottleResult {
   throttle: number
-  engineCount: 0 | 1 | 3 | 9
+  engineCount: EngineCount
   saturated: string[]
 }
 
 const A_CMD_EPSILON = 1e-3 // m/s²，低于此值认为制导没有给出有意义的加速度指令
 
 /** 有效发动机台数集合，异常输入兜底为 0（关机），不产生非法台数。 */
-function normalizeEngineCount(engineCount: number): 0 | 1 | 3 | 9 {
-  if (engineCount === 1 || engineCount === 3 || engineCount === 9) return engineCount
-  return 0
+function normalizeEngineCount(spec: VehicleSpec, engineCount: number): EngineCount {
+  return isValidEngineCount(spec, engineCount) ? engineCount : 0
 }
 
 export function computeThrottle(input: ThrottleInput): ThrottleResult {
-  const engineCount = normalizeEngineCount(input.engineCount)
+  const engineCount = normalizeEngineCount(input.spec, input.engineCount)
   if (engineCount === 0) return { throttle: 0, engineCount: 0, saturated: [] }
 
   const aMag = V.length(input.aCmd)
@@ -59,7 +60,7 @@ export function computeThrottle(input: ThrottleInput): ThrottleResult {
     return { throttle, engineCount, saturated }
   }
 
-  const thrustPerEngine = FALCON9.stage1.thrustSeaLevel * input.thrustScale
+  const thrustPerEngine = input.spec.engine.thrustSeaLevel * input.thrustScale
   const thrustCmd = input.mass * aMag
   const rawThrottle = thrustCmd / (engineCount * thrustPerEngine)
 

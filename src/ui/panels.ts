@@ -8,6 +8,7 @@
 import type {
   ActuatorState,
   DerivedState,
+  EngineCount,
   FlightOutcome,
   Phase,
   RecoveryMode,
@@ -230,7 +231,7 @@ export interface EnginePanel {
  * 对称的灯位点亮：1 台=中心机；3 台=中心机 + 两台正对称外围机
  * （对应实际着陆 3 机点火的对称布局）；9 台=全亮。
  */
-export function engineLightIndicesFor(count: 0 | 1 | 3 | 9): number[] {
+export function engineLightIndicesFor(count: EngineCount): number[] {
   if (count === 0) return []
   if (count === 1) return [0]
   if (count === 3) return [0, 1, 5]

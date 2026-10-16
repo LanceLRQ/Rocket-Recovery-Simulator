@@ -18,7 +18,7 @@ import type {
 } from '@/types'
 import type { DerivativeFn } from '@/core/integrator'
 import { V, Q, clamp } from '@/core/math'
-import { FALCON9, engineThrust, engineIsp, massFlowRate } from '@/vehicle/falcon9'
+import { engineThrust, engineIsp, massFlowRate, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
 import { rcsMassFlowRate } from '@/vehicle/rcs'
 import { G0, SITES } from '@/core/constants'
 import {
@@ -39,18 +39,6 @@ import { aerodynamics } from './aerodynamics'
 const X_AXIS: Vec3 = { x: 1, y: 0, z: 0 }
 
 /**
- * 推进剂贮箱底部距箭底的偏移 (m) [近似]。箭底留给发动机与推力结构，贮箱从
- * 该高度往上开始。
- */
-const PROPELLANT_TANK_BOTTOM_OFFSET = 3.5
-
-/**
- * 推进剂贮箱跨度占箭长比例 [近似]。贮箱顶部留给级间段/栅格翼安装段，
- * 不可能占满全箭长。没有公开的贮箱几何数据，取经验值。
- */
-const PROPELLANT_TANK_LENGTH_RATIO = 0.8
-
-/**
  * MECO 前二级仍附着在一级上，动力学必须把它算进去；SEPARATION 及以后二级已分离。
  * 这 5 个阶段与 docs/02-flight-profile.md 的上升段划分一致。
  */
@@ -66,19 +54,18 @@ const UPPER_STAGE_ATTACHED_PHASES: ReadonlySet<Phase> = new Set<Phase>([
  * 二级 + 整流罩/载荷的合计质量 (kg)：4,000 + 107,500 + 载荷。上升段作为附加质量
  * 整体叠加，分离后归零。
  *
- * 载荷取自 `config.payloadMass` 而非 `FALCON9.payloadMass`——它是区分任务剖面的
- * 主要物理旋钮（轻载荷才回得来，重载荷只能走 ASDS），必须可调；`FALCON9.payloadMass`
+ * 载荷取自 `config.payloadMass` 而非 `spec.payloadMass`——它是区分任务剖面的
+ * 主要物理旋钮（轻载荷才回得来，重载荷只能走 ASDS），必须可调；`spec.payloadMass`
  * 退化为默认值。
  */
-function upperStageMassOf(config: SimConfig): number {
-  return FALCON9.stage2.dryMass + FALCON9.stage2.propellantMass + config.payloadMass
+function upperStageMassOf(spec: VehicleSpec, config: SimConfig): number {
+  return spec.upperStage.dryMass + spec.upperStage.propellantMass + config.payloadMass
 }
 
-/** 二级堆叠段跨度 (m)：全箭长减一级长度，占据箭底以上 [stage1.length, totalLength] 区间。 */
-const UPPER_STAGE_SPAN = FALCON9.totalLength - FALCON9.stage1.length
-
-/** 二级堆叠段自身质心，距箭底 (m)：段起点 + 半跨。 */
-const UPPER_STAGE_COM_OWN = FALCON9.stage1.length + UPPER_STAGE_SPAN / 2
+/** 二级堆叠段跨度 (m)：全箭长减一级长度，占据箭底以上 [length, totalLength] 区间。 */
+function upperStageSpanOf(spec: VehicleSpec): number {
+  return spec.totalLength - spec.length
+}
 
 /**
  * 当前质量特性。
@@ -108,23 +95,27 @@ const UPPER_STAGE_COM_OWN = FALCON9.stage1.length + UPPER_STAGE_SPAN / 2
  * 总质量去反向调整参数表里的分项数值。验收时起飞推重比取 1.3~1.5 区间。
  */
 export function massProperties(mProp: number, config: SimConfig, phase: Phase): MassProperties {
-  const { length, diameter, propellantMass: propellantMassFull } = FALCON9.stage1
+  const spec = vehicleSpec(config.vehicle)
+  const { length, diameter, propellantMass: propellantMassFull } = spec
   const dryMass = config.dryMass
   const radius = diameter / 2
-  const tankLength = length * PROPELLANT_TANK_LENGTH_RATIO
+  const tankLength = length * spec.tank.lengthRatio
+  const upperStageSpan = upperStageSpanOf(spec)
+  // 二级堆叠段自身质心，距箭底 (m)：段起点 + 半跨
+  const upperStageComOwn = length + upperStageSpan / 2
 
   const propMass = clamp(mProp, 0, propellantMassFull)
   const fillFraction = propellantMassFull > 0 ? propMass / propellantMassFull : 0
   const propHeight = fillFraction * tankLength
 
-  const upperStageMass = UPPER_STAGE_ATTACHED_PHASES.has(phase) ? upperStageMassOf(config) : 0
+  const upperStageMass = UPPER_STAGE_ATTACHED_PHASES.has(phase) ? upperStageMassOf(spec, config) : 0
 
   const totalMass = dryMass + propMass + upperStageMass
   const dryComOwn = length / 2
-  const propComOwn = PROPELLANT_TANK_BOTTOM_OFFSET + propHeight / 2
+  const propComOwn = spec.tank.bottomOffset + propHeight / 2
   const comOffset =
     totalMass > 0
-      ? (dryMass * dryComOwn + propMass * propComOwn + upperStageMass * UPPER_STAGE_COM_OWN) / totalMass
+      ? (dryMass * dryComOwn + propMass * propComOwn + upperStageMass * upperStageComOwn) / totalMass
       : 0
 
   // 薄壁圆柱壳（一级干重）：绕自身轴 I = M·R²，绕过质心横轴 I = M·(R²/2 + L²/12)
@@ -140,8 +131,8 @@ export function massProperties(mProp: number, config: SimConfig, phase: Phase): 
   // 实心圆柱（二级 + 整流罩/载荷，均质近似）：公式同上，跨度取 UPPER_STAGE_SPAN
   const upperAxis = 0.5 * upperStageMass * radius * radius
   const upperTransverseOwn =
-    upperStageMass > 0 ? (upperStageMass * (3 * radius * radius + UPPER_STAGE_SPAN * UPPER_STAGE_SPAN)) / 12 : 0
-  const upperTransverse = upperTransverseOwn + upperStageMass * (UPPER_STAGE_COM_OWN - comOffset) ** 2
+    upperStageMass > 0 ? (upperStageMass * (3 * radius * radius + upperStageSpan * upperStageSpan)) / 12 : 0
+  const upperTransverse = upperTransverseOwn + upperStageMass * (upperStageComOwn - comOffset) ** 2
 
   return {
     mass: totalMass,
@@ -190,7 +181,7 @@ function computeThrust(
   if (state.mProp <= 0 || actuator.enginesFiring <= 0 || actuator.throttleActual <= 0) {
     return { forceBody: V.zero(), magnitude: 0 }
   }
-  const perEngineThrust = engineThrust(ambientPressure, config.thrustScale)
+  const perEngineThrust = engineThrust(vehicleSpec(config.vehicle), ambientPressure, config.thrustScale)
   const magnitude = perEngineThrust * actuator.enginesFiring * actuator.throttleActual
   const dirBody = tvcThrustDirection(actuator.gimbalPitch, actuator.gimbalYaw)
   return { forceBody: V.scale(dirBody, magnitude), magnitude }
@@ -205,6 +196,7 @@ function computeThrust(
  * 加速度计能感受到的比力，deriveState 的 axialAccel 靠它投影到箭轴得到。
  */
 function stateDynamics(state: VehicleState, actuator: ActuatorState, config: SimConfig) {
+  const spec = vehicleSpec(config.vehicle)
   const altitude = altitudeOf(state.r)
   const atmosphere = atmosphereAt(altitude)
   const massProps = massProperties(state.mProp, config, state.phase)
@@ -230,6 +222,7 @@ function stateDynamics(state: VehicleState, actuator: ActuatorState, config: Sim
   const windEci = windEciAt(state.r, altitude, config)
   const vAir = airRelativeVelocity(state.r, state.v, windEci)
   const aero = aerodynamics({
+    spec,
     rEci: state.r,
     vAir,
     q: state.q,
@@ -244,8 +237,8 @@ function stateDynamics(state: VehicleState, actuator: ActuatorState, config: Sim
   const force = V.add(gravityForce, nonGravityForce)
   const moment = V.add(V.add(tvcMoment, actuator.rcsTorque), aero.moment)
 
-  const dmProp = thrust.magnitude > 0 ? -massFlowRate(thrust.magnitude, engineIsp(atmosphere.pressure)) : 0
-  const dmRcs = -rcsMassFlowRate(actuator.rcsTorque)
+  const dmProp = thrust.magnitude > 0 ? -massFlowRate(thrust.magnitude, engineIsp(spec, atmosphere.pressure)) : 0
+  const dmRcs = -rcsMassFlowRate(spec, actuator.rcsTorque)
 
   return {
     forceMoment: { force, moment } as ForceMoment,
@@ -371,10 +364,7 @@ export function makeDerivativeFn(actuator: ActuatorState, config: SimConfig): De
 
 /** 构造发射台上的初始状态：静止、竖直、满推进剂。 */
 export function createInitialState(config: SimConfig): VehicleState {
-  // 发射台的质量分布（干重、气动系数）与初始状态无关，此签名保留 config 只为
-  // 与其余物理层函数保持一致的调用约定，当前实现确实不需要读取它。
-  void config
-
+  const spec = vehicleSpec(config.vehicle)
   const site = SITES.launchPad
   const t = 0
   const r = siteEciPosition(site, t)
@@ -388,8 +378,8 @@ export function createInitialState(config: SimConfig): VehicleState {
     v,
     q,
     w: V.zero(),
-    mProp: FALCON9.stage1.propellantMass,
-    mRcs: FALCON9.rcs.propellantMass,
+    mProp: spec.propellantMass,
+    mRcs: spec.rcs.propellantMass,
     phase: 'PRELAUNCH',
   }
 }

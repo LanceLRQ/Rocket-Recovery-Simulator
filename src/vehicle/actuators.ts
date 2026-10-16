@@ -6,7 +6,7 @@
 
 import type { ActuatorCommand, ActuatorState, SimConfig } from '@/types'
 import { clamp } from '@/core/math'
-import { FALCON9 } from './falcon9'
+import { vehicleSpec } from './spec'
 import { updateEngine } from './engine'
 import { updateGridFin } from './gridfin'
 import { updateRcs } from './rcs'
@@ -36,6 +36,7 @@ export function updateActuator(
   config: SimConfig,
   mRcs: number,
 ): ActuatorState {
+  const spec = vehicleSpec(config.vehicle)
   const engine = updateEngine(
     {
       throttleActual: current.throttleActual,
@@ -45,6 +46,7 @@ export function updateActuator(
     },
     cmd,
     dt,
+    spec,
     config.throttleMin,
   )
 
@@ -53,13 +55,14 @@ export function updateActuator(
     cmd.gridfin,
     cmd.deployGridfins,
     dt,
+    spec,
   )
 
   // 氮气耗尽即失去姿态控制能力。这是真实的失效模式，不是要绕开的边界情况：
   // RCS 装载量只有 200 kg，长时间大角度机动完全可能烧光。
-  const rcs = mRcs > 0 ? updateRcs(cmd.rcsTorque) : { torque: { x: 0, y: 0, z: 0 }, firing: false }
+  const rcs = mRcs > 0 ? updateRcs(spec, cmd.rcsTorque) : { torque: { x: 0, y: 0, z: 0 }, firing: false }
 
-  const legRate = 1 / FALCON9.landingLegs.deployDuration
+  const legRate = 1 / spec.landingLegs.deployDuration
   const legTarget = cmd.deployLegs ? 1 : current.legDeployRatio
   const legDeployRatio = clamp(
     current.legDeployRatio + clamp(legTarget - current.legDeployRatio, 0, legRate * dt),

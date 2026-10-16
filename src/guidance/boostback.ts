@@ -9,7 +9,7 @@
 
 import type { DerivedState, GuidanceCommand, GuidanceDebug, Vec3, VehicleState } from '@/types'
 import { DEG, V, clamp } from '@/core/math'
-import { engineIsp, engineThrust, massFlowRate } from '@/vehicle/falcon9'
+import { engineIsp, engineThrust, massFlowRate, vehicleSpec } from '@/vehicle/spec'
 import { attitudeFromEnuThrustDirection, type BallisticState, type GuidanceContext } from './predictor'
 import { estimateBoostbackDeltaV } from './ascent'
 import { predictEntryInterfaceState, predictImpactPointThroughEntryBurn, solveEntryBurnDuration } from './entry'
@@ -103,6 +103,7 @@ function simulateBoostbackBurn(
   x: BoostbackSolution,
   ctx: GuidanceContext,
 ): BallisticState {
+  const spec = vehicleSpec(ctx.config.vehicle)
   let pos = V.clone(r)
   let vel = V.clone(v)
   let m = mass
@@ -115,8 +116,8 @@ function simulateBoostbackBurn(
     const dt = Math.min(BURN_STEP_DT, remaining)
     const altitude = Math.max(0, pos.z)
     const pressure = ctx.env.atmosphere(altitude).pressure
-    const thrust = ENGINE_COUNT * engineThrust(pressure, ctx.config.thrustScale)
-    const isp = engineIsp(pressure)
+    const thrust = ENGINE_COUNT * engineThrust(spec, pressure, ctx.config.thrustScale)
+    const isp = engineIsp(spec, pressure)
     const g = ctx.env.gravityMagnitude(altitude)
     // 阻力沿气流相对速度（见 predictor.ts ballisticAccel 的说明）。返场燃烧
     // 发生在 60~130 km，风在此高度已衰减到接近零，这一项对返场解影响甚微；
@@ -254,12 +255,13 @@ export interface BoostbackGuidance {
 }
 
 export function createBoostbackGuidance(ctx: GuidanceContext): BoostbackGuidance {
+  const spec = vehicleSpec(ctx.config.vehicle)
   let solution: BoostbackSolution | null = null
   let lastT: number | null = null
 
   function initialGuess(derived: DerivedState): BoostbackSolution {
     const deltaV = estimateBoostbackDeltaV(derived, ctx.config.recoveryMode)
-    const perEngineThrust = engineThrust(0, ctx.config.thrustScale) // 高空段用真空推力近似
+    const perEngineThrust = engineThrust(spec, 0, ctx.config.thrustScale) // 高空段用真空推力近似
     const thrust = ENGINE_COUNT * perEngineThrust
     const tBurn = clamp((derived.mass * deltaV) / Math.max(thrust, 1), T_BURN_MIN, T_BURN_MAX)
     // psiBb 从 0 起步——初值先假设水平方向就直冲目标，横程修正完全交给

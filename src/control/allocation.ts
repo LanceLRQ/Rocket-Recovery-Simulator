@@ -11,10 +11,12 @@
 
 import type { Vec3 } from '@/types'
 import { V, clamp, smoothstep } from '@/core/math'
-import { FALCON9 } from '@/vehicle/falcon9'
+import type { EngineCount } from '@/types'
+import { rcsMaxTorquePerAxis, type VehicleSpec } from '@/vehicle/spec'
 import { gridfinDeflectionsForMoment, gridfinMoment } from '@/vehicle/aeroModel'
 
 export interface AllocationInput {
+  spec: VehicleSpec
   /** 来自 control/attitude.ts 的角加速度指令 (rad/s²) */
   angularAccelCmd: Vec3
   /** 质心距箭底的距离 (m)，derived.comOffset——万向节在箭底，此即 TVC 力臂 */
@@ -24,7 +26,7 @@ export interface AllocationInput {
   /** 动压 (Pa) */
   dynamicPressure: number
   /** 当前点火台数，0 表示未点火（TVC 不可用） */
-  engineCount: 0 | 1 | 3 | 9
+  engineCount: EngineCount
   /** 当前节流 [0,1] */
   throttle: number
   thrustScale: number
@@ -63,6 +65,7 @@ export interface AllocationResult {
  * 反号、互相抵消，闭环照样收敛，只有渲染出来的喷管往反方向摆（D8）。
  */
 function tvcAxis(
+  spec: VehicleSpec,
   torqueComponent: number,
   thrust: number,
   armLength: number,
@@ -70,7 +73,7 @@ function tvcAxis(
   if (thrust <= 1e-6 || armLength <= 1e-6) return { angle: 0, achieved: 0, saturated: false }
   const ratio = clamp(torqueComponent / (thrust * armLength), -1, 1)
   const rawAngle = -Math.asin(ratio)
-  const gimbalMax = FALCON9.stage1.gimbalMax
+  const gimbalMax = spec.engine.gimbalMax
   const angle = clamp(rawAngle, -gimbalMax, gimbalMax)
   const saturated = Math.abs(rawAngle) > gimbalMax + 1e-9
   return { angle, achieved: -thrust * armLength * Math.sin(angle), saturated }
@@ -89,6 +92,7 @@ const GRIDFIN_Q_HIGH = 5_000
  * 值扣减，导致后级也少补（D10）。同一个物理问题只能有一处答案。
  */
 function gridfinAllocate(
+  spec: VehicleSpec,
   residual: Vec3,
   weight: number,
   dynamicPressure: number,
@@ -99,9 +103,9 @@ function gridfinAllocate(
   }
 
   const desired = V.scale(residual, weight)
-  const raw = gridfinDeflectionsForMoment(desired, dynamicPressure, deployRatio)
+  const raw = gridfinDeflectionsForMoment(spec, desired, dynamicPressure, deployRatio)
 
-  const maxDeflect = FALCON9.gridFin.maxDeflect
+  const maxDeflect = spec.gridFin.maxDeflect
   const maxAbs = Math.max(Math.abs(raw[0]), Math.abs(raw[1]), Math.abs(raw[2]), Math.abs(raw[3]))
   const saturated = maxAbs > maxDeflect
   const scale = saturated ? maxDeflect / maxAbs : 1
@@ -109,7 +113,7 @@ function gridfinAllocate(
 
   return {
     deflections,
-    achieved: gridfinMoment(deflections, dynamicPressure, deployRatio),
+    achieved: gridfinMoment(spec, deflections, dynamicPressure, deployRatio),
     saturated,
   }
 }
@@ -118,15 +122,16 @@ function gridfinAllocate(
 export const RCS_DEADBAND_FRACTION = 0.05
 
 /**
- * RCS 单轴力矩上限 (N·m) = 单组推力 × 到质心力臂。
- *
- * 导出是为了让 UI 的力矩标尺用同一个量程——那边如果自己再乘一遍，改了这边的
- * 推力或力臂之后标尺就会悄悄画错，而这种错在界面上完全看不出来。
+ * RCS 单轴力矩上限 (N·m) = 单组推力 × 到质心力臂，取 `rcsMaxTorquePerAxis(spec)`。
+ * UI 的力矩标尺也用这个函数——那边如果自己再乘一遍，改了推力或力臂之后标尺
+ * 就会悄悄画错，而这种错在界面上完全看不出来。
  */
-export const RCS_MAX_TORQUE_PER_AXIS = FALCON9.rcs.thrustPerCluster * FALCON9.rcs.armFromCoM
-
-function rcsAllocate(residual: Vec3, weight: number): { torque: Vec3; firing: boolean; saturated: boolean } {
-  const maxPerAxis = RCS_MAX_TORQUE_PER_AXIS
+function rcsAllocate(
+  spec: VehicleSpec,
+  residual: Vec3,
+  weight: number,
+): { torque: Vec3; firing: boolean; saturated: boolean } {
+  const maxPerAxis = rcsMaxTorquePerAxis(spec)
   const weighted = V.scale(residual, weight)
   const deadband = maxPerAxis * RCS_DEADBAND_FRACTION
 
@@ -151,16 +156,16 @@ export function allocateControl(input: AllocationInput): AllocationResult {
     input.gridfinDeployRatio > 0 ? smoothstep(GRIDFIN_Q_LOW, GRIDFIN_Q_HIGH, input.dynamicPressure) : 0
 
   // ---- 第一级：TVC（只能控制俯仰/偏航，滚转分量原样传给下一级） ----
-  const thrust = input.engineCount * FALCON9.stage1.thrustSeaLevel * input.throttle * input.thrustScale
-  const pitchResult = tvcAxis(torqueCmd.y * wTvc, thrust, input.comOffset)
-  const yawResult = tvcAxis(torqueCmd.z * wTvc, thrust, input.comOffset)
+  const thrust = input.engineCount * input.spec.engine.thrustSeaLevel * input.throttle * input.thrustScale
+  const pitchResult = tvcAxis(input.spec, torqueCmd.y * wTvc, thrust, input.comOffset)
+  const yawResult = tvcAxis(input.spec, torqueCmd.z * wTvc, thrust, input.comOffset)
   if (pitchResult.saturated || yawResult.saturated) saturated.push('gimbal_limit')
 
   const tvcAchieved = V.create(0, pitchResult.achieved, yawResult.achieved)
   let residual = V.sub(torqueCmd, tvcAchieved)
 
   // ---- 第二级：栅格翼 ----
-  const gridfinResult = gridfinAllocate(residual, wGridfin, input.dynamicPressure, input.gridfinDeployRatio)
+  const gridfinResult = gridfinAllocate(input.spec, residual, wGridfin, input.dynamicPressure, input.gridfinDeployRatio)
   if (gridfinResult.saturated) saturated.push('gridfin_limit')
   residual = V.sub(residual, gridfinResult.achieved)
 
@@ -172,7 +177,7 @@ export function allocateControl(input: AllocationInput): AllocationResult {
   // 始终吃下前两级留下的全部残差（不再乘 w_rcs 门控）——正常工况下残差本就
   // 接近零，RCS 不会有明显介入，只有饱和/结构性缺口（如滚转）时才会真正
   // 出力，与"三级级联补偿"的设计意图一致。差异已在任务报告"契约问题"节说明。
-  const rcsResult = rcsAllocate(residual, 1)
+  const rcsResult = rcsAllocate(input.spec, residual, 1)
   if (rcsResult.saturated) saturated.push('rcs_limit')
 
   const achievedTorque = V.add(V.add(tvcAchieved, gridfinResult.achieved), rcsResult.torque)

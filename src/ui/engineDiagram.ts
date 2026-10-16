@@ -12,7 +12,8 @@
  */
 
 import type { ActuatorState } from '@/types'
-import { RCS_DEADBAND_FRACTION, RCS_MAX_TORQUE_PER_AXIS } from '@/control/allocation'
+import { RCS_DEADBAND_FRACTION } from '@/control/allocation'
+import { rcsMaxTorquePerAxis, type VehicleSpec } from '@/vehicle/spec'
 import { createEngineMatrix, engineLightIndicesFor, formatNumber } from './panels'
 import './engineDiagram.css'
 
@@ -33,7 +34,7 @@ const RCS_AXES: ReadonlyArray<{ key: 'x' | 'y' | 'z'; label: string }> = [
 
 export interface EngineDiagramPanel {
   element: HTMLElement
-  update(actuator: ActuatorState): void
+  update(actuator: ActuatorState, spec: VehicleSpec): void
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -103,14 +104,14 @@ function torqueAxis(parent: HTMLElement, label: string): BarRefs {
 }
 
 /** 写入一条力矩条。零与 NaN 都收敛到"空条 + 占位符"：这一轴没在喷气。 */
-function setTorqueAxis(axis: BarRefs, torque: number): void {
+function setTorqueAxis(axis: BarRefs, torque: number, maxTorque: number): void {
   if (!Number.isFinite(torque) || torque === 0) {
     axis.fill.style.left = '50%'
     axis.fill.style.width = '0%'
     axis.value.textContent = PLACEHOLDER
     return
   }
-  const ratio = Math.max(-1, Math.min(1, torque / RCS_MAX_TORQUE_PER_AXIS))
+  const ratio = Math.max(-1, Math.min(1, torque / maxTorque))
   const halfWidth = Math.abs(ratio) * 50
   axis.fill.style.left = `${ratio >= 0 ? 50 : 50 - halfWidth}%`
   axis.fill.style.width = `${halfWidth}%`
@@ -186,7 +187,7 @@ export function createEngineDiagramPanel(): EngineDiagramPanel {
   const rcsAxes = RCS_AXES.map((axis) => ({ key: axis.key, refs: torqueAxis(rcsSection, axis.label) }))
   body.appendChild(rcsSection)
 
-  function update(actuator: ActuatorState): void {
+  function update(actuator: ActuatorState, spec: VehicleSpec): void {
     const lit = new Set(engineLightIndicesFor(actuator.enginesFiring))
     lights.forEach((light, i) => {
       light.classList.toggle('ui-engine-light--on', lit.has(i))
@@ -206,7 +207,7 @@ export function createEngineDiagramPanel(): EngineDiagramPanel {
     rcsStatus.textContent = actuator.rcsFiring ? '● 喷气中' : '○ 关闭'
     rcsStatus.classList.toggle('ui-enginediagram__rcs-status--on', actuator.rcsFiring)
     for (const axis of rcsAxes) {
-      setTorqueAxis(axis.refs, actuator.rcsTorque[axis.key])
+      setTorqueAxis(axis.refs, actuator.rcsTorque[axis.key], rcsMaxTorquePerAxis(spec))
     }
   }
 

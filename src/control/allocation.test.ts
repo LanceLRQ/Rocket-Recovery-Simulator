@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest'
 import type { Vec3 } from '@/types'
 import { V } from '@/core/math'
 import { gridfinMoment } from '@/vehicle/aeroModel'
-import { FALCON9 } from '@/vehicle/falcon9'
+import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import { allocateControl, type AllocationInput } from './allocation'
 
 function baseInput(overrides: Partial<AllocationInput> = {}): AllocationInput {
   return {
+    spec: FALCON9_SPEC,
     angularAccelCmd: V.zero(),
     // 推进剂接近满载时的质心与惯量量级（见 physics/rigidbody.ts massProperties），
     // 不再用半箭长 / 细长杆估算。
@@ -52,11 +53,11 @@ describe('allocateControl', () => {
     const result = allocateControl(input)
 
     expect(result.saturated).toContain('gimbal_limit')
-    expect(Math.abs(result.gimbalPitch)).toBeCloseTo(FALCON9.stage1.gimbalMax, 6)
+    expect(Math.abs(result.gimbalPitch)).toBeCloseTo(FALCON9_SPEC.engine.gimbalMax, 6)
 
     const torqueCmdY = input.inertia.y * 5
-    const thrust = 9 * FALCON9.stage1.thrustSeaLevel
-    const tvcAchievedY = thrust * input.comOffset * Math.sin(FALCON9.stage1.gimbalMax)
+    const thrust = 9 * FALCON9_SPEC.engine.thrustSeaLevel
+    const tvcAchievedY = thrust * input.comOffset * Math.sin(FALCON9_SPEC.engine.gimbalMax)
     expect(tvcAchievedY).toBeLessThan(torqueCmdY) // 确认这个场景确实会饱和
     // RCS 力矩应与残差同号（继续朝指令方向补偿），而不是零或反号
     expect(result.rcsTorque.y).toBeGreaterThan(0)
@@ -89,7 +90,7 @@ describe('allocateControl', () => {
   it('RCS 力矩超出单组推力器能力时钳位并标记饱和', () => {
     const input = baseInput({ angularAccelCmd: V.create(50, 0, 0) }) // 巨大滚转指令，远超 RCS 单组能力
     const result = allocateControl(input)
-    const maxPerAxis = FALCON9.rcs.thrustPerCluster * FALCON9.rcs.armFromCoM
+    const maxPerAxis = FALCON9_SPEC.rcs.thrustPerCluster * FALCON9_SPEC.rcs.armFromCoM
     expect(result.saturated).toContain('rcs_limit')
     expect(Math.abs(result.rcsTorque.x)).toBeCloseTo(maxPerAxis, 0)
   })
@@ -138,7 +139,7 @@ describe('栅格翼分配与物理力矩模型同口径', () => {
   it('★ 三个通道分别加指令，达成力矩与 gridfinMoment 正向模型完全一致', () => {
     for (const cmd of [V.create(0, 0.002, 0), V.create(0, 0, 0.002), V.create(0.01, 0, 0)]) {
       const r = gridfinCase(cmd)
-      const actual = gridfinMoment(r.gridfin, 20_000, 1)
+      const actual = gridfinMoment(FALCON9_SPEC, r.gridfin, 20_000, 1)
       expect(actual.x, `roll @ ${JSON.stringify(cmd)}`).toBeCloseTo(r.achievedTorque.x, 6)
       expect(actual.y, `pitch @ ${JSON.stringify(cmd)}`).toBeCloseTo(r.achievedTorque.y, 6)
       expect(actual.z, `yaw @ ${JSON.stringify(cmd)}`).toBeCloseTo(r.achievedTorque.z, 6)
@@ -154,15 +155,15 @@ describe('栅格翼分配与物理力矩模型同口径', () => {
     // 关键在于左边取正向模型算出的**实收**力矩，而不是 achievedTorque——
     // 旧实现的 achievedTorque 是它自己以为的值，两边都错才会一致，这条断言
     // 必须绕过它才能真正咬住 D10。
-    expect(gridfinMoment(r.gridfin, 20_000, 1).y).toBeCloseTo(inertia.y * cmd.y, 6)
+    expect(gridfinMoment(FALCON9_SPEC, r.gridfin, 20_000, 1).y).toBeCloseTo(inertia.y * cmd.y, 6)
   })
 
   it('饱和时整组等比缩放，合成力矩方向不变、只是幅值不足', () => {
     const r = gridfinCase(V.create(0, 0.5, 0.5))
     expect(r.saturated).toContain('gridfin_limit')
-    for (const d of r.gridfin) expect(Math.abs(d)).toBeLessThanOrEqual(FALCON9.gridFin.maxDeflect + 1e-9)
+    for (const d of r.gridfin) expect(Math.abs(d)).toBeLessThanOrEqual(FALCON9_SPEC.gridFin.maxDeflect + 1e-9)
 
-    const actual = gridfinMoment(r.gridfin, 20_000, 1)
+    const actual = gridfinMoment(FALCON9_SPEC, r.gridfin, 20_000, 1)
     // 指令是 y/z 等量，缩放只减幅值，两个通道仍应相等且同号
     expect(actual.y).toBeCloseTo(actual.z, 6)
     expect(actual.y).toBeGreaterThan(0)

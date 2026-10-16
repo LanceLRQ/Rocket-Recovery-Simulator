@@ -9,7 +9,7 @@
  * 由 demo.html 加载，main.ts 不受影响（阶段 2 装配点，禁止改动）。
  */
 
-import type { ActuatorState, DerivedState, Phase, SimConfig, VehicleState } from '@/types'
+import type { ActuatorState, DerivedState, EngineCount, Phase, SimConfig, VehicleState } from '@/types'
 import { PHASES } from '@/types'
 import { defaultSimConfig } from '@/vehicle/falcon9'
 import { createRenderer } from './index'
@@ -136,7 +136,7 @@ function fakeAirDensity(altitudeM: number): number {
   return 1.225 * Math.exp(-Math.max(0, altitudeM) / 8500)
 }
 
-function throttleAndEngines(phase: Phase, t: number): { throttle: number; engineCount: 0 | 1 | 3 | 9 } {
+function throttleAndEngines(phase: Phase, t: number): { throttle: number; engineCount: EngineCount } {
   switch (phase) {
     case 'LIFTOFF':
     case 'PITCH_KICK':

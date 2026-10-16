@@ -10,7 +10,7 @@
 import type { DerivedState, GuidanceCommand, GuidanceDebug, RecoveryMode, Vec3, VehicleState } from '@/types'
 import { Q, V, clamp } from '@/core/math'
 import { EARTH, ENTRY_TARGET_SPEED, G0, PHASE_TRIGGERS } from '@/core/constants'
-import { FALCON9, engineThrust } from '@/vehicle/falcon9'
+import { engineThrust, vehicleSpec } from '@/vehicle/spec'
 import type { GuidanceContext } from './predictor'
 
 /**
@@ -220,7 +220,7 @@ export function computeMecoPropellantBudget(derived: DerivedState, ctx: Guidance
   const deltaVBoostback = budgetBoostbackDeltaV(derived, ctx.config.recoveryMode)
   const deltaVEntry = estimateEntryDeltaV(derived, ctx.config.recoveryMode)
   const deltaVTotal = deltaVBoostback + deltaVEntry + LANDING_DELTA_V
-  const ve = FALCON9.stage1.ispVacuum * G0
+  const ve = vehicleSpec(ctx.config.vehicle).engine.ispVacuum * G0
   const f = Math.exp(-deltaVTotal / ve)
   const k = (1 + MECO_MARGIN_FRACTION) * (1 - f)
   const dryMass = ctx.config.dryMass
@@ -356,7 +356,7 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
 
     // ---- 4g 轴向过载限幅 ----
     const pressure = ctx.env.atmosphere(altitude).pressure
-    const perEngineThrust = engineThrust(pressure, ctx.config.thrustScale)
+    const perEngineThrust = engineThrust(vehicleSpec(ctx.config.vehicle), pressure, ctx.config.thrustScale)
     const dragForce = mass * ctx.env.dragAcceleration(altitude, derived.speed, mass)
     const thrustAtThrottle = engineCount * perEngineThrust * throttle
     const axialAccelG = (thrustAtThrottle - dragForce) / mass / G0

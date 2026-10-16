@@ -3,6 +3,7 @@ import { aerodynamics, dragAcceleration, type AeroInput } from './aerodynamics'
 import { atmosphereAt } from './atmosphere'
 import { V, Q, DEG } from '@/core/math'
 import type { MassProperties, AtmosphereState } from '@/types'
+import { FALCON9_SPEC } from '@/vehicle/falcon9'
 
 function baseMassProps(comOffset = 20): MassProperties {
   return { mass: 50_000, comOffset, inertia: { x: 1, y: 1, z: 1 } }
@@ -10,6 +11,7 @@ function baseMassProps(comOffset = 20): MassProperties {
 
 function baseInput(overrides: Partial<AeroInput> = {}): AeroInput {
   return {
+    spec: FALCON9_SPEC,
     rEci: { x: 0, y: 0, z: 0 },
     vAir: { x: 200, y: 0, z: 0 },
     q: Q.identity(),
@@ -38,7 +40,7 @@ describe('aerodynamics：零攻角与 dragAcceleration 交叉验证', () => {
     expect(result.aoa).toBeCloseTo(0, 10)
 
     const accelFromAero = V.length(result.force) / mass
-    const accelDirect = dragAcceleration(altitude, speed, mass)
+    const accelDirect = dragAcceleration(FALCON9_SPEC, altitude, speed, mass)
     expect(accelFromAero).toBeCloseTo(accelDirect, 6)
   })
 
@@ -226,14 +228,14 @@ describe('aerodynamics：着陆腿阻力', () => {
 
 describe('dragAcceleration', () => {
   it('恒为正，随速度增大而增大', () => {
-    const a1 = dragAcceleration(10_000, 100, 30_000)
-    const a2 = dragAcceleration(10_000, 300, 30_000)
+    const a1 = dragAcceleration(FALCON9_SPEC, 10_000, 100, 30_000)
+    const a2 = dragAcceleration(FALCON9_SPEC, 10_000, 300, 30_000)
     expect(a1).toBeGreaterThan(0)
     expect(a2).toBeGreaterThan(a1)
   })
 
   it('质量或速度为零时返回零，不产生 NaN', () => {
-    expect(dragAcceleration(10_000, 0, 30_000)).toBe(0)
-    expect(dragAcceleration(10_000, 100, 0)).toBe(0)
+    expect(dragAcceleration(FALCON9_SPEC, 10_000, 0, 30_000)).toBe(0)
+    expect(dragAcceleration(FALCON9_SPEC, 10_000, 100, 0)).toBe(0)
   })
 })

@@ -14,6 +14,7 @@
 import type { SimConfig } from '@/types'
 import type { CameraMode } from '@/render'
 import type { UiCallbacks, UiSnapshot } from './index'
+import { vehicleSpec } from '@/vehicle/spec'
 import { createChartsPanel } from './charts'
 import { createDecisionLogPanel } from './decisionLog'
 import { createEngineDiagramPanel } from './engineDiagram'
@@ -133,8 +134,9 @@ export function createDrawer(
   settingsPane.appendChild(paramEditorPanel.element)
 
   function update(snapshot: UiSnapshot): void {
-    chartsPanel.update(snapshot.telemetry, snapshot.config.landingEngineCount)
-    engineDiagramPanel.update(snapshot.actuator)
+    const spec = vehicleSpec(snapshot.config.vehicle)
+    chartsPanel.update(snapshot.telemetry, snapshot.config.landingEngineCount, spec)
+    engineDiagramPanel.update(snapshot.actuator, spec)
     decisionLogPanel.update(snapshot.telemetry.decisions())
 
     telemetryPanel.update(snapshot.state, snapshot.derived)

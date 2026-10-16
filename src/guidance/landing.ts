@@ -10,7 +10,7 @@
 
 import type { DerivedState, EnvironmentModel, GuidanceCommand, GuidanceDebug, Vec3, VehicleState } from '@/types'
 import { DEG, V, bisect, clamp, newtonSolve, solveQuarticReal } from '@/core/math'
-import { engineIsp, engineThrust, massFlowRate } from '@/vehicle/falcon9'
+import { engineIsp, engineThrust, massFlowRate, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
 import { attitudeFromEnuThrustDirection, type GuidanceContext } from './predictor'
 
 // ============================================================
@@ -271,6 +271,7 @@ export interface VerticalKinematics {
 }
 
 export interface TouchdownPredictionOptions {
+  spec: VehicleSpec
   engineCount: number
   /** 节流 [throttleMin, 1] */
   throttle: number
@@ -300,8 +301,8 @@ function verticalAccel(
   thrustScale: number,
 ): { a: number; thrust: number; isp: number } {
   const pressure = env.atmosphere(Math.max(h, 0)).pressure
-  const thrust = opts.engineCount * engineThrust(pressure, thrustScale) * opts.throttle
-  const isp = engineIsp(pressure)
+  const thrust = opts.engineCount * engineThrust(opts.spec, pressure, thrustScale) * opts.throttle
+  const isp = engineIsp(opts.spec, pressure)
   const g = env.gravityMagnitude(Math.max(h, 0))
   const dragMag = env.dragAcceleration(Math.max(h, 0), Math.abs(v), m)
   // 阻力恒与运动方向相反：下落（v>0）时阻力向上，需要从下行加速度里减去
@@ -651,6 +652,7 @@ function selectEngineCount(
   speed: number,
   vertical: VerticalKinematics,
   env: EnvironmentModel,
+  spec: VehicleSpec,
   dryMass: number,
   thrustScale: number,
   throttleMin: number,
@@ -674,6 +676,7 @@ function selectEngineCount(
   if (vertical.verticalSpeed <= 0) return 1
 
   const margin1 = predictTouchdownVelocity(vertical, env, {
+    spec,
     engineCount: 1,
     throttle: 1.0,
     dryMass,
@@ -703,6 +706,7 @@ function selectEngineCount(
   // "1 台满推停不住"与"3 台最小会过量"同时成立时唯一能停住的仍是 3 台——
   // 已经被上一条 `margin1 > 0` 无条件放行接管了。
   const threeAtMinThrottle = predictTouchdownVelocity(vertical, env, {
+    spec,
     engineCount: 3,
     throttle: throttleMin,
     dryMass,
@@ -816,12 +820,13 @@ function solveTerminalThrottle(
   vertical: VerticalKinematics,
   env: EnvironmentModel,
   engineCount: 1 | 3,
+  spec: VehicleSpec,
   dryMass: number,
   thrustScale: number,
   throttleMin: number,
 ): { throttle: number; converged: boolean } {
   const residual = (throttle: number): number =>
-    predictTouchdownVelocity(vertical, env, { engineCount, throttle, dryMass, thrustScale }) -
+    predictTouchdownVelocity(vertical, env, { spec, engineCount, throttle, dryMass, thrustScale }) -
     TERMINAL_TARGET_TOUCHDOWN_SPEED
 
   // 已经被顶成上升：predictTouchdownVelocity 会返回 +∞ 哨兵（与"燃料耗尽"同值），
@@ -909,6 +914,7 @@ export interface LandingGuidance {
  */
 
 export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
+  const spec = vehicleSpec(ctx.config.vehicle)
   let prevTGo: number | null = null
   // 供 selectEngineCount 的台数迟滞使用（见 ENGINE_DOWNSHIFT_HYSTERESIS 注释）；
   // null 表示尚未选过台数（本次飞行的第一次 compute() 调用）。
@@ -932,6 +938,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
    */
   function touchdownOptionsFor(engineCount: 1 | 3): TouchdownPredictionOptions {
     return {
+      spec,
       engineCount,
       throttle: 1.0,
       dryMass: ctx.config.dryMass,
@@ -1064,6 +1071,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       speed,
       vertical,
       ctx.env,
+      spec,
       ctx.config.dryMass,
       ctx.config.thrustScale,
       ctx.config.throttleMin,
@@ -1075,7 +1083,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     const gravityMag = ctx.env.gravityMagnitude(altitude)
     const g: Vec3 = { x: 0, y: 0, z: -gravityMag }
     const pressure = ctx.env.atmosphere(altitude).pressure
-    const perEngineThrust = engineThrust(pressure, ctx.config.thrustScale)
+    const perEngineThrust = engineThrust(spec, pressure, ctx.config.thrustScale)
 
     const touchdownOptions = touchdownOptionsFor(engineCount)
     // 与 ignitionMargin() 同一个预测函数，只是这里的引擎台数取本周期真正
@@ -1119,6 +1127,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     // 是"照当前配置继续烧、只是把油门收到最低，会不会已经太多"，不是
     // 点火决策那个更保守的问题。
     const floorMargin = predictTouchdownVelocity(vertical, ctx.env, {
+      spec,
       engineCount,
       throttle: ctx.config.throttleMin,
       dryMass: ctx.config.dryMass,
@@ -1175,6 +1184,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
         vertical,
         ctx.env,
         engineCount,
+        spec,
         ctx.config.dryMass,
         ctx.config.thrustScale,
         ctx.config.throttleMin,

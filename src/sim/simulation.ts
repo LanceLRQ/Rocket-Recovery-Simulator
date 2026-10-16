@@ -46,7 +46,7 @@ import { computeMecoPropellantBudget } from '@/guidance/ascent'
 import { shouldTriggerEntryBurn as triggerEntryBurn } from '@/guidance/entry'
 import { rk2BallisticStep, type BallisticState } from '@/guidance/predictor'
 import { createController, type Controller } from '@/control'
-import { FALCON9 } from '@/vehicle/falcon9'
+import { vehicleSpec } from '@/vehicle/spec'
 import { createActuatorState, updateActuator } from '@/vehicle/actuators'
 import { createStateMachine, evaluateTouchdown, type StateMachine } from '@/vehicle/stateMachine'
 
@@ -132,9 +132,6 @@ const TERMINAL_GUIDANCE_ALTITUDE = 20 // m
 // ============================================================
 // 注入判据与预测轨迹参数
 // ============================================================
-
-/** 排气速度 (m/s)，齐奥尔科夫斯基公式用。 */
-const EXHAUST_VELOCITY = FALCON9.stage1.ispVacuum * G0
 
 /** 必须留给再入与着陆两段的 Δv (m/s)，与 guidance/ascent.ts 的预算口径一致。 */
 const DOWNSTREAM_RESERVE_DELTA_V = 650 + 425
@@ -312,7 +309,10 @@ export function createSimulation(config: SimConfig): Simulation {
     // 燃料闸：返场燃烧不得吃掉再入与着陆的预算。这是独立于制导判据的兜底——
     // 万一落点收敛不了，没有这道闸它会一路烧到推进剂见底、把下游两段彻底饿死，
     // 那样看到的失败原因是"没油了"，真正的病灶反而被掩盖。
-    const reserve = FALCON9.stage1.dryMass * (Math.exp(DOWNSTREAM_RESERVE_DELTA_V / EXHAUST_VELOCITY) - 1)
+    const spec = vehicleSpec(cfg.vehicle)
+    // 排气速度用真空比冲，齐奥尔科夫斯基公式反推所需推进剂
+    const exhaustVelocity = spec.engine.ispVacuum * G0
+    const reserve = spec.dryMass * (Math.exp(DOWNSTREAM_RESERVE_DELTA_V / exhaustVelocity) - 1)
     return state.mProp <= reserve
   }
 
@@ -338,7 +338,7 @@ export function createSimulation(config: SimConfig): Simulation {
   }
 
   function buildOutcome(): FlightOutcome {
-    const verdict = evaluateTouchdown(state, derived)
+    const verdict = evaluateTouchdown(vehicleSpec(cfg.vehicle), state, derived)
     const horizontalSpeed = Math.hypot(derived.enuVelocity.x, derived.enuVelocity.y)
     const targetMiss = Math.hypot(derived.enuPosition.x, derived.enuPosition.y)
     return {

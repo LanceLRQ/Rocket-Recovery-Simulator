@@ -12,7 +12,7 @@
  */
 
 import * as THREE from 'three'
-import type { ActuatorState, DerivedState } from '@/types'
+import type { ActuatorState, DerivedState, EngineCount } from '@/types'
 import { ATMOSPHERE } from '@/core/constants'
 import { clamp, lerp } from '@/core/math'
 import type { RocketModel } from './rocket'
@@ -36,7 +36,7 @@ const ENGINE_LIGHT_INTENSITY = 1500
 const ENGINE_LIGHT_RANGE_M = 600
 
 /** 发动机点火台数 -> 参与点火的发动机索引（0 = 中心机，1~8 = 外圈八台）。 */
-export function firingEngineIndices(count: 0 | 1 | 3 | 9): number[] {
+export function firingEngineIndices(count: EngineCount): number[] {
   switch (count) {
     case 0:
       return []
@@ -44,13 +44,13 @@ export function firingEngineIndices(count: 0 | 1 | 3 | 9): number[] {
       return [0]
     case 3:
       return [0, 1, 5] // 中心机 + 对称两台（docs/02 §2 "3 台点火"）
-    case 9:
+    default:
       return Array.from({ length: 9 }, (_, i) => i)
   }
 }
 
 /** 单台尾焰的亮度系数：台数越多单台越暗（加色叠加会把总亮度推得过高）。 */
-export function perEngineIntensity(count: 0 | 1 | 3 | 9): number {
+export function perEngineIntensity(count: EngineCount): number {
   return count === 9 ? 0.55 : count === 3 ? 0.8 : 1
 }
 

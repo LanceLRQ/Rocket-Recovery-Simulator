@@ -2,18 +2,19 @@
  * Merlin 发动机作动器动力学：节流响应、点火/关机斜坡、TVC 摆角响应。
  * 对应 docs/03-guidance-control-algorithms.md 第 8.2 节。
  *
- * 只建模执行机构的动态响应，不涉及推力/流量的物理换算（那是 falcon9.ts 与
+ * 只建模执行机构的动态响应，不涉及推力/流量的物理换算（那是 spec.ts 与
  * physics 层的职责）。
  */
 
+import type { EngineCount } from '@/types'
 import { clamp } from '@/core/math'
-import { FALCON9 } from './falcon9'
+import { isValidEngineCount, type VehicleSpec } from './spec'
 
 export interface EngineActuatorState {
   /** 实际节流 [0, 1]。点火/关机斜坡期间可低于 throttleMin */
   throttleActual: number
   /** 实际点火台数。与 ActuatorState.enginesFiring 同域 */
-  enginesFiring: 0 | 1 | 3 | 9
+  enginesFiring: EngineCount
   /** TVC 实际俯仰摆角 (rad) */
   gimbalPitch: number
   /** TVC 实际偏航摆角 (rad) */
@@ -22,7 +23,7 @@ export interface EngineActuatorState {
 
 export interface EngineCommand {
   throttle: number
-  engineCount: 0 | 1 | 3 | 9
+  engineCount: EngineCount
   gimbalPitch: number
   gimbalYaw: number
 }
@@ -46,13 +47,17 @@ export function updateEngine(
   current: EngineActuatorState,
   cmd: EngineCommand,
   dt: number,
-  throttleMin: number = FALCON9.stage1.throttleMin,
+  spec: VehicleSpec,
+  throttleMin: number = spec.engine.throttleMin,
 ): EngineActuatorState {
-  const { throttleTau, throttleRate, ignitionDelay, shutdownDelay, gimbalMax, gimbalTau, gimbalRate } =
-    FALCON9.stage1
+  // 非法台数是上游的逻辑错误（制导/控制给出了该箭型没有的点火组合），不静默钳位
+  if (!isValidEngineCount(spec, cmd.engineCount)) {
+    throw new Error(`${spec.id} 不支持 ${cmd.engineCount} 台点火，合法取值 ${spec.engineCounts.join('/')}`)
+  }
+  const { throttleTau, throttleRate, ignitionDelay, shutdownDelay, gimbalMax, gimbalTau, gimbalRate } = spec.engine
 
   let throttleActual: number
-  let enginesFiring: 0 | 1 | 3 | 9
+  let enginesFiring: EngineCount
 
   if (cmd.engineCount > 0 && current.enginesFiring === 0) {
     // 点火斜坡：从零线性爬升到节流下限，尚未达到下限前不进入正常滞后跟踪

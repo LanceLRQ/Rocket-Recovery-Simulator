@@ -9,12 +9,12 @@
 import type { DerivedState, GuidanceCommand, GuidanceDebug, Vec3, VehicleState } from '@/types'
 import { DEG, Q, V, clamp } from '@/core/math'
 import { bodyAeroMoment, gridfinDeflectionsForMoment } from '@/vehicle/aeroModel'
-import { FALCON9, normalForceCoefficient } from '@/vehicle/falcon9'
+import { normalForceCoefficient, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
 import { attitudeFromEnuThrustDirection, predictImpactPoint, type GuidanceContext } from './predictor'
 import { createLandingGuidance, type LandingGuidance } from './landing'
 
 const AOA_MAX = 20 * DEG // docs/03 4.1 节
-const CN_MAX = normalForceCoefficient(AOA_MAX) // 复用 vehicle/falcon9.ts 已实现的 CN(α)
+const CN_MAX = normalForceCoefficient(AOA_MAX) // 复用 vehicle/spec.ts 已实现的 CN(α)
 
 /**
  * 期望横向加速度：比例导引 + 阻尼（docs/03 4.1 节）。
@@ -111,11 +111,16 @@ const TRIM_DEPLOY_RATIO = 1
  * 力矩模型的精确逆——符号与系数不可能与物理层走样，这是本前馈唯一安全的构造
  * 方式（开环注入的符号错误会主动把箭体推离指令攻角，且动压越高错得越狠）。
  */
-export function trimGridfinDeflections(vAirBodyCmd: Vec3, mach: number, comOffset: number): GridfinAllocation {
-  const restoring = bodyAeroMoment(vAirBodyCmd, mach, TRIM_REFERENCE_Q, comOffset)
-  const raw = gridfinDeflectionsForMoment(V.negate(restoring), TRIM_REFERENCE_Q, TRIM_DEPLOY_RATIO)
+export function trimGridfinDeflections(
+  spec: VehicleSpec,
+  vAirBodyCmd: Vec3,
+  mach: number,
+  comOffset: number,
+): GridfinAllocation {
+  const restoring = bodyAeroMoment(spec, vAirBodyCmd, mach, TRIM_REFERENCE_Q, comOffset)
+  const raw = gridfinDeflectionsForMoment(spec, V.negate(restoring), TRIM_REFERENCE_Q, TRIM_DEPLOY_RATIO)
 
-  const maxDeflect = FALCON9.gridFin.maxDeflect
+  const maxDeflect = spec.gridFin.maxDeflect
   const maxAbs = Math.max(Math.abs(raw[0]), Math.abs(raw[1]), Math.abs(raw[2]), Math.abs(raw[3]))
   const saturated = maxAbs > maxDeflect
   // 整组等比缩放而非逐片钳位：4 片偏角是一个力矩矢量的分解，逐片钳位会扭转
@@ -133,6 +138,7 @@ export interface AeroDescentGuidance {
 }
 
 export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuidance {
+  const spec = vehicleSpec(ctx.config.vehicle)
   const landing: LandingGuidance = createLandingGuidance(ctx)
 
   function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
@@ -150,7 +156,7 @@ export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuid
     const vLateral = V.create(v.x, v.y, 0)
     let aLatCmd = computeLateralAccelCommand(e, vLateral, tGo, ctx.config.gains.aeroKp, ctx.config.gains.aeroKd)
 
-    const refArea = FALCON9.gridFin.count * FALCON9.gridFin.area
+    const refArea = spec.gridFin.count * spec.gridFin.area
     const aLatMax = (q * refArea * CN_MAX) / mass
     const aLatMagRaw = V.length(aLatCmd)
     // clampMagnitude 对 maxLen=0 也正确处理（退化为零矢量）——q̄ 过低时栅格翼
@@ -189,7 +195,7 @@ export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuid
     // 阶段 4 之前的事实。补上 `EnvironmentModel.wind` 之后两处一并改掉了；
     // 若再看到哪里拿对地速度当 vAir 用，那就是漏改。
     const vAirBodyCmd = Q.rotateInverse(qCmd, ctx.frames.enuVectorToEci(vAir, ctx.targetSite, state.t))
-    const allocation = trimGridfinDeflections(vAirBodyCmd, derived.mach, derived.comOffset)
+    const allocation = trimGridfinDeflections(spec, vAirBodyCmd, derived.mach, derived.comOffset)
     if (allocation.saturated) saturated.push('gridfin_limit')
 
     const ignitionMargin = landing.ignitionMargin(derived)
