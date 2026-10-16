@@ -19,6 +19,7 @@ function sample(phase: Phase, t = 0, position = { x: 0, y: 0, z: 0 }): { state: 
   }
   const derived: DerivedState = {
     altitude: position.z,
+    terminalHeight: position.z,
     downrange: 0,
     speed: 0,
     groundSpeed: 0,

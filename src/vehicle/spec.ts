@@ -13,10 +13,16 @@ import type { VehicleId } from '@/types'
 import { G0, ATMOSPHERE } from '@/core/constants'
 import { interpolateTable } from '@/core/math'
 import { FALCON9_SPEC } from './falcon9'
+import { SUPER_HEAVY_SPEC } from './superHeavy'
 
 export interface EngineSpec {
   /** 总台数 */
   count: number
+  /**
+   * 可摆动的台数。点火台数超过它时只有这么多台参与 TVC（超重外环 20 台固定），
+   * 其余推力沿箭体轴线。猎鹰 9 号全部可摆。
+   */
+  gimballedCount: number
   /** 单台海平面推力 (N) */
   thrustSeaLevel: number
   /** 单台真空推力 (N) */
@@ -57,6 +63,22 @@ export interface GridFinSpec {
   deployDuration: number
   /** 升力线斜率 (1/rad) */
   liftSlope: number
+  /**
+   * 展开后单片的阻力系数（以单片面积为参考）。阻力沿来流方向，不沿箭体轴线。
+   *
+   * 猎鹰 9 号的栅格翼小（单片 1.8 m²），这份阻力已含在箭体阻力表里，不填。超重 3 片
+   * 合计 60 m²，与箭体截面同量级，必须单列：折进箭体轴向系数会让轴向力在攻角下的
+   * 侧分量压过法向力，气动下降段的转向方向整个反过来（docs/13 §7.4）。
+   */
+  dragCoefficient?: number
+  /**
+   * 各片在箭体横截面内的方位角 (rad)，自 BODY +Y 轴起向 +Z 量。
+   *
+   * 不填表示猎鹰 9 号的 4 片 X 形布局，走 `vehicle/aeroModel.ts` 里的原始公式；
+   * 填了就按均布 N 片的通用分配（docs/13 §7.4）。两条路径在 4 片时数学等价，
+   * 但运算次序不同，猎鹰 9 号保留原公式才能逐位复现金标准。
+   */
+  azimuths?: readonly number[]
 }
 
 export interface RcsSpec {
@@ -88,6 +110,19 @@ export interface UpperStageSpec {
   ispVacuum: number
   propellantMass: number
   dryMass: number
+}
+
+/** 各飞行段的点火台数，取值必须在 `engineCounts` 里。 */
+export interface EngineUsage {
+  ascent: number
+  /** 级间分离后的翻转机动：少量机低节流点火，借 TVC 出力矩 */
+  flip: number
+  boostback: number
+  entry: number
+  /** 着陆段末段台数（猎鹰 1 台、超重 3 台） */
+  landingLow: number
+  /** 着陆段高速段台数（猎鹰 3 台、超重 13 台） */
+  landingHigh: number
 }
 
 /** 气动系数表：按马赫数线性插值，横坐标升序。 */
@@ -122,6 +157,12 @@ export interface VehicleSpec {
   engine: EngineSpec
   /** 合法的点火台数（不含 0），从多到少 */
   engineCounts: readonly number[]
+  engineUsage: EngineUsage
+  /**
+   * 发动机排布，供界面示意图使用：由内到外各环的相对半径（0 = 中心，1 = 最外环）与台数。
+   * 台次按环序编号，与渲染层尾焰挂点的顺序一致——点火 N 台即前 N 台。
+   */
+  engineLayout: readonly { radius: number; count: number }[]
   gridFin: GridFinSpec
   rcs: RcsSpec
   landingLegs: LandingLegSpec
@@ -129,10 +170,13 @@ export interface VehicleSpec {
   /** 整流罩与载荷的合计质量 (kg)，分离时随上面级一并移除 */
   payloadMass: number
   aero: AeroTableSpec
+  /** 捕获销距箭底的高度 (m)，塔臂捕获的箭型才有（docs/13 §3.2） */
+  catchPinHeight?: number
 }
 
 const SPECS: Record<VehicleId, VehicleSpec> = {
   FALCON9: FALCON9_SPEC,
+  SUPER_HEAVY: SUPER_HEAVY_SPEC,
 }
 
 export function vehicleSpec(id: VehicleId): VehicleSpec {

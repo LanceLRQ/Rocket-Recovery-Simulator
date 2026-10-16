@@ -17,7 +17,6 @@ import {
   type ImpactPrediction,
 } from './predictor'
 
-const ENGINE_COUNT = 3
 const BURN_STEP_DT = 0.2
 const TARGET_ALTITUDE = 40_000 // m，docs/03 第 3 节
 export const ENTRY_TRIGGER_ALTITUDE = 70_000 // m
@@ -53,7 +52,7 @@ function simulateEntryBurn(
     const dt = Math.min(BURN_STEP_DT, remaining)
     const altitude = Math.max(0, pos.z)
     const pressure = ctx.env.atmosphere(altitude).pressure
-    const thrust = ENGINE_COUNT * engineThrust(spec, pressure, ctx.config.thrustScale)
+    const thrust = spec.engineUsage.entry * engineThrust(spec, pressure, ctx.config.thrustScale)
     const isp = engineIsp(spec, pressure)
     const g = ctx.env.gravityMagnitude(altitude)
     // 阻力沿气流相对速度（见 predictor.ts ballisticAccel 的说明）。
@@ -310,7 +309,7 @@ export function createEntryGuidance(ctx: GuidanceContext): EntryGuidance {
       phase: 'ENTRY_BURN',
       aCmd: V.zero(),
       qCmd,
-      engineCount: burning ? 3 : 0,
+      engineCount: burning ? vehicleSpec(ctx.config.vehicle).engineUsage.entry : 0,
       throttle: burning ? 1.0 : 0,
       debug,
     }

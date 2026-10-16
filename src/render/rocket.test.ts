@@ -72,6 +72,7 @@ function makeDerivedState(overrides: Partial<DerivedState> = {}): DerivedState {
     comOffset: 15,
     inertia: { x: 1, y: 1, z: 1 },
     ...overrides,
+    terminalHeight: overrides.terminalHeight ?? overrides.altitude ?? 3,
   }
 }
 

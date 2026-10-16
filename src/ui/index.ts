@@ -66,6 +66,11 @@ export interface UiSnapshot {
 export interface UiCallbacks {
   /** 参数编辑器改动。增益与倍速即时生效，recoveryMode 由 Simulation 自行触发重置 */
   onConfigChange(patch: Partial<SimConfig>): void
+  /**
+   * 切换任务（docs/13 §4.1）：传入新任务的整套配置。箭型、站点都可能变，装配层要重置
+   * 仿真并重建布景与箭体模型，不能当作普通补丁打进去。
+   */
+  onMissionChange(config: SimConfig): void
   onReset(): void
   onTogglePause(): void
   /** 单步推进一小段仿真时间（controlBar.STEP_SECONDS）。仅在暂停时可触发。 */
@@ -101,6 +106,12 @@ export interface UiRoot {
   /** 每个渲染帧调用一次。必须是幂等的纯展示更新，不得有副作用。 */
   update(snapshot: UiSnapshot): void
   dispose(): void
+}
+
+/** 左上角任务名，随箭型切换 */
+const TASK_NAMES: Record<SimConfig['vehicle'], string> = {
+  FALCON9: 'FALCON 9 · BOOSTER RECOVERY',
+  SUPER_HEAVY: 'SUPER HEAVY · TOWER CATCH',
 }
 
 /** 阶段计数排除 FAILED——它是异常终态，不是标称时间线上的第 N 步。 */
@@ -144,7 +155,7 @@ export function createUi(
   root.appendChild(top)
 
   const taskName = el('span', 'ui-top__mission')
-  taskName.textContent = 'FALCON 9 · BOOSTER RECOVERY'
+  taskName.textContent = TASK_NAMES[initialConfig.vehicle]
   top.appendChild(taskName)
 
   const phaseCounter = el('span', 'ui-top__count')
@@ -216,6 +227,7 @@ export function createUi(
     '3': 'PAD',
     '4': 'ORBIT',
     '5': 'SPLIT',
+    '6': 'TOWER',
   }
 
   // ---- 弧形事件轴（B） ----
@@ -306,6 +318,7 @@ export function createUi(
   window.addEventListener('resize', onResize)
 
   function update(snapshot: UiSnapshot): void {
+    taskName.textContent = TASK_NAMES[snapshot.config.vehicle]
     // "尚未起跑"是派生的，不是仿真层的状态位：还在发射台上且仿真时间为零。
     // 单步过一次之后 t > 0，此后就是"已暂停"而非"待发射"。
     const atStart = snapshot.state.phase === 'PRELAUNCH' && snapshot.state.t === 0

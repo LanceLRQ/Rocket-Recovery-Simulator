@@ -53,10 +53,28 @@ export const ASDS_ARC_PHASES = [
   'TOUCHDOWN',
 ] as const satisfies readonly Phase[]
 
-export type ArcPhase = (typeof RTLS_ARC_PHASES)[number] | (typeof ASDS_ARC_PHASES)[number]
+/**
+ * 超重塔臂捕获弧上展示的节点（docs/13 §4.3）。热分离是超重的标志性事件，单列；不打
+ * 再入点火，没有 ENTRY_BURN；终局是 CATCH 而不是 TOUCHDOWN。
+ */
+export const CATCH_ARC_PHASES = [
+  'LIFTOFF',
+  'MECO',
+  'HOT_STAGING',
+  'BOOSTBACK',
+  'AERO_DESCENT',
+  'LANDING_BURN',
+  'CATCH',
+] as const satisfies readonly Phase[]
+
+export type ArcPhase =
+  | (typeof RTLS_ARC_PHASES)[number]
+  | (typeof ASDS_ARC_PHASES)[number]
+  | (typeof CATCH_ARC_PHASES)[number]
 
 /** 按回收剖面取该剖面实际会经过的节点集合与顺序。 */
 export function arcPhasesFor(recoveryMode: RecoveryMode): readonly ArcPhase[] {
+  if (recoveryMode === 'TOWER_CATCH') return CATCH_ARC_PHASES
   return recoveryMode === 'ASDS' ? ASDS_ARC_PHASES : RTLS_ARC_PHASES
 }
 
@@ -69,6 +87,8 @@ const ARC_LABELS: Record<ArcPhase, string> = {
   AERO_DESCENT: 'AERO',
   LANDING_BURN: 'LANDING',
   TOUCHDOWN: 'TOUCHDOWN',
+  HOT_STAGING: 'STAGING',
+  CATCH: 'CATCH',
 }
 
 /**
@@ -129,6 +149,23 @@ const ASDS_NOMINAL: Record<(typeof ASDS_ARC_PHASES)[number], number> = {
 }
 
 /**
+ * 超重塔臂捕获标称 T+ (s)。
+ *
+ * 来源：`superHeavyCatchConfig()`（`src/vehicle/superHeavy.ts`，未加风扰）跑一次完整
+ * 仿真。判决 CAUGHT：偏差 0.28 m、竖速 0.69 m/s、横速 0.06 m/s，捕获时余料 32.6 t；
+ * 滑车下放 15 s 后于 T+511.19 停机。
+ */
+const CATCH_NOMINAL: Record<(typeof CATCH_ARC_PHASES)[number], number> = {
+  LIFTOFF: 0,
+  MECO: 125.56,
+  HOT_STAGING: 132.57,
+  BOOSTBACK: 152.41,
+  AERO_DESCENT: 419.35,
+  LANDING_BURN: 461.33,
+  CATCH: 496.19,
+}
+
+/**
  * 「标称表未过期」回归测试的容差 (s)。理由见 nominalTimeline.test.ts 里对应
  * 用例的注释：仿真是确定性的，这里防的是"整定漂移几十秒但表没更新"，不是
  * 逐次运行的随机噪声。
@@ -156,7 +193,7 @@ export function mergeTimeline(
   recoveryMode: RecoveryMode,
 ): ArcNode[] {
   const phases = arcPhasesFor(recoveryMode)
-  const nominal = recoveryMode === 'ASDS' ? ASDS_NOMINAL : RTLS_NOMINAL
+  const nominal = recoveryMode === 'TOWER_CATCH' ? CATCH_NOMINAL : recoveryMode === 'ASDS' ? ASDS_NOMINAL : RTLS_NOMINAL
   const actualByPhase = new Map<Phase, number>()
   for (const event of events) {
     if (!actualByPhase.has(event.phase)) actualByPhase.set(event.phase, event.t)

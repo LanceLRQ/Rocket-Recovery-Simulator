@@ -6,11 +6,12 @@
  * 回传给装配层，由装配层决定如何应用（例如 recoveryMode 触发的重置）。
  */
 
-import type { RecoveryMode, SimConfig } from '@/types'
+import type { MissionId, SimConfig } from '@/types'
 import type { CameraMode } from '@/render'
 import type { UiCallbacks } from './index'
 import { DEG } from '@/core/math'
 import { SITES } from '@/core/constants'
+import { missionConfig, missionOf } from '@/vehicle/missions'
 
 export interface ParamEditorPanel {
   element: HTMLElement
@@ -142,9 +143,10 @@ function addCheckbox(
   return input
 }
 
-const RECOVERY_OPTIONS: ReadonlyArray<{ value: RecoveryMode; label: string }> = [
-  { value: 'RTLS', label: '返场着陆 (RTLS)' },
-  { value: 'ASDS', label: '海上驳船 (ASDS)' },
+const MISSION_OPTIONS: ReadonlyArray<{ value: MissionId; label: string }> = [
+  { value: 'F9_RTLS', label: '猎鹰 9 号 · 返场着陆 (RTLS)' },
+  { value: 'F9_ASDS', label: '猎鹰 9 号 · 海上驳船 (ASDS)' },
+  { value: 'SH_CATCH', label: '超重助推器 · 塔臂捕获' },
 ]
 
 const LANDING_ENGINE_OPTIONS: ReadonlyArray<{ value: '1' | '3'; label: string }> = [
@@ -159,6 +161,15 @@ const CAMERA_OPTIONS: ReadonlyArray<{ value: CameraMode; label: string }> = [
   { value: 'ORBIT', label: '自由环绕' },
   { value: 'SPLIT', label: '分屏' },
 ]
+
+/** 星舰基地才有的塔顶机位（没有塔的布景选它会回落到地面机位） */
+const TOWER_CAMERA_OPTION: { value: CameraMode; label: string } = { value: 'TOWER', label: '塔顶机位' }
+
+/** 箭型相关控件的取值范围 */
+const VEHICLE_RANGES = {
+  FALCON9: { dryMass: { min: 15_000, max: 35_000, step: 100 }, payload: { min: 0, max: 23_000, step: 500 } },
+  SUPER_HEAVY: { dryMass: { min: 200_000, max: 300_000, step: 1_000 }, payload: { min: 0, max: 100_000, step: 1_000 } },
+} as const
 
 export function createParamEditorPanel(
   initialConfig: SimConfig,
@@ -184,196 +195,236 @@ export function createParamEditorPanel(
     callbacks.onConfigChange(patch)
   }
 
-  addSelect(body, '回收剖面', RECOVERY_OPTIONS, config.recoveryMode, (value) => {
-    emit({ recoveryMode: value })
-    // syncDroneRow 声明在下方（函数声明提升，回调实际执行时其闭包变量早已就绪）：
-    // 驳船那一行只对 ASDS 有意义，切剖面时要跟着显隐。
-    syncDroneRow()
-  })
+  // 机位与夜间模式跨任务保留：重建面板时按当前值回填，不随任务重置
+  let cameraMode: CameraMode = 'CHASE'
+  let nightMode = false
+  let cameraSelect: HTMLSelectElement | null = null
 
-  addSelect(body, '着陆发动机台数', LANDING_ENGINE_OPTIONS, config.landingEngineCount === 3 ? '3' : '1', (value) => {
-    emit({ landingEngineCount: value === '3' ? 3 : 1 })
-  })
-
-  addRange(
-    body,
-    '节流下限',
-    { min: 0.3, max: 0.7, step: 0.01, initial: config.throttleMin, format: (v) => `${Math.round(v * 100)}%` },
-    (value) => emit({ throttleMin: value }),
-  )
-
-  addNumber(body, '一级干质量 (kg)', { min: 15_000, max: 35_000, step: 100, initial: config.dryMass }, (value) => {
-    emit({ dryMass: value })
-  })
-
-  addRange(
-    body,
-    '推力偏差系数',
-    { min: 0.8, max: 1.2, step: 0.01, initial: config.thrustScale, format: (v) => v.toFixed(2) },
-    (value) => emit({ thrustScale: value }),
-  )
-
-  const windSpeedControl = addRange(
-    body,
-    '地面风速 (m/s)',
-    { min: 0, max: 30, step: 0.5, initial: config.windSpeed, format: (v) => v.toFixed(1) },
-    (value) => emit({ windSpeed: value }),
-  )
-  windSpeedControl.input.disabled = !config.windEnabled
-
-  addCheckbox(body, '启用风场扰动', config.windEnabled, (checked) => {
-    windSpeedControl.input.disabled = !checked
-    emit({ windEnabled: checked })
-  })
-
-  addCheckbox(body, '启用 J2 摄动', config.j2Enabled, (checked) => {
-    emit({ j2Enabled: checked })
-  })
-
-  // 倍速与飞行控制（开始/暂停/单步/重跑）都在顶部控制栏，此处不再重复放一份——
-  // 同一个量两处控件各持一份镜像，改其中一个另一个就显示错值。
-
-  // ---- 任务剖面 ----
-  // 决定"往哪飞、带多重"，与下面"上升段弹道整定"决定的"飞多平"正交。
-  body.appendChild(el('div', 'ui-paramEditor__subheading', '任务剖面（重跑后生效）'))
-
-  addRange(
-    body,
-    '发射方位角',
-    {
-      min: 0,
-      max: 359,
-      step: 1,
-      initial: config.launchAzimuth / DEG,
-      // 正北 0、顺时针为正的标准航向约定；同时标出方位便于对照。
-      format: (v) => `${v.toFixed(0)}° ${['北', '东北', '东', '东南', '南', '西南', '西', '西北'][Math.round(v / 45) % 8]}`,
-    },
-    (value) => emit({ launchAzimuth: value * DEG }),
-  )
-
-  addNumber(body, '载荷质量 (kg)', { min: 0, max: 23_000, step: 500, initial: config.payloadMass }, (value) => {
-    emit({ payloadMass: value })
-  })
-
-  // ---- 驳船布放 ----
-  // 只对 ASDS 有意义：LZ-1 是真实固定设施，驳船则按每次任务的弹道布放。
-  const droneWrap = field(body, '驳船布放')
-  const droneStatus = el('div', 'ui-field__value')
-  const droneButton = el('button', 'ui-button', '按弹道解算位置')
-  droneButton.type = 'button'
-  droneWrap.appendChild(droneStatus)
-  droneWrap.appendChild(droneButton)
-
-  function describeDroneSite(): string {
-    const site = config.droneShipSite
-    if (!site) return '固定默认位置（未按弹道布放）'
-    // 预置解要与"本次真解出来的"区分开：`SITES.droneShipSolved` 只对默认参数
-    // 成立，用户改了质量/推力/增益或开了风之后它就失配了，而面板上一串坐标
-    // 看不出这个差别。按引用判等即可——它是 `as const` 冻结对象，任何解算
-    // 结果都是 `offsetSite` 新建的对象，不会误命中。
-    if (site === SITES.droneShipSolved) {
-      return `${site.latitude.toFixed(3)}°, ${site.longitude.toFixed(3)}°（默认参数的预置解）`
-    }
-    return `${site.latitude.toFixed(3)}°, ${site.longitude.toFixed(3)}°`
-  }
-
-  function syncDroneRow(): void {
-    const isAsds = config.recoveryMode === 'ASDS'
-    droneWrap.hidden = !isAsds
-    droneButton.disabled = !isAsds
-    droneStatus.textContent = describeDroneSite()
-  }
-
-  droneButton.addEventListener('click', () => {
-    // 解算是同步的、要跑数次全流程仿真（约 4.5 s）。先禁用按钮并改文案，再让出
-    // 一帧给浏览器绘制，否则用户只会看到整页无响应——把"卡住"和"在算"区分开。
-    droneButton.disabled = true
-    droneStatus.textContent = '解算中…（数秒）'
-    requestAnimationFrame(() => {
-      const result = callbacks.onSolveDroneShipPlacement()
-      config = { ...config, droneShipSite: result.site }
-      // 三种结局要分开说，因为它们对用户的含义完全不同：
-      //   收敛   —— 达标了
-      //   停滞   —— 触到残差地板（制导稳态偏差，docs/06 E70），解**可用**且已是
-      //             全程最优，再解也不会更好。残差是米级，按 km 显示会变成
-      //             "0.0 km"，还会被"未收敛"三个字误导成失败。
-      //   未收敛 —— 迭代次数用尽，残差通常还是公里级，解不可用。
-      const where = describeDroneSite()
-      if (result.converged) {
-        droneStatus.textContent = `${where}（残差 ${result.residual.toFixed(0)} m）`
-      } else if (result.stalled) {
-        droneStatus.textContent = `${where}（已达残差地板 ${result.residual.toFixed(1)} m）`
-      } else {
-        droneStatus.textContent = `${where}（未收敛，残差 ${(result.residual / 1000).toFixed(1)} km）`
-      }
-      droneButton.disabled = config.recoveryMode !== 'ASDS'
+  function build(): void {
+    body.replaceChildren()
+    // 切任务 = 换一整套默认配置（箭型、站点、增益、初值），仿真与布景都要重建，面板也按
+    // 新任务重建控件——各控件的取值范围随箭型相差一个量级（干重 25 t 对 250 t）。
+    // 倍速是播放偏好，不随任务重置。
+    addSelect(body, '任务', MISSION_OPTIONS, missionOf(config), (value) => {
+      const next = { ...missionConfig(value), timeScale: config.timeScale }
+      config = next
+      callbacks.onMissionChange(next)
+      build()
     })
-  })
 
-  syncDroneRow()
+    const isFalcon = config.vehicle === 'FALCON9'
+    const ranges = VEHICLE_RANGES[config.vehicle]
 
-  // ---- 上升段弹道整定 ----
-  // 这两个门限决定 MECO 时的飞行路径角、高度与余料，是上升段弹道形状的主控参数。
-  // 改动只在下次飞行生效（本次飞行的 PITCH_KICK 阶段可能已经过去），点重跑即可。
-  const ascentHeader = el('div', 'ui-paramEditor__subheading', '上升段弹道（重跑后生效）')
-  body.appendChild(ascentHeader)
-
-  addRange(
-    body,
-    'Pitch Kick 偏置',
-    { min: 1, max: 15, step: 0.5, initial: config.pitchKickAngle / DEG, format: (v) => `${v.toFixed(1)}°` },
-    (value) => emit({ pitchKickAngle: value * DEG }),
-  )
-
-  addRange(
-    body,
-    '引力转弯触发',
-    { min: 1, max: 25, step: 0.5, initial: config.gravityTurnTrigger / DEG, format: (v) => `${v.toFixed(1)}°` },
-    (value) => emit({ gravityTurnTrigger: value * DEG }),
-  )
-
-  const gainsHeader = el('div', 'ui-paramEditor__subheading', '姿态控制增益（default，实时生效）')
-  body.appendChild(gainsHeader)
-
-  addRange(
-    body,
-    '比例增益 Kp',
-    { min: 0, max: 10, step: 0.1, initial: config.gains.attitudeKp.default, format: (v) => v.toFixed(1) },
-    (value) => {
-      emit({
-        gains: {
-          ...config.gains,
-          attitudeKp: { ...config.gains.attitudeKp, default: value },
-        },
+    // 超重固定走 13 → 3 两档（docs/13 §7.5），台数下拉只对猎鹰 9 号有意义
+    if (isFalcon) {
+      addSelect(body, '着陆发动机台数', LANDING_ENGINE_OPTIONS, config.landingEngineCount === 3 ? '3' : '1', (value) => {
+        emit({ landingEngineCount: value === '3' ? 3 : 1 })
       })
-    },
-  )
+    }
 
-  addRange(
-    body,
-    '微分增益 Kd',
-    { min: 0, max: 15, step: 0.1, initial: config.gains.attitudeKd.default, format: (v) => v.toFixed(1) },
-    (value) => {
-      emit({
-        gains: {
-          ...config.gains,
-          attitudeKd: { ...config.gains.attitudeKd, default: value },
-        },
+    addRange(
+      body,
+      '节流下限',
+      { min: 0.3, max: 0.7, step: 0.01, initial: config.throttleMin, format: (v) => `${Math.round(v * 100)}%` },
+      (value) => emit({ throttleMin: value }),
+    )
+
+    addNumber(body, isFalcon ? '一级干质量 (kg)' : '助推器干质量 (kg)', { ...ranges.dryMass, initial: config.dryMass }, (value) => {
+      emit({ dryMass: value })
+    })
+
+    addRange(
+      body,
+      '推力偏差系数',
+      { min: 0.8, max: 1.2, step: 0.01, initial: config.thrustScale, format: (v) => v.toFixed(2) },
+      (value) => emit({ thrustScale: value }),
+    )
+
+    const windSpeedControl = addRange(
+      body,
+      '地面风速 (m/s)',
+      { min: 0, max: 30, step: 0.5, initial: config.windSpeed, format: (v) => v.toFixed(1) },
+      (value) => emit({ windSpeed: value }),
+    )
+    windSpeedControl.input.disabled = !config.windEnabled
+
+    addCheckbox(body, '启用风场扰动', config.windEnabled, (checked) => {
+      windSpeedControl.input.disabled = !checked
+      emit({ windEnabled: checked })
+    })
+
+    addCheckbox(body, '启用 J2 摄动', config.j2Enabled, (checked) => {
+      emit({ j2Enabled: checked })
+    })
+
+    // 倍速与飞行控制（开始/暂停/单步/重跑）都在顶部控制栏，此处不再重复放一份——
+    // 同一个量两处控件各持一份镜像，改其中一个另一个就显示错值。
+
+    // ---- 任务剖面 ----
+    // 决定"往哪飞、带多重"，与下面"上升段弹道整定"决定的"飞多平"正交。
+    body.appendChild(el('div', 'ui-paramEditor__subheading', '任务剖面（重跑后生效）'))
+
+    addRange(
+      body,
+      '发射方位角',
+      {
+        min: 0,
+        max: 359,
+        step: 1,
+        initial: config.launchAzimuth / DEG,
+        // 正北 0、顺时针为正的标准航向约定；同时标出方位便于对照。
+        format: (v) => `${v.toFixed(0)}° ${['北', '东北', '东', '东南', '南', '西南', '西', '西北'][Math.round(v / 45) % 8]}`,
+      },
+      (value) => emit({ launchAzimuth: value * DEG }),
+    )
+
+    addNumber(body, '载荷质量 (kg)', { ...ranges.payload, initial: config.payloadMass }, (value) => {
+      emit({ payloadMass: value })
+    })
+
+    // ---- 塔臂捕获（docs/13 §7.5、§7.6.4）----
+    if (config.recoveryMode === 'TOWER_CATCH') {
+      body.appendChild(el('div', 'ui-paramEditor__subheading', '塔臂捕获（重跑后生效）'))
+      addRange(
+        body,
+        '13 → 3 台切换速度',
+        { min: 40, max: 80, step: 1, initial: config.catchSwitchSpeed, format: (v) => `${v.toFixed(0)} m/s` },
+        (value) => emit({ catchSwitchSpeed: value }),
+      )
+      addRange(
+        body,
+        '偏置横移距离',
+        { min: 0, max: 40, step: 1, initial: config.catchDivertOffset, format: (v) => (v === 0 ? '关闭' : `${v.toFixed(0)} m`) },
+        (value) => emit({ catchDivertOffset: value }),
+      )
+    }
+
+    // ---- 驳船布放 ----
+    // 只对 ASDS 有意义：LZ-1 是真实固定设施，驳船则按每次任务的弹道布放。
+    const droneWrap = field(body, '驳船布放')
+    const droneStatus = el('div', 'ui-field__value')
+    const droneButton = el('button', 'ui-button', '按弹道解算位置')
+    droneButton.type = 'button'
+    droneWrap.appendChild(droneStatus)
+    droneWrap.appendChild(droneButton)
+
+    function describeDroneSite(): string {
+      const site = config.droneShipSite
+      if (!site) return '固定默认位置（未按弹道布放）'
+      // 预置解要与"本次真解出来的"区分开：`SITES.droneShipSolved` 只对默认参数
+      // 成立，用户改了质量/推力/增益或开了风之后它就失配了，而面板上一串坐标
+      // 看不出这个差别。按引用判等即可——它是 `as const` 冻结对象，任何解算
+      // 结果都是 `offsetSite` 新建的对象，不会误命中。
+      if (site === SITES.droneShipSolved) {
+        return `${site.latitude.toFixed(3)}°, ${site.longitude.toFixed(3)}°（默认参数的预置解）`
+      }
+      return `${site.latitude.toFixed(3)}°, ${site.longitude.toFixed(3)}°`
+    }
+
+    function syncDroneRow(): void {
+      const isAsds = config.recoveryMode === 'ASDS'
+      droneWrap.hidden = !isAsds
+      droneButton.disabled = !isAsds
+      droneStatus.textContent = describeDroneSite()
+    }
+
+    droneButton.addEventListener('click', () => {
+      // 解算是同步的、要跑数次全流程仿真（约 4.5 s）。先禁用按钮并改文案，再让出
+      // 一帧给浏览器绘制，否则用户只会看到整页无响应——把"卡住"和"在算"区分开。
+      droneButton.disabled = true
+      droneStatus.textContent = '解算中…（数秒）'
+      requestAnimationFrame(() => {
+        const result = callbacks.onSolveDroneShipPlacement()
+        config = { ...config, droneShipSite: result.site }
+        // 三种结局要分开说，因为它们对用户的含义完全不同：
+        //   收敛   —— 达标了
+        //   停滞   —— 触到残差地板（制导稳态偏差，docs/06 E70），解**可用**且已是
+        //             全程最优，再解也不会更好。残差是米级，按 km 显示会变成
+        //             "0.0 km"，还会被"未收敛"三个字误导成失败。
+        //   未收敛 —— 迭代次数用尽，残差通常还是公里级，解不可用。
+        const where = describeDroneSite()
+        if (result.converged) {
+          droneStatus.textContent = `${where}（残差 ${result.residual.toFixed(0)} m）`
+        } else if (result.stalled) {
+          droneStatus.textContent = `${where}（已达残差地板 ${result.residual.toFixed(1)} m）`
+        } else {
+          droneStatus.textContent = `${where}（未收敛，残差 ${(result.residual / 1000).toFixed(1)} km）`
+        }
+        droneButton.disabled = config.recoveryMode !== 'ASDS'
       })
-    },
-  )
+    })
 
-  const cameraSelect = addSelect(body, '相机视角', CAMERA_OPTIONS, 'CHASE', (value) => {
-    callbacks.onCameraChange(value)
-  })
-  cameraSelect.classList.add(CAMERA_SELECT_CLASS)
+    syncDroneRow()
 
-  addCheckbox(body, '夜间模式', false, (checked) => {
-    callbacks.onNightModeChange(checked)
-  })
+    // ---- 上升段弹道整定 ----
+    // 这两个门限决定 MECO 时的飞行路径角、高度与余料，是上升段弹道形状的主控参数。
+    // 改动只在下次飞行生效（本次飞行的 PITCH_KICK 阶段可能已经过去），点重跑即可。
+    const ascentHeader = el('div', 'ui-paramEditor__subheading', '上升段弹道（重跑后生效）')
+    body.appendChild(ascentHeader)
+
+    addRange(
+      body,
+      'Pitch Kick 偏置',
+      { min: 1, max: 25, step: 0.5, initial: config.pitchKickAngle / DEG, format: (v) => `${v.toFixed(1)}°` },
+      (value) => emit({ pitchKickAngle: value * DEG }),
+    )
+
+    addRange(
+      body,
+      '引力转弯触发',
+      { min: 1, max: 25, step: 0.5, initial: config.gravityTurnTrigger / DEG, format: (v) => `${v.toFixed(1)}°` },
+      (value) => emit({ gravityTurnTrigger: value * DEG }),
+    )
+
+    const gainsHeader = el('div', 'ui-paramEditor__subheading', '姿态控制增益（default，实时生效）')
+    body.appendChild(gainsHeader)
+
+    addRange(
+      body,
+      '比例增益 Kp',
+      { min: 0, max: 10, step: 0.1, initial: config.gains.attitudeKp.default, format: (v) => v.toFixed(1) },
+      (value) => {
+        emit({
+          gains: {
+            ...config.gains,
+            attitudeKp: { ...config.gains.attitudeKp, default: value },
+          },
+        })
+      },
+    )
+
+    addRange(
+      body,
+      '微分增益 Kd',
+      { min: 0, max: 15, step: 0.1, initial: config.gains.attitudeKd.default, format: (v) => v.toFixed(1) },
+      (value) => {
+        emit({
+          gains: {
+            ...config.gains,
+            attitudeKd: { ...config.gains.attitudeKd, default: value },
+          },
+        })
+      },
+    )
+
+    const cameraOptions = isFalcon ? CAMERA_OPTIONS : [...CAMERA_OPTIONS, TOWER_CAMERA_OPTION]
+    cameraSelect = addSelect(body, '相机视角', cameraOptions, cameraMode, (value) => {
+      cameraMode = value
+      callbacks.onCameraChange(value)
+    })
+    cameraSelect.classList.add(CAMERA_SELECT_CLASS)
+
+    addCheckbox(body, '夜间模式', nightMode, (checked) => {
+      nightMode = checked
+      callbacks.onNightModeChange(checked)
+    })
+  }
+
+  build()
 
   function setCameraMode(mode: CameraMode): void {
-    cameraSelect.value = mode
+    cameraMode = mode
+    if (cameraSelect) cameraSelect.value = mode
   }
 
   return { element, setCameraMode }

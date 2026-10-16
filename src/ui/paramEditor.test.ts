@@ -18,6 +18,7 @@ const SOLVED_SITE = { name: 'ASOG', latitude: 28.263, longitude: -73.468, elevat
 function makeCallbacks(overrides: Partial<UiCallbacks> = {}): UiCallbacks {
   return {
     onConfigChange: vi.fn(),
+    onMissionChange: vi.fn(),
     onReset: vi.fn(),
     onTogglePause: vi.fn(),
     onStep: vi.fn(),
@@ -93,14 +94,33 @@ describe('参数面板 · 任务剖面', () => {
     expect(fieldByLabel(panel.element, '驳船布放').hidden).toBe(true)
   })
 
-  it('切到 ASDS 后驳船布放显现', () => {
-    const panel = mount({ ...defaultSimConfig(), recoveryMode: 'RTLS' }, makeCallbacks())
-    const select = fieldByLabel(panel.element, '回收剖面').querySelector('select') as HTMLSelectElement
+  it('切到 ASDS 任务后驳船布放显现，并把整套任务配置交给装配层', () => {
+    const callbacks = makeCallbacks()
+    const panel = mount({ ...defaultSimConfig(), recoveryMode: 'RTLS' }, callbacks)
+    const select = fieldByLabel(panel.element, '任务').querySelector('select') as HTMLSelectElement
 
-    select.value = 'ASDS'
+    select.value = 'F9_ASDS'
     select.dispatchEvent(new Event('change'))
 
     expect(fieldByLabel(panel.element, '驳船布放').hidden).toBe(false)
+    expect(callbacks.onMissionChange).toHaveBeenCalledWith(expect.objectContaining({ vehicle: 'FALCON9', recoveryMode: 'ASDS' }))
+  })
+
+  it('切到超重塔臂捕获：按新箭型重建控件，出现捕获参数与塔顶机位，隐藏猎鹰专有项', () => {
+    const callbacks = makeCallbacks()
+    const panel = mount(defaultSimConfig(), callbacks)
+    const select = fieldByLabel(panel.element, '任务').querySelector('select') as HTMLSelectElement
+
+    select.value = 'SH_CATCH'
+    select.dispatchEvent(new Event('change'))
+
+    expect(callbacks.onMissionChange).toHaveBeenCalledWith(expect.objectContaining({ vehicle: 'SUPER_HEAVY', recoveryMode: 'TOWER_CATCH' }))
+    const dryMass = fieldByLabel(panel.element, '助推器干质量 (kg)').querySelector('input') as HTMLInputElement
+    expect(Number(dryMass.value)).toBe(250_000)
+    expect(fieldByLabel(panel.element, '偏置横移距离')).toBeDefined()
+    expect(panel.element.textContent).not.toContain('着陆发动机台数')
+    const camera = fieldByLabel(panel.element, '相机视角').querySelector('select') as HTMLSelectElement
+    expect([...camera.options].map((o) => o.value)).toContain('TOWER')
   })
 
   it('未布放时如实显示"固定默认位置"，不假装已经摆对', () => {

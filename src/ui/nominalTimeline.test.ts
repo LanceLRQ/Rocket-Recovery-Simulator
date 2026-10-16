@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { arcPhasesFor, ASDS_ARC_PHASES, mergeTimeline, RTLS_ARC_PHASES, NOMINAL_TOLERANCE_S } from './nominalTimeline'
+import {
+  arcPhasesFor,
+  ASDS_ARC_PHASES,
+  CATCH_ARC_PHASES,
+  mergeTimeline,
+  RTLS_ARC_PHASES,
+  NOMINAL_TOLERANCE_S,
+} from './nominalTimeline'
 import { runFlight } from '@/sim/flightProfile'
 import { defaultSimConfig } from '@/vehicle/falcon9'
+import { superHeavyCatchConfig } from '@/vehicle/superHeavy'
 import type { FlightEvent, Phase } from '@/types'
 
 function snapshot() {
@@ -64,6 +72,7 @@ describe('mergeTimeline', () => {
   it('arcPhasesFor 按 recoveryMode 分派节点集合', () => {
     expect(arcPhasesFor('RTLS')).toEqual(RTLS_ARC_PHASES)
     expect(arcPhasesFor('ASDS')).toEqual(ASDS_ARC_PHASES)
+    expect(arcPhasesFor('TOWER_CATCH')).toEqual(CATCH_ARC_PHASES)
   })
 
   it('全程更长：ASDS 触地标称时刻应晚于 RTLS', () => {
@@ -111,6 +120,16 @@ describe('mergeTimeline', () => {
       expect(
         Math.abs(actual - nominal),
         `ASDS ${phase}: 标称=${nominal.toFixed(1)}s 实测=${actual.toFixed(1)}s`,
+      ).toBeLessThanOrEqual(NOMINAL_TOLERANCE_S)
+    }
+
+    const catchProfile = runFlight(superHeavyCatchConfig())
+    for (const phase of CATCH_ARC_PHASES) {
+      const nominal = mergeTimeline([], 'TOWER_CATCH').find((n) => n.phase === phase)!.t
+      const actual = actualTOf(catchProfile, phase)
+      expect(
+        Math.abs(actual - nominal),
+        `TOWER_CATCH ${phase}: 标称=${nominal.toFixed(1)}s 实测=${actual.toFixed(1)}s`,
       ).toBeLessThanOrEqual(NOMINAL_TOLERANCE_S)
     }
   }, 30_000)

@@ -56,6 +56,7 @@ function buildDerived(overrides: Partial<DerivedState> = {}): DerivedState {
     comOffset: 19.4,
     inertia: V.create(90_000, 4_760_000, 4_760_000),
     ...overrides,
+    terminalHeight: overrides.terminalHeight ?? overrides.altitude ?? 1000,
   }
 }
 

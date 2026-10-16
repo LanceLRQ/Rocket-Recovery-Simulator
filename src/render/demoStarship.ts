@@ -64,6 +64,7 @@ function assemble(input: {
   }
   const derived: DerivedState = {
     altitude: input.altitude,
+    terminalHeight: input.altitude - TOWER.catchPlaneHeight,
     downrange: Math.abs(input.east),
     speed,
     groundSpeed: speed,
@@ -77,7 +78,8 @@ function assemble(input: {
     pitch: input.pitch,
     yaw: input.yaw,
     roll: 0,
-    enuPosition: { x: input.east, y: 0, z: input.altitude },
+    // 脚本按离地高度编写；ENU 原点在 35 m 高的捕获面上（core/constants.ts STARBASE_SITES）
+    enuPosition: { x: input.east, y: 0, z: input.altitude - TOWER.catchPlaneHeight },
     enuVelocity: { x: eastSpeed, y: 0, z: verticalSpeed },
     comOffset: 30,
     inertia: { x: 1, y: 1, z: 1 },

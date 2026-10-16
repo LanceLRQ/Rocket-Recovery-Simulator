@@ -12,11 +12,13 @@ import type {
   FlightOutcome,
   Phase,
   RecoveryMode,
-  TouchdownVerdict,
+  FlightVerdict,
   VehicleState,
 } from '@/types'
 import type { StopReason } from '@/sim/simulation'
 import { RAD } from '@/core/math'
+import { FALCON9_SPEC } from '@/vehicle/falcon9'
+import type { VehicleSpec } from '@/vehicle/spec'
 import { createTickScale, type TickScale } from './gauges'
 import './readouts.css'
 
@@ -44,6 +46,7 @@ export const PHASE_LABELS: Record<Phase, string> = {
   PITCH_KICK: '程序转弯',
   GRAVITY_TURN: '重力转弯',
   MECO: '主发动机关机',
+  HOT_STAGING: '热分离',
   SEPARATION: '级间分离',
   FLIP: '翻转机动',
   BOOSTBACK: '返场点火',
@@ -53,6 +56,7 @@ export const PHASE_LABELS: Record<Phase, string> = {
   LANDING_BURN: '着陆点火',
   LEG_DEPLOY: '着陆腿展开',
   TOUCHDOWN: '触地',
+  CATCH: '塔臂捕获',
   FAILED: '失败',
 }
 
@@ -70,6 +74,7 @@ export const PHASE_COLORS: Record<Phase, string> = {
   PITCH_KICK: '#6e7a88',
   GRAVITY_TURN: '#828d99',
   MECO: '#96a0aa',
+  HOT_STAGING: '#96a0aa',
   SEPARATION: '#96a0aa',
   FLIP: '#a5aeb7',
   BOOSTBACK: '#a5aeb7',
@@ -79,25 +84,33 @@ export const PHASE_COLORS: Record<Phase, string> = {
   LANDING_BURN: '#e6e9ec',
   LEG_DEPLOY: '#f2f4f5',
   TOUCHDOWN: '#ffffff',
+  CATCH: '#ffffff',
   FAILED: '#ff8a1e',
 }
 
-const VERDICT_LABELS: Record<TouchdownVerdict, string> = {
+const VERDICT_LABELS: Record<FlightVerdict, string> = {
   SUCCESS: '成功着陆',
   HARD_LANDING: '硬着陆',
   CRASH: '坠毁',
   MISSED_TARGET: '偏离目标',
   TIPPED_OVER: '倾覆',
   OUT_OF_FUEL: '推进剂耗尽',
+  CAUGHT: '塔臂捕获成功',
+  HARD_CATCH: '硬捕获',
+  MISSED_ARMS: '未夹住',
+  ARM_STRIKE: '撞上夹臂',
+  TOWER_STRIKE: '撞塔',
 }
 
 const RECOVERY_LABELS: Record<RecoveryMode, string> = {
   RTLS: '返场着陆 (RTLS)',
   ASDS: '海上驳船 (ASDS)',
+  TOWER_CATCH: '塔臂捕获',
 }
 
 const STOP_REASON_LABELS: Record<Exclude<StopReason, null>, string> = {
   TOUCHDOWN: '已触地',
+  CATCH: '已捕获',
   FAILED: '任务失败',
   NUMERICAL: '数值发散',
 }
@@ -220,47 +233,76 @@ export function createAttitudePanel(): AttitudePanel {
 
 export interface EnginePanel {
   element: HTMLElement
-  update(actuator: ActuatorState): void
+  /** `spec` 决定点位排布与总台数，换箭型时点位矩阵随之重建 */
+  update(actuator: ActuatorState, spec?: VehicleSpec): void
   /** 节流标尺的限值刻度可由用户改的节流下限（SimConfig.throttleMin）重建。 */
   setThrottleLimit(limitPct: number | null): void
 }
 
 /**
- * 9 台发动机的外围八边形布局位置（百分比坐标），索引 0 为中心机。
- * ActuatorState 只给点火台数，不给具体台次编号，因此按台数选取一组
- * 对称的灯位点亮：1 台=中心机；3 台=中心机 + 两台正对称外围机
- * （对应实际着陆 3 机点火的对称布局）；9 台=全亮。
+ * 点火 `count` 台时点亮哪几盏灯。ActuatorState 只给点火台数，不给具体台次编号：
+ *
+ * - 猎鹰 9 号（中心 1 + 外围 8，索引 0 为中心机）按台数选一组对称灯位：1 台=中心机；
+ *   3 台=中心机 + 两台正对称外围机（对应实际着陆 3 机点火的对称布局）；9 台=全亮。
+ * - 其余箭型按环序点亮前 `count` 台（超重：中心 3 → 中环 10 → 外环 20），与
+ *   `VehicleSpec.engineLayout` 的约定一致。
  */
-export function engineLightIndicesFor(count: EngineCount): number[] {
-  if (count === 0) return []
+export function engineLightIndicesFor(count: EngineCount, spec: VehicleSpec = FALCON9_SPEC): number[] {
+  if (count <= 0) return []
+  if (spec.id !== 'FALCON9') return Array.from({ length: Math.min(count, spec.engine.count) }, (_, i) => i)
   if (count === 1) return [0]
   if (count === 3) return [0, 1, 5]
   return [0, 1, 2, 3, 4, 5, 6, 7, 8]
 }
 
-export function createEngineMatrix(): { container: HTMLElement; lights: HTMLElement[] } {
+/** 外环在矩阵里的半径（百分比坐标） */
+const ENGINE_MATRIX_RADIUS = 36
+
+/** 按 `spec.engineLayout` 画点位矩阵；台数多时灯缩小，免得外环挤成一圈色带。 */
+export function createEngineMatrix(spec: VehicleSpec = FALCON9_SPEC): { container: HTMLElement; lights: HTMLElement[] } {
   const container = el('div', 'ui-engine-matrix')
   const lights: HTMLElement[] = []
+  const small = spec.engine.count > 9
 
-  const center = el('div', 'ui-engine-light ui-engine-light--center')
-  center.style.left = '50%'
-  center.style.top = '50%'
-  container.appendChild(center)
-  lights.push(center)
-
-  const ringRadius = 36
-  for (let i = 0; i < 8; i++) {
-    const angle = (i / 8) * Math.PI * 2 - Math.PI / 2
-    const x = 50 + ringRadius * Math.cos(angle)
-    const y = 50 + ringRadius * Math.sin(angle)
-    const light = el('div', 'ui-engine-light')
-    light.style.left = `${x}%`
-    light.style.top = `${y}%`
-    container.appendChild(light)
-    lights.push(light)
+  for (const ring of spec.engineLayout) {
+    for (let i = 0; i < ring.count; i++) {
+      const centerLight = ring.radius === 0
+      const light = el('div', centerLight ? 'ui-engine-light ui-engine-light--center' : 'ui-engine-light')
+      if (small) light.classList.add('ui-engine-light--small')
+      const angle = (i / ring.count) * Math.PI * 2 - Math.PI / 2
+      light.style.left = `${50 + ENGINE_MATRIX_RADIUS * ring.radius * Math.cos(angle)}%`
+      light.style.top = `${50 + ENGINE_MATRIX_RADIUS * ring.radius * Math.sin(angle)}%`
+      container.appendChild(light)
+      lights.push(light)
+    }
   }
 
   return { container, lights }
+}
+
+/**
+ * 点位矩阵的挂载槽：换箭型时原地换一份新矩阵，其余时候只切换灯的亮灭（不重建节点）。
+ * 发动机面板与 01 图表 Tab 的工作示意图共用。
+ */
+export function createEngineMatrixSlot(parent: HTMLElement): { update(actuator: ActuatorState, spec: VehicleSpec): void } {
+  let specId: VehicleSpec['id'] = FALCON9_SPEC.id
+  let matrix = createEngineMatrix(FALCON9_SPEC)
+  parent.appendChild(matrix.container)
+
+  function update(actuator: ActuatorState, spec: VehicleSpec): void {
+    if (spec.id !== specId) {
+      const next = createEngineMatrix(spec)
+      matrix.container.replaceWith(next.container)
+      matrix = next
+      specId = spec.id
+    }
+    const lit = new Set(engineLightIndicesFor(actuator.enginesFiring, spec))
+    matrix.lights.forEach((light, i) => {
+      light.classList.toggle('ui-engine-light--on', lit.has(i))
+    })
+  }
+
+  return { update }
 }
 
 function progressBar(parent: HTMLElement, label: string): { element: HTMLElement; fill: HTMLElement; text: HTMLElement } {
@@ -281,8 +323,7 @@ function progressBar(parent: HTMLElement, label: string): { element: HTMLElement
 export function createEnginePanel(): EnginePanel {
   const { element, body } = section('发动机')
 
-  const { container: matrix, lights } = createEngineMatrix()
-  body.appendChild(matrix)
+  const matrix = createEngineMatrixSlot(body)
   const enginesFiringText = el('div', 'ui-engine-count', PLACEHOLDER)
   body.appendChild(enginesFiringText)
 
@@ -309,12 +350,14 @@ export function createEnginePanel(): EnginePanel {
   const legDeploy = progressBar(body, '着陆腿展开')
   const gridfinDeploy = progressBar(body, '栅格翼展开')
 
-  function update(actuator: ActuatorState): void {
-    const lit = new Set(engineLightIndicesFor(actuator.enginesFiring))
-    lights.forEach((light, i) => {
-      light.classList.toggle('ui-engine-light--on', lit.has(i))
+  function update(actuator: ActuatorState, spec: VehicleSpec = FALCON9_SPEC): void {
+    matrix.update(actuator, spec)
+    enginesFiringText.textContent = `点火 ${actuator.enginesFiring} / ${spec.engine.count} 台`
+    // 超重 3 片栅格翼、没有着陆腿：多出来的偏角格与着陆腿进度条不显示
+    gridfinValues.forEach((value, i) => {
+      value.hidden = i >= spec.gridFin.count
     })
-    enginesFiringText.textContent = `点火 ${actuator.enginesFiring} / 9 台`
+    legDeploy.element.hidden = spec.landingLegs.count === 0
 
     const throttlePct = Number.isFinite(actuator.throttleActual) ? actuator.throttleActual * 100 : NaN
     // 指令被夹到下限的判据：实际节流已经压在限值上（留 0.1% 的浮点容差）。
@@ -400,7 +443,7 @@ export function createStatusBar(): StatusBarPanel {
     pausedBadge.textContent = data.atStart ? '待发射' : '已暂停'
     pausedBadge.style.display = data.paused ? '' : 'none'
 
-    if (data.stopReason && data.stopReason !== 'TOUCHDOWN') {
+    if (data.stopReason && data.stopReason !== 'TOUCHDOWN' && data.stopReason !== 'CATCH') {
       stopBadge.textContent = STOP_REASON_LABELS[data.stopReason]
       stopBadge.style.display = ''
     } else {
@@ -408,17 +451,27 @@ export function createStatusBar(): StatusBarPanel {
     }
 
     if (data.outcome) {
-      const isSuccess = data.outcome.verdict === 'SUCCESS'
+      const isSuccess = data.outcome.verdict === 'SUCCESS' || data.outcome.verdict === 'CAUGHT'
       verdictBanner.style.display = ''
       verdictBanner.classList.toggle('ui-verdict--success', isSuccess)
       verdictBanner.classList.toggle('ui-verdict--fail', !isSuccess)
       verdictTitle.textContent = VERDICT_LABELS[data.outcome.verdict] ?? data.outcome.verdict
+      const offset = data.outcome.catchOffset
+      // 塔臂捕获的偏差按夹臂的两个方向分开报：闭合轴 ±1.5 m、沿臂 ±4 m 两条判据宽窄
+      // 不同，合成一个"落点偏差"看不出卡在哪一边（docs/13 §7.8）
       verdictDetail.textContent =
-        `触地垂速 ${formatNumber(data.outcome.verticalSpeed, 1)} m/s · ` +
-        `触地水平速度 ${formatNumber(data.outcome.horizontalSpeed, 1)} m/s · ` +
-        `落点偏差 ${formatNumber(data.outcome.targetMiss, 1)} m · ` +
-        `倾角 ${formatDegrees(data.outcome.tiltAngle, 1)}° · ` +
-        `剩余推进剂 ${formatNumber(data.outcome.propellantRemaining, 0)} kg`
+        offset !== undefined
+          ? `到达竖速 ${formatNumber(data.outcome.verticalSpeed, 1)} m/s · ` +
+            `横速 ${formatNumber(data.outcome.horizontalSpeed, 1)} m/s · ` +
+            `闭合轴偏差 ${formatNumber(offset.closing, 2)} m · ` +
+            `沿臂偏差 ${formatNumber(offset.alongArm, 2)} m · ` +
+            `倾角 ${formatDegrees(data.outcome.tiltAngle, 1)}° · ` +
+            `剩余推进剂 ${formatNumber(data.outcome.propellantRemaining, 0)} kg`
+          : `触地垂速 ${formatNumber(data.outcome.verticalSpeed, 1)} m/s · ` +
+            `触地水平速度 ${formatNumber(data.outcome.horizontalSpeed, 1)} m/s · ` +
+            `落点偏差 ${formatNumber(data.outcome.targetMiss, 1)} m · ` +
+            `倾角 ${formatDegrees(data.outcome.tiltAngle, 1)}° · ` +
+            `剩余推进剂 ${formatNumber(data.outcome.propellantRemaining, 0)} kg`
     } else {
       verdictBanner.style.display = 'none'
     }

@@ -231,10 +231,15 @@ function formatTimestampForFilename(iso: string): string {
   return `${y}${mo}${day}-${hh}${mm}${ss}Z`
 }
 
+const EXPORT_VEHICLE_PREFIX: Record<SimConfig['vehicle'], string> = {
+  FALCON9: 'falcon9',
+  SUPER_HEAVY: 'superheavy',
+}
+
 /** 建议文件名，如 falcon9-ASDS-T569s-20260826-161559Z。不含扩展名。 */
 export function buildExportBaseName(input: RunExportInput): string {
   const latest = input.view.latest()
   const missionSeconds = Math.round(latest?.t ?? 0)
   const timestamp = formatTimestampForFilename(input.exportedAt)
-  return `falcon9-${input.config.recoveryMode}-T${missionSeconds}s-${timestamp}`
+  return `${EXPORT_VEHICLE_PREFIX[input.config.vehicle]}-${input.config.recoveryMode}-T${missionSeconds}s-${timestamp}`
 }

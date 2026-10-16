@@ -30,6 +30,7 @@ const PHASE_START: Record<Phase, number> = {
   PITCH_KICK: 10,
   GRAVITY_TURN: 20,
   MECO: 150,
+  HOT_STAGING: 1e9, // 猎鹰 9 号没有这两个阶段
   SEPARATION: 154,
   FLIP: 158,
   BOOSTBACK: 168,
@@ -39,6 +40,7 @@ const PHASE_START: Record<Phase, number> = {
   LANDING_BURN: 458,
   LEG_DEPLOY: 472,
   TOUCHDOWN: 480,
+  CATCH: 1e9,
   FAILED: 1e9, // demo 轨迹不触发失败分支
 }
 
@@ -215,6 +217,7 @@ function buildSample(t: number): { state: VehicleState; derived: DerivedState; a
 
   const derived: DerivedState = {
     altitude,
+    terminalHeight: altitude,
     downrange: Math.abs(distance),
     speed,
     groundSpeed: speed,

@@ -13,6 +13,7 @@ import { createControlBar, STEP_SECONDS, type ControlBarStatus } from './control
 function makeCallbacks(): UiCallbacks {
   return {
     onConfigChange: vi.fn(),
+    onMissionChange: vi.fn(),
     onReset: vi.fn(),
     onTogglePause: vi.fn(),
     onStep: vi.fn(),

@@ -17,6 +17,7 @@
 import type {
   ActuatorCommand,
   ActuatorState,
+  CatchMechanismState,
   DerivedState,
   FlightOutcome,
   GeodeticSite,
@@ -34,24 +35,34 @@ import {
   createGuidanceFrames,
   createInitialState,
   deriveState,
+  enuVectorToEci,
   makeDerivativeFn,
   siteEciPosition,
   siteEciVelocity,
 } from '@/physics'
 import { rk4Step, isStateFinite } from '@/core/integrator'
-import { G0, SITES, TIMING } from '@/core/constants'
+import { G0, TIMING } from '@/core/constants'
+import { launchSiteFor, targetSiteFor } from '@/core/sites'
 import { V, Q } from '@/core/math'
 import { createGuidance, type Guidance, type GuidanceContext } from '@/guidance'
-import { computeMecoPropellantBudget } from '@/guidance/ascent'
+import { CATCH_LANDING_DELTA_V, computeMecoPropellantBudget } from '@/guidance/ascent'
 import { shouldTriggerEntryBurn as triggerEntryBurn } from '@/guidance/entry'
 import { rk2BallisticStep, type BallisticState } from '@/guidance/predictor'
 import { createController, type Controller } from '@/control'
 import { vehicleSpec } from '@/vehicle/spec'
 import { createActuatorState, updateActuator } from '@/vehicle/actuators'
 import { createStateMachine, evaluateTouchdown, type StateMachine } from '@/vehicle/stateMachine'
+import {
+  createCatchState,
+  loweringComplete,
+  pinnedBaseHeight,
+  takePendingVerdict,
+  updateCatch,
+  type CatchState,
+} from './catch'
 
-/** 仿真停机原因。null 表示仍在运行。 */
-export type StopReason = 'TOUCHDOWN' | 'FAILED' | 'NUMERICAL' | null
+/** 仿真停机原因。null 表示仍在运行。`CATCH` = 塔臂捕获后滑车已把箭体放到台面。 */
+export type StopReason = 'TOUCHDOWN' | 'CATCH' | 'FAILED' | 'NUMERICAL' | null
 
 export interface Simulation {
   readonly state: VehicleState
@@ -65,6 +76,8 @@ export interface Simulation {
   readonly stopReason: StopReason
   /** 数值发散时记录发生的阶段，供诊断 */
   readonly failureNote: string | null
+  /** 发射塔机构状态（夹臂、滑车、加注臂），只有塔臂捕获任务有，供渲染层同步 */
+  readonly catchMechanism: CatchMechanismState | null
 
   /** 推进一个固定物理步（TIMING.physicsDt）。已停机时为空操作。 */
   step(): void
@@ -177,16 +190,12 @@ const PREDICT_INAPPLICABLE_PHASES = new Set<Phase>(['PRELAUNCH', 'TOUCHDOWN', 'F
 const IGNITION_ALTITUDE_RESERVE = 95
 
 /**
- * 按回收模式选择目标着陆站点：RTLS 用陆上着陆区，ASDS 用海上驳船。
- *
- * LZ-1 是真实存在的固定设施，写死是对的；驳船不是——它按每次任务的弹道布放，
- * 所以走 `config.droneShipSite`，为空时才退回 `SITES.droneShip` 那个典型值
- * （见 `SimConfig.droneShipSite` 的注释）。
+ * 塔臂捕获的点火高度余量 (m) [近似]。点火高度按"13 台满推降到切换速度、再 3 台缓降"
+ * 反解，这是最晚可行点；再提前 1.5 km 点火，高档段就按较低的减速度飞得更久，13 台的侧向
+ * 权能才有时间把几百米的横向偏差收掉（实测余量 150 m 时高档段只有 2~3 s，横向冲过头
+ * 一百多米；1000 m 时撞塔；1500~2000 m 能夹住）。代价是重力损失多烧几吨推进剂。
  */
-function pickTargetSite(config: SimConfig): GeodeticSite {
-  if (config.recoveryMode === 'RTLS') return SITES.landingZone
-  return config.droneShipSite ?? SITES.droneShip
-}
+const CATCH_IGNITION_ALTITUDE_RESERVE = 1500
 
 /**
  * 箭体倾斜角：箭体 +X 轴（箭头方向）与当地垂直方向的夹角。
@@ -210,7 +219,7 @@ export function createSimulation(config: SimConfig): Simulation {
   // 紧接着就会调用 initFlight(config) 完成首次初始化，closures（step/advance/
   // 返回的方法）实际执行时这些变量必已就绪。
   let cfg: SimConfig = config
-  let targetSite: GeodeticSite = pickTargetSite(cfg)
+  let targetSite: GeodeticSite = targetSiteFor(cfg)
   let ctx: GuidanceContext = { env, config: cfg, targetSite, frames: createGuidanceFrames() }
   let guidance: Guidance = createGuidance(ctx)
   let controller: Controller = createController(cfg)
@@ -264,6 +273,11 @@ export function createSimulation(config: SimConfig): Simulation {
 
   let ignitionLatched = false
 
+  /** 塔臂捕获的机构与判决状态，其余任务为 null */
+  let catchState: CatchState | null = null
+  /** 捕获那一刻的箭体姿态与水平偏差，钉位期间保持不变 */
+  let pinned: { q: VehicleState['q']; offsetEnu: Vec3 } | null = null
+
   const telemetry = createTelemetryStore()
 
   function shouldIgniteLanding(): boolean {
@@ -312,7 +326,9 @@ export function createSimulation(config: SimConfig): Simulation {
     const spec = vehicleSpec(cfg.vehicle)
     // 排气速度用真空比冲，齐奥尔科夫斯基公式反推所需推进剂
     const exhaustVelocity = spec.engine.ispVacuum * G0
-    const reserve = spec.dryMass * (Math.exp(DOWNSTREAM_RESERVE_DELTA_V / exhaustVelocity) - 1)
+    // 超重不打再入点火，只给着陆段留料
+    const reserveDeltaV = cfg.recoveryMode === 'TOWER_CATCH' ? CATCH_LANDING_DELTA_V : DOWNSTREAM_RESERVE_DELTA_V
+    const reserve = spec.dryMass * (Math.exp(reserveDeltaV / exhaustVelocity) - 1)
     return state.mProp <= reserve
   }
 
@@ -338,11 +354,25 @@ export function createSimulation(config: SimConfig): Simulation {
   }
 
   function buildOutcome(): FlightOutcome {
-    const verdict = evaluateTouchdown(vehicleSpec(cfg.vehicle), state, derived)
+    const catchAt = catchState?.atCatch ?? null
+    if (catchState?.verdict != null && catchAt !== null) {
+      // 塔臂捕获（含没夹住后掉下去的情形）：数字取捕获销到达臂顶那一刻，判决以夹臂为准
+      return {
+        verdict: catchState.verdict,
+        verticalSpeed: catchAt.verticalSpeed,
+        horizontalSpeed: catchAt.horizontalSpeed,
+        targetMiss: Math.hypot(catchAt.offsets.closing, catchAt.offsets.alongArm),
+        tiltAngle: catchAt.tilt,
+        propellantRemaining: state.mProp,
+        catchOffset: { closing: catchAt.offsets.closing, alongArm: catchAt.offsets.alongArm },
+      }
+    }
+    const touchdown = evaluateTouchdown(vehicleSpec(cfg.vehicle), state, derived)
     const horizontalSpeed = Math.hypot(derived.enuVelocity.x, derived.enuVelocity.y)
     const targetMiss = Math.hypot(derived.enuPosition.x, derived.enuPosition.y)
     return {
-      verdict,
+      // 撞塔、撞臂在空中就已终局，触地判决不再覆盖它
+      verdict: catchState?.verdict ?? touchdown,
       verticalSpeed: derived.verticalSpeed,
       horizontalSpeed,
       targetMiss,
@@ -362,14 +392,16 @@ export function createSimulation(config: SimConfig): Simulation {
   /** 完整地(重新)开始一次飞行：目标站点、算法实例、载具状态、遥测全部重置。 */
   function initFlight(nextConfig: SimConfig): void {
     cfg = nextConfig
-    targetSite = pickTargetSite(cfg)
+    targetSite = targetSiteFor(cfg)
     rebuildAlgorithms()
     stateMachine = createStateMachine(cfg, {
       shouldIgniteLanding,
       mecoPropellantBudget,
-      shouldTriggerEntryBurn,
+      // 超重不打再入点火，状态机走自己的动压判据，不注入
+      shouldTriggerEntryBurn: cfg.recoveryMode === 'TOWER_CATCH' ? undefined : shouldTriggerEntryBurn,
       boostbackConverged,
       entryBurnComplete,
+      catchResult: () => (catchState === null ? null : takePendingVerdict(catchState)),
     })
 
     state = createInitialState(cfg)
@@ -383,6 +415,8 @@ export function createSimulation(config: SimConfig): Simulation {
     outcome = null
     ignitionLatched = false
     padHoldReleased = false
+    catchState = cfg.recoveryMode === 'TOWER_CATCH' ? createCatchState() : null
+    pinned = null
 
     telemetry.reset()
 
@@ -405,7 +439,7 @@ export function createSimulation(config: SimConfig): Simulation {
     // 最后一次油门指令按 1.98 m 算出、生效时箭体已在 0.3 m。对上游各段 10 Hz
     // 完全够用（弹道时间尺度是几十到几百秒），只有这最后两三米不够。
     const terminalApproach =
-      (state.phase === 'LANDING_BURN' || state.phase === 'LEG_DEPLOY') && derived.altitude < TERMINAL_GUIDANCE_ALTITUDE
+      (state.phase === 'LANDING_BURN' || state.phase === 'LEG_DEPLOY') && derived.terminalHeight < TERMINAL_GUIDANCE_ALTITUDE
     if (tick % GUIDANCE_STEP_INTERVAL === 0 || terminalApproach) {
       command = guidance.compute(state, derived)
       telemetry.pushDecision(
@@ -427,7 +461,8 @@ export function createSimulation(config: SimConfig): Simulation {
     if (
       !ignitionLatched &&
       Number.isFinite(ignitionAltitude) &&
-      derived.altitude <= ignitionAltitude + IGNITION_ALTITUDE_RESERVE
+      derived.terminalHeight <=
+        ignitionAltitude + (cfg.recoveryMode === 'TOWER_CATCH' ? CATCH_IGNITION_ALTITUDE_RESERVE : IGNITION_ALTITUDE_RESERVE)
     ) {
       ignitionLatched = true
     }
@@ -452,20 +487,38 @@ export function createSimulation(config: SimConfig): Simulation {
     // 发射台压紧装置：点火初期推重比 < 1，自由积分会让箭体从台面往下掉。
     // 只钉 r/v，姿态与质量继续正常积分。
     if (!padHoldReleased) {
-      if (altitudeOf(nextState.r) < SITES.launchPad.elevation) {
+      const launchSite = launchSiteFor(cfg)
+      if (altitudeOf(nextState.r) < launchSite.elevation) {
         nextState = {
           ...nextState,
-          r: siteEciPosition(SITES.launchPad, nextState.t),
-          v: siteEciVelocity(SITES.launchPad, nextState.t),
+          r: siteEciPosition(launchSite, nextState.t),
+          v: siteEciVelocity(launchSite, nextState.t),
         }
       } else {
         padHoldReleased = true
       }
     }
 
+    // 塔臂捕获之后箭体钉在滑车上随之下放，同 padHold 只钉 r/v；姿态由夹臂约束，冻结
+    if (pinned !== null && catchState !== null) {
+      const spec = vehicleSpec(cfg.vehicle)
+      const level = { ...targetSite, elevation: targetSite.elevation + pinnedBaseHeight(catchState, spec) }
+      nextState = {
+        ...nextState,
+        r: V.add(siteEciPosition(level, nextState.t), enuVectorToEci(pinned.offsetEnu, level, nextState.t)),
+        v: siteEciVelocity(level, nextState.t),
+        q: pinned.q,
+        w: V.zero(),
+      }
+    }
+
     state = nextState
 
     derived = deriveState(state, actuator, cfg, targetSite)
+
+    if (catchState !== null) {
+      updateCatch(catchState, vehicleSpec(cfg.vehicle), state, derived, TIMING.physicsDt)
+    }
 
     const result = stateMachine.update(state, derived)
     if (result.phase !== state.phase) {
@@ -477,7 +530,15 @@ export function createSimulation(config: SimConfig): Simulation {
       telemetry.record({ t: state.t, state, derived, actuator, debug: command.debug })
     }
 
-    if (state.phase === 'TOUCHDOWN') {
+    if (state.phase === 'CATCH' && catchState !== null) {
+      if (pinned === null) {
+        pinned = { q: state.q, offsetEnu: V.create(derived.enuPosition.x, derived.enuPosition.y, 0) }
+      }
+      if (loweringComplete(catchState, vehicleSpec(cfg.vehicle))) {
+        outcome = buildOutcome()
+        stopReason = 'CATCH'
+      }
+    } else if (state.phase === 'TOUCHDOWN') {
       outcome = buildOutcome()
       stopReason = 'TOUCHDOWN'
     } else if (state.phase === 'FAILED') {
@@ -541,6 +602,9 @@ export function createSimulation(config: SimConfig): Simulation {
     },
     get failureNote() {
       return failureNote
+    },
+    get catchMechanism() {
+      return catchState?.arms ?? null
     },
 
     step,

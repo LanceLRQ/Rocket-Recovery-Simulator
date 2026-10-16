@@ -91,7 +91,19 @@ function estimateEntryDeltaV(derived: DerivedState, recoveryMode: RecoveryMode):
   return Math.max(0, speedAtEntry - ENTRY_TARGET_SPEED[recoveryMode])
 }
 const LANDING_DELTA_V = 425 // m/s，区间 350~500
+/**
+ * 超重着陆段 Δv (m/s) [近似]：气动下降末速约 300 m/s，13 台段推重比约 10、损失约 1 成，
+ * 3 台末段从切换速度 60 m/s 减到零约 100 m/s，再留一份横移与末段缓降的余量
+ * （docs/13 §7.5）。装配层的返场燃料闸按同一个数留料。
+ */
+export const CATCH_LANDING_DELTA_V = 550
 const MECO_MARGIN_FRACTION = 0.05
+/**
+ * 超重的 MECO 预算余量 [近似]。猎鹰 9 号的 5% 用在超重上 MECO 偏晚：主关机时速度
+ * 2.35 km/s、只剩 6% 推进剂，返场烧不完就撞上燃料闸，远地点飞到 184 km，带着 1.9 km/s
+ * 冲进稠密大气。30% 时 MECO 剩约 12%（[遥测] 量级 8~12%），返场能收敛、远地点约 130 km。
+ */
+const CATCH_MECO_MARGIN_FRACTION = 0.3
 
 export interface MecoBudgetResult {
   /** 需要保留的回收推进剂预算（含安全裕度），MECO 判据：mProp <= budget */
@@ -161,7 +173,9 @@ export function estimateBoostbackDeltaV(derived: DerivedState, recoveryMode: Rec
 function budgetBoostbackDeltaV(derived: DerivedState, recoveryMode: RecoveryMode): number {
   if (recoveryMode === 'ASDS') return 50
   const horizontalSpeed = Math.hypot(derived.enuVelocity.x, derived.enuVelocity.y)
-  const returnSpeed = estimateBoostbackReturnSpeed(derived)
+  // 塔臂捕获飞回发射台本身，没有 LZ-1 那段偏移
+  const targetOffset = recoveryMode === 'TOWER_CATCH' ? 0 : RTLS_TARGET_OFFSET_FROM_PAD
+  const returnSpeed = estimateBoostbackReturnSpeed(derived, targetOffset)
   return horizontalSpeed + returnSpeed
 }
 
@@ -194,7 +208,7 @@ function budgetBoostbackDeltaV(derived: DerivedState, recoveryMode: RecoveryMode
 const RTLS_TARGET_OFFSET_FROM_PAD = 14_800 // m，LZ-1 距 LC-39A 的地表距离，docs/01
 const COAST_TIME_SLACK = 3.5
 
-function estimateBoostbackReturnSpeed(derived: DerivedState): number {
+function estimateBoostbackReturnSpeed(derived: DerivedState, targetOffsetFromPad: number): number {
   const altitude = Math.max(0, derived.altitude)
   const climbSpeed = Math.max(0, derived.verticalSpeed)
   const timeToApex = climbSpeed / G0
@@ -202,7 +216,7 @@ function estimateBoostbackReturnSpeed(derived: DerivedState): number {
   const fallFromApex = Math.sqrt((2 * apexAltitude) / G0)
   const coastTime = (timeToApex + fallFromApex) * COAST_TIME_SLACK
   if (coastTime < 1e-3) return 0
-  const remainingRange = Math.max(0, derived.downrange - RTLS_TARGET_OFFSET_FROM_PAD)
+  const remainingRange = Math.max(0, derived.downrange - targetOffsetFromPad)
   return remainingRange / coastTime
 }
 
@@ -219,10 +233,12 @@ function estimateBoostbackReturnSpeed(derived: DerivedState): number {
 export function computeMecoPropellantBudget(derived: DerivedState, ctx: GuidanceContext): MecoBudgetResult {
   const deltaVBoostback = budgetBoostbackDeltaV(derived, ctx.config.recoveryMode)
   const deltaVEntry = estimateEntryDeltaV(derived, ctx.config.recoveryMode)
-  const deltaVTotal = deltaVBoostback + deltaVEntry + LANDING_DELTA_V
+  const landingDeltaV = ctx.config.recoveryMode === 'TOWER_CATCH' ? CATCH_LANDING_DELTA_V : LANDING_DELTA_V
+  const deltaVTotal = deltaVBoostback + deltaVEntry + landingDeltaV
   const ve = vehicleSpec(ctx.config.vehicle).engine.ispVacuum * G0
   const f = Math.exp(-deltaVTotal / ve)
-  const k = (1 + MECO_MARGIN_FRACTION) * (1 - f)
+  const margin = ctx.config.recoveryMode === 'TOWER_CATCH' ? CATCH_MECO_MARGIN_FRACTION : MECO_MARGIN_FRACTION
+  const k = (1 + margin) * (1 - f)
   const dryMass = ctx.config.dryMass
   // k >= 1 意味着回收 Δv 需求已经超过火箭能提供的全部速度增量，理论上不会
   // 发生（典型 k ≈ 0.4~0.6）；兜底给一个远超实际推进剂装载量的值，让上层
@@ -319,7 +335,8 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
 
   function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
     const saturated: string[] = []
-    const engineCount = 9
+    const spec = vehicleSpec(ctx.config.vehicle)
+    const engineCount = spec.engineUsage.ascent
     const mass = derived.mass
     const altitude = derived.altitude
 
@@ -356,7 +373,7 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
 
     // ---- 4g 轴向过载限幅 ----
     const pressure = ctx.env.atmosphere(altitude).pressure
-    const perEngineThrust = engineThrust(vehicleSpec(ctx.config.vehicle), pressure, ctx.config.thrustScale)
+    const perEngineThrust = engineThrust(spec, pressure, ctx.config.thrustScale)
     const dragForce = mass * ctx.env.dragAcceleration(altitude, derived.speed, mass)
     const thrustAtThrottle = engineCount * perEngineThrust * throttle
     const axialAccelG = (thrustAtThrottle - dragForce) / mass / G0
@@ -395,7 +412,7 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
       phase: state.phase,
       aCmd,
       qCmd,
-      engineCount: 9,
+      engineCount,
       throttle,
       debug,
     }

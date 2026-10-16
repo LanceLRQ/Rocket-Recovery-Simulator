@@ -12,9 +12,11 @@ import { bodyAeroMoment, gridfinDeflectionsForMoment } from '@/vehicle/aeroModel
 import { normalForceCoefficient, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
 import { attitudeFromEnuThrustDirection, predictImpactPoint, type GuidanceContext } from './predictor'
 import { createLandingGuidance, type LandingGuidance } from './landing'
+import { catchDivertPoint } from './catchLanding'
 
 const AOA_MAX = 20 * DEG // docs/03 4.1 节
 const CN_MAX = normalForceCoefficient(AOA_MAX) // 复用 vehicle/spec.ts 已实现的 CN(α)
+
 
 /**
  * 期望横向加速度：比例导引 + 阻尼（docs/03 4.1 节）。
@@ -149,7 +151,9 @@ export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuid
     const q = derived.dynamicPressure
 
     const prediction = predictImpactPoint({ t: 0, position: r, velocity: v, mass }, ctx.env, ctx.targetSite)
-    const e = V.negate(prediction.point) // 目标在原点：误差 = 0 - 预报落点
+    // 目标在原点：误差 = 0 - 预报落点。塔臂捕获瞄准塔外侧的偏置点（catchLanding.ts）
+    const aimPoint = ctx.config.recoveryMode === 'TOWER_CATCH' ? catchDivertPoint(ctx.config.catchDivertOffset) : null
+    const e = aimPoint === null ? V.negate(prediction.point) : V.sub(aimPoint, prediction.point)
     const impactPointError = V.length(e)
     const tGo = Math.max(prediction.timeToImpact, 0.5)
 

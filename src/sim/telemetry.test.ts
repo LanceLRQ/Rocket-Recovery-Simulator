@@ -19,6 +19,7 @@ function makeState(t: number): VehicleState {
 function makeDerived(): DerivedState {
   return {
     altitude: 1000,
+    terminalHeight: 1000,
     downrange: 0,
     speed: 0,
     groundSpeed: 0,

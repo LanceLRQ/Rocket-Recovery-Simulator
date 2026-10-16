@@ -1,0 +1,279 @@
+/**
+ * 塔臂捕获的着陆点火制导（docs/13 §7.5、§7.6）。
+ *
+ * 猎鹰 9 号的着陆律（landing.ts）是"在地面刹停"：ZEM/ZEV 中段 + 油门二分终端段，落点
+ * 5 m 以内都算成功。捕获的要求严得多——捕获销要落进闭合轴 ±1.5 m、沿臂 ±4 m 的盒子，
+ * 到达时竖速 < 2 m/s、横速 < 1 m/s、倾角 < 3°——而超重的两个物理特点又让猎鹰那套
+ * 律直接套用会失效（实测）：
+ *
+ * 1. **低档 3 台节流下限推重比约 1.1~1.4，悬停不了**。油门二分把箭体刹停在捕获面上方
+ *    后，只会被顶着往上爬到烧干。
+ * 2. **箭体又长又重，姿态转得慢**。3 台机时转 20° 至少 2 s；要求超出能力时标准 PD 顶满
+ *    摆角、来不及反向刹车，实测超调到指令的两倍。
+ *
+ * 所以这里按两段剖面设计，每段都有显式的运动学目标，不做数值求解：
+ *
+ * - **高档段（13 台）**：按恒定减速度把竖速在切换高度处降到切换速度。推重比高、姿态
+ *   灵活，横向偏差主要在这段收掉。
+ * - **低档段（3 台）**：跟踪参考下降率 `v_ref(h) = √(v_end² + 2·a_ref·h)`，竖速误差
+ *   反馈到节流。`a_ref` 始终大于节流下限能给的减速度，箭体就不会被最低推力刹停在空中；
+ *   横向只做小修正，倾角限得更紧，箭体基本竖直地落进夹臂。
+ *
+ * 横向走速度剖面律（见 `lateralCommand`），目标点先取塔外侧的偏置点、临近时移回捕获点。
+ * 竖直始终优先：推力不够时先砍横向。
+ */
+
+import type { DerivedState, GuidanceCommand, Vec3, VehicleState } from '@/types'
+import { DEG, V, clamp } from '@/core/math'
+import { engineThrust, vehicleSpec } from '@/vehicle/spec'
+import { attitudeFromEnuThrustDirection, type GuidanceContext } from './predictor'
+
+/** 低档段的参考减速度下限 (m/s²) [近似]：要大于 3 台节流下限能给的约 1~2 m/s² */
+export const CATCH_FINAL_DECEL = 3
+/** 到达捕获面时的目标下沉速度 (m/s)：软捕获上限 2 m/s 的一半 */
+export const CATCH_ARRIVAL_SPEED = 1
+/** 低档段参考减速度比节流下限减速度至少高出的量 (m/s²)：留给竖速反馈的调节余量 */
+const FLOOR_DECEL_MARGIN = 0.5
+/** 低档段竖速误差到减速度的反馈增益 (1/s) [近似] */
+const VERTICAL_RATE_GAIN = 1
+/** 节流下限的停住点高于捕获面这么多 (m) 时熄火滑行 [近似] */
+const COAST_ENTER_CLEARANCE = 100
+
+/**
+ * 提前切低档的条件 [近似]：横向已基本收敛（低档段侧向能力只有约 2 m/s²，偏差几百米时
+ * 交出高档的侧向权能，箭体就来不及绕开塔，实测撞塔、撞臂从 3 组增加到 8 组），且低档满推
+ * 只按这个比例算可用（留给竖速反馈与横向分走的推力）。
+ */
+const TAKEOVER_MAX_LATERAL_ERROR = 50
+const TAKEOVER_MAX_LATERAL_SPEED = 10
+const LOW_STAGE_TAKEOVER_FRACTION = 0.7
+
+/** 两段各自的最大推力倾角 [近似] */
+const HIGH_STAGE_MAX_TILT = 20 * DEG
+const LOW_STAGE_MAX_TILT = 10 * DEG
+
+/** 横移速度上限 (m/s) [近似] */
+const LATERAL_SPEED_MAX = 30
+/** 刹车按低档侧向能力打的折扣：姿态要转过去才有侧向力，留一半余量 */
+const LATERAL_BRAKE_MARGIN = 0.5
+/** 贴近目标时的线性段增益 (1/s)：1 m 偏差对应 0.2 m/s 期望横速 */
+const LATERAL_POSITION_GAIN = 0.2
+/**
+ * 横速跟踪增益 (1/s)：要比姿态环慢（低档段姿态时间常数约 1.4 s，见 control/index.ts），
+ * 高档段 13 台摆动推力大、姿态跟得快，可以给高一些。
+ */
+const LATERAL_VELOCITY_GAIN_LOW = 0.4
+const LATERAL_VELOCITY_GAIN_HIGH = 0.8
+/** 到达前这么多秒只求竖直：横向指令归零，箭体扶正落进夹臂（不然末段残余倾角会推出 1 m/s 以上的横速） */
+const UPRIGHT_TIME = 1.5
+
+/**
+ * 末段偏置横移（docs/13 §7.6.4）：剩余时间大于 `DIVERT_TIME` 时瞄准偏置点，此后在
+ * `DIVERT_BLEND_TIME` 内把目标线性移回捕获点。渐变而不是跳变：目标一跳，位置项指令就
+ * 阶跃，倾角锥瞬间打满。方案草图取 8 s，实测低档段 10° 倾角下 8 s 横移不完 25 m。
+ */
+const DIVERT_TIME = 14
+const DIVERT_BLEND_TIME = 2
+
+/**
+ * 塔臂捕获的偏置点 (ENU，相对捕获点)：背离塔面方向（−y，见 core/towerGeometry.ts）
+ * 偏 `offset` 米。返场、气动下降段与着陆段前段都瞄准这里，箭体从塔外侧下来，万一失效
+ * 也落在塔外而不是砸塔。
+ */
+export function catchDivertPoint(offset: number): Vec3 {
+  return V.create(0, -offset, 0)
+}
+
+/** 低档段起点高度 (m)：以 `CATCH_FINAL_DECEL` 从切换速度减到到达速度恰好走完。 */
+export function catchSwitchHeight(switchSpeed: number): number {
+  return (switchSpeed ** 2 - CATCH_ARRIVAL_SPEED ** 2) / (2 * CATCH_FINAL_DECEL)
+}
+
+/**
+ * 横向速度剖面律：期望横速指向目标，大小取三者最小——
+ *
+ * - `LATERAL_SPEED_MAX`：横移速度上限；
+ * - `√(2·η·a_low·d)`：按低档段的侧向能力 `a_low`（打 η 折）刹车，恰好在目标处停住；
+ * - `k_r·d`：贴近目标时的线性段，避免 √ 在零点斜率无穷大来回抽打。
+ *
+ * 再用速度环 `a = k_v·(v_des − v)` 跟踪。与姿态律的"限速 + 减速曲线"同一个思路
+ * （control/attitude.ts）：能刹得住这个前提由剖面显式保证，不会冲过头。
+ *
+ * 刹车能力两段都按低档段算：若高档段按自己的大权能规划，箭体会带着二十多 m/s 的横速
+ * 进入低档段，那时只剩约 2 m/s² 刹不住（实测冲过偏置点 100 m）。高档段的大权能只用来
+ * 更快地把横速压到这条剖面上。
+ *
+ * 曾经用 ZEM/ZEV 的横向分解 `−6r/t² − 4v/t`：那是固定末端时间的能量最优解，把修正压到
+ * 最后几秒——入口 538 m、横速 76 m/s 时它开头只要 −1.9 m/s²、末尾要 17 m/s²，远超
+ * 低档段的能力，实测冲过目标一百多米。
+ */
+function lateralCommand(error: Vec3, velocity: Vec3, brakeAccel: number, lowStage: boolean): Vec3 {
+  const distance = V.length(error)
+  const speed = Math.min(
+    LATERAL_SPEED_MAX,
+    Math.sqrt(2 * LATERAL_BRAKE_MARGIN * brakeAccel * distance),
+    LATERAL_POSITION_GAIN * distance,
+  )
+  const desired = distance > 1e-6 ? V.scale(error, -speed / distance) : V.zero()
+  const gain = lowStage ? LATERAL_VELOCITY_GAIN_LOW : LATERAL_VELOCITY_GAIN_HIGH
+  return V.scale(V.sub(desired, velocity), gain)
+}
+
+export interface CatchBurnGuidance {
+  compute(state: VehicleState, derived: DerivedState): GuidanceCommand
+}
+
+export function createCatchBurnGuidance(ctx: GuidanceContext): CatchBurnGuidance {
+  const spec = vehicleSpec(ctx.config.vehicle)
+  const lowCount = spec.engineUsage.landingLow
+  const highCount = spec.engineUsage.landingHigh
+  const switchSpeed = ctx.config.catchSwitchSpeed
+  const switchHeight = catchSwitchHeight(switchSpeed)
+  const divertAim = catchDivertPoint(ctx.config.catchDivertOffset)
+  /** 切到低档后不再回高档：两档来回翻转会让推力阶跃 4 倍 */
+  let lowStage = false
+  /** 低档段熄火滑行中（见 COAST_ENTER_CLEARANCE） */
+  let coasting = false
+
+  /**
+   * 不等降到切换速度就提前切低档的判据：高档节流下限的减速度已经比剖面要的大（再用
+   * 高档只会提前刹到切换速度、把低档段推到过高的地方），且低档满推打折后足以把剩下的
+   * 速度刹到捕获面。与猎鹰 9 号"默认低档、不够才升档"同一个思路。
+   */
+  function lowStageCanTakeOver(h: number, descent: number, mass: number, perEngineThrust: number, g: number): boolean {
+    if (h <= switchHeight) return false
+    const highFloorDecel = (highCount * perEngineThrust * ctx.config.throttleMin) / mass - g
+    const profileDecel = (descent ** 2 - switchSpeed ** 2) / (2 * (h - switchHeight))
+    if (highFloorDecel <= profileDecel) return false
+    const lowMaxDecel = (lowCount * perEngineThrust) / mass - g
+    const required = (descent ** 2 - CATCH_ARRIVAL_SPEED ** 2) / (2 * h)
+    return required <= LOW_STAGE_TAKEOVER_FRACTION * lowMaxDecel
+  }
+
+  function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
+    const h = derived.terminalHeight
+    const r = derived.enuPosition
+    const v = derived.enuVelocity
+    const descent = -derived.verticalSpeed
+    const mass = derived.mass
+    const g = ctx.env.gravityMagnitude(Math.max(derived.altitude, 0))
+    const saturated: string[] = []
+
+    const pressure = ctx.env.atmosphere(Math.max(derived.altitude, 0)).pressure
+    const perEngineThrust = engineThrust(spec, pressure, ctx.config.thrustScale)
+    const lateralSettled =
+      Math.hypot(r.x - divertAim.x, r.y - divertAim.y) <= TAKEOVER_MAX_LATERAL_ERROR &&
+      Math.hypot(v.x, v.y) <= TAKEOVER_MAX_LATERAL_SPEED
+    if (
+      !lowStage &&
+      (descent <= switchSpeed || (lateralSettled && lowStageCanTakeOver(h, descent, mass, perEngineThrust, g)))
+    ) {
+      lowStage = true
+    }
+    const engineCount = lowStage ? lowCount : highCount
+    const maxAccel = (engineCount * perEngineThrust) / mass
+
+    // ---- 竖直：要的向上加速度 ----
+    let accelUp: number
+    let profileNote: string
+    if (lowStage) {
+      // 参考减速度不能低于节流下限本身给出的减速度：轻箭体烧到末段时 3 台节流下限推重比
+      // 升到 1.3 以上，按固定 3 m/s² 的剖面会被最低推力刹停在捕获面上方
+      const floorDecel = maxAccel * ctx.config.throttleMin - g
+      const decelRef = Math.max(CATCH_FINAL_DECEL, floorDecel + FLOOR_DECEL_MARGIN)
+      const vRef = Math.sqrt(CATCH_ARRIVAL_SPEED ** 2 + 2 * decelRef * Math.max(h, 0))
+      // 节流下限也会把箭体刹停在捕获面上方远处时熄火滑行，下降率追上参考剖面再点火。
+      // 推重比大于 1 时"一直开着最低推力"不是安全动作：箭体停住后只会被顶着往上爬到
+      // 烧干（实测干重 220 t 时 13 台在 1.2 km 就把竖速刹到切换速度，3 台从那里起步）
+      const floorStop = floorDecel > 0 ? descent ** 2 / (2 * floorDecel) : Number.POSITIVE_INFINITY
+      if (!coasting && floorStop < h - COAST_ENTER_CLEARANCE) coasting = true
+      else if (coasting && descent >= vRef) coasting = false
+      if (coasting) {
+        return coastCommand(
+          state,
+          derived,
+          `低档熄火滑行：节流下限会在捕获面上方 ${(h - floorStop).toFixed(0)} m 停住，等下降率追上参考 ${vRef.toFixed(1)} m/s`,
+        )
+      }
+      accelUp = g + decelRef + VERTICAL_RATE_GAIN * (descent - vRef)
+      profileNote = `低档 ${lowCount} 台缓降，下降率 ${descent.toFixed(1)} / 参考 ${vRef.toFixed(1)} m/s`
+    } else {
+      const room = h - switchHeight
+      const decel = room > 1 ? (descent ** 2 - switchSpeed ** 2) / (2 * room) : Number.POSITIVE_INFINITY
+      accelUp = g + Math.max(decel, 0)
+      profileNote = `高档 ${highCount} 台减速，${room.toFixed(0)} m 内降到 ${switchSpeed} m/s`
+    }
+
+    // 剩余时间按两段剖面算：高档段匀减速到切换速度，低档段以参考减速度降到到达速度。
+    // 不能用"匀减速到零"的 2h/v：低档段又慢又长，那样会把剩余时间低估好几倍
+    const lowStageTime = (Math.min(descent, switchSpeed) - CATCH_ARRIVAL_SPEED) / CATCH_FINAL_DECEL
+    const highStageTime =
+      !lowStage && descent > switchSpeed ? (2 * Math.max(h - switchHeight, 0)) / (descent + switchSpeed) : 0
+    const timeToPlane = Math.max(lowStageTime, 0) + highStageTime
+    const divertWeight = clamp((timeToPlane - DIVERT_TIME) / DIVERT_BLEND_TIME, 0, 1)
+    const target = V.scale(divertAim, divertWeight)
+
+    // 竖直优先：先把竖直分量钳进 [节流下限, 满推]，横向只拿倾角锥与剩余推力里的那一份
+    const minAccel = maxAccel * ctx.config.throttleMin
+    const vertical = clamp(accelUp, minAccel, maxAccel)
+    if (accelUp > maxAccel) saturated.push('throttle_max')
+    const maxTilt = lowStage ? LOW_STAGE_MAX_TILT : HIGH_STAGE_MAX_TILT
+    const lateralCap = Math.min(vertical * Math.tan(maxTilt), Math.sqrt(Math.max(0, maxAccel ** 2 - vertical ** 2)))
+    const lowStageBrake = Math.tan(LOW_STAGE_MAX_TILT) * (g + CATCH_FINAL_DECEL)
+    let lateral = lateralCommand(V.create(r.x - target.x, r.y - target.y, 0), V.create(v.x, v.y, 0), lowStageBrake, lowStage)
+    if (lowStage && timeToPlane < UPRIGHT_TIME) lateral = V.zero()
+    if (V.length(lateral) > lateralCap) saturated.push('lateral_authority')
+    lateral = V.clampMagnitude(lateral, lateralCap)
+
+    const aCmd = V.create(lateral.x, lateral.y, vertical)
+    const throttle = clamp(V.length(aCmd) / maxAccel, ctx.config.throttleMin, 1)
+    const qCmd = attitudeFromEnuThrustDirection(V.normalize(aCmd), ctx.targetSite, state.t, ctx.frames)
+
+    const miss = Math.hypot(r.x, r.y)
+    return {
+      phase: state.phase,
+      aCmd,
+      qCmd,
+      engineCount,
+      throttle,
+      debug: {
+        tGo: timeToPlane,
+        zem: miss,
+        zev: Math.hypot(v.x, v.y),
+        ignitionMargin: Number.NaN,
+        ignitionAltitude: Number.NaN,
+        impactPointError: miss,
+        saturated,
+        iterations: 0,
+        reason: `${profileNote}，距捕获面 ${h.toFixed(0)} m，横向偏差 ${miss.toFixed(1)} m，节流 ${(throttle * 100).toFixed(0)}%${
+          saturated.length > 0 ? `（${saturated.join('/')}）` : ''
+        }`,
+      },
+    }
+  }
+
+  /** 熄火滑行：发动机关、箭体扶正竖直 */
+  function coastCommand(state: VehicleState, derived: DerivedState, reason: string): GuidanceCommand {
+    const miss = Math.hypot(derived.enuPosition.x, derived.enuPosition.y)
+    return {
+      phase: state.phase,
+      aCmd: V.zero(),
+      qCmd: attitudeFromEnuThrustDirection(V.create(0, 0, 1), ctx.targetSite, state.t, ctx.frames),
+      engineCount: 0,
+      throttle: 0,
+      debug: {
+        tGo: Number.NaN,
+        zem: miss,
+        zev: Math.hypot(derived.enuVelocity.x, derived.enuVelocity.y),
+        ignitionMargin: Number.NaN,
+        ignitionAltitude: Number.NaN,
+        impactPointError: miss,
+        saturated: ['engine_cutoff'],
+        iterations: 0,
+        reason,
+      },
+    }
+  }
+
+  return { compute }
+}

@@ -81,7 +81,9 @@ export function aerodynamics(input: AeroInput): AeroResult {
 
   const normalForce = normalForceBody(spec, vAirBody, dynamicPressure)
   const forceBody = V.add(axialForceBody, normalForce)
-  const force = Q.rotate(q, forceBody)
+  let force = Q.rotate(q, forceBody)
+  const finDrag = gridfinDragArea(spec) * gridfinDeployRatio * dynamicPressure
+  if (finDrag > 0 && speed > 1e-9) force = V.add(force, V.scale(vAir, -finDrag / speed))
 
   let moment = V.cross(aeroLeverArm(spec, mach, massProps.comOffset), normalForce)
   if (gridfinDeployRatio > 0) {
@@ -89,6 +91,15 @@ export function aerodynamics(input: AeroInput): AeroResult {
   }
 
   return { force, moment, aoa, mach, dynamicPressure }
+}
+
+/**
+ * 展开后栅格翼的阻力面积 (m²)：片数 × 单片面积 × 单片阻力系数。阻力沿来流方向，
+ * 不随攻角分解到箭体轴上（见 `GridFinSpec.dragCoefficient`）。猎鹰 9 号为 0。
+ */
+function gridfinDragArea(spec: VehicleSpec): number {
+  const { dragCoefficient: cd, count, area } = spec.gridFin
+  return cd === undefined ? 0 : cd * count * area
 }
 
 /**
@@ -104,5 +115,8 @@ export function dragAcceleration(spec: VehicleSpec, altitude: number, speed: num
   const mach = atmosphere.speedOfSound > 0 ? speed / atmosphere.speedOfSound : 0
   const dynamicPressure = 0.5 * atmosphere.density * speed * speed
   const dragForce = dragCoefficient(spec, mach) * dynamicPressure * spec.refArea
+  // 制导层的预报只用于分离之后，按栅格翼已展开算
+  const finDragArea = gridfinDragArea(spec)
+  if (finDragArea > 0) return (dragForce + finDragArea * dynamicPressure) / mass
   return dragForce / mass
 }

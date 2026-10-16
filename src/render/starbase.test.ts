@@ -121,14 +121,23 @@ describe('星舰基地接入 WorldScenery', () => {
     expect(world.object.getObjectByName('landing-zone')).toBeUndefined()
   })
 
-  it('发射点与目标点重合：发射台就在场景原点', () => {
+  it('发射点与目标点同一处经纬度：发射台地面在场景原点（捕获面）正下方 35 m', () => {
     const pad = launchPadWorldPosition('RTLS', null, 'STARBASE')
-    expect(pad.length()).toBeLessThan(1e-6)
+    expect(Math.hypot(pad.x, pad.z)).toBeLessThan(1e-6)
+    expect(pad.y).toBeCloseTo(-TOWER.catchPlaneHeight, 3)
   })
 
-  it('setCatchMechanism 透传到夹臂', () => {
+  it('setCatchMechanism 透传到夹臂：夹臂顶面离地高度即滑车高度', () => {
     world.setCatchMechanism(mechanism(0, 60))
-    expect(worldBox(meshNamed(world.object.getObjectByName('catch-arm-right')!, 'catch-arm-beam')).max.y).toBeCloseTo(60, 6)
+    const groundY = launchPadWorldPosition('RTLS', null, 'STARBASE').y
+    const armTop = worldBox(meshNamed(world.object.getObjectByName('catch-arm-right')!, 'catch-arm-beam')).max.y
+    expect(armTop - groundY).toBeCloseTo(60, 3)
+  })
+
+  it('捕获面恰好是超重捕获时的箭底高度：夹臂在捕获高度时，臂顶比原点高出捕获销高度', () => {
+    world.setCatchMechanism(mechanism(0, TOWER.boosterCatchHeight))
+    const armTop = worldBox(meshNamed(world.object.getObjectByName('catch-arm-right')!, 'catch-arm-beam')).max.y
+    expect(armTop).toBeCloseTo(TOWER.boosterCatchHeight - TOWER.catchPlaneHeight, 3)
   })
 })
 

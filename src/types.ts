@@ -44,6 +44,8 @@ export type Phase =
   | 'PITCH_KICK'
   | 'GRAVITY_TURN'
   | 'MECO'
+  /** 超重：飞船在箭体相连时点火，随后上面级质量移除（docs/13 §7.3） */
+  | 'HOT_STAGING'
   | 'SEPARATION'
   | 'FLIP'
   | 'BOOSTBACK'
@@ -53,6 +55,8 @@ export type Phase =
   | 'LANDING_BURN'
   | 'LEG_DEPLOY'
   | 'TOUCHDOWN'
+  /** 塔臂捕获终局：捕获销落上夹臂，箭体钉在滑车上随之下放（docs/13 §4.3） */
+  | 'CATCH'
   | 'FAILED'
 
 /** 全部阶段的有序列表，供 UI 时间线与增益表遍历使用。 */
@@ -62,6 +66,7 @@ export const PHASES: readonly Phase[] = [
   'PITCH_KICK',
   'GRAVITY_TURN',
   'MECO',
+  'HOT_STAGING',
   'SEPARATION',
   'FLIP',
   'BOOSTBACK',
@@ -71,14 +76,21 @@ export const PHASES: readonly Phase[] = [
   'LANDING_BURN',
   'LEG_DEPLOY',
   'TOUCHDOWN',
+  'CATCH',
   'FAILED',
 ] as const
 
-/** 回收剖面：返回发射场 / 海上驳船。 */
-export type RecoveryMode = 'RTLS' | 'ASDS'
+/** 回收剖面：返回发射场 / 海上驳船 / 发射塔夹臂捕获。 */
+export type RecoveryMode = 'RTLS' | 'ASDS' | 'TOWER_CATCH'
 
 /** 箭型。参数见 `vehicle/spec.ts::vehicleSpec`。 */
-export type VehicleId = 'FALCON9'
+export type VehicleId = 'FALCON9' | 'SUPER_HEAVY'
+
+/**
+ * 任务 = 箭型 + 回收方式（docs/13 §4.1）。UI 只暴露这几个组合，默认配置见
+ * `vehicle/missions.ts::missionConfig`。
+ */
+export type MissionId = 'F9_RTLS' | 'F9_ASDS' | 'SH_CATCH'
 
 /**
  * 点火台数，0 表示关机。合法取值随箭型而定（`VehicleSpec.engineCounts`），
@@ -94,6 +106,20 @@ export type TouchdownVerdict =
   | 'MISSED_TARGET'
   | 'TIPPED_OVER'
   | 'OUT_OF_FUEL'
+
+/** 塔臂捕获判决（docs/13 §7.8），按严重程度排序。 */
+export type CatchVerdict =
+  | 'CAUGHT'
+  /** 夹住了，但下沉速度、横速或倾角超出缓冲能力 */
+  | 'HARD_CATCH'
+  /** 到达捕获面时没夹住，箭体继续下落 */
+  | 'MISSED_ARMS'
+  /** 夹臂闭合过程中扫到箭体 */
+  | 'ARM_STRIKE'
+  | 'TOWER_STRIKE'
+  | 'OUT_OF_FUEL'
+
+export type FlightVerdict = TouchdownVerdict | CatchVerdict
 
 // ============================================================
 // 载具状态
@@ -137,6 +163,15 @@ export interface VehicleState {
 export interface DerivedState {
   /** 海拔高度 (m) */
   altitude: number
+  /**
+   * 终末高度 (m)：着陆链（点火高度反解、终末制导、点火锁存）用来判断"离终点
+   * 还有多高"的那个量（docs/13 §7.6.2）。
+   *
+   * 猎鹰 9 号就是 `altitude`（同一个数，金标准逐位不变）：现有着陆链一直落到
+   * 海拔 0，从没用过站点高程。塔臂捕获是 `altitude − 捕获面海拔`。不属于
+   * "离终点多高"语义的地方（按高度查风、撞地检测）仍用 `altitude`。
+   */
+  terminalHeight: number
   /** 地面航程，距发射场的地表距离 (m) */
   downrange: number
   /** ECI 惯性速度大小 (m/s) */
@@ -502,6 +537,17 @@ export interface SimConfig {
    * 但那只是安全网，不是让你依赖的东西。
    */
   gravityTurnTrigger: number
+  /**
+   * 塔臂捕获末段偏置横移距离 (m)：着陆段前半程先瞄准捕获点外侧、背离塔面这么远
+   * 的偏置点，确认状态健康后再横移进夹臂（docs/13 §7.6.4）。0 = 关闭。
+   * 只有 `TOWER_CATCH` 用。
+   */
+  catchDivertOffset: number
+  /**
+   * 塔臂捕获着陆段从高档台数切到低档台数的速度 (m/s)（docs/13 §7.5，超重 13 → 3）。
+   * 只有 `TOWER_CATCH` 用。
+   */
+  catchSwitchSpeed: number
   /** 姿态控制增益表 */
   gains: ControlGains
   /** 仿真倍速 [0.25, 4] */
@@ -538,7 +584,7 @@ export interface FlightEvent {
 
 /** 仿真终局结果。 */
 export interface FlightOutcome {
-  verdict: TouchdownVerdict
+  verdict: FlightVerdict
   /** 触地垂直速度 (m/s) */
   verticalSpeed: number
   /** 触地水平速度 (m/s) */
@@ -549,4 +595,9 @@ export interface FlightOutcome {
   tiltAngle: number
   /** 剩余推进剂 (kg) */
   propellantRemaining: number
+  /**
+   * 塔臂捕获时捕获销相对夹臂的偏差 (m)：`closing` 沿夹臂闭合方向（横跨两臂），
+   * `alongArm` 沿臂长方向（指离塔面为正）。只有塔臂捕获有。
+   */
+  catchOffset?: { closing: number; alongArm: number }
 }

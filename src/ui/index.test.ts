@@ -29,6 +29,7 @@ function makeVehicleState(): VehicleState {
 function makeDerivedState(): DerivedState {
   return {
     altitude: 20_000,
+    terminalHeight: 20_000,
     downrange: 5_000,
     speed: 900,
     groundSpeed: 890,
@@ -135,6 +136,7 @@ function makeSnapshot(overrides: Partial<UiSnapshot> = {}): UiSnapshot {
 function makeCallbacks(): UiCallbacks {
   return {
     onConfigChange: vi.fn(),
+    onMissionChange: vi.fn(),
     onReset: vi.fn(),
     onTogglePause: vi.fn(),
     onStep: vi.fn(),

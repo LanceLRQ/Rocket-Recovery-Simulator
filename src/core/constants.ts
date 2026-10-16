@@ -135,6 +135,26 @@ export const TOWER = {
   /** 滑车可达高度范围（夹臂顶面离地，m） */
   carriageMinHeight: 25,
   carriageMaxHeight: 135,
+  /** 捕获超重时夹臂顶面离地高度 (m) [近似]，docs/13 §3.4 */
+  boosterCatchHeight: 100,
+  /**
+   * 捕获面离地高度 (m)：捕获瞬间箭底所在高度 = 夹臂顶面 − 捕获销距箭底高度。
+   * 超重 100 − 65 = 35，飞船 77 − 42 = 35，两者取同一个面（docs/13 §3.4）。
+   */
+  catchPlaneHeight: 35,
+} as const
+
+/**
+ * 星舰基地的两个派生站点：同一处经纬度，高程分别取发射台台面与捕获面。
+ *
+ * 仿真用站点高程表达"箭底在这里时离海平面多高"：起飞时箭底坐在 20 m 高的台面上，
+ * 捕获时箭底停在 35 m 高的捕获面上。把这两个高度折进站点高程，ENU 原点就自然
+ * 落在捕获面上，着陆制导的 ZEM/ZEV 与点火判据不用改（docs/13 §7.6.1）。
+ * 渲染层用同一个捕获站点当 ENU 原点，布景与箭体才对得齐。
+ */
+export const STARBASE_SITES = {
+  mount: { ...SITES.starbase, name: 'OLP-2 台面', elevation: SITES.starbase.elevation + TOWER.mountTopHeight },
+  catch: { ...SITES.starbase, name: 'OLP-2 捕获面', elevation: SITES.starbase.elevation + TOWER.catchPlaneHeight },
 } as const
 
 /** US Standard Atmosphere 1976 的基准值与分层参数。 */
@@ -259,6 +279,8 @@ export const PHASE_TRIGGERS = {
 export const ENTRY_TARGET_SPEED = {
   RTLS: 1_000,
   ASDS: 370,
+  // 超重不打再入点火（docs/13 §7.4）：目标速度取 +∞，再入 Δv 预算与燃烧时长都自然为 0
+  TOWER_CATCH: Number.POSITIVE_INFINITY,
 } as const
 
 /** 仿真时序参数。物理步长与制导/控制频率的关系见 docs/04 第 5 节。 */

@@ -8,7 +8,7 @@
 
 import * as THREE from 'three'
 import type { CatchMechanismState, GeodeticSite, RecoveryMode } from '@/types'
-import { EARTH, SITES } from '@/core/constants'
+import { EARTH, SITES, STARBASE_SITES } from '@/core/constants'
 import { preciseGeodeticOffsetEnu, enuToThreeVector3, type PreciseGeodeticOffsetEnu } from './adapters'
 import { buildLaunchComplex } from './launchComplex'
 import { buildCoastMaskTexture, COAST_MASK_RANGE_M } from './coastline'
@@ -163,10 +163,10 @@ export class WorldScenery {
   private readonly starbase: Starbase | null = null
 
   constructor(config: WorldSceneryConfig) {
-    this.buildEarth()
+    this.buildEarth(config)
     this.buildLandPatch(config)
     if (config.site === 'STARBASE') {
-      this.starbase = this.buildStarbase()
+      this.starbase = this.buildStarbase(config)
       return
     }
     this.buildLaunchPad(config)
@@ -194,7 +194,7 @@ export class WorldScenery {
    * 讲得通的处理方式。陆地色块（半径仅 30 km，雾遮蔽 3.2%，量级和雾的整定
    * 尺度一致）保持吃雾，不受影响。
    */
-  private buildEarth(): void {
+  private buildEarth(config: WorldSceneryConfig): void {
     const geometry = new THREE.SphereGeometry(EARTH.equatorialRadius - EARTH_MESH_SINK_M, 96, 96)
     const { colorMap, roughnessMap } = buildEarthSurfaceTextures()
     const material = new THREE.MeshStandardMaterial({
@@ -217,7 +217,10 @@ export class WorldScenery {
     }
     const mesh = new THREE.Mesh(geometry, material)
     mesh.name = 'earth'
-    mesh.position.set(0, -EARTH.equatorialRadius, 0)
+    // 星舰基地的 ENU 原点是 37 m 高的捕获面（core/constants.ts STARBASE_SITES），球面要跟着
+    // 下移，否则会盖住地面陆地色块。卡纳维拉尔角的目标点高程只有 0~3 m，落在下沉量里
+    const originAboveSea = config.site === 'STARBASE' ? targetSiteElevation(config) : 0
+    mesh.position.set(0, -EARTH.equatorialRadius - originAboveSea, 0)
     this.object.add(mesh)
     this.track(geometry, material, [colorMap, roughnessMap])
   }
@@ -321,14 +324,15 @@ export class WorldScenery {
   }
 
   /**
-   * 星舰基地（starbase.ts）。发射台就在 ENU 原点，目标点的名义地表即地面：
-   * 超重 / 飞船任务里箭体不在地面触地，起飞时坐在台面上、回收时被夹臂托住，
-   * 不存在猎鹰 9 号着陆区那种"仿真地面在海平面"的 E56 错位。
+   * 星舰基地（starbase.ts）。发射台在 ENU 原点正下方：原点是捕获面（离地 35 m，与仿真
+   * 同一个站点），地面在 `launchPadWorldPosition(...).y`，组内局部下沉用 `groundEnuZ`
+   * 做小范围曲率差分（同 buildLaunchPad 的口径）。
    */
-  private buildStarbase(): Starbase {
+  private buildStarbase(config: WorldSceneryConfig): Starbase {
     const siteElevationM = SITES.starbase.elevation
+    const groundY = launchPadWorldPosition(config.recoveryMode, config.droneShipSite, config.site).y
     const starbase = buildStarbase({
-      groundYAtLocal: (dxM, dzM) => groundEnuZ(Math.hypot(dxM, dzM), siteElevationM, siteElevationM),
+      groundYAtLocal: (dxM, dzM) => groundY + groundEnuZ(Math.hypot(dxM, dzM), siteElevationM, siteElevationM),
       track: (geometry, material, textures) => this.track(geometry, material, textures),
     })
     this.object.add(starbase.group)
@@ -492,7 +496,8 @@ export function groundEnuZ(distanceM: number, siteElevationM: number, targetElev
  * 的缺陷）。
  */
 function targetSite(config: WorldSceneryConfig): GeodeticSite {
-  if (config.site === 'STARBASE') return SITES.starbase
+  // 超重 / 飞船的 ENU 原点在捕获面上，与仿真 core/sites.ts targetSiteFor 同一个站点
+  if (config.site === 'STARBASE') return STARBASE_SITES.catch
   if (config.recoveryMode === 'RTLS') return SITES.landingZone
   return config.droneShipSite ?? SITES.droneShip
 }

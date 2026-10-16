@@ -20,7 +20,8 @@ import type { DerivativeFn } from '@/core/integrator'
 import { V, Q, clamp } from '@/core/math'
 import { engineThrust, engineIsp, massFlowRate, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
 import { rcsMassFlowRate } from '@/vehicle/rcs'
-import { G0, SITES } from '@/core/constants'
+import { G0 } from '@/core/constants'
+import { launchSiteFor } from '@/core/sites'
 import {
   altitudeOf,
   localUp,
@@ -40,7 +41,10 @@ const X_AXIS: Vec3 = { x: 1, y: 0, z: 0 }
 
 /**
  * MECO 前二级仍附着在一级上，动力学必须把它算进去；SEPARATION 及以后二级已分离。
- * 这 5 个阶段与 docs/02-flight-profile.md 的上升段划分一致。
+ * 前 5 个阶段与 docs/02-flight-profile.md 的上升段划分一致。
+ *
+ * 超重的 `HOT_STAGING` 也算附着：飞船在箭体相连时点火，这一段结束才把上面级质量
+ * 移除（docs/13 §7.3）。飞船推力不进入助推器动力学，二级仍按"只当质量"处理。
  */
 const UPPER_STAGE_ATTACHED_PHASES: ReadonlySet<Phase> = new Set<Phase>([
   'PRELAUNCH',
@@ -48,6 +52,7 @@ const UPPER_STAGE_ATTACHED_PHASES: ReadonlySet<Phase> = new Set<Phase>([
   'PITCH_KICK',
   'GRAVITY_TURN',
   'MECO',
+  'HOT_STAGING',
 ])
 
 /**
@@ -181,10 +186,16 @@ function computeThrust(
   if (state.mProp <= 0 || actuator.enginesFiring <= 0 || actuator.throttleActual <= 0) {
     return { forceBody: V.zero(), magnitude: 0 }
   }
-  const perEngineThrust = engineThrust(vehicleSpec(config.vehicle), ambientPressure, config.thrustScale)
+  const spec = vehicleSpec(config.vehicle)
+  const perEngineThrust = engineThrust(spec, ambientPressure, config.thrustScale)
   const magnitude = perEngineThrust * actuator.enginesFiring * actuator.throttleActual
   const dirBody = tvcThrustDirection(actuator.gimbalPitch, actuator.gimbalYaw)
-  return { forceBody: V.scale(dirBody, magnitude), magnitude }
+  const gimballed = Math.min(actuator.enginesFiring, spec.engine.gimballedCount)
+  if (gimballed === actuator.enginesFiring) return { forceBody: V.scale(dirBody, magnitude), magnitude }
+  // 超重外环固定机：只有可摆的那部分推力随 TVC 偏转，其余沿箭体轴线
+  const gimballedThrust = perEngineThrust * gimballed * actuator.throttleActual
+  const forceBody = V.add(V.scale(dirBody, gimballedThrust), V.scale(X_AXIS, magnitude - gimballedThrust))
+  return { forceBody, magnitude }
 }
 
 /**
@@ -287,7 +298,7 @@ export function deriveState(
   const xAxisEci = Q.rotate(state.q, X_AXIS)
 
   // downrange 的语义是"距发射场"，与 targetSite（RTLS/ASDS 目标点）是两个不同的站点。
-  const downrange = groundRange(state.r, siteEciPosition(SITES.launchPad, state.t))
+  const downrange = groundRange(state.r, siteEciPosition(launchSiteFor(config), state.t))
   const speed = V.length(state.v)
   const groundSpeed = V.length(groundVelocityEci)
   const verticalSpeed = V.dot(groundVelocityEci, up)
@@ -317,6 +328,9 @@ export function deriveState(
 
   return {
     altitude,
+    // 塔臂捕获的目标站点高程就是捕获面海拔（core/sites.ts），终末高度量到捕获面；
+    // 其余任务沿用海拔，见 DerivedState.terminalHeight 的注释
+    terminalHeight: config.recoveryMode === 'TOWER_CATCH' ? altitude - targetSite.elevation : altitude,
     downrange,
     speed,
     groundSpeed,
@@ -365,7 +379,7 @@ export function makeDerivativeFn(actuator: ActuatorState, config: SimConfig): De
 /** 构造发射台上的初始状态：静止、竖直、满推进剂。 */
 export function createInitialState(config: SimConfig): VehicleState {
   const spec = vehicleSpec(config.vehicle)
-  const site = SITES.launchPad
+  const site = launchSiteFor(config)
   const t = 0
   const r = siteEciPosition(site, t)
   // "静止"是相对地面——ECI 系下仍有地球自转带来的牵连速度。

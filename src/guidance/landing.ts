@@ -12,6 +12,7 @@ import type { DerivedState, EnvironmentModel, GuidanceCommand, GuidanceDebug, Ve
 import { DEG, V, bisect, clamp, newtonSolve, solveQuarticReal } from '@/core/math'
 import { engineIsp, engineThrust, massFlowRate, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
 import { attitudeFromEnuThrustDirection, type GuidanceContext } from './predictor'
+import { CATCH_FINAL_DECEL, createCatchBurnGuidance } from './catchLanding'
 
 // ============================================================
 // 5.1 ZEM/ZEV 最优能量制导
@@ -289,6 +290,12 @@ export interface TouchdownPredictionOptions {
   dt?: number
   /** 最长模拟时长 (s)，默认 90 s */
   maxTime?: number
+  /**
+   * 两档模式（docs/13 §7.5，超重 13 → 3）：竖直下降速度降到 `switchSpeed` 及以下后，
+   * 点火台数从 `engineCount` 切到 `lowEngineCount`，节流换成 `lowThrottle`（不填则
+   * 沿用 `throttle`）。不填 `stage` 即全程 `engineCount`。
+   */
+  stage?: { lowEngineCount: number; switchSpeed: number; lowThrottle?: number }
 }
 
 /** (h,v,m) 处的竖直加速度（向下为正）与当时的推力/比冲，供 RK2 中点法复用。 */
@@ -301,7 +308,10 @@ function verticalAccel(
   thrustScale: number,
 ): { a: number; thrust: number; isp: number } {
   const pressure = env.atmosphere(Math.max(h, 0)).pressure
-  const thrust = opts.engineCount * engineThrust(opts.spec, pressure, thrustScale) * opts.throttle
+  const lowStage = opts.stage !== undefined && v <= opts.stage.switchSpeed ? opts.stage : undefined
+  const engineCount = lowStage !== undefined ? lowStage.lowEngineCount : opts.engineCount
+  const throttle = lowStage?.lowThrottle ?? opts.throttle
+  const thrust = engineCount * engineThrust(opts.spec, pressure, thrustScale) * throttle
   const isp = engineIsp(opts.spec, pressure)
   const g = env.gravityMagnitude(Math.max(h, 0))
   const dragMag = env.dragAcceleration(Math.max(h, 0), Math.abs(v), m)
@@ -650,16 +660,21 @@ const IGNITION_DECISION_THRUST_DERATE = Math.cos(THRUST_CONE_HALF_ANGLE)
 function selectEngineCount(
   landingEngineCount: 1 | 3,
   speed: number,
+  switchSpeed: number,
   vertical: VerticalKinematics,
   env: EnvironmentModel,
   spec: VehicleSpec,
   dryMass: number,
   thrustScale: number,
   throttleMin: number,
-  previousCount: 1 | 3 | null,
-): 1 | 3 {
+  previousCount: number | null,
+): number {
+  // 低档 / 高档台数按箭型取：猎鹰 9 号 1 / 3，超重 3 / 13（docs/13 §7.5）。下文注释里
+  // 的"1 台""3 台"指的就是这两档，数值按猎鹰 9 号写。
+  const low = spec.engineUsage.landingLow
+  const high = spec.engineUsage.landingHigh
   if (landingEngineCount === 3) {
-    return speed > V_SWITCH_3TO1 ? 3 : 1
+    return speed > switchSpeed ? high : low
   }
 
   // 已经被顶成上升：任何推力都只会让情况更糟，给最小权能，靠重力把它拉回来。
@@ -673,11 +688,11 @@ function selectEngineCount(
   // 不住"可以同时成立，此时唯一能停住的构型仍然是 3 台。把降档判据放在升档
   // 判据之前，等于让"怕停住之后飘起来"压过"根本停不住"——优先级反了，
   // landing.test.ts 的 h=800m/vv=-180 用例正是守着这一点。
-  if (vertical.verticalSpeed <= 0) return 1
+  if (vertical.verticalSpeed <= 0) return low
 
   const margin1 = predictTouchdownVelocity(vertical, env, {
     spec,
-    engineCount: 1,
+    engineCount: low,
     throttle: 1.0,
     dryMass,
     thrustScale: thrustScale * IGNITION_DECISION_THRUST_DERATE,
@@ -685,12 +700,12 @@ function selectEngineCount(
   // 已在 3 台：门槛下移 ENGINE_DOWNSHIFT_HYSTERESIS，防止贴着 ENGINE_UPSHIFT_MARGIN
   // 来回翻转（见 ENGINE_DOWNSHIFT_HYSTERESIS 注释）。之前不是 3 台（含首次调用，
   // previousCount 为 null）时用原始门槛，不额外拖慢首次升台数的响应。
-  const threshold = previousCount === 3 ? ENGINE_UPSHIFT_MARGIN - ENGINE_DOWNSHIFT_HYSTERESIS : ENGINE_UPSHIFT_MARGIN
-  if (margin1 <= threshold) return 1
+  const threshold = previousCount === high ? ENGINE_UPSHIFT_MARGIN - ENGINE_DOWNSHIFT_HYSTERESIS : ENGINE_UPSHIFT_MARGIN
+  if (margin1 <= threshold) return low
 
   // margin1 > 0：单台机满推也**真的**停不住，必须升档，不附加任何条件。
   // docs/06 链 3 的 6.5km/900m/s 工况就在这一支，landing.test.ts 守着它。
-  if (margin1 > 0) return 3
+  if (margin1 > 0) return high
 
   // 剩下的是 `threshold < margin1 <= 0`：单台机停得住，只是没留够缓冲。
   //
@@ -707,12 +722,12 @@ function selectEngineCount(
   // 已经被上一条 `margin1 > 0` 无条件放行接管了。
   const threeAtMinThrottle = predictTouchdownVelocity(vertical, env, {
     spec,
-    engineCount: 3,
+    engineCount: high,
     throttle: throttleMin,
     dryMass,
     thrustScale: thrustScale * IGNITION_DECISION_THRUST_DERATE,
   })
-  return threeAtMinThrottle > 0 ? 3 : 1
+  return threeAtMinThrottle > 0 ? high : low
 }
 
 /**
@@ -819,7 +834,7 @@ function shouldCutOff(altitude: number, descentRate: number, gravityMag: number,
 function solveTerminalThrottle(
   vertical: VerticalKinematics,
   env: EnvironmentModel,
-  engineCount: 1 | 3,
+  engineCount: number,
   spec: VehicleSpec,
   dryMass: number,
   thrustScale: number,
@@ -915,16 +930,31 @@ export interface LandingGuidance {
 
 export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
   const spec = vehicleSpec(ctx.config.vehicle)
+  const lowCount = spec.engineUsage.landingLow
+  const highCount = spec.engineUsage.landingHigh
+  const catchMission = ctx.config.recoveryMode === 'TOWER_CATCH'
+  const switchSpeed = catchMission ? ctx.config.catchSwitchSpeed : V_SWITCH_3TO1
+  /**
+   * 塔臂捕获的两档点火判据（docs/13 §7.5）：按"高档台数烧到切换速度、再换低档"的
+   * 剖面反解点火高度，而不是猎鹰 9 号那样按单台机反解。
+   *
+   * 猎鹰 9 号的 3-1 模式没有这样做（点火仍按单台机判），这里不顺手改：那条路径有
+   * 自己的整定与测试，改它会动到金标准之外的既有行为。
+   */
+  const twoStepStage: TouchdownPredictionOptions['stage'] =
+    catchMission && ctx.config.landingEngineCount === 3 ? { lowEngineCount: lowCount, switchSpeed } : undefined
+  /** 两档模式的点火燃烧由专门的捕获律执行（catchLanding.ts），本文件只负责点火判据 */
+  const catchBurn = twoStepStage !== undefined ? createCatchBurnGuidance(ctx) : null
   let prevTGo: number | null = null
   // 供 selectEngineCount 的台数迟滞使用（见 ENGINE_DOWNSHIFT_HYSTERESIS 注释）；
   // null 表示尚未选过台数（本次飞行的第一次 compute() 调用）。
-  let prevEngineCount: 1 | 3 | null = null
+  let prevEngineCount: number | null = null
   /** 触地关机锁存，见 shouldCutOff 注释。一旦合上本次飞行不再复燃。 */
   let cutOff = false
 
   function verticalKinematics(derived: DerivedState): VerticalKinematics {
     return {
-      altitude: Math.max(0, derived.altitude),
+      altitude: Math.max(0, derived.terminalHeight),
       verticalSpeed: -derived.verticalSpeed,
       mass: derived.mass,
     }
@@ -936,13 +966,14 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
    * 点火后 compute() 实际下达的推力指令走 applyThrustConstraints，用的是
    * `ctx.config.thrustScale` 原值，不经过这里，不受这个折减影响。
    */
-  function touchdownOptionsFor(engineCount: 1 | 3): TouchdownPredictionOptions {
+  function touchdownOptionsFor(engineCount: number, stage?: TouchdownPredictionOptions['stage']): TouchdownPredictionOptions {
     return {
       spec,
       engineCount,
       throttle: 1.0,
       dryMass: ctx.config.dryMass,
       thrustScale: ctx.config.thrustScale * IGNITION_DECISION_THRUST_DERATE,
+      stage,
     }
   }
 
@@ -985,6 +1016,19 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
    * [0, h] 上二分十几轮，每轮又是一趟自由下坠 + 一趟全程燃烧积分（dt=0.02）。
    * 拆开是因为**大部分调用只要裕度**——见 `ignitionMargin` 与 compute() 内的用法。
    */
+  /**
+   * 点火判据的主支：猎鹰 9 号按低档（单台机）反解；塔臂捕获两档模式按"高档满推降到
+   * 切换速度、再低档以 `CATCH_FINAL_DECEL` 缓降"的剖面反解，低档段节流按当前质量
+   * 折成恒定值（与 catchLanding.ts 的执行剖面同口径）。
+   */
+  function ignitionOptions(mass: number): TouchdownPredictionOptions {
+    if (twoStepStage === undefined) return touchdownOptionsFor(lowCount)
+    const seaLevel = ctx.env.atmosphere(0).pressure
+    const lowThrust = lowCount * engineThrust(spec, seaLevel, ctx.config.thrustScale * IGNITION_DECISION_THRUST_DERATE)
+    const lowThrottle = clamp((mass * (ctx.env.gravityMagnitude(0) + CATCH_FINAL_DECEL)) / lowThrust, 0, 1)
+    return touchdownOptionsFor(highCount, { ...twoStepStage, lowThrottle })
+  }
+
   let marginCache: {
     derived: DerivedState
     margin: number
@@ -1001,11 +1045,11 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
 
     const vertical = verticalKinematics(derived)
     const singleMargin =
-      predictTouchdownVelocity(vertical, ctx.env, touchdownOptionsFor(1)) - IGNITION_TARGET_MARGIN
+      predictTouchdownVelocity(vertical, ctx.env, ignitionOptions(vertical.mass)) - IGNITION_TARGET_MARGIN
     const singleUsable = Number.isFinite(singleMargin) && singleMargin < 0
     const margin = singleUsable
       ? singleMargin
-      : predictTouchdownVelocity(vertical, ctx.env, touchdownOptionsFor(3))
+      : predictTouchdownVelocity(vertical, ctx.env, touchdownOptionsFor(highCount))
 
     marginCache = { derived, margin, singleUsable, vertical }
     return marginCache
@@ -1032,7 +1076,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     // 复用裕度那一半的结果：两者共享同一次 `predictTouchdownVelocity`，
     // 并且**与调用先后无关**——谁先谁后都只算一遍。
     const { margin, singleUsable, vertical } = ignitionMarginOnly(derived)
-    const opts = singleUsable ? touchdownOptionsFor(1) : touchdownOptionsFor(3)
+    const opts = singleUsable ? ignitionOptions(vertical.mass) : touchdownOptionsFor(highCount)
     const target = singleUsable ? IGNITION_TARGET_MARGIN : 0
     // 热启动只在**同一条支路**上复用：两段式判据在单台机可行性丧失那一刻会
     // 换 opts/target，换支路后的根与上一支路无关，拿旧解当中心毫无意义
@@ -1060,15 +1104,17 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
   }
 
   function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
+    if (catchBurn !== null) return catchBurn.compute(state, derived)
     const saturated: string[] = []
     const r = derived.enuPosition
     const v = derived.enuVelocity
-    const altitude = Math.max(0, derived.altitude)
+    const altitude = Math.max(0, derived.terminalHeight)
     const speed = V.length(v)
     const vertical = verticalKinematics(derived)
     const engineCount = selectEngineCount(
       ctx.config.landingEngineCount,
       speed,
+      switchSpeed,
       vertical,
       ctx.env,
       spec,

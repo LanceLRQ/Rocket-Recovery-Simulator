@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import type { DerivedState, VehicleState, SimConfig } from '@/types'
+import type { CatchVerdict, DerivedState, VehicleState, SimConfig } from '@/types'
 import { DEG, Q, V } from '@/core/math'
 import { FALCON9_SPEC, defaultSimConfig } from './falcon9'
 import { staticTipOverAngle, tipsOver } from './spec'
 import { createStateMachine, evaluateTouchdown } from './stateMachine'
+import { superHeavyCatchConfig } from './superHeavy'
 
 function makeState(overrides: Partial<VehicleState> = {}): VehicleState {
   return {
@@ -41,6 +42,7 @@ function makeDerived(overrides: Partial<DerivedState> = {}): DerivedState {
     comOffset: 20.5,
     inertia: { x: 774_000, y: 44_000_000, z: 44_000_000 },
     ...overrides,
+    terminalHeight: overrides.terminalHeight ?? overrides.altitude ?? 0,
   }
 }
 
@@ -409,5 +411,58 @@ describe('V.angleBetween 辅助校验（FLIP 判据依赖）', () => {
     const q = Q.fromVectors({ x: 1, y: 0, z: 0 }, { x: 0, y: 0, z: 1 })
     const axis = Q.rotate(q, { x: 1, y: 0, z: 0 })
     expect(V.angleBetween(axis, { x: 0, y: 0, z: 1 })).toBeCloseTo(0, 6)
+  })
+})
+
+describe('超重转移表（docs/13 §4.3）', () => {
+  const config = superHeavyCatchConfig()
+
+  it('MECO 保持 7 s 后热分离，热分离 1 s 后翻转', () => {
+    const sm = createStateMachine(config)
+    expect(sm.update(makeState({ phase: 'MECO', t: 100 }), makeDerived({ altitude: 40_000 })).phase).toBe('MECO')
+    expect(sm.update(makeState({ phase: 'MECO', t: 106.9 }), makeDerived({ altitude: 40_000 })).phase).toBe('MECO')
+    expect(sm.update(makeState({ phase: 'MECO', t: 107 }), makeDerived({ altitude: 40_000 })).phase).toBe('HOT_STAGING')
+    expect(sm.update(makeState({ phase: 'HOT_STAGING', t: 107 }), makeDerived({ altitude: 40_000 })).phase).toBe('HOT_STAGING')
+    expect(sm.update(makeState({ phase: 'HOT_STAGING', t: 108 }), makeDerived({ altitude: 40_000 })).phase).toBe('FLIP')
+  })
+
+  it('滑行段不打再入点火：下降段动压过 2 kPa 直接进气动下降', () => {
+    const sm = createStateMachine(config)
+    const rising = makeDerived({ altitude: 60_000, verticalSpeed: 200, dynamicPressure: 3_000 })
+    expect(sm.update(makeState({ phase: 'COAST', t: 300 }), rising).phase).toBe('COAST')
+    const thin = makeDerived({ altitude: 60_000, verticalSpeed: -900, dynamicPressure: 1_000 })
+    expect(sm.update(makeState({ phase: 'COAST', t: 310 }), thin).phase).toBe('COAST')
+    const dense = makeDerived({ altitude: 45_000, verticalSpeed: -1_200, dynamicPressure: 2_500 })
+    expect(sm.update(makeState({ phase: 'COAST', t: 320 }), dense).phase).toBe('AERO_DESCENT')
+  })
+
+  it('捕获判决：夹住进 CATCH，撞塔/撞臂按触地终局，没夹住只记事件不转移', () => {
+    const run = (verdict: CatchVerdict) => {
+      let pending: CatchVerdict | null = verdict
+      const sm = createStateMachine(config, {
+        catchResult: () => {
+          const v = pending
+          pending = null
+          return v
+        },
+      })
+      return sm.update(makeState({ phase: 'LANDING_BURN', t: 500 }), makeDerived({ altitude: 37, terminalHeight: 0 }))
+    }
+    expect(run('CAUGHT').phase).toBe('CATCH')
+    expect(run('HARD_CATCH').phase).toBe('CATCH')
+    expect(run('TOWER_STRIKE').phase).toBe('TOUCHDOWN')
+    expect(run('ARM_STRIKE').phase).toBe('TOUCHDOWN')
+    const missed = run('MISSED_ARMS')
+    expect(missed.phase).toBe('LANDING_BURN')
+    expect(missed.events.map((e) => e.label)).toEqual(['Missed Arms'])
+  })
+
+  it('接触面按台面 / 地面判，不按海拔 0 判', () => {
+    const sm = createStateMachine(config)
+    // 捕获面以下 10 m、仍在台面以上：还没接地
+    const aboveMount = makeDerived({ altitude: 27, terminalHeight: -10, enuPosition: { x: 0, y: 0, z: -10 } })
+    expect(sm.update(makeState({ phase: 'LANDING_BURN', t: 500 }), aboveMount).phase).toBe('LANDING_BURN')
+    const onMount = makeDerived({ altitude: 22, terminalHeight: -15.1, enuPosition: { x: 0, y: 0, z: -15.1 } })
+    expect(sm.update(makeState({ phase: 'LANDING_BURN', t: 501 }), onMount).phase).toBe('TOUCHDOWN')
   })
 })

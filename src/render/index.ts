@@ -77,8 +77,10 @@ function createVehicleModel(vehicle: RenderVehicle): VehicleModel {
  * 塔顶机位：塔顶高度、塔面前方右侧，斜向下看夹臂与箭体（星舰基地专用）。机位在塔身
  * 正上方会被绞车房屋顶挡住；离箭体轴线太近又会在着陆前与箭体同高、被箭身占满。
  */
-function towerCameraPosition(setup: RenderSetup): THREE.Vector3 | null {
-  return setup.site === 'STARBASE' ? new THREE.Vector3(TOWER.width / 2 + 4, TOWER.height + 10, -TOWER.faceToAxis + 4) : null
+function towerCameraPosition(setup: RenderSetup, padPosition: THREE.Vector3): THREE.Vector3 | null {
+  if (setup.site !== 'STARBASE') return null
+  // 发射台地面在场景原点（捕获面）下方，机位高度从地面量起
+  return new THREE.Vector3(TOWER.width / 2 + 4, padPosition.y + TOWER.height + 10, -TOWER.faceToAxis + 4)
 }
 
 export function createRenderer(container: HTMLElement, config: SimConfig, options: RendererOptions = {}): Renderer {
@@ -118,12 +120,9 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   // PAD 机位在发射台与着陆区两个候选点间按距火箭远近硬切（见 cameras.ts
   // selectPadSite）。着陆区就是 ENU 原点——场景以当前回收任务的目标着陆点
   // 为坐标原点（world.ts 顶部注释），不需要额外查表。
-  const cameraRig = new CameraRig(
-    sceneContext.renderer.domElement,
-    launchPadWorldPosition(config.recoveryMode, config.droneShipSite, setup.site),
-    new THREE.Vector3(0, 0, 0),
-  )
-  cameraRig.setTowerCameraPosition(towerCameraPosition(setup))
+  const initialPad = launchPadWorldPosition(config.recoveryMode, config.droneShipSite, setup.site)
+  const cameraRig = new CameraRig(sceneContext.renderer.domElement, initialPad, new THREE.Vector3(0, 0, 0))
+  cameraRig.setTowerCameraPosition(towerCameraPosition(setup, initialPad))
 
   let lastT: number | null = null
   /**
@@ -302,7 +301,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     // 必须同步告诉 CameraRig，否则镜头继续盯着旧坐标（见该方法注释）。
     const padPosition = launchPadWorldPosition(appliedRecoveryMode, appliedDroneShipSite, setup.site)
     cameraRig.updateLaunchPadAnchor(padPosition)
-    cameraRig.setTowerCameraPosition(towerCameraPosition(setup))
+    cameraRig.setTowerCameraPosition(towerCameraPosition(setup, padPosition))
     particleContext.launchPad.copy(padPosition)
     particleContext.targetGroundY = touchdownGroundY(appliedRecoveryMode, appliedDroneShipSite, setup)
     particleContext.seaLanding = setup.site === 'CAPE' && appliedRecoveryMode === 'ASDS'
@@ -374,7 +373,8 @@ function touchdownGroundY(
   droneShipSite: GeodeticSite | null,
   setup: RenderSetup,
 ): number {
-  if (setup.site === 'STARBASE') return 0
+  // 星舰基地的回收面是发射台台面（捕获失败落下、捕获后下放都落在这里）
+  if (setup.site === 'STARBASE') return launchPadWorldPosition(recoveryMode, droneShipSite, 'STARBASE').y + TOWER.mountTopHeight
   const site = recoveryMode === 'RTLS' ? SITES.landingZone : (droneShipSite ?? SITES.droneShip)
   return -site.elevation
 }

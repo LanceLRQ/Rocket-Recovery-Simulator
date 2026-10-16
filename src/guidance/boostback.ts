@@ -12,9 +12,9 @@ import { DEG, V, clamp } from '@/core/math'
 import { engineIsp, engineThrust, massFlowRate, vehicleSpec } from '@/vehicle/spec'
 import { attitudeFromEnuThrustDirection, type BallisticState, type GuidanceContext } from './predictor'
 import { estimateBoostbackDeltaV } from './ascent'
+import { catchDivertPoint } from './catchLanding'
 import { predictEntryInterfaceState, predictImpactPointThroughEntryBurn, solveEntryBurnDuration } from './entry'
 
-const ENGINE_COUNT = 3
 const BURN_STEP_DT = 0.2 // s，燃烧段积分步长，比预报器 0.5s 更细——推力量级远大于阻力，步长太粗会明显偏航
 const CONVERGE_THRESHOLD = 500 // m，docs/03 2.2 节收敛判据
 const MAX_ITERATIONS_PER_CYCLE = 2 // docs：把迭代摊到多个制导周期
@@ -116,7 +116,7 @@ function simulateBoostbackBurn(
     const dt = Math.min(BURN_STEP_DT, remaining)
     const altitude = Math.max(0, pos.z)
     const pressure = ctx.env.atmosphere(altitude).pressure
-    const thrust = ENGINE_COUNT * engineThrust(spec, pressure, ctx.config.thrustScale)
+    const thrust = spec.engineUsage.boostback * engineThrust(spec, pressure, ctx.config.thrustScale)
     const isp = engineIsp(spec, pressure)
     const g = ctx.env.gravityMagnitude(altitude)
     // 阻力沿气流相对速度（见 predictor.ts ballisticAccel 的说明）。返场燃烧
@@ -138,7 +138,8 @@ function simulateBoostbackBurn(
 }
 
 /**
- * 返场目标函数：燃烧 tBurn 秒后的预报落点（ENU，z=0）。
+ * 返场目标函数：燃烧 tBurn 秒后的预报落点相对瞄准点的偏差（ENU，z=0）。瞄准点是
+ * ENU 原点，塔臂捕获则是塔外侧的偏置点（与气动下降段、着陆段同一个点）。
  *
  * 落点预报把途中的再入减速燃烧算进去（见 predictImpactPointThroughEntryBurn）。
  * 曾经这里瞄的是纯弹道落点，逐阶段误差预算实测这一处未建模项独占 **+1475 m**
@@ -153,7 +154,9 @@ function predictBurnImpactPoint(
   ctx: GuidanceContext,
 ): Vec3 {
   const ballistic = simulateBoostbackBurn(r, v, mass, x, ctx)
-  return predictImpactPointThroughEntryBurn(ballistic, entryBurnDuration, ctx).point
+  const impact = predictImpactPointThroughEntryBurn(ballistic, entryBurnDuration, ctx).point
+  if (ctx.config.recoveryMode !== 'TOWER_CATCH') return impact
+  return V.sub(impact, catchDivertPoint(ctx.config.catchDivertOffset))
 }
 
 interface Vec2 {
@@ -262,7 +265,7 @@ export function createBoostbackGuidance(ctx: GuidanceContext): BoostbackGuidance
   function initialGuess(derived: DerivedState): BoostbackSolution {
     const deltaV = estimateBoostbackDeltaV(derived, ctx.config.recoveryMode)
     const perEngineThrust = engineThrust(spec, 0, ctx.config.thrustScale) // 高空段用真空推力近似
-    const thrust = ENGINE_COUNT * perEngineThrust
+    const thrust = spec.engineUsage.boostback * perEngineThrust
     const tBurn = clamp((derived.mass * deltaV) / Math.max(thrust, 1), T_BURN_MIN, T_BURN_MAX)
     // psiBb 从 0 起步——初值先假设水平方向就直冲目标，横程修正完全交给
     // 牛顿迭代按残差反解，不预先猜测偏向哪一侧。
@@ -365,7 +368,7 @@ export function createBoostbackGuidance(ctx: GuidanceContext): BoostbackGuidance
       phase: 'BOOSTBACK',
       aCmd: V.zero(),
       qCmd,
-      engineCount: burnComplete ? 0 : 3,
+      engineCount: burnComplete ? 0 : spec.engineUsage.boostback,
       throttle,
       debug,
     }

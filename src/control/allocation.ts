@@ -156,7 +156,9 @@ export function allocateControl(input: AllocationInput): AllocationResult {
     input.gridfinDeployRatio > 0 ? smoothstep(GRIDFIN_Q_LOW, GRIDFIN_Q_HIGH, input.dynamicPressure) : 0
 
   // ---- 第一级：TVC（只能控制俯仰/偏航，滚转分量原样传给下一级） ----
-  const thrust = input.engineCount * input.spec.engine.thrustSeaLevel * input.throttle * input.thrustScale
+  // 只有可摆的那几台出侧向力（超重外环 20 台固定），见 physics/rigidbody.ts computeThrust
+  const gimballedCount = Math.min(input.engineCount, input.spec.engine.gimballedCount)
+  const thrust = gimballedCount * input.spec.engine.thrustSeaLevel * input.throttle * input.thrustScale
   const pitchResult = tvcAxis(input.spec, torqueCmd.y * wTvc, thrust, input.comOffset)
   const yawResult = tvcAxis(input.spec, torqueCmd.z * wTvc, thrust, input.comOffset)
   if (pitchResult.saturated || yawResult.saturated) saturated.push('gimbal_limit')

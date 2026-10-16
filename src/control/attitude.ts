@@ -33,6 +33,23 @@ export interface AttitudeControlInput {
    * 姿态误差在 10°~175° 之间反复振荡，翻转机动永远收敛不了。
    */
   maxAngularAccel: number
+  /**
+   * 本阶段改走"限速 + 减速曲线"机动律时的角速度上限 (rad/s)。不填则按阶段默认表
+   * （`SLEW_PROFILE_OMEGA_MAX`）决定。
+   *
+   * 超重的着陆点火要用它：TVC 摆角 ±15° 时标准 PD 一旦要求超出能力就顶满摆角、
+   * 来不及反向刹车，实测指令倾角 18°、实际冲到 36°、角速度 25°/s，末段横向全乱
+   * （docs/13 §7.5）。减速曲线按真实能力提前刹车，从机理上没有这个超调。
+   */
+  slewOmegaMax?: number
+  /**
+   * 减速曲线机动律在小误差处的线性段增益 (1/s)：`ω = min(ω_max, √(2αθ), k·θ)`。
+   *
+   * √(2αθ) 在 θ → 0 处斜率无穷大，对 FLIP 这种一次性大角度机动无所谓；拿来做持续
+   * 跟踪就等于开关控制，摆角在两端来回打满。实测超重末段因此横向振荡 7 m、周期约 5 s。
+   * 不填则不加线性段（FLIP / COAST 保持原样）。
+   */
+  slewLinearGain?: number
 }
 
 export interface AttitudeControlResult {
@@ -119,7 +136,7 @@ export function computeAttitudeTorque(input: AttitudeControlInput): AttitudeCont
     kd *= scale
   }
 
-  const omegaMax = SLEW_PROFILE_OMEGA_MAX[input.phase]
+  const omegaMax = input.slewOmegaMax ?? SLEW_PROFILE_OMEGA_MAX[input.phase]
   if (omegaMax !== undefined) {
     // qe.xyz = sin(angle/2)·axis，归一化后直接就是误差旋转轴；取负号与标准
     // PD 的 -Kp·qe.xyz 同号，即"转向目标"的方向
@@ -127,7 +144,8 @@ export function computeAttitudeTorque(input: AttitudeControlInput): AttitudeCont
     // 减速曲线 ω = √(2·α·θ)：以可用减速度 α 从当前角速度刹到零，恰好走完剩余
     // 误差角 θ。α 取真实能力打折后的值，保证"能刹住"这个前提真的成立。
     const decel = Math.max(input.maxAngularAccel * FLIP_DECEL_MARGIN, 1e-6)
-    const omegaAllowed = Math.min(omegaMax, Math.sqrt(2 * decel * errorAngle))
+    let omegaAllowed = Math.min(omegaMax, Math.sqrt(2 * decel * errorAngle))
+    if (input.slewLinearGain !== undefined) omegaAllowed = Math.min(omegaAllowed, input.slewLinearGain * errorAngle)
     const omegaDesired = V.scale(axis, omegaAllowed)
     const angularAccelCmd = V.scale(V.sub(omegaDesired, input.omega), kd)
     const rateLimited = V.length(input.omega) >= omegaMax - 1e-6

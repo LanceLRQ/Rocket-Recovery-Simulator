@@ -35,6 +35,7 @@ export function trajectoryColorBucket(phase: Phase): TrajectoryColorBucket {
     case 'PITCH_KICK':
     case 'GRAVITY_TURN':
     case 'MECO':
+    case 'HOT_STAGING':
       return 'ascent'
     case 'SEPARATION':
     case 'FLIP':
@@ -47,6 +48,7 @@ export function trajectoryColorBucket(phase: Phase): TrajectoryColorBucket {
     case 'LANDING_BURN':
     case 'LEG_DEPLOY':
     case 'TOUCHDOWN':
+    case 'CATCH':
       return 'landing'
     case 'FAILED':
       return 'failed'

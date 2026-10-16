@@ -14,11 +14,10 @@
 import type { ActuatorState } from '@/types'
 import { RCS_DEADBAND_FRACTION } from '@/control/allocation'
 import { rcsMaxTorquePerAxis, type VehicleSpec } from '@/vehicle/spec'
-import { createEngineMatrix, engineLightIndicesFor, formatNumber } from './panels'
+import { createEngineMatrixSlot, engineLightIndicesFor, formatNumber } from './panels'
 import './engineDiagram.css'
 
 const PLACEHOLDER = '—'
-const TOTAL_ENGINES = 9
 
 /**
  * RCS 三轴的展示顺序与标签。
@@ -126,8 +125,7 @@ export function createEngineDiagramPanel(): EngineDiagramPanel {
   const body = el('div', 'ui-panel__body')
   element.appendChild(body)
 
-  const { container: matrix, lights } = createEngineMatrix()
-  body.appendChild(matrix)
+  const matrix = createEngineMatrixSlot(body)
 
   const legend = el('div', 'ui-enginediagram__legend')
   legend.appendChild(el('span', undefined, '● 点火中'))
@@ -171,9 +169,14 @@ export function createEngineDiagramPanel(): EngineDiagramPanel {
   details.appendChild(list)
   body.appendChild(details)
 
-  const engineBars: BarRefs[] = []
-  for (let i = 1; i <= TOTAL_ENGINES; i++) {
-    engineBars.push(throttleBar(list, `M${i}`))
+  // 各台节流条按箭型的总台数建，换箭型时重建
+  let engineBars: BarRefs[] = []
+  let barsFor: VehicleSpec['id'] | null = null
+  function rebuildEngineBars(spec: VehicleSpec): void {
+    list.replaceChildren()
+    engineBars = []
+    for (let i = 1; i <= spec.engine.count; i++) engineBars.push(throttleBar(list, `M${i}`))
+    barsFor = spec.id
   }
 
   // ---- RCS 姿控：状态灯 + 三轴力矩双向条 ----
@@ -188,12 +191,11 @@ export function createEngineDiagramPanel(): EngineDiagramPanel {
   body.appendChild(rcsSection)
 
   function update(actuator: ActuatorState, spec: VehicleSpec): void {
-    const lit = new Set(engineLightIndicesFor(actuator.enginesFiring))
-    lights.forEach((light, i) => {
-      light.classList.toggle('ui-engine-light--on', lit.has(i))
-    })
+    matrix.update(actuator, spec)
+    if (barsFor !== spec.id) rebuildEngineBars(spec)
+    const lit = new Set(engineLightIndicesFor(actuator.enginesFiring, spec))
 
-    countText.textContent = `点火 ${actuator.enginesFiring} / ${TOTAL_ENGINES} 台`
+    countText.textContent = `点火 ${actuator.enginesFiring} / ${spec.engine.count} 台`
 
     const throttlePct = Number.isFinite(actuator.throttleActual) ? actuator.throttleActual * 100 : NaN
     setThrottleBar(totalBar, throttlePct)

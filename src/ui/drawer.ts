@@ -141,7 +141,7 @@ export function createDrawer(
 
     telemetryPanel.update(snapshot.state, snapshot.derived)
     attitudePanel.update(snapshot.state, snapshot.derived)
-    enginePanel.update(snapshot.actuator)
+    enginePanel.update(snapshot.actuator, spec)
 
     const throttleLimitPct = snapshot.config.throttleMin * 100
     if (lastThrottleLimitPct === null || Math.abs(lastThrottleLimitPct - throttleLimitPct) > 1e-9) {

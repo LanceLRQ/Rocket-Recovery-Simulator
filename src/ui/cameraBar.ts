@@ -26,6 +26,8 @@ const CAMERA_BUTTONS: ReadonlyArray<{ mode: CameraMode; label: string; hint: str
   { mode: 'PAD', label: '地面', hint: '3' },
   { mode: 'ORBIT', label: '环绕', hint: '4' },
   { mode: 'SPLIT', label: '分屏', hint: '5' },
+  // 星舰基地的塔顶机位；没有塔的布景（卡纳维拉尔角）选它回落到地面机位
+  { mode: 'TOWER', label: '塔顶', hint: '6' },
 ]
 
 function el<K extends keyof HTMLElementTagNameMap>(

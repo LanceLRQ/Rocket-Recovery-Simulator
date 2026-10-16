@@ -10,9 +10,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { createCameraBar } from './cameraBar'
 
 describe('createCameraBar', () => {
-  it('五个机位各出一个按键', () => {
+  it('六个机位各出一个按键（含星舰基地的塔顶机位）', () => {
     const bar = createCameraBar(vi.fn())
-    expect(bar.element.querySelectorAll('.ui-camerabar__button').length).toBe(5)
+    expect(bar.element.querySelectorAll('.ui-camerabar__button').length).toBe(6)
+    expect(bar.element.querySelector('[data-mode="TOWER"]')).not.toBeNull()
   })
 
   it('点击按键把对应机位回传给 onSelect，且只调用一次', () => {

@@ -58,6 +58,7 @@ function makeDerivedState(overrides: Partial<DerivedState> = {}): DerivedState {
     comOffset: 15,
     inertia: { x: 1e6, y: 5e7, z: 5e7 },
     ...overrides,
+    terminalHeight: overrides.terminalHeight ?? overrides.altitude ?? 15_000,
   }
 }
 
@@ -148,6 +149,7 @@ function makeSnapshot(overrides: Partial<UiSnapshot> = {}): UiSnapshot {
 function makeCallbacks(): UiCallbacks {
   return {
     onConfigChange: vi.fn(),
+    onMissionChange: vi.fn(),
     onReset: vi.fn(),
     onTogglePause: vi.fn(),
     onStep: vi.fn(),

@@ -12,6 +12,7 @@ import type {
   SimConfig,
   VehicleState,
 } from '@/types'
+import { DEG } from '@/core/math'
 import { computeAttitudeTorque } from './attitude'
 import { allocateControl } from './allocation'
 import { computeThrottle } from './throttle'
@@ -46,6 +47,19 @@ const GRIDFIN_DEPLOYED_PHASES = new Set<Phase>([
 const LEG_DEPLOY_PHASES = new Set<Phase>(['LEG_DEPLOY', 'TOUCHDOWN'])
 
 /**
+ * 超重着陆点火的姿态机动律参数（见 attitude.ts `slewOmegaMax` / `slewLinearGain`），按
+ * 点火台数分两档 [近似]。猎鹰 9 号摆角只有 ±5°，标准 PD 的要求落在能力内，不需要。
+ *
+ * 高档 13 台的摆动推力是 3 台的 4 倍多，姿态可以快一倍：低档参数用在高档段时转 20°
+ * 要 2.5 s，占去高档段三分之一，横向收不掉（实测鲁棒性矩阵 11/18 → 15/18）。两组数都
+ * 取扫描平台的中段：低档线性段 1.2 以上、高档 2.0 以上开始出现末段横向振荡。
+ */
+const SUPER_HEAVY_LANDING_SLEW = {
+  low: { omegaMax: 8 * DEG, linearGain: 0.7 },
+  high: { omegaMax: 15 * DEG, linearGain: 1.2 },
+} as const
+
+/**
  * 当前可用的最大横向角加速度 (rad/s²) = 可用力矩 / 当前横向惯量。
  *
  * 发动机点火时 TVC 是主力矩源（力臂为质心到箭底的距离），关机时只剩 RCS。
@@ -63,7 +77,7 @@ function availableAngularAccel(
 
   const engineOn = cmd.engineCount > 0 && cmd.throttle > 0
   const tvcTorque = engineOn
-    ? cmd.engineCount *
+    ? Math.min(cmd.engineCount, spec.engine.gimballedCount) *
       spec.engine.thrustSeaLevel *
       cmd.throttle *
       config.thrustScale *
@@ -118,6 +132,10 @@ export function createController(config: SimConfig): Controller {
     cmd: GuidanceCommand,
     actuator: ActuatorState,
   ): ActuatorCommand {
+    const slew =
+      config.vehicle === 'SUPER_HEAVY' && cmd.phase === 'LANDING_BURN'
+        ? SUPER_HEAVY_LANDING_SLEW[cmd.engineCount > spec.engineUsage.landingLow ? 'high' : 'low']
+        : undefined
     const attitude = computeAttitudeTorque({
       qCurrent: state.q,
       qCmd: cmd.qCmd,
@@ -126,6 +144,8 @@ export function createController(config: SimConfig): Controller {
       gains: config.gains,
       dynamicPressure: derived.dynamicPressure,
       maxAngularAccel: availableAngularAccel(spec, derived, cmd, config),
+      slewOmegaMax: slew?.omegaMax,
+      slewLinearGain: slew?.linearGain,
     })
 
     // 指令层面的"该不该展开"仍按阶段判定，但分配层要用的是**实际展开进度**：

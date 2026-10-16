@@ -57,6 +57,15 @@ const ui = createUi(app, config, {
       renderer?.applyConfig(config)
     }
   },
+  onMissionChange(next) {
+    config = next
+    simulation.reset(next)
+    // 与首次加载、重跑一致：换完任务停在待发射，等用户按开始
+    simulation.setPaused(true)
+    renderer?.resetTrajectory()
+    // 箭型与场站都可能变：布景、箭体模型、PAD / 塔顶机位锚点一起重建
+    renderer?.applyConfig(config)
+  },
   onSolveDroneShipPlacement() {
     const result = solveDroneShipSite(config)
     // 即使没收敛也把当前最好的位置应用下去并如实回传：面板会显示残差，让用户
@@ -132,6 +141,8 @@ function frame(nowMs: number): void {
 
   if (renderer) {
     renderer.update(simulation.state, simulation.derived, simulation.actuator)
+    const mechanism = simulation.catchMechanism
+    if (mechanism) renderer.setCatchMechanism(mechanism)
     renderer.setPredictedPath(simulation.predictedPathEnu())
     const impactError = simulation.command.debug.impactPointError
     renderer.setImpactError(Number.isFinite(impactError) ? impactError : null)

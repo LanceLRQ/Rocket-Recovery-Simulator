@@ -30,6 +30,7 @@ export const FALCON9_SPEC: VehicleSpec = {
 
   engine: {
     count: 9,
+    gimballedCount: 9,
     /** 单台海平面推力 (N) [官方] */
     thrustSeaLevel: 845_000,
     /** 单台真空推力 (N) [官方] */
@@ -58,6 +59,12 @@ export const FALCON9_SPEC: VehicleSpec = {
   },
   /** 上升 9 台；返场、再入 3 台；着陆 1 台或 3-1 模式 */
   engineCounts: [9, 3, 1],
+  engineUsage: { ascent: 9, flip: 1, boostback: 3, entry: 3, landingLow: 1, landingHigh: 3 },
+  /** Octaweb：中心 1 台 + 外圈 8 台 [官方] */
+  engineLayout: [
+    { radius: 0, count: 1 },
+    { radius: 1, count: 8 },
+  ],
 
   gridFin: {
     count: 4,
@@ -244,6 +251,9 @@ export function defaultSimConfig(): SimConfig {
     droneShipSite: SITES.droneShipSolved,
     payloadMass: FALCON9_SPEC.payloadMass,
     gravityTurnTrigger: PHASE_TRIGGERS.gravityTurnTrigger,
+    // 塔臂捕获专用，猎鹰 9 号不用；取超重的标称值只为让字段有合法默认
+    catchDivertOffset: 0,
+    catchSwitchSpeed: 60,
     gains: defaultGains(),
     timeScale: 1.0,
   }

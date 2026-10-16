@@ -47,8 +47,18 @@ const ENGINE_RINGS = [
 const EXIT_RADIUS = 0.6
 const NOZZLE_HEIGHT = 1.8
 
-/** 上面级（飞船）分离前的阶段：与猎鹰 9 号二级同一组，P2 加入热分离阶段后补上 */
-const UPPER_STAGE_ATTACHED: ReadonlySet<Phase> = new Set<Phase>(['PRELAUNCH', 'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'MECO'])
+/**
+ * 上面级（飞船）挂在箭顶的阶段，与 physics/rigidbody.ts 的上面级附着阶段一致：热分离段
+ * 飞船已经点火、但还压在箭顶（docs/13 §7.3）。
+ */
+const UPPER_STAGE_ATTACHED: ReadonlySet<Phase> = new Set<Phase>([
+  'PRELAUNCH',
+  'LIFTOFF',
+  'PITCH_KICK',
+  'GRAVITY_TURN',
+  'MECO',
+  'HOT_STAGING',
+])
 /** 分离后飞船的示意性加速度 (m/s²)：6 台满推力对约 1,700 t 上面级，扣掉重力分量 */
 const UPPER_STAGE_ACCELERATION = 8
 
@@ -303,7 +313,8 @@ export class SuperHeavyModel implements VehicleModel {
     if (!this.upperSeparated) {
       this.upper.group.position.set(0, BOOSTER_LENGTH, 0).applyQuaternion(this.stage.quaternion).add(this.stage.position)
       this.upper.group.quaternion.copy(this.stage.quaternion)
-      this.upperPlume.update(derived, this.upperActuatorOff, t)
+      // 热分离：飞船在箭体相连时点火，尾焰从级间格栅环喷出
+      this.upperPlume.update(derived, phase === 'HOT_STAGING' ? this.upperActuator : this.upperActuatorOff, t)
       return
     }
     const elapsed = t - this.upperSeparationTime

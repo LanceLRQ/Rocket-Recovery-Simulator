@@ -8,7 +8,9 @@
  */
 
 import type { DerivedState, GuidanceCommand, GuidanceDebug, Phase, Quat, VehicleState } from '@/types'
+import { EARTH } from '@/core/constants'
 import { Q, V } from '@/core/math'
+import { vehicleSpec } from '@/vehicle/spec'
 import { createAeroDescentGuidance } from './aeroDescent'
 import { createAscentGuidance } from './ascent'
 import { createBoostbackGuidance } from './boostback'
@@ -114,18 +116,42 @@ function idleCommand(phase: Phase, state: VehicleState, reason: string): Guidanc
  * aCmd 留零是有意的——本阶段不由加速度主控，节流走 `computeThrottle` 的
  * fallback 通道（见该函数对开关式点火的处理）。
  */
-function flipCommand(state: VehicleState, throttleMin: number): GuidanceCommand {
+function flipCommand(state: VehicleState, engineCount: number, throttleMin: number): GuidanceCommand {
   return {
     phase: 'FLIP',
     aCmd: V.zero(),
     qCmd: retrogradeAttitude(state),
-    engineCount: 1,
+    engineCount,
     throttle: throttleMin,
-    debug: idleDebug('翻转机动：单台机低节流点火，TVC 提供翻转力矩，箭底转向速度矢量'),
+    debug: idleDebug(`翻转机动：${engineCount} 台机低节流点火，TVC 提供翻转力矩，箭底转向速度矢量`),
+  }
+}
+
+/**
+ * 超重主关机与热分离（docs/13 §7.3）：外环 20 台与中环 10 台关机，中心 3 台保持
+ * 节流下限，姿态仍沿相对气流速度方向。
+ *
+ * 与猎鹰 9 号"关机后立刻开始翻转"不同：飞船这时还压在箭顶、热分离时要从级间格栅环
+ * 里点火推离，助推器必须保持顺向直到上面级离开。留着中心 3 台是为了 TVC 有力矩
+ * 守住姿态，也是真实超重的做法。
+ */
+function hotStagingCommand(state: VehicleState, engineCount: number, throttleMin: number, reason: string): GuidanceCommand {
+  const transportVelocity = V.cross(V.create(0, 0, EARTH.rotationRate), state.r)
+  const vAir = V.sub(state.v, transportVelocity)
+  const prograde = V.length(vAir) > 1e-3 ? V.normalize(vAir) : V.normalize(state.r)
+  return {
+    phase: state.phase,
+    aCmd: V.zero(),
+    qCmd: Q.fromVectors(V.create(1, 0, 0), prograde),
+    engineCount,
+    throttle: throttleMin,
+    debug: idleDebug(reason),
   }
 }
 
 export function createGuidance(ctx: GuidanceContext): Guidance {
+  const spec = vehicleSpec(ctx.config.vehicle)
+  const hotStaging = ctx.config.vehicle === 'SUPER_HEAVY'
   const ascent = createAscentGuidance(ctx)
   const boostback = createBoostbackGuidance(ctx)
   const entry = createEntryGuidance(ctx)
@@ -140,7 +166,9 @@ export function createGuidance(ctx: GuidanceContext): Guidance {
         return ascent.compute(state, derived)
 
       case 'BOOSTBACK':
-        return ctx.config.recoveryMode === 'RTLS' ? boostback.compute(state, derived) : idleCommand(state.phase, state, 'ASDS 剖面跳过返场燃烧')
+        return ctx.config.recoveryMode === 'ASDS'
+          ? idleCommand(state.phase, state, 'ASDS 剖面跳过返场燃烧')
+          : boostback.compute(state, derived)
 
       case 'ENTRY_BURN':
         return entry.compute(state, derived)
@@ -156,19 +184,29 @@ export function createGuidance(ctx: GuidanceContext): Guidance {
         return idleCommand(state.phase, state, '待发射，箭体锁定竖直')
 
       case 'MECO':
-        return idleCommand(state.phase, state, '一级关机，等待级间分离')
+        return hotStaging
+          ? hotStagingCommand(state, spec.engineUsage.flip, ctx.config.throttleMin, '主关机：外环与中环关机，中心台保持节流下限守住顺向姿态')
+          : idleCommand(state.phase, state, '一级关机，等待级间分离')
+
+      case 'HOT_STAGING':
+        return hotStagingCommand(state, spec.engineUsage.flip, ctx.config.throttleMin, '热分离：飞船在箭体相连时点火推离，助推器保持顺向')
 
       case 'SEPARATION':
         return idleCommand(state.phase, state, '级间分离，栅格翼展开')
 
       case 'FLIP':
-        return flipCommand(state, ctx.config.throttleMin)
+        return flipCommand(state, spec.engineUsage.flip, ctx.config.throttleMin)
 
       case 'COAST':
         return coastCommand(state, derived, ctx)
 
       case 'TOUCHDOWN':
         return idleCommand(state.phase, state, '已触地')
+
+      case 'CATCH':
+        // 箭体钉在滑车上，姿态由夹臂约束：指令就是当前姿态，不让姿控对着一个够不着的
+        // 目标喷气（逆速度方向在这里只剩地球自转的牵连速度，指向侧面）
+        return { ...idleCommand(state.phase, state, '已被夹臂捕获，关机，滑车下放'), qCmd: state.q }
 
       case 'FAILED':
         return idleCommand(state.phase, state, '飞行失败')

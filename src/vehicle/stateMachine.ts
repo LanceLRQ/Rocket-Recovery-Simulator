@@ -9,9 +9,10 @@
  * 单独可测、可独立跑通全流程。
  */
 
-import type { DerivedState, FlightEvent, Phase, SimConfig, TouchdownVerdict, VehicleState } from '@/types'
+import type { CatchVerdict, DerivedState, FlightEvent, Phase, SimConfig, TouchdownVerdict, VehicleState } from '@/types'
 import { DEG, V, Q } from '@/core/math'
 import { ENTRY_TARGET_SPEED, PHASE_TRIGGERS } from '@/core/constants'
+import { contactSurfaceHeight } from '@/core/towerGeometry'
 import { tipsOver, vehicleSpec, type VehicleSpec } from './spec'
 
 export interface StateMachineOptions {
@@ -54,6 +55,12 @@ export interface StateMachineOptions {
    * 单独可测。
    */
   entryBurnComplete?: () => boolean
+  /**
+   * 塔臂捕获的判决（docs/13 §7.8），由装配层的夹臂机构逻辑给出：只在判决发生的那一步
+   * 返回非 null，其余时刻返回 null。`CAUGHT` / `HARD_CATCH` 进入 `CATCH`；撞塔、撞臂视同触地终局；`MISSED_ARMS`
+   * 只记一条事件，箭体继续下落，由接触面检测给出终局。
+   */
+  catchResult?: () => CatchVerdict | null
 }
 
 export interface StateMachine {
@@ -85,6 +92,23 @@ const ATTITUDE_ERROR_LIMIT = 30 * DEG
 const OMEGA_LIMIT = 5 * DEG
 const SEPARATION_DELAY = 4 // s，固定延时，文档明确允许
 const LEG_DEPLOY_ALTITUDE = 1_000 // m
+
+/**
+ * 超重主关机到热分离点火的间隔 (s) [遥测]：Flight 5 / 7 的时间线都是 MECO 后约 8 s
+ * 热分离（docs/13 §3.6 参考时间线），这段里外环与中环已关机、中心 3 台稳住姿态。
+ * 与猎鹰 9 号的分离延时一样是真实时序里的固定延时；加上热分离段 1 s 正好 8 s。
+ */
+const SUPER_HEAVY_MECO_DURATION = 7
+/**
+ * 热分离段时长 (s) [近似]：飞船点火后 1 s 内上面级仍压在箭顶，段末移除其质量
+ * （docs/13 §7.3；方案草图写的 2 s 含了上面这 1 s 的主关机过渡）。
+ */
+const HOT_STAGING_DURATION = 1
+/**
+ * 超重滑行段进入气动下降的动压门限 (Pa) [近似]。超重不打再入点火，下降段动压一上来
+ * 栅格翼就有权能，直接交给气动下降段（docs/13 §7.4）。
+ */
+const SUPER_HEAVY_AERO_DESCENT_Q = 2_000
 
 /**
  * PITCH_KICK 阶段的最长持续时间 (s)，死锁安全网。
@@ -221,14 +245,25 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
       // 发射台上没离地——那只发生在 PRELAUNCH 与 LIFTOFF（该阶段跨 0~500m）。
       // 这两个阶段仍保留速度符号判据，好让"点火后掉回发射台"这种真失效被抓到。
       const onPad = state.phase === 'PRELAUNCH' || state.phase === 'LIFTOFF'
+      // 塔臂捕获的接触面不在海拔 0：发射台台面或地面，都量到捕获面（core/towerGeometry.ts）
+      const onGround =
+        config.recoveryMode === 'TOWER_CATCH'
+          ? derived.terminalHeight <= contactSurfaceHeight(derived.enuPosition.x, derived.enuPosition.y)
+          : derived.altitude <= 0
       if (
-        derived.altitude <= 0 &&
+        onGround &&
         (!onPad || derived.verticalSpeed < 0) &&
         state.phase !== 'PRELAUNCH' &&
         state.phase !== 'TOUCHDOWN' &&
+        state.phase !== 'CATCH' &&
         state.phase !== 'FAILED'
       ) {
         return goTo('TOUCHDOWN', `Touchdown - ${evaluateTouchdown(vehicleSpec(config.vehicle), state, derived)}`)
+      }
+
+      if (config.vehicle === 'SUPER_HEAVY') {
+        const next = superHeavyTransition(state, derived, elapsed, config, options, goTo)
+        return next ?? { phase: state.phase, events }
       }
 
       switch (state.phase) {
@@ -386,12 +421,98 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
           // 正常着陆的触地由上方的全局撞地检测统一处理，此处无需重复判定
           break
 
+        case 'HOT_STAGING':
         case 'TOUCHDOWN':
+        case 'CATCH':
         case 'FAILED':
           break
       }
 
       return { phase: state.phase, events }
     },
+  }
+}
+
+type GoTo = (phase: Phase, label: string) => { phase: Phase; events: FlightEvent[] }
+
+/**
+ * 超重的转移表（docs/13 §4.3）：
+ *
+ *   PRELAUNCH → LIFTOFF → PITCH_KICK → GRAVITY_TURN → MECO → HOT_STAGING → FLIP
+ *   → BOOSTBACK → COAST → AERO_DESCENT → LANDING_BURN → CATCH
+ *
+ * 上升段三个阶段与猎鹰 9 号同判据；分开写一张表而不是在上面的 switch 里堆分支，
+ * 免得猎鹰 9 号的每个 case 都要多读一层箭型判断。返回 null 表示本步不转移。
+ */
+function superHeavyTransition(
+  state: VehicleState,
+  derived: DerivedState,
+  elapsed: number,
+  config: SimConfig,
+  options: StateMachineOptions,
+  goTo: GoTo,
+): { phase: Phase; events: FlightEvent[] } | null {
+  switch (state.phase) {
+    case 'PRELAUNCH':
+      return goTo('LIFTOFF', 'Liftoff')
+
+    case 'LIFTOFF':
+      return derived.altitude > PHASE_TRIGGERS.pitchKickAltitude ? goTo('PITCH_KICK', 'Pitch Kick') : null
+
+    case 'PITCH_KICK': {
+      const horizontalSpeed = Math.sqrt(Math.max(0, derived.groundSpeed ** 2 - derived.verticalSpeed ** 2))
+      if (Math.atan2(horizontalSpeed, derived.verticalSpeed) > config.gravityTurnTrigger) {
+        return goTo('GRAVITY_TURN', 'Gravity Turn')
+      }
+      return elapsed > PITCH_KICK_TIMEOUT ? goTo('GRAVITY_TURN', 'Gravity Turn (超时脱出)') : null
+    }
+
+    case 'GRAVITY_TURN': {
+      const budget = options.mecoPropellantBudget?.() ?? defaultMecoBudget(config)
+      return state.mProp <= budget ? goTo('MECO', 'MECO') : null
+    }
+
+    case 'MECO':
+      return elapsed >= SUPER_HEAVY_MECO_DURATION ? goTo('HOT_STAGING', 'Hot Staging') : null
+
+    case 'HOT_STAGING':
+      return elapsed >= HOT_STAGING_DURATION ? goTo('FLIP', 'Flip Maneuver Start') : null
+
+    case 'FLIP': {
+      const angleErr = V.angleBetween(bodyXAxisEci(state), V.negate(state.v))
+      if (angleErr < ATTITUDE_ERROR_LIMIT && V.length(state.w) < OMEGA_LIMIT) {
+        return goTo('BOOSTBACK', 'Boostback Burn Ignition')
+      }
+      return null
+    }
+
+    case 'BOOSTBACK': {
+      if (options.boostbackConverged?.()) return goTo('COAST', 'Coast Start')
+      return state.mProp <= 0 ? goTo('COAST', 'Coast Start (推进剂耗尽)') : null
+    }
+
+    case 'COAST':
+      // 超重不打再入点火：下降段动压上来就交给栅格翼
+      return derived.verticalSpeed < 0 && derived.dynamicPressure > SUPER_HEAVY_AERO_DESCENT_Q
+        ? goTo('AERO_DESCENT', 'Aero Descent Start')
+        : null
+
+    case 'AERO_DESCENT': {
+      const ignite = options.shouldIgniteLanding?.() ?? defaultIgnitionEstimate(state, derived, config)
+      return ignite ? goTo('LANDING_BURN', 'Landing Burn Ignition') : null
+    }
+
+    case 'LANDING_BURN': {
+      const verdict = options.catchResult?.() ?? null
+      if (verdict === null) return null
+      if (verdict === 'CAUGHT' || verdict === 'HARD_CATCH') return goTo('CATCH', `Catch - ${verdict}`)
+      // 没夹住只记一条事件、不转移：箭体继续下落，由接触面检测给出终局。装配层只在
+      // 判决发生的那一步返回非 null，事件不会重复记
+      if (verdict === 'MISSED_ARMS') return goTo(state.phase, 'Missed Arms')
+      return goTo('TOUCHDOWN', `Strike - ${verdict}`)
+    }
+
+    default:
+      return null
   }
 }
