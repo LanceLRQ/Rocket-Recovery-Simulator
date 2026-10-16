@@ -6,9 +6,13 @@
  */
 
 import * as THREE from 'three'
-import type { ActuatorState, DerivedState, GeodeticSite, SimConfig, Vec3, VehicleState } from '@/types'
+import type { ActuatorState, CatchMechanismState, DerivedState, GeodeticSite, SimConfig, Vec3, VehicleState } from '@/types'
 import { createSceneContext } from './scene'
 import { RocketModel } from './rocket'
+import { SuperHeavyModel } from './superHeavy'
+import { StarshipModel } from './starship'
+import type { VehicleModel } from './vehicleModel'
+import { renderSetupEquals, renderSetupFor, type RenderSetup, type RenderVehicle } from './renderSetup'
 import { PlumeSystem } from './plume'
 import { WorldScenery, launchPadWorldPosition } from './world'
 import { TrajectoryTrail, toThreePoints } from './trajectory'
@@ -18,11 +22,12 @@ import { enuToThreeVector3 } from './adapters'
 import { SkyAtmosphere } from './sky'
 import { CloudLayer } from './clouds'
 import { ParticleSystem, type ParticleContext } from './particles'
-import { SITES } from '@/core/constants'
+import { SITES, TOWER } from '@/core/constants'
 import { PostProcessingPipeline } from './postprocessing'
 import { applyShadowFlags } from './shadowRig'
 
 export type { CameraMode } from './cameras'
+export type { RenderSetup } from './renderSetup'
 
 export interface Renderer {
   update(state: VehicleState, derived: DerivedState, actuator: ActuatorState): void
@@ -48,15 +53,42 @@ export interface Renderer {
   applyConfig(config: SimConfig): void
   /** 夜间模式（docs/12 S9b）：关掉太阳、天空转夜空，场景靠发动机光与场站灯照明。 */
   setNightMode(night: boolean): void
+  /** 星舰基地发射塔机构状态（滑车、夹臂、加注臂）；其他场站下为空操作。 */
+  setCatchMechanism(state: CatchMechanismState): void
 }
 
-export function createRenderer(container: HTMLElement, config: SimConfig): Renderer {
+export interface RendererOptions {
+  /** 强制指定箭型与场站（演示页面用）；缺省按 `config` 映射，见 renderSetup.ts */
+  setup?: RenderSetup
+}
+
+function createVehicleModel(vehicle: RenderVehicle): VehicleModel {
+  switch (vehicle) {
+    case 'FALCON9':
+      return new RocketModel()
+    case 'SUPER_HEAVY':
+      return new SuperHeavyModel()
+    case 'STARSHIP':
+      return new StarshipModel()
+  }
+}
+
+/**
+ * 塔顶机位：塔顶高度、塔面前方右侧，斜向下看夹臂与箭体（星舰基地专用）。机位在塔身
+ * 正上方会被绞车房屋顶挡住；离箭体轴线太近又会在着陆前与箭体同高、被箭身占满。
+ */
+function towerCameraPosition(setup: RenderSetup): THREE.Vector3 | null {
+  return setup.site === 'STARBASE' ? new THREE.Vector3(TOWER.width / 2 + 4, TOWER.height + 10, -TOWER.faceToAxis + 4) : null
+}
+
+export function createRenderer(container: HTMLElement, config: SimConfig, options: RendererOptions = {}): Renderer {
   const sceneContext = createSceneContext(container)
-  const rocket = new RocketModel()
-  const plume = new PlumeSystem(rocket)
-  // 布景可能随配置重建（见 applyConfig），故不用 const——重建时整体换掉这个
-  // 引用，而不是原地修改。
-  let world = new WorldScenery({ recoveryMode: config.recoveryMode, droneShipSite: config.droneShipSite })
+  const setupFor = (c: SimConfig): RenderSetup => options.setup ?? renderSetupFor(c)
+  let setup = setupFor(config)
+  // 箭体与尾焰随箭型重建（见 applyConfig），布景随场站 / 回收剖面重建，故都不用 const
+  let rocket = createVehicleModel(setup.vehicle)
+  let plume = new PlumeSystem(rocket)
+  let world = new WorldScenery({ recoveryMode: config.recoveryMode, droneShipSite: config.droneShipSite, site: setup.site })
   const trail = new TrajectoryTrail()
   const sky = new SkyAtmosphere()
   const clouds = new CloudLayer()
@@ -88,9 +120,10 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
   // 为坐标原点（world.ts 顶部注释），不需要额外查表。
   const cameraRig = new CameraRig(
     sceneContext.renderer.domElement,
-    launchPadWorldPosition(config.recoveryMode, config.droneShipSite),
+    launchPadWorldPosition(config.recoveryMode, config.droneShipSite, setup.site),
     new THREE.Vector3(0, 0, 0),
   )
+  cameraRig.setTowerCameraPosition(towerCameraPosition(setup))
 
   let lastT: number | null = null
   /**
@@ -108,7 +141,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
    * 粒子系统每帧的输入。向量一次分配、每帧原地改写（60 fps 热路径）；与布景相关的
    * 三项（发射台位置、着陆面高度、海/陆）随 applyConfig 一起更新。
    */
-  const rcsNozzles = rocket.getRcsMounts().map(() => ({ position: new THREE.Vector3(), direction: new THREE.Vector3() }))
+  let rcsNozzles = rocket.getRcsMounts().map(() => ({ position: new THREE.Vector3(), direction: new THREE.Vector3() }))
   const particleContext: ParticleContext = {
     phase: 'PRELAUNCH',
     dt: 0,
@@ -119,9 +152,9 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
     altitude: 0,
     rcsFiring: false,
     rcsNozzles,
-    launchPad: launchPadWorldPosition(config.recoveryMode, config.droneShipSite),
-    targetGroundY: touchdownGroundY(config.recoveryMode, config.droneShipSite),
-    seaLanding: config.recoveryMode === 'ASDS',
+    launchPad: launchPadWorldPosition(config.recoveryMode, config.droneShipSite, setup.site),
+    targetGroundY: touchdownGroundY(config.recoveryMode, config.droneShipSite, setup),
+    seaLanding: setup.site === 'CAPE' && config.recoveryMode === 'ASDS',
   }
   const rcsWorldQuaternion = new THREE.Quaternion()
 
@@ -229,30 +262,55 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
     lastT = null
   }
 
+  /** 箭型变了：箭体模型与挂在它挂点上的尾焰整体换掉。 */
+  function rebuildVehicle(vehicle: RenderVehicle): void {
+    sceneContext.scene.remove(rocket.object)
+    plume.dispose()
+    rocket.dispose()
+    rocket = createVehicleModel(vehicle)
+    plume = new PlumeSystem(rocket)
+    applyShadowFlags(rocket.object)
+    sceneContext.scene.add(rocket.object)
+    rcsNozzles = rocket.getRcsMounts().map(() => ({ position: new THREE.Vector3(), direction: new THREE.Vector3() }))
+    particleContext.rcsNozzles = rcsNozzles
+    trail.reset()
+    lastT = null
+  }
+
   function applyConfig(newConfig: SimConfig): void {
+    const newSetup = setupFor(newConfig)
     if (
+      renderSetupEquals(newSetup, setup) &&
       newConfig.recoveryMode === appliedRecoveryMode &&
       geodeticSiteEquals(newConfig.droneShipSite, appliedDroneShipSite)
     ) {
       return
     }
+    if (newSetup.vehicle !== setup.vehicle) rebuildVehicle(newSetup.vehicle)
+    setup = newSetup
     appliedRecoveryMode = newConfig.recoveryMode
     appliedDroneShipSite = newConfig.droneShipSite
 
     sceneContext.scene.remove(world.object)
     world.dispose()
-    world = new WorldScenery({ recoveryMode: appliedRecoveryMode, droneShipSite: appliedDroneShipSite })
+    world = new WorldScenery({ recoveryMode: appliedRecoveryMode, droneShipSite: appliedDroneShipSite, site: setup.site })
     applyShadowFlags(world.object)
     world.setNightMode(nightMode)
     sceneContext.scene.add(world.object)
 
     // PAD 机位的发射台锚点绑死在构造时那次 launchPadWorldPosition，布景重建后
     // 必须同步告诉 CameraRig，否则镜头继续盯着旧坐标（见该方法注释）。
-    cameraRig.updateLaunchPadAnchor(launchPadWorldPosition(appliedRecoveryMode, appliedDroneShipSite))
-    particleContext.launchPad.copy(launchPadWorldPosition(appliedRecoveryMode, appliedDroneShipSite))
-    particleContext.targetGroundY = touchdownGroundY(appliedRecoveryMode, appliedDroneShipSite)
-    particleContext.seaLanding = appliedRecoveryMode === 'ASDS'
+    const padPosition = launchPadWorldPosition(appliedRecoveryMode, appliedDroneShipSite, setup.site)
+    cameraRig.updateLaunchPadAnchor(padPosition)
+    cameraRig.setTowerCameraPosition(towerCameraPosition(setup))
+    particleContext.launchPad.copy(padPosition)
+    particleContext.targetGroundY = touchdownGroundY(appliedRecoveryMode, appliedDroneShipSite, setup)
+    particleContext.seaLanding = setup.site === 'CAPE' && appliedRecoveryMode === 'ASDS'
     particles.reset()
+  }
+
+  function setCatchMechanism(state: CatchMechanismState): void {
+    world.setCatchMechanism(state)
   }
 
   /** 夜间粒子的环境照度系数：只剩月光与场站灯，白汽应是暗灰而不是自己发亮。 */
@@ -280,7 +338,18 @@ export function createRenderer(container: HTMLElement, config: SimConfig): Rende
     sceneContext.dispose()
   }
 
-  return { update, setCameraMode, resize, dispose, setPredictedPath, setImpactError, resetTrajectory, applyConfig, setNightMode }
+  return {
+    update,
+    setCameraMode,
+    resize,
+    dispose,
+    setPredictedPath,
+    setImpactError,
+    resetTrajectory,
+    applyConfig,
+    setNightMode,
+    setCatchMechanism,
+  }
 }
 
 /**
@@ -298,8 +367,14 @@ function geodeticSiteEquals(a: GeodeticSite | null, b: GeodeticSite | null): boo
 /**
  * 回收目标处触地面的世界 y（场景原点）：仿真把触地判据钉在海平面，场景原点锚在
  * 目标点名义地表，所以触地面在 y = −站点海拔（E56，与 world.ts buildTargetSite 同口径）。
+ * 星舰基地不在地面触地（发射台起飞、夹臂捕获），地面就是名义地表 y = 0。
  */
-function touchdownGroundY(recoveryMode: SimConfig['recoveryMode'], droneShipSite: GeodeticSite | null): number {
+function touchdownGroundY(
+  recoveryMode: SimConfig['recoveryMode'],
+  droneShipSite: GeodeticSite | null,
+  setup: RenderSetup,
+): number {
+  if (setup.site === 'STARBASE') return 0
   const site = recoveryMode === 'RTLS' ? SITES.landingZone : (droneShipSite ?? SITES.droneShip)
   return -site.elevation
 }

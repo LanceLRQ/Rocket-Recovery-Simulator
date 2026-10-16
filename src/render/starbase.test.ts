@@ -1,0 +1,162 @@
+import { describe, expect, it } from 'vitest'
+import * as THREE from 'three'
+import type { CatchMechanismState } from '@/types'
+import { SITES, TOWER } from '@/core/constants'
+import { buildStarbase } from './starbase'
+import { WorldScenery, launchPadWorldPosition } from './world'
+import { coastSignedDistance, waterPolygonsInScene } from './coastline'
+import { enuToThreeVector3, preciseGeodeticOffsetEnu } from './adapters'
+import { EARTH } from '@/core/constants'
+
+const FLAT = { groundYAtLocal: () => 0, track: () => {} }
+
+function meshNamed(root: THREE.Object3D, name: string): THREE.Mesh {
+  const found = root.getObjectByName(name)
+  if (!(found instanceof THREE.Mesh)) throw new Error(`找不到网格 ${name}`)
+  return found
+}
+
+function worldBox(object: THREE.Object3D): THREE.Box3 {
+  object.updateWorldMatrix(true, true)
+  return new THREE.Box3().setFromObject(object)
+}
+
+function mechanism(armOpenAngle: number, carriageHeight = 100): CatchMechanismState {
+  return { armOpenAngle, carriageHeight, quickDisconnectAngle: 0 }
+}
+
+/** 夹臂内侧边与箭体轴线所在横截面（z = 0）的交点 x。 */
+function innerEdgeXAtAxis(starbase: ReturnType<typeof buildStarbase>, side: 'left' | 'right'): number {
+  const pivot = starbase.group.getObjectByName(side === 'left' ? 'catch-arm-left' : 'catch-arm-right')!
+  pivot.updateWorldMatrix(true, false)
+  const innerX = side === 'left' ? TOWER.armWidth / 2 : -TOWER.armWidth / 2
+  // 沿内侧边二分找 z_world = 0 的点
+  let lo = 0
+  let hi: number = TOWER.armLength
+  const at = (s: number) => pivot.localToWorld(new THREE.Vector3(innerX, 0, s))
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2
+    if (at(mid).z < 0) lo = mid
+    else hi = mid
+  }
+  return at(lo).x
+}
+
+describe('星舰基地几何不变量', () => {
+  const starbase = buildStarbase(FLAT)
+
+  it('发射台台面顶面 = 地面 + mountTopHeight（起飞时箭底高度）', () => {
+    expect(worldBox(meshNamed(starbase.group, 'launch-mount-top')).max.y).toBeCloseTo(TOWER.mountTopHeight, 6)
+  })
+
+  it('塔身朝发射台一侧的外表面到箭体轴线正好 faceToAxis；桁架 + 绞车房合计高 TOWER.height、上下贴合不悬空', () => {
+    const lattice = worldBox(meshNamed(starbase.group, 'tower'))
+    const housing = worldBox(meshNamed(starbase.group, 'tower-top-housing'))
+    expect(lattice.max.z).toBeCloseTo(-TOWER.faceToAxis, 6)
+    expect(lattice.max.x - lattice.min.x).toBeCloseTo(TOWER.width, 6)
+    expect(housing.max.y).toBeCloseTo(TOWER.height, 6)
+    // 绞车房底面不高于桁架顶面（贴合或略微嵌入，不能留缝）
+    const housingMesh = meshNamed(starbase.group, 'tower-top-housing')
+    const positions = housingMesh.geometry.getAttribute('position')
+    let housingBottomAboveGround = Infinity
+    for (let i = 0; i < positions.count; i++) {
+      const y = positions.getY(i)
+      if (y > 10) housingBottomAboveGround = Math.min(housingBottomAboveGround, y)
+    }
+    expect(housingBottomAboveGround).toBeLessThanOrEqual(lattice.max.y + 1e-6)
+  })
+
+  it('夹臂全合时两臂内侧在轴线处的间隙 = armClosedGap，箭体（半径 4.5 m）两侧各留 0.3 m', () => {
+    starbase.setMechanism(mechanism(0))
+    const gap = innerEdgeXAtAxis(starbase, 'right') - innerEdgeXAtAxis(starbase, 'left')
+    expect(gap).toBeCloseTo(TOWER.armClosedGap, 6)
+  })
+
+  it('夹臂越张越开，全开时轴线处间隙 > 25 m（足够让箭体从两臂之间落下）', () => {
+    const gapAt = (angle: number) => {
+      starbase.setMechanism(mechanism(angle))
+      return innerEdgeXAtAxis(starbase, 'right') - innerEdgeXAtAxis(starbase, 'left')
+    }
+    const half = gapAt(TOWER.armMaxOpenAngle / 2)
+    const full = gapAt(TOWER.armMaxOpenAngle)
+    expect(half).toBeGreaterThan(TOWER.armClosedGap)
+    expect(full).toBeGreaterThan(half)
+    expect(full).toBeGreaterThan(25)
+  })
+
+  it('夹臂顶面高度 = 滑车高度（捕获面口径的基准）', () => {
+    starbase.setMechanism(mechanism(0, 87))
+    const box = worldBox(meshNamed(starbase.group.getObjectByName('catch-arm-left')!, 'catch-arm-beam'))
+    expect(box.max.y).toBeCloseTo(87, 6)
+  })
+
+  it('夹爪全部在箭体外壁（半径 4.5 m）之外，坐在台面上', () => {
+    const clamps = meshNamed(starbase.group, 'mount-clamps')
+    const positions = clamps.geometry.getAttribute('position')
+    let minRadius = Infinity
+    let minY = Infinity
+    for (let i = 0; i < positions.count; i++) {
+      minRadius = Math.min(minRadius, Math.hypot(positions.getX(i), positions.getZ(i)))
+      minY = Math.min(minY, positions.getY(i))
+    }
+    expect(minRadius).toBeGreaterThan(4.6)
+    expect(minY).toBeCloseTo(TOWER.mountTopHeight, 6)
+  })
+
+  it('固定设施底面都不低于地面（可动的滑车 / 夹臂 / 加注臂不在此列）', () => {
+    const movable = new Set(['carriage', 'quick-disconnect-arm'])
+    for (const child of starbase.group.children) {
+      if (movable.has(child.name) || !(child instanceof THREE.Mesh)) continue
+      expect(worldBox(child).min.y, child.name).toBeGreaterThanOrEqual(-1e-6)
+    }
+  })
+})
+
+describe('星舰基地接入 WorldScenery', () => {
+  const world = new WorldScenery({ recoveryMode: 'RTLS', droneShipSite: null, site: 'STARBASE' })
+
+  it('只建星舰基地，不建 LC-39A 发射场与 LZ-1 着陆区', () => {
+    expect(world.object.getObjectByName('starbase')).toBeDefined()
+    expect(world.object.getObjectByName('launch-pad-complex')).toBeUndefined()
+    expect(world.object.getObjectByName('landing-zone')).toBeUndefined()
+  })
+
+  it('发射点与目标点重合：发射台就在场景原点', () => {
+    const pad = launchPadWorldPosition('RTLS', null, 'STARBASE')
+    expect(pad.length()).toBeLessThan(1e-6)
+  })
+
+  it('setCatchMechanism 透传到夹臂', () => {
+    world.setCatchMechanism(mechanism(0, 60))
+    expect(worldBox(meshNamed(world.object.getObjectByName('catch-arm-right')!, 'catch-arm-beam')).max.y).toBeCloseTo(60, 6)
+  })
+})
+
+describe('博卡奇卡岸线', () => {
+  const water = waterPolygonsInScene(SITES.starbase, 'BOCA_CHICA')
+  const scenePoint = (latitude: number, longitude: number) => {
+    const { east, north } = preciseGeodeticOffsetEnu(
+      SITES.starbase,
+      { latitude, longitude, elevation: 0 },
+      EARTH.equatorialRadius,
+      EARTH.polarRadius,
+    )
+    return enuToThreeVector3({ x: east, y: north, z: 0 })
+  }
+
+  it('发射台在陆地上，离海岸约 0.4~0.5 km；正东 1 km 是墨西哥湾外海', () => {
+    const pad = coastSignedDistance(0, 0, water)
+    expect(pad.distance).toBeGreaterThan(350)
+    expect(pad.distance).toBeLessThan(550)
+    const east = coastSignedDistance(1_000, 0, water)
+    expect(east.distance).toBeLessThan(0)
+    expect(east.lagoon).toBe(false)
+  })
+
+  it('西北的南湾是潟湖而不是外海', () => {
+    const p = scenePoint(26.025, -97.19)
+    const bay = coastSignedDistance(p.x, p.z, water)
+    expect(bay.distance).toBeLessThan(0)
+    expect(bay.lagoon).toBe(true)
+  })
+})

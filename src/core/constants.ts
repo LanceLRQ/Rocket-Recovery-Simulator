@@ -91,6 +91,50 @@ export const SITES = {
     longitude: -74.673_279_701_183_72,
     elevation: 0,
   },
+  /**
+   * 星舰基地 2 号轨道发射台（OLP-2），超重 / 飞船任务的发射兼捕获工位（docs/13 §3.5）。
+   * [估算] Launch Library 数据（2026-10 查阅），不确定度约数百米，不影响仿真机理。
+   */
+  starbase: {
+    name: 'OLP-2',
+    latitude: 25.996_77,
+    longitude: -97.157_99,
+    elevation: 2,
+  },
+} as const
+
+/**
+ * 星舰基地发射塔与夹臂的几何（docs/13 §3.4，除塔高外全部 [近似]）。sim 层的夹臂
+ * 运动学与 render 层的塔架建模共用这一份，所以放在 core 层。
+ *
+ * 坐标约定：以发射台中心（箭体轴线）为原点，塔在北侧；夹臂根部铰接在滑车上、
+ * 绕竖直轴水平摆动，闭合时两臂平行伸向箭体轴线。
+ */
+export const TOWER = {
+  /** 塔高 (m) [估算]，Starbase 发射塔（Wikipedia，2026-10 查阅） */
+  height: 146,
+  /** 塔身方形截面边长 (m) */
+  width: 12,
+  /** 塔面（朝发射台一侧）到箭体轴线的水平距离 (m) */
+  faceToAxis: 22,
+  /** 发射台台面离地高度 (m)：起飞时箭底所在高度 */
+  mountTopHeight: 20,
+  /** 夹臂长度 (m)：从铰点到臂端 */
+  armLength: 30,
+  /** 夹臂截面：宽 × 高 (m) */
+  armWidth: 1.6,
+  armDepth: 2.4,
+  /** 闭合时两臂内侧间隙 (m)：箭体直径 9 m + 两侧各 0.3 m 缓冲 */
+  armClosedGap: 9.6,
+  /** 单臂最大张开角 (rad)：臂端在箭体轴线处的内侧间隙由 9.6 m 张到约 26 m */
+  armMaxOpenAngle: (22 * Math.PI) / 180,
+  /** 全开到全合所需时间 (s) */
+  armCloseTime: 3.0,
+  /** 滑车升降速度 (m/s) */
+  carriageSpeed: 1.0,
+  /** 滑车可达高度范围（夹臂顶面离地，m） */
+  carriageMinHeight: 25,
+  carriageMaxHeight: 135,
 } as const
 
 /** US Standard Atmosphere 1976 的基准值与分层参数。 */

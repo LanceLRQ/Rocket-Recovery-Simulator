@@ -7,7 +7,11 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { LAUNCH_PAD_CLUSTER_DIRECTION } from './world'
 
-export type CameraMode = 'CHASE' | 'ONBOARD' | 'PAD' | 'ORBIT' | 'SPLIT'
+/**
+ * `TOWER`：星舰基地塔顶俯视机位（docs/13 §6.6），看夹臂合拢最直观；没有发射塔
+ * 的场站（卡纳维拉尔角）退回 PAD 机位。
+ */
+export type CameraMode = 'CHASE' | 'ONBOARD' | 'PAD' | 'ORBIT' | 'SPLIT' | 'TOWER'
 
 // ============================================================
 // 阻尼计算（纯函数，可单元测试）
@@ -447,6 +451,8 @@ const PAD_TELEPHOTO_FOV = 18
 const PAD_STANDOFF = 200
 /** ONBOARD 默认 FOV，与原来写死的机载相机 FOV 保持一致。 */
 const ONBOARD_DEFAULT_FOV = 70
+/** 塔顶机位默认视场：覆盖塔下 100 m 处夹臂与箭体上段 */
+const TOWER_DEFAULT_FOV = 40
 /** ORBIT 双击复位用的默认偏移（相对 orbitTarget），与构造函数里的初始相机位置一致。 */
 const DEFAULT_ORBIT_OFFSET = new THREE.Vector3(150, 100, 150)
 
@@ -525,6 +531,11 @@ export class CameraRig {
   private padSite: PadCandidate | null = null
   private padFov = PAD_TELEPHOTO_FOV
 
+  // TOWER：固定在塔顶，null 表示当前场站没有发射塔（退回 PAD）
+  private readonly towerCamera: THREE.PerspectiveCamera
+  private towerPosition: THREE.Vector3 | null = null
+  private towerFov = TOWER_DEFAULT_FOV
+
   // ONBOARD 转头状态（箭体局部系下的 yaw/pitch）与滚轮变焦的 FOV。
   private onboardYaw = 0
   private onboardPitch = 0
@@ -550,6 +561,7 @@ export class CameraRig {
     this.chaseCamera = new THREE.PerspectiveCamera(50, 1, NEAR_DEFAULT, FAR_DEFAULT)
     this.onboardCamera = new THREE.PerspectiveCamera(this.onboardFov, 1, NEAR_DEFAULT, FAR_DEFAULT)
     this.padCamera = new THREE.PerspectiveCamera(this.padFov, 1, NEAR_DEFAULT, FAR_DEFAULT)
+    this.towerCamera = new THREE.PerspectiveCamera(this.towerFov, 1, NEAR_DEFAULT, FAR_DEFAULT)
     this.orbitCamera = new THREE.PerspectiveCamera(55, 1, NEAR_DEFAULT, FAR_DEFAULT)
     this.orbitCamera.position.set(150, 100, 150)
 
@@ -659,6 +671,13 @@ export class CameraRig {
         this.padCamera.fov = this.padFov
         this.padCamera.updateProjectionMatrix()
         break
+      case 'TOWER':
+        this.towerFov = clampPadFov(
+          applyExponentialZoom(this.towerFov, pixelDelta, WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL),
+        )
+        this.towerCamera.fov = this.towerFov
+        this.towerCamera.updateProjectionMatrix()
+        break
     }
   }
 
@@ -686,7 +705,18 @@ export class CameraRig {
       case 'ORBIT':
         this.orbitCamera.position.copy(this.orbitTarget).add(DEFAULT_ORBIT_OFFSET)
         break
+      case 'TOWER':
+        this.towerFov = TOWER_DEFAULT_FOV
+        this.towerCamera.fov = this.towerFov
+        this.towerCamera.updateProjectionMatrix()
+        break
     }
+  }
+
+  /** 塔顶机位的世界坐标；`null` = 场站没有发射塔，TOWER 模式退回 PAD。 */
+  setTowerCameraPosition(position: THREE.Vector3 | null): void {
+    this.towerPosition = position ? position.clone() : null
+    if (this.towerPosition) this.towerCamera.position.copy(this.towerPosition)
   }
 
   setMode(mode: CameraMode): void {
@@ -736,6 +766,8 @@ export class CameraRig {
     }
     this.onboardCamera.aspect = fullAspect
     this.orbitCamera.aspect = fullAspect
+    this.towerCamera.aspect = fullAspect
+    this.towerCamera.updateProjectionMatrix()
 
     this.chaseCamera.updateProjectionMatrix()
     this.onboardCamera.updateProjectionMatrix()
@@ -809,6 +841,7 @@ export class CameraRig {
     this.padCamera.position.copy(this.padSite === 'launchPad' ? this.padPositionLaunch : this.padPositionTarget)
     this.padCamera.up.set(0, 1, 0)
     this.padCamera.lookAt(target.position)
+    if (this.towerPosition) this.towerCamera.lookAt(target.position)
 
     // ORBIT：target 阻尼跟随箭体位置（不能硬设，否则高速飞行时画面会抖），
     // 用户则通过 OrbitControls 控制方位/俯仰/距离。
@@ -845,6 +878,8 @@ export class CameraRig {
         return [{ camera: this.padCamera, viewport: full }]
       case 'ORBIT':
         return [{ camera: this.orbitCamera, viewport: full }]
+      case 'TOWER':
+        return [{ camera: this.towerPosition ? this.towerCamera : this.padCamera, viewport: full }]
       case 'SPLIT': {
         const half = this.width / 2
         return [

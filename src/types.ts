@@ -298,6 +298,12 @@ export interface ActuatorState {
    * 栅格翼的力矩贡献。发射台上恒为 0，级间分离后按 deployDuration 线性展开。
    */
   gridfinDeployRatio: number
+  /**
+   * 飞船 4 片襟翼实际偏角 (rad)，[前左, 前右, 后左, 后右]，0 = 向背风面收拢、
+   * π/2 = 垂直展开（docs/13 §3.3）。只有飞船有襟翼，其余箭型不填；P3 接入襟翼
+   * 作动器后由仿真给出。
+   */
+  flapActual?: [number, number, number, number]
 }
 
 // ============================================================
@@ -394,6 +400,19 @@ export interface ControlGains {
   aeroKp: number
   /** 气动下降段横向速度阻尼增益 */
   aeroKd: number
+}
+
+/**
+ * 星舰基地发射塔的机构状态（docs/13 §6.2）：sim 层按仿真时间推进，渲染层只读。
+ * 几何常量见 `core/constants.ts::TOWER`。
+ */
+export interface CatchMechanismState {
+  /** 单臂张开角 (rad)：0 = 闭合，`TOWER.armMaxOpenAngle` = 全开 */
+  armOpenAngle: number
+  /** 滑车高度：夹臂顶面离地 (m) */
+  carriageHeight: number
+  /** 加注臂摆角 (rad)：0 = 伸向箭体，π/2 = 收回贴塔 */
+  quickDisconnectAngle: number
 }
 
 /** 仿真配置，全部由参数面板开放调节。 */

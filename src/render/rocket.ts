@@ -20,6 +20,8 @@ import {
   tankDomeGeometry,
 } from './rocketGeometry'
 import { mergeAll } from './structureGeometry'
+import { firingEngineIndices, perEngineIntensity } from './plume'
+import type { PlumeProfile, VehicleModel } from './vehicleModel'
 import {
   carbonWeaveTextures,
   paintedMetalTextures,
@@ -383,8 +385,19 @@ interface LegRig {
 
 const UP = new THREE.Vector3(0, 1, 0)
 
-export class RocketModel {
+/** 猎鹰 9 号尾焰：9 台 Merlin 同一喷口半径，煤油推进剂。 */
+const FALCON9_PLUME: PlumeProfile = {
+  propellant: 'KEROSENE',
+  exitRadii: Array.from({ length: 9 }, () => NOZZLE_EXIT_RADIUS),
+  minLength: 4,
+  maxLength: 42,
+  firingIndices: firingEngineIndices,
+  perEngineIntensity,
+}
+
+export class RocketModel implements VehicleModel {
   readonly object = new THREE.Group()
+  readonly plumeProfile = FALCON9_PLUME
 
   private readonly materials: Materials
   private readonly ownedTextures: THREE.Texture[]

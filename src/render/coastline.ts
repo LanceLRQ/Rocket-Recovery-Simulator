@@ -1,5 +1,6 @@
 /**
- * 卡纳维拉尔角一带的海陆分布（docs/12 §4 S5）：大西洋岸线 + 香蕉河/印第安河潟湖。
+ * 场站一带的海陆分布：卡纳维拉尔角（docs/12 §4 S5，大西洋岸线 + 香蕉河/印第安河潟湖）
+ * 与星舰基地所在的博卡奇卡（docs/13 §3.5，墨西哥湾岸线 + 南湾/马德雷潟湖）。
  *
  * ⚠️ **[近似] 纯装饰**：多边形顶点是手工概略的经纬度点（量级对：发射台在海岸以西
  * ~1.5 km、LZ-1 在海岸以西 ~0.6 km、卡纳维拉尔角尖向东突出），不是测绘数据，
@@ -75,6 +76,66 @@ const INDIAN_RIVER: readonly LatLon[] = [
   [28.7, -80.79],
 ]
 
+/**
+ * 博卡奇卡海滩，自北向南：发射台以东约 0.45 km，南端格兰德河口，再往南是墨西哥
+ * 一侧的海岸。北端布拉索斯圣地亚哥水道不单独开口，与马德雷潟湖的南端相接。
+ */
+const BOCA_CHICA_COAST: readonly LatLon[] = [
+  [26.29, -97.205],
+  [26.2, -97.183],
+  [26.1, -97.165],
+  [26.06, -97.156],
+  [26.03, -97.152],
+  [26.0, -97.1534],
+  [25.98, -97.15],
+  [25.957, -97.146], // 格兰德河口
+  [25.92, -97.147],
+  [25.85, -97.152],
+  [25.72, -97.16],
+]
+
+/** 墨西哥湾：岸线 + 向东远处闭合。 */
+const GULF_OF_MEXICO: readonly LatLon[] = [...BOCA_CHICA_COAST, [25.72, -96.5], [26.29, -96.5]]
+
+/** 南湾：星舰基地西北的浅水湾。 */
+const SOUTH_BAY: readonly LatLon[] = [
+  [26.046, -97.176],
+  [26.035, -97.167],
+  [26.018, -97.171],
+  [26.007, -97.186],
+  [26.012, -97.205],
+  [26.028, -97.213],
+  [26.043, -97.2],
+]
+
+/** 马德雷潟湖南段：南帕德雷岛以西的长条潟湖。 */
+const LAGUNA_MADRE: readonly LatLon[] = [
+  [26.29, -97.23],
+  [26.2, -97.205],
+  [26.1, -97.185],
+  [26.066, -97.18],
+  [26.066, -97.25],
+  [26.15, -97.3],
+  [26.29, -97.33],
+]
+
+/** 大格兰德湾：南湾以西的季节性浅湾。 */
+const BAHIA_GRANDE: readonly LatLon[] = [
+  [26.045, -97.27],
+  [26.005, -97.262],
+  [25.985, -97.295],
+  [26.02, -97.325],
+  [26.05, -97.305],
+]
+
+/** 岸线分区：每个场站一套水域多边形。 */
+export type CoastRegion = 'CAPE_CANAVERAL' | 'BOCA_CHICA'
+
+const REGIONS: Record<CoastRegion, { ocean: readonly (readonly LatLon[])[]; lagoon: readonly (readonly LatLon[])[] }> = {
+  CAPE_CANAVERAL: { ocean: [ATLANTIC_OCEAN], lagoon: [BANANA_RIVER, INDIAN_RIVER] },
+  BOCA_CHICA: { ocean: [GULF_OF_MEXICO], lagoon: [SOUTH_BAY, LAGUNA_MADRE, BAHIA_GRANDE] },
+}
+
 /** 场景水平坐标（Three x/z）下的一组水域多边形。 */
 export interface WaterPolygons {
   ocean: THREE.Vector2[][]
@@ -82,7 +143,7 @@ export interface WaterPolygons {
 }
 
 /** 把经纬度多边形换算到以 `target` 为原点的场景水平坐标（x 东、z 南）。 */
-export function waterPolygonsInScene(target: GeodeticSite): WaterPolygons {
+export function waterPolygonsInScene(target: GeodeticSite, region: CoastRegion = 'CAPE_CANAVERAL'): WaterPolygons {
   const convert = (polygon: readonly LatLon[]): THREE.Vector2[] =>
     polygon.map(([latitude, longitude]) => {
       const { east, north } = preciseGeodeticOffsetEnu(
@@ -94,7 +155,8 @@ export function waterPolygonsInScene(target: GeodeticSite): WaterPolygons {
       const scene = enuToThreeVector3({ x: east, y: north, z: 0 })
       return new THREE.Vector2(scene.x, scene.z)
     })
-  return { ocean: [convert(ATLANTIC_OCEAN)], lagoon: [convert(BANANA_RIVER), convert(INDIAN_RIVER)] }
+  const { ocean, lagoon } = REGIONS[region]
+  return { ocean: ocean.map(convert), lagoon: lagoon.map(convert) }
 }
 
 function pointInPolygon(x: number, y: number, polygon: readonly THREE.Vector2[]): boolean {
@@ -154,11 +216,16 @@ const maskCache = new Map<string, Uint8Array>()
  *
  * 像素数据按目标点与中心缓存（单测会反复构造同一配置的布景），贴图对象每次新建。
  */
-export function buildCoastMaskTexture(target: GeodeticSite, center: THREE.Vector2, halfSizeM: number): THREE.DataTexture {
-  const key = `${target.latitude},${target.longitude}:${center.x.toFixed(1)},${center.y.toFixed(1)}:${halfSizeM}`
+export function buildCoastMaskTexture(
+  target: GeodeticSite,
+  center: THREE.Vector2,
+  halfSizeM: number,
+  region: CoastRegion = 'CAPE_CANAVERAL',
+): THREE.DataTexture {
+  const key = `${region}:${target.latitude},${target.longitude}:${center.x.toFixed(1)},${center.y.toFixed(1)}:${halfSizeM}`
   let data = maskCache.get(key)
   if (!data) {
-    const water = waterPolygonsInScene(target)
+    const water = waterPolygonsInScene(target, region)
     data = new Uint8Array(MASK_SIZE * MASK_SIZE * 4)
     const step = (2 * halfSizeM) / MASK_SIZE
     for (let j = 0; j < MASK_SIZE; j++) {

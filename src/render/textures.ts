@@ -374,6 +374,144 @@ export function carbonWeaveTextures(options: { repeatCells?: number; seed?: numb
   )
 }
 
+export interface StainlessSteelOptions {
+  width?: number
+  height?: number
+  /** 环向焊缝条数（沿 v 均布）：卷板一圈一道 */
+  rings?: number
+  /** 纵向焊缝条数（沿 u 均布） */
+  seamColumns?: number
+  seed?: number
+}
+
+/**
+ * 不锈钢箭体（docs/13 §6.3）：环向卷板逐圈拼焊，每圈钢板的色调与拉丝方向略有差异；
+ * 焊缝是一道微凸的焊道，两侧带回火色（淡金到淡蓝的氧化膜）。基色是 sRGB 中灰——
+ * 金属的亮度主要来自环境反射，基色压得太亮会整根发白。
+ */
+export function stainlessSteelTextures(options: StainlessSteelOptions = {}): SurfaceTextures {
+  const width = options.width ?? 512
+  const height = options.height ?? 1024
+  const rings = options.rings ?? 24
+  const seamColumns = options.seamColumns ?? 3
+  const seed = options.seed ?? 5
+  const ringLines = Array.from({ length: rings }, (_, i) => i / rings)
+  const columnLines = Array.from({ length: seamColumns }, (_, i) => (i + 0.37) / seamColumns)
+  return surfaceTextures(
+    `stainless:${width}x${height}:${rings}:${seamColumns}:${seed}`,
+    width,
+    height,
+    () => {
+      const field = createField(width, height)
+      const beadV = 1.6 / height
+      const tintV = 9 / height
+      const beadU = 1.6 / width
+      for (let y = 0; y < height; y++) {
+        const v = y / height
+        const ring = Math.floor(v * rings)
+        const ringTone = (hash2(ring, 0, seed) - 0.5) * 0.06
+        const rowDistance = distanceToLines(v, ringLines)
+        for (let x = 0; x < width; x++) {
+          const u = x / width
+          const i = y * width + x
+          const colDistance = distanceToLines(u, columnLines)
+          const onBead = rowDistance < beadV || colDistance < beadU
+          // 回火色：焊缝两侧几个像素内由淡金过渡到淡蓝，越靠焊缝越重
+          const heat = Math.max(0, 1 - Math.min(rowDistance / tintV, (colDistance * width) / (tintV * height)))
+          // 拉丝：沿环向（u）的高频细纹，v 方向几乎不变
+          const brush = tileableFbm(u * 0.5, v * 24, 64, 2, seed + ring)
+          const blotch = tileableFbm(u, v, 3, 3, seed + 3)
+          const grain = hash2(x, y, seed + 9)
+          const tone = 0.62 + ringTone + (brush - 0.5) * 0.05 + (blotch - 0.5) * 0.05 + (grain - 0.5) * 0.015
+          const r = tone + heat * 0.025
+          const g = tone + heat * 0.014
+          const b = tone + 0.012 - heat * 0.008 + heat * heat * 0.02
+          setColor(field, i, r, g, b)
+          field.roughness[i] = Math.min(1, 0.34 + (brush - 0.5) * 0.08 + (blotch - 0.5) * 0.08 + (onBead ? 0.18 : 0) + heat * 0.06)
+          field.heightField[i] = onBead ? 1 : (brush - 0.5) * 0.04
+        }
+      }
+      return field
+    },
+    0.6,
+  )
+}
+
+export interface HexTileOptions {
+  /** 贴图在 u 方向容纳的瓦片列数（横向间距 √3·r） */
+  columns?: number
+  /** v 方向的瓦片行数（必须为偶数才能上下平铺，行距 1.5·r） */
+  rows?: number
+  seed?: number
+}
+
+/**
+ * 六边形隔热瓦（docs/13 §6.4）：尖顶朝 v 方向的六边形网格，瓦面近黑、逐片色差，
+ * 少数更换过的新瓦偏灰；瓦缝更暗、更粗糙、凹陷。网格在 u、v 两个方向都首尾相接，
+ * 用 `texture.repeat` 铺满整个迎风面。
+ */
+export function hexTileTextures(options: HexTileOptions = {}): SurfaceTextures {
+  const columns = options.columns ?? 8
+  const rows = options.rows ?? 8
+  const seed = options.seed ?? 17
+  if (rows % 2 !== 0) throw new Error('hexTileTextures: rows 必须为偶数，奇偶行错位才能上下平铺')
+  const width = 512
+  // 像素按网格的真实宽高比取：宽 columns·√3·r，高 rows·1.5·r
+  const height = Math.round((width * rows * 1.5) / (columns * Math.sqrt(3)))
+  return surfaceTextures(
+    `hextile:${columns}x${rows}:${seed}`,
+    width,
+    height,
+    () => {
+      const field = createField(width, height)
+      const r = width / (columns * Math.sqrt(3))
+      const dx = Math.sqrt(3) * r
+      const dy = 1.5 * r
+      const gap = 0.07 * r
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          // 找最近与次近的瓦片中心（3×3 邻域，按周期取模）：两者距离之差的一半近似为到瓦缝的距离
+          const row0 = Math.floor(y / dy)
+          let best = Infinity
+          let second = Infinity
+          let bestCol = 0
+          let bestRow = 0
+          for (let jr = row0 - 1; jr <= row0 + 1; jr++) {
+            const rowOffset = ((jr % 2) + 2) % 2 === 1 ? dx / 2 : 0
+            const col0 = Math.floor((x - rowOffset) / dx)
+            for (let jc = col0 - 1; jc <= col0 + 1; jc++) {
+              const cx = jc * dx + rowOffset + dx / 2
+              const cy = jr * dy + dy / 2
+              const d = Math.hypot(x - cx, y - cy)
+              if (d < best) {
+                second = best
+                best = d
+                bestCol = ((jc % columns) + columns) % columns
+                bestRow = ((jr % rows) + rows) % rows
+              } else if (d < second) {
+                second = d
+              }
+            }
+          }
+          const edge = (second - best) / 2
+          const i = y * width + x
+          const onGap = edge < gap
+          const tile = hash2(bestCol, bestRow, seed)
+          const replaced = tile > 0.94
+          const grain = hash2(x, y, seed + 5)
+          const tone = onGap ? 0.035 : (replaced ? 0.16 : 0.075) + (tile - 0.5) * 0.03 + (grain - 0.5) * 0.012
+          setColor(field, i, tone, tone, tone * 1.04)
+          field.roughness[i] = onGap ? 0.95 : 0.72 + (tile - 0.5) * 0.1 + (grain - 0.5) * 0.05
+          // 瓦面中部略鼓，边缘倒角下沉进瓦缝
+          field.heightField[i] = onGap ? -1 : Math.min(1, edge / (gap * 3)) * 0.4
+        }
+      }
+      return field
+    },
+    1.4,
+  )
+}
+
 export interface ConcreteOptions {
   /** 基色（浅灰混凝土 / 深灰沥青都用这一个生成器） */
   baseColor?: number

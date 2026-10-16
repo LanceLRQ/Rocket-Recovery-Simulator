@@ -7,16 +7,19 @@
  */
 
 import * as THREE from 'three'
-import type { GeodeticSite, RecoveryMode } from '@/types'
+import type { CatchMechanismState, GeodeticSite, RecoveryMode } from '@/types'
 import { EARTH, SITES } from '@/core/constants'
 import { preciseGeodeticOffsetEnu, enuToThreeVector3, type PreciseGeodeticOffsetEnu } from './adapters'
 import { buildLaunchComplex } from './launchComplex'
 import { buildCoastMaskTexture, COAST_MASK_RANGE_M } from './coastline'
+import { buildStarbase, type Starbase } from './starbase'
+import type { RenderSite } from './renderSetup'
 import { buildLandingZone } from './landingZone'
 import { buildDroneShip } from './droneShip'
 import { OCEAN_WAVES_GLSL, oceanNormalChunk } from './ocean'
 import { applySiteNightMode } from './siteLighting'
 import { CLOUD_DENSITY_GLSL, CLOUD_UNIFORMS, cloudShadowChunk } from './clouds'
+import { tileableFbm } from './textures'
 
 /**
  * 地球网格整体下沉量 (m)：球半径取 `R − 本值`，球心不动（辉光壳与之同心，见 sky.ts）。
@@ -48,46 +51,8 @@ const LAND_PATCH_RADIUS = 30_000
 const LAND_PATCH_RINGS = 24
 const LAND_PATCH_SEGMENTS = 96
 
-// ============================================================
-// 程序化噪声（海陆材质 / 陆地色块共用，避免两处各写一套）
-// ============================================================
-
-/** 二维哈希，输出 [0,1)。纯函数，同一坐标恒定输出——不是随机数，是伪随机场。 */
-function hashNoise2D(x: number, y: number): number {
-  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453
-  return s - Math.floor(s)
-}
-
 function smoothstep(t: number): number {
   return t * t * (3 - 2 * t)
-}
-
-/** 双线性插值的格点值噪声，坐标可以是任意连续值（经纬度或米制局部坐标）。 */
-function valueNoise2D(x: number, y: number): number {
-  const xi = Math.floor(x)
-  const yi = Math.floor(y)
-  const u = smoothstep(x - xi)
-  const v = smoothstep(y - yi)
-  const n00 = hashNoise2D(xi, yi)
-  const n10 = hashNoise2D(xi + 1, yi)
-  const n01 = hashNoise2D(xi, yi + 1)
-  const n11 = hashNoise2D(xi + 1, yi + 1)
-  return n00 * (1 - u) * (1 - v) + n10 * u * (1 - v) + n01 * (1 - u) * v + n11 * u * v
-}
-
-/** 多倍频叠加，振幅逐倍减半——保证整体以低频（大块）特征为主，不是一片雪花噪点。 */
-function fbmNoise2D(x: number, y: number, octaves: number): number {
-  let sum = 0
-  let amplitude = 0.5
-  let frequency = 1
-  let normalizer = 0
-  for (let i = 0; i < octaves; i++) {
-    sum += valueNoise2D(x * frequency, y * frequency) * amplitude
-    normalizer += amplitude
-    amplitude *= 0.5
-    frequency *= 2
-  }
-  return sum / normalizer
 }
 
 // ============================================================
@@ -175,6 +140,11 @@ export interface WorldSceneryConfig {
   /** ASDS 驳船的实际站点；`null` 时回退到 `SITES.droneShip`（与
    *  sim/simulation.ts::pickTargetSite 的回退语义保持一致，不能各写一套）。 */
   droneShipSite: GeodeticSite | null
+  /**
+   * 场站，缺省为卡纳维拉尔角（猎鹰 9 号两个剖面）。星舰基地的发射台同时是捕获
+   * 工位：发射点 = 目标点 = ENU 原点，不另建着陆区（docs/13 §6.1）。
+   */
+  site?: RenderSite
 }
 
 export class WorldScenery {
@@ -189,9 +159,16 @@ export class WorldScenery {
   /** 海浪时间（仿真秒），岸线海域与驳船海面共用同一个 uniform 对象。 */
   private readonly oceanTime = { value: 0 }
 
+  /** 星舰基地的可动机构（滑车、夹臂、加注臂），卡纳维拉尔角布景为 null */
+  private readonly starbase: Starbase | null = null
+
   constructor(config: WorldSceneryConfig) {
     this.buildEarth()
     this.buildLandPatch(config)
+    if (config.site === 'STARBASE') {
+      this.starbase = this.buildStarbase()
+      return
+    }
     this.buildLaunchPad(config)
     this.buildTargetSite(config)
   }
@@ -275,12 +252,17 @@ export class WorldScenery {
     // 圆心的精确世界 Y——不能用 groundEnuZ(到原点距离,…) 反推（ASDS 下发射场
     // 色块圆心离 ENU 原点 ~580 km，那条路径的二阶近似误差达 34.6 m，见
     // buildLandPatchGeometry 与 groundEnuZ 的注释）。
-    const centerY = launchPadWorldPosition(config.recoveryMode, config.droneShipSite).y
+    const centerY = launchPadWorldPosition(config.recoveryMode, config.droneShipSite, config.site).y
     // 回收目标点（ENU 原点）落在色块内（RTLS）时，色块远端必须贴合目标点切平面
     // 下的真实球面，见 buildLandPatchGeometry 的 tiltBlend 说明。
     const targetInsidePatch = Math.hypot(offset.x, offset.z) < LAND_PATCH_RADIUS
-    const geometry = buildLandPatchGeometry(offset, centerY, SITES.launchPad.elevation, targetInsidePatch)
-    const coastMask = buildCoastMaskTexture(targetSite(config), new THREE.Vector2(offset.x, offset.z), LAND_PATCH_RADIUS)
+    const geometry = buildLandPatchGeometry(offset, centerY, launchSite(config).elevation, targetInsidePatch)
+    const coastMask = buildCoastMaskTexture(
+      targetSite(config),
+      new THREE.Vector2(offset.x, offset.z),
+      LAND_PATCH_RADIUS,
+      config.site === 'STARBASE' ? 'BOCA_CHICA' : 'CAPE_CANAVERAL',
+    )
     const material = new THREE.MeshStandardMaterial({ roughness: 0.92 })
 
     material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
@@ -336,6 +318,21 @@ export class WorldScenery {
       track: (geometry, material, textures) => this.track(geometry, material, textures),
     })
     this.object.add(group)
+  }
+
+  /**
+   * 星舰基地（starbase.ts）。发射台就在 ENU 原点，目标点的名义地表即地面：
+   * 超重 / 飞船任务里箭体不在地面触地，起飞时坐在台面上、回收时被夹臂托住，
+   * 不存在猎鹰 9 号着陆区那种"仿真地面在海平面"的 E56 错位。
+   */
+  private buildStarbase(): Starbase {
+    const siteElevationM = SITES.starbase.elevation
+    const starbase = buildStarbase({
+      groundYAtLocal: (dxM, dzM) => groundEnuZ(Math.hypot(dxM, dzM), siteElevationM, siteElevationM),
+      track: (geometry, material, textures) => this.track(geometry, material, textures),
+    })
+    this.object.add(starbase.group)
+    return starbase
   }
 
   private buildTargetSite(config: WorldSceneryConfig): void {
@@ -420,6 +417,11 @@ export class WorldScenery {
     this.oceanTime.value = simTimeS
   }
 
+  /** 星舰基地机构状态（滑车高度、夹臂开合、加注臂）；卡纳维拉尔角布景下为空操作。 */
+  setCatchMechanism(state: CatchMechanismState): void {
+    this.starbase?.setMechanism(state)
+  }
+
   /** 场站灯头与泛光灯切到昼/夜参数（见 siteLighting.ts）。 */
   setNightMode(night: boolean): void {
     applySiteNightMode(this.object, night)
@@ -490,6 +492,7 @@ export function groundEnuZ(distanceM: number, siteElevationM: number, targetElev
  * 的缺陷）。
  */
 function targetSite(config: WorldSceneryConfig): GeodeticSite {
+  if (config.site === 'STARBASE') return SITES.starbase
   if (config.recoveryMode === 'RTLS') return SITES.landingZone
   return config.droneShipSite ?? SITES.droneShip
 }
@@ -506,7 +509,12 @@ function targetSiteElevation(config: WorldSceneryConfig): number {
  * （详见 preciseGeodeticOffsetEnu 的注释与本次交付报告）。
  */
 function launchPadOffsetEnu(config: WorldSceneryConfig): PreciseGeodeticOffsetEnu {
-  return preciseGeodeticOffsetEnu(targetSite(config), SITES.launchPad, EARTH.equatorialRadius, EARTH.polarRadius)
+  return preciseGeodeticOffsetEnu(targetSite(config), launchSite(config), EARTH.equatorialRadius, EARTH.polarRadius)
+}
+
+/** 发射工位：猎鹰 9 号在 LC-39A，超重 / 飞船在星舰基地（与捕获工位同一处）。 */
+function launchSite(config: WorldSceneryConfig): GeodeticSite {
+  return config.site === 'STARBASE' ? SITES.starbase : SITES.launchPad
 }
 
 /**
@@ -531,8 +539,12 @@ function launchPadOffset(config: WorldSceneryConfig): THREE.Vector3 {
  * 负责给出前者的真实坐标，后者（着陆区）就是 ENU 原点，调用方直接用
  * `Vector3(0, 0, 0)` 即可，不需要另开函数。
  */
-export function launchPadWorldPosition(recoveryMode: RecoveryMode, droneShipSite: GeodeticSite | null = null): THREE.Vector3 {
-  const config: WorldSceneryConfig = { recoveryMode, droneShipSite }
+export function launchPadWorldPosition(
+  recoveryMode: RecoveryMode,
+  droneShipSite: GeodeticSite | null = null,
+  site: RenderSite = 'CAPE',
+): THREE.Vector3 {
+  const config: WorldSceneryConfig = { recoveryMode, droneShipSite, site }
   const { east, north, up } = launchPadOffsetEnu(config)
   const horizontal = enuToThreeVector3({ x: east, y: north, z: 0 })
   return new THREE.Vector3(horizontal.x, up, horizontal.z)
@@ -704,13 +716,17 @@ export function buildEarthSurfaceTextures(): {
   const srgbComponents = { r: 0, g: 0, b: 0 }
 
   const landThreshold = 0.6
-  const noiseFrequency = 2.2 // 低频：整张贴图上只呈现几处大陆块，不是碎花噪点
+  // 低频：整张贴图上只呈现几处大陆块，不是碎花噪点。经度方向必须首尾相接：球体
+  // 北极在场景原点，经度接缝是 −X 方向的一条子午线，飞船自西进场的再入航迹正好
+  // 沿它飞（docs/13），不可平铺的噪声会在地球上画出一条笔直的色块分界。
+  // 种子 41：陆地约占 21%、噪声峰值 0.88，高地色能出现（种子 23 只有 7%、峰值 0.68）。
+  const noisePeriod = 2
 
   for (let row = 0; row < height; row++) {
     const v = row / (height - 1)
     for (let col = 0; col < width; col++) {
-      const u = col / (width - 1)
-      const n = fbmNoise2D(u * noiseFrequency, v * noiseFrequency, 4)
+      const u = col / width
+      const n = tileableFbm(u, v, noisePeriod, 4, 41)
 
       // 海陆不做硬阈值切分：`n > landThreshold` 这样的二值判据会让交界严格
       // 落在纹素边界上，球放大后就是一条条锯齿直线段（实机在 130 km 高度
@@ -782,7 +798,7 @@ export function buildEarthSurfaceTextures(): {
 // ============================================================
 
 /**
- * 噪声函数：与 hashNoise2D/valueNoise2D 的公式手工保持一致（GLSL 不能 import
+ * 噪声函数：sin 哈希 + 双线性值噪声，按世界坐标逐像素采样（GLSL 不能 import
  * TS，这是 onBeforeCompile 这条路子的固有限制，见 sky.ts 头部注释同类说明）。
  * landFbm 固定 3 个倍频，不用可变长度循环——避免不同 GLSL/WebGL 版本对变量
  * 边界循环的兼容性差异，装饰性噪声不需要更多倍频。

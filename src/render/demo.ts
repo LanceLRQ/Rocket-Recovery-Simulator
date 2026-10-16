@@ -6,14 +6,19 @@
  * 全部动作过一遍：姿态旋转、TVC 摆动、栅格翼展开+偏转、着陆腿展开、
  * 二级分离、羽流随大气密度变形、RCS 喷气、5 种相机模式、轨迹拖尾）。
  *
- * 由 demo.html 加载，main.ts 不受影响（阶段 2 装配点，禁止改动）。
+ * 由 demo.html 加载，main.ts 不受影响（阶段 2 装配点，禁止改动）。URL 参数
+ * `?vehicle=SUPER_HEAVY` / `?vehicle=STARSHIP` 切到星舰基地的超重 / 飞船演示轨迹
+ * （demoStarship.ts，docs/13 §6.7 外观验收）；`?t=<秒>` 从指定任务时刻开始播放，
+ * `?speed=<倍速>` 设初始倍速，便于逐个时刻做截图与像素采样。
  */
 
 import type { ActuatorState, DerivedState, EngineCount, Phase, SimConfig, VehicleState } from '@/types'
 import { PHASES } from '@/types'
 import { defaultSimConfig } from '@/vehicle/falcon9'
 import { createRenderer } from './index'
-import type { CameraMode } from './index'
+import type { CameraMode, RenderSetup } from './index'
+import { fakeAirDensity, sampleCurve, type Keyframe } from './demoCurves'
+import { starshipDemo, superHeavyDemo, type DemoSample, type DemoScenario } from './demoStarship'
 
 // ============================================================
 // 假轨迹时间线（秒），参考 docs/02 第 2 节 RTLS 标称时间线
@@ -46,25 +51,6 @@ function phaseAt(t: number): Phase {
     if (PHASE_START[phase] <= t) current = phase
   }
   return current
-}
-
-type Keyframe = [t: number, value: number]
-
-function sampleCurve(keyframes: readonly Keyframe[], t: number): number {
-  if (t <= keyframes[0]![0]) return keyframes[0]![1]
-  const last = keyframes[keyframes.length - 1]!
-  if (t >= last[0]) return last[1]
-  for (let i = 1; i < keyframes.length; i++) {
-    const [t1, v1] = keyframes[i]!
-    if (t <= t1) {
-      const [t0, v0] = keyframes[i - 1]!
-      const span = t1 - t0
-      const ratio = span === 0 ? 0 : (t - t0) / span
-      const eased = ratio * ratio * (3 - 2 * ratio)
-      return v0 + (v1 - v0) * eased
-    }
-  }
-  return last[1]
 }
 
 const ALTITUDE_KM: Keyframe[] = [
@@ -129,11 +115,6 @@ function distanceAt(t: number): number {
 
 function pitchAt(t: number): number {
   return (sampleCurve(PITCH_DEG, t) * Math.PI) / 180
-}
-
-/** 简化指数大气模型，仅供 demo 造数据用；真正的大气模型属 physics/atmosphere.ts。 */
-function fakeAirDensity(altitudeM: number): number {
-  return 1.225 * Math.exp(-Math.max(0, altitudeM) / 8500)
 }
 
 function throttleAndEngines(phase: Phase, t: number): { throttle: number; engineCount: EngineCount } {
@@ -298,9 +279,28 @@ overlay.appendChild(modeRow)
 
 const config: SimConfig = { ...defaultSimConfig(), recoveryMode: 'RTLS' }
 
-const renderer = createRenderer(viewport, config)
+const falconDemo: DemoScenario = {
+  duration: TOTAL_DURATION,
+  sample: (t) => ({
+    ...buildSample(t),
+    mechanism: { armOpenAngle: 0, carriageHeight: 100, quickDisconnectAngle: 0 },
+  }),
+}
+const params = new URLSearchParams(window.location.search)
+const vehicleParam = params.get('vehicle')
+const scenario: { demo: DemoScenario; setup?: RenderSetup } =
+  vehicleParam === 'SUPER_HEAVY'
+    ? { demo: superHeavyDemo, setup: { vehicle: 'SUPER_HEAVY', site: 'STARBASE' } }
+    : vehicleParam === 'STARSHIP'
+      ? { demo: starshipDemo, setup: { vehicle: 'STARSHIP', site: 'STARBASE' } }
+      : { demo: falconDemo }
 
-const modes: CameraMode[] = ['CHASE', 'ONBOARD', 'PAD', 'ORBIT', 'SPLIT']
+const renderer = createRenderer(viewport, config, { setup: scenario.setup })
+if (params.get('night') === '1') renderer.setNightMode(true)
+
+const modes: CameraMode[] = scenario.setup
+  ? ['CHASE', 'ONBOARD', 'PAD', 'TOWER', 'ORBIT', 'SPLIT']
+  : ['CHASE', 'ONBOARD', 'PAD', 'ORBIT', 'SPLIT']
 for (const mode of modes) {
   const button = document.createElement('button')
   button.textContent = mode
@@ -319,7 +319,7 @@ speedSlider.type = 'range'
 speedSlider.min = '0.25'
 speedSlider.max = '20'
 speedSlider.step = '0.25'
-speedSlider.value = '8'
+speedSlider.value = params.get('speed') ?? '8'
 speedRow.appendChild(speedSlider)
 overlay.appendChild(speedRow)
 
@@ -330,7 +330,7 @@ const predictionButton = document.createElement('button')
 predictionButton.textContent = '注入示例预测轨迹 / 落点误差圈'
 predictionButton.style.cssText = 'font:inherit;padding:3px 8px;cursor:pointer;'
 predictionButton.addEventListener('click', () => {
-  const { derived } = buildSample(missionTime)
+  const { derived } = scenario.demo.sample(missionTime)
   const points = Array.from({ length: 20 }, (_, i) => {
     const ratio = i / 19
     return {
@@ -350,7 +350,7 @@ window.addEventListener('resize', () => renderer.resize())
 // 播放循环
 // ============================================================
 
-let missionTime = 0
+let missionTime = Number(params.get('t') ?? 0) || 0
 let lastNowMs: number | null = null
 
 function frame(nowMs: number): void {
@@ -359,12 +359,13 @@ function frame(nowMs: number): void {
 
   const playbackSpeed = Number(speedSlider.value)
   missionTime += wallDt * playbackSpeed
-  if (missionTime > TOTAL_DURATION + 4) {
+  if (missionTime > scenario.demo.duration + 4) {
     missionTime = 0
     renderer.resetTrajectory()
   }
 
-  const { state, derived, actuator } = buildSample(missionTime)
+  const { state, derived, actuator, mechanism }: DemoSample = scenario.demo.sample(missionTime)
+  renderer.setCatchMechanism(mechanism)
   renderer.update(state, derived, actuator)
 
   speedLabel.textContent = `播放倍速 ${playbackSpeed.toFixed(2)}x`

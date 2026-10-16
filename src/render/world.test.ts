@@ -590,6 +590,24 @@ describe('WorldScenery 场景几何', () => {
  * 这条断言盯的是「字节值域」而不是某个具体像素：像素落在海还是陆由噪声决定，
  * 但只要转换正确，整张图的分量峰值就必然接近四个基色里最亮的那个 sRGB 分量。
  */
+describe('地球贴图经度方向首尾相接', () => {
+  it('最后一列与第一列的颜色差和相邻列同量级——经度接缝是 −X 子午线，飞船自西进场正好沿它飞', () => {
+    const { colorMap } = buildEarthSurfaceTextures()
+    const { width, height } = colorMap.image
+    const data = colorMap.image.data as Uint8Array
+    const diff = (a: number, b: number): number => {
+      let sum = 0
+      for (let row = 0; row < height; row++) {
+        for (let c = 0; c < 3; c++) sum += Math.abs(data[(row * width + a) * 4 + c]! - data[(row * width + b) * 4 + c]!)
+      }
+      return sum / height
+    }
+    const seam = diff(width - 1, 0)
+    const typical = (diff(0, 1) + diff(width / 2, width / 2 + 1)) / 2
+    expect(seam).toBeLessThan(typical * 3 + 1)
+  })
+})
+
 describe('地球贴图的色彩空间编码', () => {
   it('贴图字节是 sRGB 值，不是被二次线性化的暗值', () => {
     const { colorMap } = buildEarthSurfaceTextures()
