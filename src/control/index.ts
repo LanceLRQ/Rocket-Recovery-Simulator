@@ -13,6 +13,7 @@ import type {
   VehicleState,
 } from '@/types'
 import { DEG } from '@/core/math'
+import { starshipAero } from '@/vehicle/aeroModel'
 import { TIMING } from '@/core/constants'
 import { computeAttitudeTorque } from './attitude'
 import { allocateControl } from './allocation'
@@ -127,6 +128,7 @@ function combineGridfinCommand(
 
 export function createController(config: SimConfig): Controller {
   const spec = vehicleSpec(config.vehicle)
+  let nextBellyAuthority = -Infinity, bellyAuthority = 0
   function compute(
     state: VehicleState,
     derived: DerivedState,
@@ -134,7 +136,29 @@ export function createController(config: SimConfig): Controller {
     actuator: ActuatorState,
   ): ActuatorCommand {
     // 飞船再入的缓变姿态使用小误差线性限速，避免标准 PD 驱动襟翼往复饱和。
-    const slew = config.vehicle === 'STARSHIP' ? { omegaMax: 2 * DEG, linearGain: 0.5 } :
+    const belly = config.vehicle === 'STARSHIP' && cmd.phase === 'BELLY_FLOP'
+    if (belly && state.t >= nextBellyAuthority && derived.bodyAirflow && actuator.flapActual) {
+      nextBellyAuthority = state.t + .5
+      const positive = { x: 0, y: 0, z: 0 }, negative = { x: 0, y: 0, z: 0 }
+      const base = starshipAero(spec, derived.bodyAirflow, derived.mach, 1, derived.comOffset, actuator.flapActual).moment
+      // 从实际襟翼位置±5°的同源力矩差估计保守刹车余量；作动器需0.25s，
+      // 不把标称全行程的力矩当作瞬时可用能力，也不改变实际分配或物理力。
+      for (let i = 0; i < 4; i++) {
+        const low = [...actuator.flapActual] as [number, number, number, number]
+        const high = [...low] as typeof low
+        low[i] = Math.max(0, low[i]! - 5 * DEG); high[i] = Math.min(Math.PI / 2, high[i]! + 5 * DEG)
+        const a = starshipAero(spec, derived.bodyAirflow, derived.mach, 1, derived.comOffset, low).moment
+        const b = starshipAero(spec, derived.bodyAirflow, derived.mach, 1, derived.comOffset, high).moment
+        for (const axis of ['x', 'y', 'z'] as const) {
+          positive[axis] += Math.max(0, a[axis] - base[axis], b[axis] - base[axis])
+          negative[axis] += Math.max(0, base[axis] - a[axis], base[axis] - b[axis])
+        }
+      }
+      bellyAuthority = Math.min(positive.x / derived.inertia.x, negative.x / derived.inertia.x,
+        positive.y / derived.inertia.y, negative.y / derived.inertia.y,
+        positive.z / derived.inertia.z, negative.z / derived.inertia.z) * derived.dynamicPressure
+    }
+    const slew = belly ? { omegaMax: 4 * DEG, linearGain: 1 } : config.vehicle === 'STARSHIP' ? { omegaMax: 2 * DEG, linearGain: 0.5 } :
       config.vehicle === 'SUPER_HEAVY' && cmd.phase === 'LANDING_BURN'
         ? SUPER_HEAVY_LANDING_SLEW[cmd.engineCount > spec.engineUsage.landingLow ? 'high' : 'low']
         : undefined
@@ -145,7 +169,7 @@ export function createController(config: SimConfig): Controller {
       phase: cmd.phase,
       gains: config.gains,
       dynamicPressure: derived.dynamicPressure,
-      maxAngularAccel: availableAngularAccel(spec, derived, cmd, config),
+      maxAngularAccel: availableAngularAccel(spec, derived, cmd, config) + (belly ? bellyAuthority : 0),
       slewOmegaMax: slew?.omegaMax,
       slewLinearGain: slew?.linearGain,
     })

@@ -175,6 +175,8 @@ export interface DerivedState {
   gLoad?: number
   /** 飞船的 BODY 相对大气速度，供共享气动模型与控制分配使用。 */
   bodyAirflow?: Vec3
+  /** 实际襟翼角度，供再入预测从当前配平支路续算。 */
+  flapAngles?: [number, number, number, number]
   beta?: number
   windwardSign?: number
   /** 海拔高度 (m) */
@@ -268,6 +270,8 @@ export interface GuidanceCommand {
  * 这是"算法决策可视化"的数据源，字段含义见 docs/03 第 9 节。
  */
 export interface GuidanceDebug {
+  /** 飞船再入预测校正诊断；倾侧单位 rad，误差单位 m。 */
+  entryPrediction?: { bank: number; targetBank: number; along: number; cross: number; steps: number; reachable: boolean }
   /** 剩余飞行时间估计 (s)，仅动力下降段有效，其余阶段为 NaN */
   tGo: number
   /** 零控脱靶量幅值 (m) */

@@ -211,7 +211,7 @@ function tiltAngleOf(state: VehicleState): number {
   return V.angleBetween(xAxisEci, up)
 }
 
-export function createSimulation(config: SimConfig): Simulation {
+export function createSimulation(config: SimConfig, options: { openEntry?: boolean } = {}): Simulation {
   // ⚠️ `env` 必须随配置重建，不能像以前那样建一次用到底：它的 `wind` 这一项
   // 要读 `windSpeed` / `windEnabled` / `windEstimateScale`，飞行中改这几项时
   // 制导装订的风廓线必须跟着变（见 physics/index.ts createEnvironmentModel）。
@@ -223,7 +223,7 @@ export function createSimulation(config: SimConfig): Simulation {
   let cfg: SimConfig = config
   let targetSite: GeodeticSite = targetSiteFor(cfg)
   let ctx: GuidanceContext = { env, config: cfg, targetSite, frames: createGuidanceFrames() }
-  let guidance: Guidance = createGuidance(ctx)
+  let guidance: Guidance = createGuidance(ctx, options.openEntry)
   let controller: Controller = createController(cfg)
   let stateMachine: StateMachine
 
@@ -387,7 +387,7 @@ export function createSimulation(config: SimConfig): Simulation {
   function rebuildAlgorithms(): void {
     env = createEnvironmentModel(cfg)
     ctx = { env, config: cfg, targetSite, frames: createGuidanceFrames() }
-    guidance = createGuidance(ctx)
+    guidance = createGuidance(ctx, options.openEntry)
     controller = createController(cfg)
   }
 

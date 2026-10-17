@@ -216,3 +216,25 @@ export function starshipAero(
   }
   return { forceBody: V.add(bodyForce, flapForce), moment: V.add(bodyMoment, flapMoment), bodyMoment, flapMoment, flapForce }
 }
+
+/** 对称再入配平：沿当前位置附近的最小角度改变量消除俯仰矩。仅供预测建表。 */
+export function starshipSymmetricTrim(
+  spec: VehicleSpec, alpha: number, mach: number, comOffset: number,
+  current: [number, number, number, number],
+): [number, number, number, number] {
+  let front = (current[0] + current[1]) / 2, aft = (current[2] + current[3]) / 2
+  const air = { x: Math.cos(alpha), y: 0, z: Math.sin(alpha) }
+  const pitch = (f: number, a: number) => starshipAero(spec, air, mach, 1, comOffset, [f, f, a, a]).moment.y
+  for (let i = 0; i < 10; i++) {
+    const moment = pitch(front, aft)
+    if (Math.abs(moment) < 1e-5) break
+    const epsilon = .0001
+    const df = (pitch(front + epsilon, aft) - pitch(front - epsilon, aft)) / (2 * epsilon)
+    const da = (pitch(front, aft + epsilon) - pitch(front, aft - epsilon)) / (2 * epsilon)
+    const gain = df * df + da * da
+    if (gain < 1e-12) break
+    front = clamp(front - clamp(moment * df / gain, -.15, .15), 0, Math.PI / 2)
+    aft = clamp(aft - clamp(moment * da / gain, -.15, .15), 0, Math.PI / 2)
+  }
+  return [front, front, aft, aft]
+}

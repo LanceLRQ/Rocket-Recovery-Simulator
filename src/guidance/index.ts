@@ -12,6 +12,8 @@ import { EARTH } from '@/core/constants'
 import { Q, V } from '@/core/math'
 import { vehicleSpec } from '@/vehicle/spec'
 import { computeOpenEntry } from './entryGuidance'
+import { createClosedEntry } from './entryClosedLoop'
+import { createBellyFlop } from './bellyFlop'
 import { createAeroDescentGuidance } from './aeroDescent'
 import { createAscentGuidance } from './ascent'
 import { createBoostbackGuidance } from './boostback'
@@ -150,7 +152,9 @@ function hotStagingCommand(state: VehicleState, engineCount: number, throttleMin
   }
 }
 
-export function createGuidance(ctx: GuidanceContext): Guidance {
+export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidance {
+  const closedEntry = ctx.config.vehicle === 'STARSHIP' && !openEntry ? createClosedEntry(ctx) : null
+  const bellyFlop = ctx.config.vehicle === 'STARSHIP' ? createBellyFlop(ctx) : null
   const spec = vehicleSpec(ctx.config.vehicle)
   const hotStaging = ctx.config.vehicle === 'SUPER_HEAVY'
   const ascent = createAscentGuidance(ctx)
@@ -161,7 +165,8 @@ export function createGuidance(ctx: GuidanceContext): Guidance {
 
   function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
     if (ctx.config.vehicle === 'STARSHIP') {
-      return state.phase === 'HYPERSONIC_ENTRY' ? computeOpenEntry(state, derived)
+      return state.phase === 'HYPERSONIC_ENTRY' ? (closedEntry?.compute(state, derived) ?? computeOpenEntry(state, derived))
+        : state.phase === 'BELLY_FLOP' ? bellyFlop!.compute(state, derived)
         : { ...idleCommand(state.phase, state, '飞船后段制导待实现'), qCmd: state.q }
     }
     switch (state.phase) {

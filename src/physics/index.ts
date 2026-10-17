@@ -10,10 +10,10 @@
 
 import type { EnvironmentModel, SimConfig } from '@/types'
 import { atmosphereAt, windAt } from './atmosphere'
-import { gravityMagnitude } from './gravity'
+import { gravityAcceleration, gravityMagnitude } from './gravity'
 import { vehicleSpec } from '@/vehicle/spec'
 import { dragAcceleration } from './aerodynamics'
-import { enuVectorToEci, eciVectorToEnu } from './frames'
+import { enuVectorToEci, eciVectorToEnu, altitudeOf, siteEciPosition, airRelativeVelocity, localUp } from './frames'
 
 export * from './frames'
 export * from './atmosphere'
@@ -54,5 +54,5 @@ export function createEnvironmentModel(config: SimConfig): EnvironmentModel {
  * guidance 的类型，避免形成 physics → guidance 的反向依赖。
  */
 export function createGuidanceFrames() {
-  return { enuVectorToEci, eciVectorToEnu }
+  return { enuVectorToEci, eciVectorToEnu, altitudeOf, siteEciPosition, airRelativeVelocity, gravityAcceleration, localUp }
 }

@@ -25,7 +25,7 @@ export interface EntryPlacementOptions {
 }
 const yieldThread = () => new Promise<void>(resolve => setTimeout(resolve, 0))
 export async function entryHandoff(config: SimConfig) {
-  const sim = createSimulation(config)
+  const sim = createSimulation(config, { openEntry: true })
   for (let i = 0; i < 400_000 && sim.state.phase === 'HYPERSONIC_ENTRY' && !sim.stopReason; i++) {
     sim.step()
     if (i % 2000 === 1999) await yieldThread()

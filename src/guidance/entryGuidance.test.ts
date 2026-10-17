@@ -11,7 +11,7 @@ describe('开环再入', () => {
     expect(entryAngleOfAttack(3) / DEG).toBeCloseTo(60)
   })
   it('瓦面迎风、局部参考系旋转后姿态同步旋转', () => {
-    const sim = createSimulation(starshipCatchConfig())
+    const sim = createSimulation(starshipCatchConfig(), { openEntry: true })
     const cmd = entryAttitude(sim.state, sim.derived)
     const airflow = Q.rotate(sim.state.q, sim.derived.bodyAirflow!)
     expect(V.dot(Q.rotate(cmd, { x: 0, y: 0, z: 1 }), airflow)).toBeGreaterThan(0)
@@ -21,7 +21,7 @@ describe('开环再入', () => {
     expect(Q.angle(Q.error(actual, Q.multiply(rotation, cmd)))).toBeLessThan(1e-7)
   })
   it('开环周期计算性能低于 2ms 预算', () => {
-    const sim = createSimulation(starshipCatchConfig())
+    const sim = createSimulation(starshipCatchConfig(), { openEntry: true })
     const samples: number[] = []
     for (let i = 0; i < 1000; i++) {
       const started = performance.now()
@@ -32,7 +32,7 @@ describe('开环再入', () => {
     expect(samples[990]).toBeLessThan(2)
   })
   it('真实物理步记录闸口 B', () => {
-    const sim = createSimulation(starshipCatchConfig())
+    const sim = createSimulation(starshipCatchConfig(), { openEntry: true })
     let peak = 0, h = 0, g = 0, maxError = 0, maxAlphaError = 0
     while (sim.state.phase === 'HYPERSONIC_ENTRY' && sim.state.t < 2000 && !sim.stopReason) {
       sim.step()

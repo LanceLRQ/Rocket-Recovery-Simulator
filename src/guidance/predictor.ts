@@ -28,6 +28,11 @@ import { EARTH } from '@/core/constants'
  * 打破该耦合的注入点：结构上与 frames.ts 的两个函数签名完全一致。
  */
 export interface GuidanceFrames {
+  altitudeOf?(r: Vec3): number
+  siteEciPosition?(site: GeodeticSite, t: number): Vec3
+  airRelativeVelocity?(r: Vec3, v: Vec3, wind: Vec3): Vec3
+  gravityAcceleration?(r: Vec3, j2?: boolean): Vec3
+  localUp?(r: Vec3): Vec3
   enuVectorToEci(vEnu: Vec3, site: GeodeticSite, t: number): Vec3
   eciVectorToEnu(vEci: Vec3, site: GeodeticSite, t: number): Vec3
 }

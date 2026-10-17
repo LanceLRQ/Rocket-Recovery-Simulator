@@ -6,9 +6,10 @@ export function entryAngleOfAttack(mach: number): number {
   return (60 + 10 * clamp((mach - 3) / 17, 0, 1)) * DEG
 }
 
-export function entryAttitude(state: VehicleState, derived: DerivedState) {
+export function entryAttitude(state: VehicleState, derived: DerivedState, bank = 0) {
   const airflow = V.normalize(Q.rotate(state.q, derived.bodyAirflow!))
-  const liftUp = V.normalize(V.rejectFrom(V.normalize(state.r), airflow))
+  const zeroLift = V.normalize(V.rejectFrom(V.normalize(state.r), airflow))
+  const liftUp = bank === 0 ? zeroLift : Q.rotate(Q.fromAxisAngle(airflow, bank), zeroLift)
   const alpha = entryAngleOfAttack(derived.mach)
   const axis = V.add(V.scale(airflow, Math.cos(alpha)), V.scale(liftUp, Math.sin(alpha)))
   const windward = V.normalize(V.rejectFrom(airflow, axis))

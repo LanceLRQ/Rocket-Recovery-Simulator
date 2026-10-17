@@ -331,6 +331,7 @@ export function deriveState(
   const enuVelocity = eciVectorToEnu(groundVelocityEci, targetSite, state.t)
 
   return {
+    ...(config.vehicle === 'STARSHIP' && actuator.flapActual ? { flapAngles: [...actuator.flapActual] as [number, number, number, number] } : {}),
     ...(config.vehicle === 'STARSHIP' ? {
       heatFlux: stagnationHeatFlux(atmosphere.density, V.length(vAir)),
       heatLoad: 0,
