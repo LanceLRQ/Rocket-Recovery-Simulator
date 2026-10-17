@@ -54,13 +54,18 @@ describe('飞船规格与 EI', () => {
     expect(missionOf(missionConfig('SHIP_CATCH'))).toBe('SHIP_CATCH')
     expect(renderSetupFor(starshipCatchConfig())).toEqual({ vehicle: 'STARSHIP', site: 'STARBASE' })
   })
-  it('未实现末段制导时仍稳定积分到 FAILED，不耗主推进剂、不进入猎鹰任务', () => {
+  it('默认EI由飞船制导接入真实三台翻转和单台着陆，不进入猎鹰任务', () => {
     const sim = createSimulation(starshipCatchConfig())
-    while (sim.stopReason === null && sim.state.t < 3_000) sim.step()
-    expect(sim.stopReason).toBe('FAILED')
-    expect(sim.failureNote).toContain('后段制导未实现')
-    expect(sim.derived.altitude).toBeLessThanOrEqual(2)
-    expect(sim.state.mProp).toBe(20_000)
+    let sawThree = false
+    while (sim.stopReason === null && sim.state.t < 1500 && sim.state.phase !== 'LANDING_BURN') {
+      sim.step()
+      if (sim.state.phase === 'LANDING_FLIP' && sim.command.engineCount === 3) sawThree = true
+    }
+    expect(sawThree).toBe(true)
+    expect(sim.state.phase).toBe('LANDING_BURN')
+    expect(sim.command.engineCount).toBe(1)
+    expect(sim.state.mProp).toBeLessThan(20_000)
+    expect(sim.state.mProp).toBeGreaterThan(0)
     expect(sim.telemetry.events().some(e => ['LIFTOFF', 'BOOSTBACK', 'ENTRY_BURN', 'LEG_DEPLOY'].includes(e.phase))).toBe(false)
   }, 60_000)
 })

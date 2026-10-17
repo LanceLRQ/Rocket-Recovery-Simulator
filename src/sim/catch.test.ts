@@ -148,3 +148,12 @@ describe('捕获后下放', () => {
     expect(pinnedBaseHeight(s, SUPER_HEAVY_SPEC)).toBeCloseTo(TOWER.mountTopHeight - TOWER.catchPlaneHeight, 6)
   })
 })
+
+it('按箭型捕获销高度设置滑车：飞船77m，超重保持既有高度', async () => {
+  const { STARSHIP_SPEC } = await import('@/vehicle/starship')
+  const ship = createCatchState(STARSHIP_SPEC)
+  expect(ship.arms.carriageHeight).toBe(77)
+  updateCatch(ship, STARSHIP_SPEC, makeState(), makeDerived({ h: 500 }), DT)
+  expect(ship.arms.carriageHeight).toBe(77)
+  expect(createCatchState().arms.carriageHeight).toBe(TOWER.boosterCatchHeight)
+})

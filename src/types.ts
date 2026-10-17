@@ -255,6 +255,9 @@ export interface GuidanceCommand {
   aCmd: Vec3
   /** 期望姿态四元数 BODY → ECI */
   qCmd: Quat
+  /** 期望角速度/角加速度，ECI系；控制器转到实际BODY系。 */
+  omegaCmdEci?: Vec3
+  alphaCmdEci?: Vec3
   /** 期望点火台数。0 表示关机 */
   engineCount: EngineCount
   /** 期望节流 [throttleMin, 1]，关机时为 0 */
@@ -270,6 +273,7 @@ export interface GuidanceCommand {
  * 这是"算法决策可视化"的数据源，字段含义见 docs/03 第 9 节。
  */
 export interface GuidanceDebug {
+  flipPrediction?: { altitude: number; duration: number; residual: number; iterations: number; elapsedMs: number }
   /** 飞船再入预测校正诊断；倾侧单位 rad，误差单位 m。 */
   entryPrediction?: { bank: number; targetBank: number; along: number; cross: number; steps: number; reachable: boolean }
   /** 剩余飞行时间估计 (s)，仅动力下降段有效，其余阶段为 NaN */

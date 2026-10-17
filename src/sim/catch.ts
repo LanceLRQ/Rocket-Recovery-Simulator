@@ -79,9 +79,9 @@ export interface CatchState {
   prevHeight: number
 }
 
-export function createCatchState(): CatchState {
+export function createCatchState(spec?: VehicleSpec): CatchState {
   return {
-    arms: createTowerArmsState(TOWER.boosterCatchHeight),
+    arms: createTowerArmsState(spec?.catchPinHeight === undefined ? TOWER.boosterCatchHeight : CATCH_PLANE_HEIGHT + spec.catchPinHeight),
     closeCommanded: false,
     armsOnBody: false,
     verdict: null,
@@ -218,7 +218,7 @@ export function updateCatch(
   if (!catchState.armsOnBody) {
     const next = updateTowerArms(
       catchState.arms,
-      { closeArms: catchState.closeCommanded, carriageTarget: TOWER.boosterCatchHeight, retractQuickDisconnect: flying },
+      { closeArms: catchState.closeCommanded, carriageTarget: CATCH_PLANE_HEIGHT + pinHeight, retractQuickDisconnect: flying },
       dt,
     )
     if (spans && !outsideArms && armInnerHalfGap(next.armOpenAngle) <= contactHalfGap) {

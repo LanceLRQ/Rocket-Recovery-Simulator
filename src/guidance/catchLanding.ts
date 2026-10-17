@@ -107,15 +107,15 @@ export function catchSwitchHeight(switchSpeed: number): number {
  * 最后几秒——入口 538 m、横速 76 m/s 时它开头只要 −1.9 m/s²、末尾要 17 m/s²，远超
  * 低档段的能力，实测冲过目标一百多米。
  */
-function lateralCommand(error: Vec3, velocity: Vec3, brakeAccel: number, lowStage: boolean): Vec3 {
+function lateralCommand(error: Vec3, velocity: Vec3, brakeAccel: number, lowStage: boolean, positionGain = LATERAL_POSITION_GAIN, velocityGain?: number): Vec3 {
   const distance = V.length(error)
   const speed = Math.min(
     LATERAL_SPEED_MAX,
     Math.sqrt(2 * LATERAL_BRAKE_MARGIN * brakeAccel * distance),
-    LATERAL_POSITION_GAIN * distance,
+    positionGain * distance,
   )
   const desired = distance > 1e-6 ? V.scale(error, -speed / distance) : V.zero()
-  const gain = lowStage ? LATERAL_VELOCITY_GAIN_LOW : LATERAL_VELOCITY_GAIN_HIGH
+  const gain = velocityGain ?? (lowStage ? LATERAL_VELOCITY_GAIN_LOW : LATERAL_VELOCITY_GAIN_HIGH)
   return V.scale(V.sub(desired, velocity), gain)
 }
 
@@ -123,12 +123,24 @@ export interface CatchBurnGuidance {
   compute(state: VehicleState, derived: DerivedState): GuidanceCommand
 }
 
-export function createCatchBurnGuidance(ctx: GuidanceContext): CatchBurnGuidance {
+export interface CatchBurnOptions {
+  allowLowStage?: (state: VehicleState, derived: DerivedState) => boolean
+  finalDecel?: number
+  lowMaxTilt?: number
+  lateralPositionGain?: number
+  lateralVelocityGain?: number
+  /** 单台可悬停的飞船：横向未收敛时保留捕获面上方的下降余量。 */
+  lateralCapture?: boolean
+}
+
+export function createCatchBurnGuidance(ctx: GuidanceContext, options: CatchBurnOptions = {}): CatchBurnGuidance {
   const spec = vehicleSpec(ctx.config.vehicle)
   const lowCount = spec.engineUsage.landingLow
   const highCount = spec.engineUsage.landingHigh
   const switchSpeed = ctx.config.catchSwitchSpeed
-  const switchHeight = catchSwitchHeight(switchSpeed)
+  const finalDecel = options.finalDecel ?? CATCH_FINAL_DECEL
+  const lowMaxTilt = options.lowMaxTilt ?? LOW_STAGE_MAX_TILT
+  const switchHeight = (switchSpeed ** 2 - CATCH_ARRIVAL_SPEED ** 2) / (2 * finalDecel)
   const divertAim = catchDivertPoint(ctx.config.catchDivertOffset)
   /** 切到低档后不再回高档：两档来回翻转会让推力阶跃 4 倍 */
   let lowStage = false
@@ -166,6 +178,7 @@ export function createCatchBurnGuidance(ctx: GuidanceContext): CatchBurnGuidance
       Math.hypot(v.x, v.y) <= TAKEOVER_MAX_LATERAL_SPEED
     if (
       !lowStage &&
+      (options.allowLowStage?.(state, derived) ?? true) &&
       (descent <= switchSpeed || (lateralSettled && lowStageCanTakeOver(h, descent, mass, perEngineThrust, g)))
     ) {
       lowStage = true
@@ -180,8 +193,11 @@ export function createCatchBurnGuidance(ctx: GuidanceContext): CatchBurnGuidance
       // 参考减速度不能低于节流下限本身给出的减速度：轻箭体烧到末段时 3 台节流下限推重比
       // 升到 1.3 以上，按固定 3 m/s² 的剖面会被最低推力刹停在捕获面上方
       const floorDecel = maxAccel * ctx.config.throttleMin - g
-      const decelRef = Math.max(CATCH_FINAL_DECEL, floorDecel + FLOOR_DECEL_MARGIN)
-      const vRef = Math.sqrt(CATCH_ARRIVAL_SPEED ** 2 + 2 * decelRef * Math.max(h, 0))
+      const decelRef = Math.max(finalDecel, floorDecel + FLOOR_DECEL_MARGIN)
+      let vRef = Math.sqrt(CATCH_ARRIVAL_SPEED ** 2 + 2 * decelRef * Math.max(h, 0))
+      if (options.lateralCapture && (Math.hypot(r.x, r.y) > 1 || Math.hypot(v.x, v.y) > .3)) {
+        vRef = Math.min(vRef, Math.max(0, (h - ((spec.catchPinHeight ?? 0) + spec.diameter / 2)) * .3))
+      }
       // 节流下限也会把箭体刹停在捕获面上方远处时熄火滑行，下降率追上参考剖面再点火。
       // 推重比大于 1 时"一直开着最低推力"不是安全动作：箭体停住后只会被顶着往上爬到
       // 烧干（实测干重 220 t 时 13 台在 1.2 km 就把竖速刹到切换速度，3 台从那里起步）
@@ -206,7 +222,7 @@ export function createCatchBurnGuidance(ctx: GuidanceContext): CatchBurnGuidance
 
     // 剩余时间按两段剖面算：高档段匀减速到切换速度，低档段以参考减速度降到到达速度。
     // 不能用"匀减速到零"的 2h/v：低档段又慢又长，那样会把剩余时间低估好几倍
-    const lowStageTime = (Math.min(descent, switchSpeed) - CATCH_ARRIVAL_SPEED) / CATCH_FINAL_DECEL
+    const lowStageTime = (Math.min(descent, switchSpeed) - CATCH_ARRIVAL_SPEED) / finalDecel
     const highStageTime =
       !lowStage && descent > switchSpeed ? (2 * Math.max(h - switchHeight, 0)) / (descent + switchSpeed) : 0
     const timeToPlane = Math.max(lowStageTime, 0) + highStageTime
@@ -217,11 +233,14 @@ export function createCatchBurnGuidance(ctx: GuidanceContext): CatchBurnGuidance
     const minAccel = maxAccel * ctx.config.throttleMin
     const vertical = clamp(accelUp, minAccel, maxAccel)
     if (accelUp > maxAccel) saturated.push('throttle_max')
-    const maxTilt = lowStage ? LOW_STAGE_MAX_TILT : HIGH_STAGE_MAX_TILT
+    const maxTilt = lowStage ? lowMaxTilt : HIGH_STAGE_MAX_TILT
     const lateralCap = Math.min(vertical * Math.tan(maxTilt), Math.sqrt(Math.max(0, maxAccel ** 2 - vertical ** 2)))
-    const lowStageBrake = Math.tan(LOW_STAGE_MAX_TILT) * (g + CATCH_FINAL_DECEL)
-    let lateral = lateralCommand(V.create(r.x - target.x, r.y - target.y, 0), V.create(v.x, v.y, 0), lowStageBrake, lowStage)
-    if (lowStage && timeToPlane < UPRIGHT_TIME) lateral = V.zero()
+    const lowStageBrake = Math.tan(lowMaxTilt) * (g + finalDecel)
+    // 补偿真实姿态翻转与TVC作动的侧向制动延迟；旧助推器保持原位置误差。
+    const lookahead = options.lateralCapture ? 2 : 0
+    let lateral = lateralCommand(V.create(r.x - target.x + v.x * lookahead, r.y - target.y + v.y * lookahead, 0), V.create(v.x, v.y, 0), lowStageBrake, lowStage, options.lateralPositionGain, options.lateralVelocityGain)
+    if (lowStage && timeToPlane < UPRIGHT_TIME &&
+      (!options.lateralCapture || (Math.hypot(r.x, r.y) < 1 && Math.hypot(v.x, v.y) < .3))) lateral = V.zero()
     if (V.length(lateral) > lateralCap) saturated.push('lateral_authority')
     lateral = V.clampMagnitude(lateral, lateralCap)
 

@@ -51,6 +51,21 @@ it('对称配平使用同源模型消除俯仰矩', () => {
   expect(Math.abs(result.moment.y)).toBeLessThan(.001)
   expect(angles.every(a => a >= 0 && a <= Math.PI/2)).toBe(true)
 })
+it('连续改变下落攻角后，再入预报与独立建表相同，襟翼原地更新也会生效', () => {
+  const { sim, ctx } = setup(), shared = createEntryPredictor(ctx, sim.derived.comOffset)
+  const flaps = [...sim.derived.flapAngles!] as [number, number, number, number]
+  const results: number[] = []
+  for (const [alpha, changeFlap] of [[90, false], [85, false], [95, true]] as const) {
+    if (changeFlap) flaps[0] += .2
+    shared.refresh(sim.derived.mach, flaps, 0, alpha * DEG)
+    const fresh = createEntryPredictor(ctx, sim.derived.comOffset)
+    fresh.refresh(sim.derived.mach, flaps, 0, alpha * DEG)
+    const prediction = shared.predict(sim.state, sim.derived.mass, 0)
+    expect(prediction).toEqual(fresh.predict(sim.state, sim.derived.mass, 0))
+    results.push(prediction.error)
+  }
+  expect(new Set(results).size).toBe(3)
+})
 it('倾侧命令有界且按0.3度每秒连续更新，预测按1Hz缓存', () => {
   const {sim,ctx} = setup(), guidance = createClosedEntry(ctx)
   const first = guidance.compute(sim.state,sim.derived)

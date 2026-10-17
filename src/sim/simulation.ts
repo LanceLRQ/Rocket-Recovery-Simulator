@@ -398,6 +398,8 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     rebuildAlgorithms()
     stateMachine = createStateMachine(cfg, {
       shouldIgniteLanding,
+      shouldTriggerLandingFlip: () => derived.altitude <= (guidance.flipAltitude?.() ?? 1000),
+      landingFlipComplete: () => command.engineCount === 1,
       mecoPropellantBudget,
       // 超重不打再入点火，状态机走自己的动压判据，不注入
       shouldTriggerEntryBurn: cfg.recoveryMode === 'TOWER_CATCH' ? undefined : shouldTriggerEntryBurn,
@@ -425,7 +427,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     outcome = null
     ignitionLatched = false
     padHoldReleased = cfg.vehicle === 'STARSHIP'
-    catchState = cfg.recoveryMode === 'TOWER_CATCH' ? createCatchState() : null
+    catchState = cfg.recoveryMode === 'TOWER_CATCH' ? createCatchState(vehicleSpec(cfg.vehicle)) : null
     pinned = null
 
     telemetry.reset()
@@ -557,9 +559,9 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       outcome = buildOutcome()
       stopReason = 'TOUCHDOWN'
     } else if (state.phase === 'FAILED') {
-      // 飞船后段尚未实现；其触地与状态机的数值兜底失败分开说明。
+      // 飞船未进入捕获盒的触地与数值兜底失败分开说明。
       failureNote = failureNote ?? (result.events.some(event => event.label === 'Ballistic Ground Impact')
-        ? '飞船后段制导未实现，箭体触地'
+        ? '飞船动力下降未进入捕获盒，箭体触地'
         : `派生量非有限，状态机于 T+${state.t.toFixed(3)}s 判定飞行失败`)
       stopReason = 'FAILED'
     }

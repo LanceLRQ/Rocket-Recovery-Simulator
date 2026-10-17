@@ -19,6 +19,9 @@ export interface AttitudeControlInput {
   qCmd: Quat
   /** 体系角速度 (rad/s) */
   omega: Vec3
+  /** ECI参考导数，均按qCurrent转到实际BODY。 */
+  omegaCmdEci?: Vec3
+  alphaCmdEci?: Vec3
   phase: Phase
   gains: ControlGains
   /** 动压 (Pa)，仅气动下降段用于增益缩放 */
@@ -134,6 +137,16 @@ export function computeAttitudeTorque(input: AttitudeControlInput): AttitudeCont
     const scale = AERO_GAIN_REFERENCE_Q / qClamped
     kp *= scale
     kd *= scale
+  }
+
+  if (input.omegaCmdEci !== undefined || input.alphaCmdEci !== undefined) {
+    const desiredRate = Q.rotateInverse(input.qCurrent, input.omegaCmdEci ?? V.zero())
+    const feedforward = Q.rotateInverse(input.qCurrent, input.alphaCmdEci ?? V.zero())
+    const bodyError = Q.error(input.qCmd, input.qCurrent)
+    const angularAccelCmd = V.add(feedforward, V.add(
+      V.scale({ x: bodyError.x, y: bodyError.y, z: bodyError.z }, kp),
+      V.scale(V.sub(desiredRate, input.omega), kd)))
+    return { angularAccelCmd, errorAngle, rateLimited: false }
   }
 
   const omegaMax = input.slewOmegaMax ?? SLEW_PROFILE_OMEGA_MAX[input.phase]

@@ -16,6 +16,8 @@ import { contactSurfaceHeight } from '@/core/towerGeometry'
 import { tipsOver, vehicleSpec, type VehicleSpec } from './spec'
 
 export interface StateMachineOptions {
+  shouldTriggerLandingFlip?: () => boolean
+  landingFlipComplete?: () => boolean
   /**
    * 着陆点火判据。由制导层提供，语义是"GuidanceDebug.ignitionMargin 是否刚由负穿零"。
    * 不带参数——由调用方（拿得到最新 GuidanceCommand.debug 的那一层）自行闭包所需状态
@@ -268,10 +270,17 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
             if (derived.mach <= 3 || derived.altitude < 30_000) return goTo('BELLY_FLOP', 'Belly Flop')
             break
           case 'BELLY_FLOP':
-            if (derived.altitude < 1_000) return goTo('LANDING_FLIP', 'Landing Flip')
+            if (options.shouldTriggerLandingFlip?.() ?? derived.altitude < 1_000) return goTo('LANDING_FLIP', 'Landing Flip')
             break
+          case 'LANDING_BURN': {
+            const verdict = options.catchResult?.() ?? null
+            if (verdict === 'CAUGHT' || verdict === 'HARD_CATCH') return goTo('CATCH', `Catch - ${verdict}`)
+            if (verdict === 'MISSED_ARMS') return goTo(state.phase, 'Missed Arms')
+            if (verdict !== null) return goTo('TOUCHDOWN', `Strike - ${verdict}`)
+            break
+          }
           case 'LANDING_FLIP':
-            if (elapsed >= 5) return goTo('LANDING_BURN', 'Landing Burn (无制导)')
+            if (options.landingFlipComplete?.() ?? elapsed >= 5) return goTo('LANDING_BURN', 'Landing Burn')
             break
         }
         return { phase: state.phase, events }

@@ -14,6 +14,7 @@ import { vehicleSpec } from '@/vehicle/spec'
 import { computeOpenEntry } from './entryGuidance'
 import { createClosedEntry } from './entryClosedLoop'
 import { createBellyFlop } from './bellyFlop'
+import { createLandingFlip } from './landingFlip'
 import { createAeroDescentGuidance } from './aeroDescent'
 import { createAscentGuidance } from './ascent'
 import { createBoostbackGuidance } from './boostback'
@@ -25,6 +26,7 @@ export type { GuidanceContext } from './predictor'
 
 export interface Guidance {
   compute(state: VehicleState, derived: DerivedState): GuidanceCommand
+  flipAltitude?: () => number
 }
 
 function idleDebug(reason: string): GuidanceDebug {
@@ -154,7 +156,8 @@ function hotStagingCommand(state: VehicleState, engineCount: number, throttleMin
 
 export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidance {
   const closedEntry = ctx.config.vehicle === 'STARSHIP' && !openEntry ? createClosedEntry(ctx) : null
-  const bellyFlop = ctx.config.vehicle === 'STARSHIP' ? createBellyFlop(ctx) : null
+  const landingFlip = ctx.config.vehicle === 'STARSHIP' ? createLandingFlip(ctx) : null
+  const bellyFlop = ctx.config.vehicle === 'STARSHIP' ? createBellyFlop(ctx, landingFlip!.altitude) : null
   const spec = vehicleSpec(ctx.config.vehicle)
   const hotStaging = ctx.config.vehicle === 'SUPER_HEAVY'
   const ascent = createAscentGuidance(ctx)
@@ -165,9 +168,14 @@ export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidanc
 
   function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
     if (ctx.config.vehicle === 'STARSHIP') {
+      if (state.phase === 'BELLY_FLOP') {
+        const prediction = landingFlip!.updateAltitude(state, derived)
+        const cmd = bellyFlop!.compute(state, derived)
+        return { ...cmd, debug: { ...cmd.debug, flipPrediction: prediction } }
+      }
       return state.phase === 'HYPERSONIC_ENTRY' ? (closedEntry?.compute(state, derived) ?? computeOpenEntry(state, derived))
-        : state.phase === 'BELLY_FLOP' ? bellyFlop!.compute(state, derived)
-        : { ...idleCommand(state.phase, state, '飞船后段制导待实现'), qCmd: state.q }
+        : state.phase === 'LANDING_FLIP' || state.phase === 'LANDING_BURN' ? landingFlip!.compute(state, derived)
+        : { ...idleCommand(state.phase, state, '飞船已结束动力下降'), qCmd: state.q }
     }
     switch (state.phase) {
       case 'LIFTOFF':
@@ -231,5 +239,5 @@ export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidanc
     }
   }
 
-  return { compute }
+  return { compute, flipAltitude: landingFlip?.altitude }
 }

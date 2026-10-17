@@ -45,6 +45,8 @@ it('同源预测的正负俯仰与侧向倾侧修正方向相反，真实转态�
     return predictor.predict(state, sim.derived.mass, 0, 0, true,
       { nose, bank: bank * DEG, ...(transient ? { initialAlpha: 60 * DEG, initialBank: 0, slew: DEG } : {}) })
   }
+  const high = predictor.predict(state, sim.derived.mass, 0, 0, true, { nose, bank: 0 }, 2000)
+  expect(frames.altitudeOf!(high.r)).toBeCloseTo(2000, 1)
   const zero = predict(90, 0), positive = predict(80, 0), negative = predict(100, 0)
   expect(V.dot(V.sub(positive.errorVector, zero.errorVector), nose)).toBeLessThan(0)
   expect(V.dot(V.sub(negative.errorVector, zero.errorVector), nose)).toBeGreaterThan(0)

@@ -171,11 +171,22 @@ export function starshipNormalCoefficient(alpha: number, mach: number): number {
   return Math.sin(2 * alpha) * Math.cos(alpha / 2) + .65 * cdc * (468 / 63.6) * Math.sin(alpha) ** 2
 }
 
-/** 飞船机身与四片真实平板的唯一正向模型，全部力均反抗局部来流。 */
-export function starshipAero(
-  spec: VehicleSpec, airflow: Vec3, mach: number, dynamicPressure: number,
-  comOffset: number, angles: [number, number, number, number],
-) {
+// 固定几何仅计算一次；襟翼角、来流和质心仍在每次正向求值时计算。
+const STARSHIP_FLAP_GEOMETRY = Array.from({ length: 4 }, (_, i) => {
+  const front = i < 2, side = i % 2 === 0 ? 1 : -1
+  const x0 = front ? 43.5 : 1.5, x1 = front ? 51 : 13.5
+  const radius = (x: number) => x <= 39.5 ? 4.5 : Math.max(.45, 4.5 * Math.sqrt(Math.max(0, 1 - ((x - 39.5) / 12.5) ** 2)))
+  const r0 = radius(x0), r1 = radius(x1)
+  const width0 = front ? 3.4 : 4.6, width1 = front ? 2 : 3.8
+  const widthMean = (width0 + width1) / 2
+  const t = (width0 / 2 + (width1 - width0) / 3) / widthMean
+  const outward = (width0 ** 2 + width0 * width1 + width1 ** 2) / (6 * widthMean)
+  return { front, side, hinge: V.normalize({ x: x1 - x0, y: -side * (r1 - r0), z: 0 }),
+    rootX: (x0 + x1) / 2, rootY: -side * (r0 + r1) / 2,
+    center: { x: (x1 - x0) * (t - .5), y: -side * ((r1 - r0) * (t - .5) + outward), z: 0 } }
+})
+
+function starshipBody(spec: VehicleSpec, airflow: Vec3, mach: number, dynamicPressure: number, comOffset: number) {
   const direction = V.normalize(airflow)
   // 横流平面上的总夹角用于轴对称机身，显示攻角仍按 XZ 平面定义。
   const alpha = Math.atan2(Math.hypot(direction.y, direction.z), direction.x)
@@ -184,35 +195,34 @@ export function starshipAero(
   const axial = { x: -Math.sign(direction.x) * 2 * direction.x ** 2 * dynamicPressure * spec.refArea, y: 0, z: 0 }
   const bodyForce = V.add(axial, normal)
   const bodyMoment = V.cross(aeroLeverArm(spec, mach, comOffset), normal)
+  return { direction, bodyForce, bodyMoment }
+}
+
+function starshipFlap(spec: VehicleSpec, direction: Vec3, mach: number, dynamicPressure: number, comOffset: number, angle: number, i: number) {
+  const { front, side, hinge, rootX, rootY, center: plateCenter } = STARSHIP_FLAP_GEOMETRY[i]!
+  const rotation = Q.fromAxisAngle(hinge, side * (Math.PI / 2 - clamp(angle, 0, Math.PI / 2)))
+  const normalPlate = Q.rotate(rotation, { x: 0, y: 0, z: 1 })
+  const center = V.add({ x: rootX - comOffset, y: rootY, z: 0 }, Q.rotate(rotation, plateCenter))
+  const incidence = V.dot(direction, normalPlate)
+  const hypersonic = smoothstep(2, 5, mach)
+  const coefficient = (1 - hypersonic) * 1.2 * incidence + hypersonic * 2 * incidence * Math.abs(incidence)
+  const area = front ? (spec.flaps?.frontArea ?? 0) : (spec.flaps?.aftArea ?? 0)
+  const force = V.scale(normalPlate, -dynamicPressure * area * coefficient)
+  return { force, moment: V.cross(center, force) }
+}
+
+/** 飞船机身与四片真实平板的唯一正向模型，全部力均反抗局部来流。 */
+export function starshipAero(
+  spec: VehicleSpec, airflow: Vec3, mach: number, dynamicPressure: number,
+  comOffset: number, angles: [number, number, number, number],
+) {
+  const { direction, bodyForce, bodyMoment } = starshipBody(spec, airflow, mach, dynamicPressure, comOffset)
   let flapForce = V.zero()
   let flapMoment = V.zero()
   for (let i = 0; i < 4; i++) {
-    const front = i < 2
-    const side = i % 2 === 0 ? 1 : -1
-    const x0 = front ? 43.5 : 1.5
-    const x1 = front ? 51 : 13.5
-    // 与外观相同的卵形鼻锥与沿表面铰线；BODY +Y 与渲染 +X 相反。
-    const radius = (x: number) => x <= 39.5 ? 4.5 : Math.max(.45, 4.5 * Math.sqrt(Math.max(0, 1 - ((x - 39.5) / 12.5) ** 2)))
-    const r0 = radius(x0)
-    const r1 = radius(x1)
-    const hinge = V.normalize({ x: x1 - x0, y: -side * (r1 - r0), z: 0 })
-    const rotation = Q.fromAxisAngle(hinge, side * (Math.PI / 2 - clamp(angles[i]!, 0, Math.PI / 2)))
-    const normalPlate = Q.rotate(rotation, { x: 0, y: 0, z: 1 })
-    // 梯形真实面积中心：沿轴线积分外伸宽度，包含鼻锥根部倾斜。
-    const width0 = front ? 3.4 : 4.6
-    const width1 = front ? 2 : 3.8
-    const widthMean = (width0 + width1) / 2
-    const t = (width0 / 2 + (width1 - width0) / 3) / widthMean
-    const outward = (width0 ** 2 + width0 * width1 + width1 ** 2) / (6 * widthMean)
-    const center = V.add({ x: (x0 + x1) / 2 - comOffset, y: -side * (r0 + r1) / 2, z: 0 },
-      Q.rotate(rotation, { x: (x1 - x0) * (t - .5), y: -side * ((r1 - r0) * (t - .5) + outward), z: 0 }))
-    const incidence = V.dot(direction, normalPlate)
-    const hypersonic = smoothstep(2, 5, mach)
-    const coefficient = (1 - hypersonic) * 1.2 * incidence + hypersonic * 2 * incidence * Math.abs(incidence)
-    const area = front ? (spec.flaps?.frontArea ?? 0) : (spec.flaps?.aftArea ?? 0)
-    const force = V.scale(normalPlate, -dynamicPressure * area * coefficient)
+    const { force, moment } = starshipFlap(spec, direction, mach, dynamicPressure, comOffset, angles[i]!, i)
     flapForce = V.add(flapForce, force)
-    flapMoment = V.add(flapMoment, V.cross(center, force))
+    flapMoment = V.add(flapMoment, moment)
   }
   return { forceBody: V.add(bodyForce, flapForce), moment: V.add(bodyMoment, flapMoment), bodyMoment, flapMoment, flapForce }
 }
@@ -224,7 +234,13 @@ export function starshipSymmetricTrim(
 ): [number, number, number, number] {
   let front = (current[0] + current[1]) / 2, aft = (current[2] + current[3]) / 2
   const air = { x: Math.cos(alpha), y: 0, z: Math.sin(alpha) }
-  const pitch = (f: number, a: number) => starshipAero(spec, air, mach, 1, comOffset, [f, f, a, a]).moment.y
+  const { direction, bodyMoment } = starshipBody(spec, air, mach, 1, comOffset)
+  const pitch = (f: number, a: number) => {
+    // 无侧滑且左右同角时，两片镜像襟翼的俯仰矩相同；保持原四片累加顺序。
+    const fm = starshipFlap(spec, direction, mach, 1, comOffset, f, 0).moment.y
+    const am = starshipFlap(spec, direction, mach, 1, comOffset, a, 2).moment.y
+    return bodyMoment.y + ((((0 + fm) + fm) + am) + am)
+  }
   for (let i = 0; i < 10; i++) {
     const moment = pitch(front, aft)
     if (Math.abs(moment) < 1e-5) break

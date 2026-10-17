@@ -158,7 +158,8 @@ export function createController(config: SimConfig): Controller {
         positive.y / derived.inertia.y, negative.y / derived.inertia.y,
         positive.z / derived.inertia.z, negative.z / derived.inertia.z) * derived.dynamicPressure
     }
-    const slew = belly ? { omegaMax: 4 * DEG, linearGain: 1 } : config.vehicle === 'STARSHIP' ? { omegaMax: 2 * DEG, linearGain: 0.5 } :
+    const poweredShip = config.vehicle === 'STARSHIP' && (cmd.phase === 'LANDING_FLIP' || cmd.phase === 'LANDING_BURN')
+    const slew = poweredShip ? { omegaMax: 12 * DEG, linearGain: .8 } : belly ? { omegaMax: 4 * DEG, linearGain: 1 } : config.vehicle === 'STARSHIP' ? { omegaMax: 2 * DEG, linearGain: 0.5 } :
       config.vehicle === 'SUPER_HEAVY' && cmd.phase === 'LANDING_BURN'
         ? SUPER_HEAVY_LANDING_SLEW[cmd.engineCount > spec.engineUsage.landingLow ? 'high' : 'low']
         : undefined
@@ -166,6 +167,8 @@ export function createController(config: SimConfig): Controller {
       qCurrent: state.q,
       qCmd: cmd.qCmd,
       omega: state.w,
+      omegaCmdEci: cmd.omegaCmdEci,
+      alphaCmdEci: cmd.alphaCmdEci,
       phase: cmd.phase,
       gains: config.gains,
       dynamicPressure: derived.dynamicPressure,

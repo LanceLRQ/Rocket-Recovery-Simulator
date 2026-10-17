@@ -23,18 +23,25 @@ export function createEntryPredictor(ctx: GuidanceContext, comOffset: number) {
   const bellyCoefficients: Vec3[] = []
   let topMach = 30, targetBellyAlpha = Math.PI / 2
   let actualFlaps: [number, number, number, number] = [Math.PI / 4, Math.PI / 4, Math.PI / 4, Math.PI / 4]
+  let entrySample: { mach: number; offset: number; flaps: typeof actualFlaps; trim: typeof actualFlaps } | undefined
   function refresh(machNow: number, actual: [number, number, number, number], alphaOffset = 0, bellyAlpha = Math.PI / 2) {
     targetBellyAlpha = bellyAlpha; actualFlaps = actual
-    coefficients = []
     topMach = Math.max(3.01, machNow)
-    let angles: typeof actual = [...actual]
-    for (let i = 12; i >= 0; i--) {
-      const mach = 3 + (topMach - 3) * i / 12, alpha = entryAngleOfAttack(mach) + alphaOffset
-      const air = { x: Math.cos(alpha), y: 0, z: Math.sin(alpha) }
-      angles = starshipSymmetricTrim(spec, alpha, mach, comOffset, angles)
-      const force = starshipAero(spec, air, mach, 1, comOffset, angles).forceBody
-      coefficients[i] = { x: -V.dot(force, air),
-        y: V.dot(force, { x: Math.sin(alpha), y: 0, z: -Math.cos(alpha) }), z: 0 }
+    let angles: typeof actual
+    if (entrySample?.mach === topMach && entrySample.offset === alphaOffset && actual.every((angle, i) => angle === entrySample!.flaps[i])) {
+      angles = [...entrySample.trim]
+    } else {
+      angles = [...actual]
+      for (let i = 12; i >= 0; i--) {
+        const mach = 3 + (topMach - 3) * i / 12, alpha = entryAngleOfAttack(mach) + alphaOffset
+        const air = { x: Math.cos(alpha), y: 0, z: Math.sin(alpha) }
+        angles = starshipSymmetricTrim(spec, alpha, mach, comOffset, angles)
+        const force = starshipAero(spec, air, mach, 1, comOffset, angles).forceBody
+        coefficients[i] = { x: -V.dot(force, air),
+          y: V.dot(force, { x: Math.sin(alpha), y: 0, z: -Math.cos(alpha) }), z: 0 }
+      }
+      // 同一求解周期只改变下落攻角时，再入表与传入下落配平的种子均不变。
+      entrySample = { mach: topMach, offset: alphaOffset, flaps: [...actual], trim: [...angles] }
     }
     for (let i = 12; i >= 0; i--) {
       const mach = i / 4, alpha = bellyAlpha
@@ -69,7 +76,7 @@ export function createEntryPredictor(ctx: GuidanceContext, comOffset: number) {
       V.scale(V.add(V.scale(liftUp, Math.cos(bank)), V.scale(side, Math.sin(bank))), c.y * qMass))
     return { acceleration: V.add(gravity(r, ctx.config.j2Enabled), aero), altitude, mach, speed, liftReference: liftUp }
   }
-  function predict(state: VehicleState, mass: number, bank: number, initialBank = bank, toFlip = true, belly?: { nose: Vec3; bank: number; initialBank?: number; initialAlpha?: number; slew?: number }) {
+  function predict(state: VehicleState, mass: number, bank: number, initialBank = bank, toFlip = true, belly?: { nose: Vec3; bank: number; initialBank?: number; initialAlpha?: number; slew?: number }, flipAltitude = 1000) {
     if (coefficients.length === 0) refresh(30, actualFlaps)
     let r = state.r, v = state.v, t = state.t, steps = 0, appliedBank = initialBank
     const dt = 2
@@ -93,14 +100,14 @@ export function createEntryPredictor(ctx: GuidanceContext, comOffset: number) {
     }
     const handoff = { r, v, t }
     // 下落段仅用于剩余航程预测，真实作动器执行仍由后续制导负责。
-    if (toFlip && altitudeOf(r) > 1000) {
+    if (toFlip && altitudeOf(r) > flipAltitude) {
       let previousR = r, previousV = v, previousT = t, previousAltitude = altitudeOf(r), bellyNose = belly?.nose
       let bellyBank = belly?.initialBank ?? belly?.bank ?? 0, bellyAlpha = belly?.initialAlpha ?? targetBellyAlpha
       const rate = belly?.slew ?? 2 * DEG
       for (; steps < 1800; steps++) {
         const first = evaluate(r, v, t, mass, bellyBank, true, bellyNose, bellyAlpha)
-        if (first.altitude <= 1000) {
-          const f = clamp((previousAltitude - 1000) / (previousAltitude - first.altitude), 0, 1)
+        if (first.altitude <= flipAltitude) {
+          const f = clamp((previousAltitude - flipAltitude) / (previousAltitude - first.altitude), 0, 1)
           r = V.add(previousR, V.scale(V.sub(r, previousR), f))
           v = V.add(previousV, V.scale(V.sub(v, previousV), f)); t = previousT + (t - previousT) * f
           break
