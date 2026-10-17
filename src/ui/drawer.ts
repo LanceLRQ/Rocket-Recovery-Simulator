@@ -139,7 +139,7 @@ export function createDrawer(
     engineDiagramPanel.update(snapshot.actuator, spec)
     decisionLogPanel.update(snapshot.telemetry.decisions())
 
-    telemetryPanel.update(snapshot.state, snapshot.derived)
+    telemetryPanel.update(snapshot.state, snapshot.derived, snapshot.config.vehicle)
     attitudePanel.update(snapshot.state, snapshot.derived)
     enginePanel.update(snapshot.actuator, spec)
 

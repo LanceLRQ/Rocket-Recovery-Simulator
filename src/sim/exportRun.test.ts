@@ -194,7 +194,19 @@ describe('buildSamplesCsv', () => {
       'enginesFiring',
       'dynamicPressure',
       'mach',
+      'heatFlux_W_m2',
+      'heatLoad_J_m2',
+      'gLoad_g',
     ])
+  })
+
+  it('热环境列保留 SI 量纲，旧箭型缺失值为空', () => {
+    const view = createTelemetryStore()
+    view.record(makeSample(1, { derived: { heatFlux: 123456.7, heatLoad: 12345678.9, gLoad: 2.345 } }))
+    view.record(makeSample(2))
+    const rows = parseCsv(buildSamplesCsv(view))
+    expect(rows[1]!.slice(-3)).toEqual(['123456.7', '12345678.9', '2.345'])
+    expect(rows[2]!.slice(-3)).toEqual(['', '', ''])
   })
 
   it('每行列数与表头一致，horizontalSpeed 按 hypot(enuVelocity.x, enuVelocity.y) 计算', () => {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import type { ActuatorState, DerivedState, FlightOutcome, VehicleState } from '@/types'
+import { STARSHIP_SPEC } from '@/vehicle/starship'
 import {
   createAttitudePanel,
   createEnginePanel,
@@ -120,6 +121,15 @@ describe('数值格式化', () => {
 })
 
 describe('遥测面板', () => {
+  it('飞船以再入计时显示 EI+mm:ss，切回旧箭型恢复秒数与单位', () => {
+    const panel = createTelemetryPanel()
+    panel.update(makeVehicleState({ t: 3661 }), makeDerivedState(), 'STARSHIP')
+    expect(readRowValue(panel.element, '再入计时')).toBe('EI+61:01')
+    expect(panel.element.querySelector('.ui-row__unit')!.textContent).toBe('')
+    panel.update(makeVehicleState({ t: 3661 }), makeDerivedState(), 'FALCON9')
+    expect(readRowValue(panel.element, 'T+')).toBe('3661.0')
+    expect(panel.element.querySelector('.ui-row__unit')!.textContent).toBe('s')
+  })
   it('渲染出关键字段的期望文本', () => {
     const panel = createTelemetryPanel()
     const state = makeVehicleState({ t: 447.2 })
@@ -172,6 +182,13 @@ describe('姿态面板', () => {
 })
 
 describe('发动机面板', () => {
+  it('飞船参数和图表共用六台展示口径，真空机始终不点亮', () => {
+    const panel = createEnginePanel()
+    panel.update(makeActuatorState({ enginesFiring: 3 }), STARSHIP_SPEC)
+    expect(panel.element.textContent).toContain('点火 3 / 6 台（可用海平面机 3 台）')
+    expect(panel.element.querySelectorAll('.ui-engine-light').length).toBe(6)
+    expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(3)
+  })
   it('按 enginesFiring 点亮对应数量的指示灯', () => {
     const panel = createEnginePanel()
 

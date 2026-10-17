@@ -480,6 +480,8 @@ export interface CatchMechanismState {
 
 /** 仿真配置，全部由参数面板开放调节。 */
 export interface SimConfig {
+  /** 飞船 EI 初始着陆推进剂 (kg)，0～贮箱容量；缺省满箱，仅初始化/重跑消费。 */
+  initialPropellantMass?: number
   /** EI 初态，角度为 rad，经纬度为度（docs/13 §8.1）。 */
   entryInterface?: {
     latitude: number

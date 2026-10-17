@@ -102,6 +102,9 @@ const SAMPLES_CSV_HEADER = [
   'enginesFiring',
   'dynamicPressure',
   'mach',
+  'heatFlux_W_m2',
+  'heatLoad_J_m2',
+  'gLoad_g',
 ] as const
 
 /** 采样时序表（CSV 文本，含表头）。 */
@@ -124,6 +127,9 @@ export function buildSamplesCsv(view: TelemetryView): string {
       String(sample.actuator.enginesFiring),
       formatNum(sample.derived.dynamicPressure, 1),
       formatNum(sample.derived.mach, 3),
+      formatNum(sample.derived.heatFlux ?? NaN, 1),
+      formatNum(sample.derived.heatLoad ?? NaN, 1),
+      formatNum(sample.derived.gLoad ?? NaN, 3),
     ]
   })
   return buildCsv(SAMPLES_CSV_HEADER, rows)

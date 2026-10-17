@@ -11,7 +11,28 @@ import type {
 } from '@/types'
 import type { DecisionEntry, TelemetryView } from '@/sim/telemetry'
 import { defaultSimConfig } from '@/vehicle/falcon9'
+import { starshipCatchConfig } from '@/vehicle/starship'
 import { createUi, type UiCallbacks, type UiSnapshot } from './index'
+
+it('飞船从 EI 起跑，顶部阶段仅计五段并且遥测采用 EI 时钟', () => {
+  const root = document.createElement('div')
+  const config = starshipCatchConfig()
+  const ui = createUi(root, config, makeCallbacks())
+  ui.update(makeSnapshot({ config, paused: true,
+    state: { ...makeVehicleState(), t: 0, phase: 'HYPERSONIC_ENTRY' } }))
+  expect(root.textContent).toContain('PHASE 1/5')
+  expect(root.querySelector('.ui-controlbar__play')!.textContent).toBe('▶ 开始')
+  expect(root.querySelector('.ui-statusbar__badge--paused')!.textContent).toBe('待再入')
+  expect(root.textContent).toContain('EI+00:00')
+  expect(root.querySelector('.ui-arc__clock-time')!.textContent).toBe('EI+00:00')
+  ui.update(makeSnapshot({ config, state: { ...makeVehicleState(), t: 1042, phase: 'LANDING_BURN' } }))
+  expect(root.textContent).toContain('PHASE 4/5')
+  expect(root.textContent).toContain('EI+17:22')
+  ui.update(makeSnapshot({ config, state: { ...makeVehicleState(), t: 1077, phase: 'TOUCHDOWN' } }))
+  expect(root.textContent).toContain('PHASE —/5')
+  expect(root.textContent).not.toContain('PHASE 5/5')
+  ui.dispose()
+})
 
 function makeVehicleState(): VehicleState {
   return {

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { SITES, TIMING } from '@/core/constants'
 import { defaultSimConfig } from '@/vehicle/falcon9'
+import { starshipCatchConfig } from '@/vehicle/starship'
 import { createSimulation } from './simulation'
 
 describe('createSimulation：可复现性', () => {
@@ -154,6 +155,21 @@ describe('createSimulation：预测轨迹', () => {
 })
 
 describe('createSimulation：配置与 reset', () => {
+  it.each([{ timeScale: 4 }, { initialPropellantMass: 18000 }])('播放或重跑配置不改变正在飞行的再入轨迹：%j', patch => {
+    const config = starshipCatchConfig()
+    config.entryInterface = { ...config.entryInterface!, altitude: 60000 }
+    const reference = createSimulation(config)
+    const changed = createSimulation(config)
+    reference.stepBy(2)
+    changed.stepBy(2)
+    expect(Math.abs(reference.command.debug.entryPrediction!.bank)).toBeGreaterThan(0)
+    changed.updateConfig(patch)
+    reference.stepBy(0.5)
+    changed.stepBy(0.5)
+    expect(changed.config).toMatchObject(patch)
+    expect(changed.state).toEqual(reference.state)
+  }, 60_000)
+
   it('updateConfig 切换 recoveryMode 会自动 reset，回到发射台初始状态并清空遥测', () => {
     const sim = createSimulation(defaultSimConfig()) // 默认 RTLS
     for (let i = 0; i < 200; i++) sim.step()

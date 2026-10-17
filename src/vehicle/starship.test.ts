@@ -8,8 +8,23 @@ import { DEG, Q, V } from '@/core/math'
 import { STARBASE_SITES } from '@/core/constants'
 import { createSimulation } from '@/sim/simulation'
 import { renderSetupFor } from '@/render/renderSetup'
+import { defaultSimConfig } from './falcon9'
 
 describe('飞船规格与 EI', () => {
+  it('可选着陆推进剂仅在飞船初始化/重跑消费，旧箭型忽略该字段', () => {
+    const sim = createSimulation({ ...starshipCatchConfig(), initialPropellantMass: 18000 })
+    expect(sim.state.mProp).toBe(18000)
+    sim.updateConfig({ initialPropellantMass: 16000 })
+    expect(sim.state.mProp).toBe(18000)
+    sim.reset()
+    expect(sim.state.mProp).toBe(16000)
+    expect(createInitialState(starshipCatchConfig()).mProp).toBe(20000)
+    expect(createInitialState({ ...starshipCatchConfig(), initialPropellantMass: 0 }).mProp).toBe(0)
+    expect(createInitialState({ ...defaultSimConfig(), initialPropellantMass: 1 }).mProp).toBe(411000)
+  })
+  it.each([-1, 20001, NaN, Infinity])('飞船初始化拒绝无效推进剂 %s', initialPropellantMass => {
+    expect(() => createInitialState({ ...starshipCatchConfig(), initialPropellantMass })).toThrow(/推进剂/)
+  })
   it('独立飞船质量、头部贮箱与只参与动力学的三台海平面机', () => {
     const cfg = starshipCatchConfig()
     expect(vehicleSpec(cfg.vehicle)).toBe(STARSHIP_SPEC)

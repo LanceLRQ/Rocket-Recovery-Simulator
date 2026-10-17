@@ -15,7 +15,8 @@
  * 本模块是纯数据结构，不依赖 DOM，可独立单元测试。
  */
 
-import type { FlightEvent, GuidanceDebug, Phase, TelemetrySample } from '@/types'
+import type { FlightEvent, GuidanceDebug, Phase, TelemetrySample, VehicleId } from '@/types'
+import { formatMissionClock } from '@/core/missionClock'
 
 /**
  * 一条算法决策日志。
@@ -180,8 +181,9 @@ export function formatDecision(
   debug: GuidanceDebug,
   throttle: number,
   engineCount: number,
+  vehicle?: VehicleId,
 ): DecisionEntry {
-  const head: string[] = [`T+ ${t.toFixed(1)}`, `[${phase}]`]
+  const head: string[] = [vehicle === 'STARSHIP' ? formatMissionClock(t, vehicle) : `T+ ${t.toFixed(1)}`, `[${phase}]`]
   if (Number.isFinite(debug.tGo)) head.push(`t_go=${debug.tGo.toFixed(2)}s`)
   if (Number.isFinite(debug.zem)) head.push(`ZEM=${debug.zem.toFixed(1)}m`)
   if (Number.isFinite(debug.zev)) head.push(`ZEV=${debug.zev.toFixed(1)}m/s`)

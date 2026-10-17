@@ -13,6 +13,7 @@ import { DEG } from '@/core/math'
 import { SITES } from '@/core/constants'
 import { solveEntryInterface } from '@/sim/entryInterfacePlacement'
 import { missionConfig, missionOf } from '@/vehicle/missions'
+import { vehicleSpec } from '@/vehicle/spec'
 
 export interface ParamEditorPanel {
   element: HTMLElement
@@ -217,9 +218,11 @@ export function createParamEditorPanel(
     })
 
     const isFalcon = config.vehicle === 'FALCON9'
+    const isShip = config.vehicle === 'STARSHIP'
     const ranges = VEHICLE_RANGES[config.vehicle]
 
     if (config.vehicle === 'STARSHIP' && config.entryInterface) {
+      body.appendChild(el('div', 'ui-paramEditor__subheading', '飞船再入（重跑后生效）'))
       const ei = config.entryInterface
       for (const [key, label, scale] of [
         ['altitude', 'EI 高度 (km)', 1000], ['speed', 'EI 惯性速度 (m/s)', 1],
@@ -267,9 +270,21 @@ export function createParamEditorPanel(
       (value) => emit({ throttleMin: value }),
     )
 
-    addNumber(body, isFalcon ? '一级干质量 (kg)' : '助推器干质量 (kg)', { ...ranges.dryMass, initial: config.dryMass }, (value) => {
+    addNumber(body, isShip ? '飞船干质量 (kg)' : isFalcon ? '一级干质量 (kg)' : '助推器干质量 (kg)', { ...ranges.dryMass, initial: config.dryMass }, (value) => {
       emit({ dryMass: value })
     })
+
+    if (isShip) {
+      const capacity = vehicleSpec(config.vehicle).propellantMass
+      const input = addNumber(body, '着陆推进剂 (t，重跑后生效)', {
+        min: 0, max: capacity / 1000, step: 0.1,
+        initial: (config.initialPropellantMass ?? capacity) / 1000,
+      }, value => {
+        if (input.value.trim() !== '' && value >= 0 && value <= capacity / 1000) {
+          emit({ initialPropellantMass: value * 1000 })
+        }
+      })
+    }
 
     addRange(
       body,
@@ -309,32 +324,34 @@ export function createParamEditorPanel(
 
     // ---- 任务剖面 ----
     // 决定"往哪飞、带多重"，与下面"上升段弹道整定"决定的"飞多平"正交。
-    body.appendChild(el('div', 'ui-paramEditor__subheading', '任务剖面（重跑后生效）'))
+    if (!isShip) {
+      body.appendChild(el('div', 'ui-paramEditor__subheading', '任务剖面（重跑后生效）'))
 
-    addRange(
-      body,
-      '发射方位角',
-      {
-        min: 0,
-        max: 359,
-        step: 1,
-        initial: config.launchAzimuth / DEG,
-        // 正北 0、顺时针为正的标准航向约定；同时标出方位便于对照。
-        format: (v) => `${v.toFixed(0)}° ${['北', '东北', '东', '东南', '南', '西南', '西', '西北'][Math.round(v / 45) % 8]}`,
-      },
-      (value) => emit({ launchAzimuth: value * DEG }),
-    )
+      addRange(
+        body,
+        '发射方位角',
+        {
+          min: 0,
+          max: 359,
+          step: 1,
+          initial: config.launchAzimuth / DEG,
+          // 正北 0、顺时针为正的标准航向约定；同时标出方位便于对照。
+          format: (v) => `${v.toFixed(0)}° ${['北', '东北', '东', '东南', '南', '西南', '西', '西北'][Math.round(v / 45) % 8]}`,
+        },
+        (value) => emit({ launchAzimuth: value * DEG }),
+      )
 
-    addNumber(body, '载荷质量 (kg)', { ...ranges.payload, initial: config.payloadMass }, (value) => {
-      emit({ payloadMass: value })
-    })
+      addNumber(body, '载荷质量 (kg)', { ...ranges.payload, initial: config.payloadMass }, (value) => {
+        emit({ payloadMass: value })
+      })
+    }
 
     // ---- 塔臂捕获（docs/13 §7.5、§7.6.4）----
     if (config.recoveryMode === 'TOWER_CATCH') {
       body.appendChild(el('div', 'ui-paramEditor__subheading', '塔臂捕获（重跑后生效）'))
       addRange(
         body,
-        '13 → 3 台切换速度',
+        isShip ? '3 → 1 台切换速度' : '13 → 3 台切换速度',
         { min: 40, max: 80, step: 1, initial: config.catchSwitchSpeed, format: (v) => `${v.toFixed(0)} m/s` },
         (value) => emit({ catchSwitchSpeed: value }),
       )
@@ -406,22 +423,24 @@ export function createParamEditorPanel(
     // ---- 上升段弹道整定 ----
     // 这两个门限决定 MECO 时的飞行路径角、高度与余料，是上升段弹道形状的主控参数。
     // 改动只在下次飞行生效（本次飞行的 PITCH_KICK 阶段可能已经过去），点重跑即可。
-    const ascentHeader = el('div', 'ui-paramEditor__subheading', '上升段弹道（重跑后生效）')
-    body.appendChild(ascentHeader)
+    if (!isShip) {
+      const ascentHeader = el('div', 'ui-paramEditor__subheading', '上升段弹道（重跑后生效）')
+      body.appendChild(ascentHeader)
 
-    addRange(
-      body,
-      'Pitch Kick 偏置',
-      { min: 1, max: 25, step: 0.5, initial: config.pitchKickAngle / DEG, format: (v) => `${v.toFixed(1)}°` },
-      (value) => emit({ pitchKickAngle: value * DEG }),
-    )
+      addRange(
+        body,
+        'Pitch Kick 偏置',
+        { min: 1, max: 25, step: 0.5, initial: config.pitchKickAngle / DEG, format: (v) => `${v.toFixed(1)}°` },
+        (value) => emit({ pitchKickAngle: value * DEG }),
+      )
 
-    addRange(
-      body,
-      '引力转弯触发',
-      { min: 1, max: 25, step: 0.5, initial: config.gravityTurnTrigger / DEG, format: (v) => `${v.toFixed(1)}°` },
-      (value) => emit({ gravityTurnTrigger: value * DEG }),
-    )
+      addRange(
+        body,
+        '引力转弯触发',
+        { min: 1, max: 25, step: 0.5, initial: config.gravityTurnTrigger / DEG, format: (v) => `${v.toFixed(1)}°` },
+        (value) => emit({ gravityTurnTrigger: value * DEG }),
+      )
+    }
 
     const gainsHeader = el('div', 'ui-paramEditor__subheading', '姿态控制增益（default，实时生效）')
     body.appendChild(gainsHeader)

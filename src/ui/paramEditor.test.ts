@@ -66,6 +66,38 @@ function nextFrame(): Promise<void> {
 }
 
 describe('参数面板 · 任务剖面', () => {
+  it('飞船分区隐藏上升段并按箭型恢复默认控件与数值', () => {
+    const callbacks = makeCallbacks()
+    const panel = mount(defaultSimConfig(), callbacks)
+    const changeMission = (value: string) => {
+      const select = fieldByLabel(panel.element, '任务').querySelector('select')!
+      select.value = value
+      select.dispatchEvent(new Event('change'))
+    }
+    changeMission('SHIP_CATCH')
+    expect(fieldByLabel(panel.element, '飞船干质量 (kg)').querySelector('input')!.value).toBe('120000')
+    expect(fieldByLabel(panel.element, '着陆推进剂 (t，重跑后生效)').querySelector('input')!.value).toBe('20')
+    expect(fieldByLabel(panel.element, '3 → 1 台切换速度')).toBeDefined()
+    for (const label of ['发射方位角', '载荷质量 (kg)', 'Pitch Kick 偏置', '引力转弯触发']) {
+      expect(panel.element.textContent).not.toContain(label)
+    }
+    const propellant = fieldByLabel(panel.element, '着陆推进剂 (t，重跑后生效)').querySelector('input')!
+    propellant.value = '18'
+    propellant.dispatchEvent(new Event('change'))
+    expect(callbacks.onConfigChange).toHaveBeenCalledWith({ initialPropellantMass: 18000 })
+    vi.mocked(callbacks.onConfigChange).mockClear()
+    for (const value of ['-1', '21', '']) {
+      propellant.value = value
+      propellant.dispatchEvent(new Event('change'))
+    }
+    expect(callbacks.onConfigChange).not.toHaveBeenCalled()
+    changeMission('F9_RTLS')
+    expect(fieldByLabel(panel.element, '一级干质量 (kg)').querySelector('input')!.value).toBe('25600')
+    expect(fieldByLabel(panel.element, '发射方位角')).toBeDefined()
+    expect(fieldByLabel(panel.element, 'Pitch Kick 偏置')).toBeDefined()
+    expect(panel.element.textContent).not.toContain('着陆推进剂')
+  })
+
   it('发射方位角以角度显示、以弧度回传——量纲翻译不能漏', () => {
     const callbacks = makeCallbacks()
     const panel = mount(defaultSimConfig(), callbacks)

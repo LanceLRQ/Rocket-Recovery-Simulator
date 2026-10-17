@@ -14,9 +14,11 @@ import type {
   RecoveryMode,
   FlightVerdict,
   VehicleState,
+  VehicleId,
 } from '@/types'
 import type { StopReason } from '@/sim/simulation'
 import { RAD } from '@/core/math'
+import { formatMissionClock } from '@/core/missionClock'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import type { VehicleSpec } from '@/vehicle/spec'
 import { createTickScale, type TickScale } from './gauges'
@@ -157,13 +159,15 @@ function section(title: string): { element: HTMLElement; body: HTMLElement } {
 
 export interface TelemetryPanel {
   element: HTMLElement
-  update(state: VehicleState, derived: DerivedState): void
+  update(state: VehicleState, derived: DerivedState, vehicle?: VehicleId): void
 }
 
 export function createTelemetryPanel(): TelemetryPanel {
   const { element, body } = section('遥测')
 
   const t = valueRow(body, 'T+', 's')
+  const tLabel = t.parentElement!.querySelector('.ui-row__label')!
+  const tUnit = t.parentElement!.querySelector('.ui-row__unit')!
   const altitude = valueRow(body, '高度', 'm')
   const speed = valueRow(body, '惯性速度', 'm/s')
   const groundSpeed = valueRow(body, '对地速度', 'm/s')
@@ -180,12 +184,14 @@ export function createTelemetryPanel(): TelemetryPanel {
   const heatLoad = valueRow(heating, '累计热载', 'MJ/m²')
   const gLoad = valueRow(heating, '非引力过载', 'g')
 
-  function update(state: VehicleState, derived: DerivedState): void {
+  function update(state: VehicleState, derived: DerivedState, vehicle?: VehicleId): void {
     heating.hidden = derived.heatFlux === undefined
     heatFlux.textContent = formatNumber((derived.heatFlux ?? 0) / 1000, 2)
     heatLoad.textContent = formatNumber((derived.heatLoad ?? 0) / 1e6, 3)
     gLoad.textContent = formatNumber(derived.gLoad ?? 0, 2)
-    t.textContent = formatNumber(state.t, 1)
+    tLabel.textContent = vehicle === 'STARSHIP' ? '再入计时' : 'T+'
+    tUnit.textContent = vehicle === 'STARSHIP' ? '' : 's'
+    t.textContent = vehicle === 'STARSHIP' ? formatMissionClock(state.t, vehicle) : formatNumber(state.t, 1)
     altitude.textContent = formatNumber(derived.altitude, 0)
     speed.textContent = formatNumber(derived.speed, 1)
     groundSpeed.textContent = formatNumber(derived.groundSpeed, 1)
@@ -336,6 +342,12 @@ function progressBar(parent: HTMLElement, label: string): { element: HTMLElement
   return { element: wrap, fill, text }
 }
 
+export function engineCountText(count: number, spec: VehicleSpec): string {
+  return spec.id === 'STARSHIP'
+    ? `点火 ${count} / 6 台（可用海平面机 3 台）`
+    : `点火 ${count} / ${spec.engine.count} 台`
+}
+
 export function createEnginePanel(): EnginePanel {
   const { element, body } = section('发动机')
 
@@ -368,7 +380,7 @@ export function createEnginePanel(): EnginePanel {
 
   function update(actuator: ActuatorState, spec: VehicleSpec = FALCON9_SPEC): void {
     matrix.update(actuator, spec)
-    enginesFiringText.textContent = `点火 ${actuator.enginesFiring} / ${spec.engine.count} 台`
+    enginesFiringText.textContent = engineCountText(actuator.enginesFiring, spec)
     // 超重 3 片栅格翼、没有着陆腿：多出来的偏角格与着陆腿进度条不显示
     gridfinValues.forEach((value, i) => {
       value.hidden = i >= spec.gridFin.count
@@ -414,6 +426,7 @@ export function createEnginePanel(): EnginePanel {
 // ============================================================
 
 export interface StatusBarUpdate {
+  vehicle?: VehicleId
   phase: Phase
   recoveryMode: RecoveryMode
   paused: boolean
@@ -456,7 +469,7 @@ export function createStatusBar(): StatusBarPanel {
     recoveryMode.textContent = RECOVERY_LABELS[data.recoveryMode] ?? data.recoveryMode
     // 加载后仿真默认暂停，此时写"已暂停"会读成"有人把它停下了"。分开表述：
     // 还没动过的叫"待发射"，动过之后停下的才叫"已暂停"。
-    pausedBadge.textContent = data.atStart ? '待发射' : '已暂停'
+    pausedBadge.textContent = data.atStart ? (data.vehicle === 'STARSHIP' ? '待再入' : '待发射') : '已暂停'
     pausedBadge.style.display = data.paused ? '' : 'none'
 
     if (data.stopReason && data.stopReason !== 'TOUCHDOWN' && data.stopReason !== 'CATCH') {

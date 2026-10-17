@@ -14,7 +14,7 @@
 import type { ActuatorState } from '@/types'
 import { RCS_DEADBAND_FRACTION } from '@/control/allocation'
 import { rcsMaxTorquePerAxis, type VehicleSpec } from '@/vehicle/spec'
-import { createEngineMatrixSlot, engineLightIndicesFor, formatNumber } from './panels'
+import { createEngineMatrixSlot, engineCountText, engineLightIndicesFor, formatNumber } from './panels'
 import './engineDiagram.css'
 
 const PLACEHOLDER = '—'
@@ -175,7 +175,11 @@ export function createEngineDiagramPanel(): EngineDiagramPanel {
   function rebuildEngineBars(spec: VehicleSpec): void {
     list.replaceChildren()
     engineBars = []
-    for (let i = 1; i <= spec.engine.count; i++) engineBars.push(throttleBar(list, `M${i}`))
+    const count = spec.engineLayout.reduce((total, ring) => total + ring.count, 0)
+    for (let i = 1; i <= count; i++) {
+      const kind = spec.id === 'STARSHIP' ? (i <= 3 ? ' 海平面' : ' 真空') : ''
+      engineBars.push(throttleBar(list, `M${i}${kind}`))
+    }
     barsFor = spec.id
   }
 
@@ -195,7 +199,7 @@ export function createEngineDiagramPanel(): EngineDiagramPanel {
     if (barsFor !== spec.id) rebuildEngineBars(spec)
     const lit = new Set(engineLightIndicesFor(actuator.enginesFiring, spec))
 
-    countText.textContent = `点火 ${actuator.enginesFiring} / ${spec.engine.count} 台`
+    countText.textContent = engineCountText(actuator.enginesFiring, spec)
 
     const throttlePct = Number.isFinite(actuator.throttleActual) ? actuator.throttleActual * 100 : NaN
     setThrottleBar(totalBar, throttlePct)

@@ -26,6 +26,7 @@ import type { DroneShipPlacementResult } from '@/sim/droneShipPlacement'
 import { createStatusBar } from './panels'
 import { createControlBar } from './controlBar'
 import { createEventArc } from './eventArc'
+import { SHIP_ARC_PHASES } from './nominalTimeline'
 import { createReadouts } from './readouts'
 import { createDrawer } from './drawer'
 import { createBackdrop } from './backdrop'
@@ -323,9 +324,11 @@ export function createUi(
     taskName.textContent = TASK_NAMES[snapshot.config.vehicle]
     // "尚未起跑"是派生的，不是仿真层的状态位：还在发射台上且仿真时间为零。
     // 单步过一次之后 t > 0，此后就是"已暂停"而非"待发射"。
-    const atStart = snapshot.state.phase === 'PRELAUNCH' && snapshot.state.t === 0
+    const atStart = snapshot.state.t === 0 && (snapshot.state.phase === 'PRELAUNCH' ||
+      snapshot.config.vehicle === 'STARSHIP' && snapshot.state.phase === 'HYPERSONIC_ENTRY')
 
     statusBar.update({
+      vehicle: snapshot.config.vehicle,
       phase: snapshot.state.phase,
       recoveryMode: snapshot.config.recoveryMode,
       paused: snapshot.paused,
@@ -334,8 +337,10 @@ export function createUi(
       atStart,
     })
 
-    const idx = SEQUENCE_PHASES.indexOf(snapshot.state.phase)
-    phaseCounter.textContent = `PHASE ${idx >= 0 ? idx + 1 : SEQUENCE_TOTAL}/${SEQUENCE_TOTAL}`
+    const sequence: readonly Phase[] = snapshot.config.vehicle === 'STARSHIP' ? SHIP_ARC_PHASES : SEQUENCE_PHASES
+    const idx = sequence.indexOf(snapshot.state.phase)
+    const total = snapshot.config.vehicle === 'STARSHIP' ? sequence.length : SEQUENCE_TOTAL
+    phaseCounter.textContent = `PHASE ${idx >= 0 ? idx + 1 : snapshot.config.vehicle === 'STARSHIP' ? '—' : total}/${total}`
 
     controlBar.update({
       paused: snapshot.paused,
@@ -345,7 +350,7 @@ export function createUi(
     })
 
     readouts.update(snapshot.state, snapshot.derived, snapshot.command, snapshot.telemetry)
-    eventArc.update(snapshot.state.t, snapshot.telemetry.events(), snapshot.config.recoveryMode)
+    eventArc.update(snapshot.state.t, snapshot.telemetry.events(), snapshot.config.recoveryMode, snapshot.config.vehicle)
     drawerPanel.update(snapshot)
     // 弹层吃全量决策（抽屉里那个小面板只拿 200 条滚动窗口）。关着的时候它会在
     // 第一行就返回，只留下一次赋值的开销。

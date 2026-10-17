@@ -9,14 +9,16 @@
  * 上自动被拉开，不需要把标签分两层堆叠。
  */
 
-import type { FlightEvent, Phase, RecoveryMode } from '@/types'
+import type { FlightEvent, Phase, RecoveryMode, VehicleId } from '@/types'
+import { formatMissionClock } from '@/core/missionClock'
+export { formatClock } from '@/core/missionClock'
 import { arcPhasesFor, mergeTimeline, type ArcNode } from './nominalTimeline'
 import './eventArc.css'
 
 export interface EventArcPanel {
   element: HTMLElement
   /** 每帧调用。t 为任务时间 T+ (s) */
-  update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode): void
+  update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId): void
   /** 折叠态下弧要停止自适应缩放（省算力），由外壳调用 */
   setCollapsed(collapsed: boolean): void
   dispose(): void
@@ -146,20 +148,11 @@ export function pickShownLabels(
 // 弧心时钟
 // ============================================================
 
-/** T+HH:MM:SS，负数与非法值一律钉在 0（demo 的 clock()）。 */
-export function formatClock(seconds: number): string {
-  const s = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0
-  const hh = Math.floor(s / 3600)
-  const mm = Math.floor(s / 60) % 60
-  const ss = s % 60
-  return [hh, mm, ss].map((n) => String(n).padStart(2, '0')).join(':')
-}
-
 /** 当前任务名小字：最后一个已经过去的节点标签，尚未起飞时用第一个节点。 */
 function currentTaskLabel(nodes: readonly ArcNode[], tNow: number): string {
   let label = nodes[0]?.label ?? ''
   for (const node of nodes) {
-    if (node.t <= tNow) label = node.label
+    if (node.t !== null && node.t <= tNow) label = node.label
   }
   return label
 }
@@ -218,19 +211,22 @@ export function createEventArc(): EventArcPanel {
   // 之后只有 recoveryMode 真的变化才重建（见 update() 里的 rebuildNodes 调用）。
   let nodes: NodeVisual[] = []
   let currentRecoveryMode: RecoveryMode | null = null
+  let currentVehicle: VehicleId | undefined
 
-  function rebuildNodes(recoveryMode: RecoveryMode): void {
+  function rebuildNodes(recoveryMode: RecoveryMode, vehicle?: VehicleId): void {
     for (const node of nodes) {
       node.dot.remove()
       node.text.remove()
     }
-    nodes = arcPhasesFor(recoveryMode).map((phase) => {
+    nodes = arcPhasesFor(recoveryMode, vehicle).map((phase) => {
       const dot = svgEl(svg, 'circle', 'ui-arc__dot')
       dot.setAttribute('r', '3.2')
       const text = svgEl(svg, 'text', 'ui-arc__label')
       return { phase, dot, text, width: 0 }
     })
     currentRecoveryMode = recoveryMode
+    currentVehicle = vehicle
+    lastWindowT = null
     // 新节点集合还没测过标签宽度：重排一次字体就绪回调，覆盖新集合；
     // 测不到时（多数测试环境的 jsdom）由 update() 内的字符数估算兜底。
     labelsMeasured = false
@@ -248,6 +244,9 @@ export function createEventArc(): EventArcPanel {
   clockTask.className = 'ui-arc__clock-task'
   clock.appendChild(clockTime)
   clock.appendChild(clockTask)
+  const catchStatus = document.createElement('div')
+  catchStatus.className = 'ui-arc__clock-task'
+  clock.appendChild(catchStatus)
   element.appendChild(clock)
 
   let collapsed = false
@@ -278,23 +277,24 @@ export function createEventArc(): EventArcPanel {
   // 构造时 `nodes` 还是空数组（recoveryMode 要到首次 update() 才知道），字体
   // 就绪回调改由 rebuildNodes() 在建出节点后按需重新排队，这里不用再注册一次。
 
-  function updateClock(t: number, arcNodes: readonly ArcNode[]): void {
-    clockTime.textContent = `T+${formatClock(t)}`
+  function updateClock(t: number, arcNodes: readonly ArcNode[], vehicle?: VehicleId): void {
+    clockTime.textContent = formatMissionClock(t, vehicle)
     clockTask.textContent = currentTaskLabel(arcNodes, t)
+    catchStatus.textContent = vehicle === 'STARSHIP' && arcNodes.some(n => n.phase === 'CATCH' && n.t === null)
+      ? '捕获时间待验证' : ''
   }
 
-  function update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode): void {
-    const arcNodes = mergeTimeline(events, recoveryMode)
+  function update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId): void {
+    const arcNodes = mergeTimeline(events, recoveryMode, vehicle)
     const byPhase = new Map(arcNodes.map((n) => [n.phase, n] as const))
+    if (recoveryMode !== currentRecoveryMode || vehicle !== currentVehicle) rebuildNodes(recoveryMode, vehicle)
 
     // 折叠态停止自适应缩放：不重算窗口、不重画节点/标签，只保留时钟——
     // 这是折叠态"省算力"的全部内容，弧本身在折叠时也不可见。
     if (collapsed) {
-      updateClock(t, arcNodes)
+      updateClock(t, arcNodes, vehicle)
       return
     }
-
-    if (recoveryMode !== currentRecoveryMode) rebuildNodes(recoveryMode)
 
     if (!labelsMeasured) {
       // 字体尚未就绪时先用字符数估算兜底，字体到位后 document.fonts.ready
@@ -306,13 +306,14 @@ export function createEventArc(): EventArcPanel {
     }
 
     if (t !== lastWindowT) {
-      const times = arcNodes.map((n) => n.t)
+      const times = arcNodes.flatMap(n => n.t === null ? [] : [n.t])
       const target = computeTargetWindow(computeMinGap(times, t))
       winSec = lowPassStep(winSec, target)
       lastWindowT = t
     }
 
-    const touchdown = byPhase.get('TOUCHDOWN')?.t ?? 0
+    const terminal = byPhase.get(recoveryMode === 'TOWER_CATCH' ? 'CATCH' : 'TOUCHDOWN')?.t
+    const touchdown = terminal ?? Math.max(t, ...arcNodes.flatMap(n => n.t === null ? [] : [n.t]))
     arcBase.setAttribute('d', arcSegmentPath(thetaOf(0, t, winSec), thetaOf(touchdown, t, winSec)))
     const runEnd = Math.min(t, touchdown)
     arcRun.setAttribute('d', arcSegmentPath(thetaOf(0, t, winSec), thetaOf(runEnd, t, winSec)))
@@ -326,7 +327,9 @@ export function createEventArc(): EventArcPanel {
     const candidates: LabelCandidate[] = []
     const thetaByPhase = new Map<Phase, number>()
     for (const node of nodes) {
-      const theta = thetaOf(byPhase.get(node.phase)?.t ?? 0, t, winSec)
+      const time = byPhase.get(node.phase)?.t
+      if (time === null || time === undefined) continue
+      const theta = thetaOf(time, t, winSec)
       thetaByPhase.set(node.phase, theta)
       if (Math.abs(theta) > ARC.HALF * 1.02) continue
       const half = (node.width || node.text.textContent!.length * 6.4) / 2
@@ -337,6 +340,13 @@ export function createEventArc(): EventArcPanel {
 
     for (const node of nodes) {
       const arcNode = byPhase.get(node.phase)
+      if (arcNode?.t === null || arcNode?.t === undefined) {
+        node.dot.style.opacity = '0'
+        node.text.style.opacity = '0'
+        node.dot.classList.remove('ui-arc__dot--actual', 'ui-arc__dot--done')
+        node.text.classList.remove('ui-arc__label--done')
+        continue
+      }
       const theta = thetaByPhase.get(node.phase) ?? 0
       const withinArc = Math.abs(theta) <= ARC.HALF * 1.02
       const fade = withinArc ? clamp((ARC.HALF * 1.02 - Math.abs(theta)) / (ARC.HALF * 0.24), 0, 1) : 0
@@ -356,7 +366,7 @@ export function createEventArc(): EventArcPanel {
       node.text.style.opacity = withinArc && shown.has(node.phase) ? String(fade) : '0'
     }
 
-    updateClock(t, arcNodes)
+    updateClock(t, arcNodes, vehicle)
   }
 
   function setCollapsed(next: boolean): void {

@@ -455,7 +455,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     if (tick % GUIDANCE_STEP_INTERVAL === 0 || terminalApproach) {
       command = guidance.compute(state, derived)
       telemetry.pushDecision(
-        formatDecision(state.t, state.phase, command.debug, command.throttle, command.engineCount),
+        formatDecision(state.t, state.phase, command.debug, command.throttle, command.engineCount, cfg.vehicle),
       )
     }
 
@@ -646,7 +646,10 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
         initFlight(merged)
       } else {
         cfg = merged
-        rebuildAlgorithms()
+        // 播放速度与重跑初值不影响本次飞行，保留制导的倾侧/翻转等内部状态。
+        if (Object.keys(patch).some(key => key !== 'timeScale' && key !== 'initialPropellantMass')) {
+          rebuildAlgorithms()
+        }
       }
     },
     get config() {

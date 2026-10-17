@@ -18,7 +18,7 @@
  * 冒充实测。
  */
 
-import type { FlightEvent, Phase, RecoveryMode } from '@/types'
+import type { FlightEvent, Phase, RecoveryMode, VehicleId } from '@/types'
 
 /**
  * RTLS 弧上展示的节点，按标称发生顺序排列（不含 FLIP / LEG_DEPLOY / COAST，
@@ -67,19 +67,28 @@ export const CATCH_ARC_PHASES = [
   'CATCH',
 ] as const satisfies readonly Phase[]
 
+export const SHIP_ARC_PHASES = [
+  'HYPERSONIC_ENTRY', 'BELLY_FLOP', 'LANDING_FLIP', 'LANDING_BURN', 'CATCH',
+] as const satisfies readonly Phase[]
+
 export type ArcPhase =
   | (typeof RTLS_ARC_PHASES)[number]
   | (typeof ASDS_ARC_PHASES)[number]
   | (typeof CATCH_ARC_PHASES)[number]
+  | (typeof SHIP_ARC_PHASES)[number]
 
 /** 按回收剖面取该剖面实际会经过的节点集合与顺序。 */
-export function arcPhasesFor(recoveryMode: RecoveryMode): readonly ArcPhase[] {
+export function arcPhasesFor(recoveryMode: RecoveryMode, vehicle?: VehicleId): readonly ArcPhase[] {
+  if (vehicle === 'STARSHIP') return SHIP_ARC_PHASES
   if (recoveryMode === 'TOWER_CATCH') return CATCH_ARC_PHASES
   return recoveryMode === 'ASDS' ? ASDS_ARC_PHASES : RTLS_ARC_PHASES
 }
 
 /** 对齐实拍直播叠层的简短大写标签。 */
 const ARC_LABELS: Record<ArcPhase, string> = {
+  HYPERSONIC_ENTRY: 'ENTRY',
+  BELLY_FLOP: 'BELLY',
+  LANDING_FLIP: 'FLIP',
   LIFTOFF: 'LIFTOFF',
   MECO: 'MECO',
   BOOSTBACK: 'BOOSTBACK',
@@ -165,6 +174,15 @@ const CATCH_NOMINAL: Record<(typeof CATCH_ARC_PHASES)[number], number> = {
   CATCH: 496.19,
 }
 
+/** 默认 120 t 飞船真实 EI 全程快照；尚未发生捕获，时间未知。 */
+const SHIP_NOMINAL: Record<(typeof SHIP_ARC_PHASES)[number], number | null> = {
+  HYPERSONIC_ENTRY: 0,
+  BELLY_FLOP: 848.255,
+  LANDING_FLIP: 1036.770,
+  LANDING_BURN: 1041.800,
+  CATCH: null,
+}
+
 /**
  * 「标称表未过期」回归测试的容差 (s)。理由见 nominalTimeline.test.ts 里对应
  * 用例的注释：仿真是确定性的，这里防的是"整定漂移几十秒但表没更新"，不是
@@ -176,7 +194,7 @@ export const NOMINAL_TOLERANCE_S = 15
 export interface ArcNode {
   phase: Phase
   label: string
-  t: number
+  t: number | null
   actual: boolean
 }
 
@@ -188,12 +206,15 @@ export interface ArcNode {
  * 节点集合与顺序由 `recoveryMode` 决定（见 `arcPhasesFor`）——两种剖面走的
  * 是不同的状态机路径，弧不该替一个剖面画出另一个剖面才会经过的节点。
  */
+export function mergeTimeline(events: readonly FlightEvent[], recoveryMode: RecoveryMode): Array<ArcNode & { t: number }>
+export function mergeTimeline(events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle: VehicleId | undefined): ArcNode[]
 export function mergeTimeline(
   events: readonly FlightEvent[],
   recoveryMode: RecoveryMode,
+  vehicle?: VehicleId,
 ): ArcNode[] {
-  const phases = arcPhasesFor(recoveryMode)
-  const nominal = recoveryMode === 'TOWER_CATCH' ? CATCH_NOMINAL : recoveryMode === 'ASDS' ? ASDS_NOMINAL : RTLS_NOMINAL
+  const phases = arcPhasesFor(recoveryMode, vehicle)
+  const nominal = vehicle === 'STARSHIP' ? SHIP_NOMINAL : recoveryMode === 'TOWER_CATCH' ? CATCH_NOMINAL : recoveryMode === 'ASDS' ? ASDS_NOMINAL : RTLS_NOMINAL
   const actualByPhase = new Map<Phase, number>()
   for (const event of events) {
     if (!actualByPhase.has(event.phase)) actualByPhase.set(event.phase, event.t)
@@ -204,7 +225,7 @@ export function mergeTimeline(
     return {
       phase,
       label: ARC_LABELS[phase],
-      t: actualT ?? (nominal as Record<ArcPhase, number>)[phase],
+      t: actualT ?? (nominal as Record<ArcPhase, number | null>)[phase],
       actual: actualT !== undefined,
     }
   })

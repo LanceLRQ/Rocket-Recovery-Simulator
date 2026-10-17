@@ -397,6 +397,10 @@ export function createInitialState(config: SimConfig): VehicleState {
   const spec = vehicleSpec(config.vehicle)
   if (config.vehicle === 'STARSHIP') {
     if (config.recoveryMode !== 'TOWER_CATCH' || !config.entryInterface) throw new Error('飞船需要塔臂捕获任务与 EI 初态')
+    const mProp = config.initialPropellantMass ?? spec.propellantMass
+    if (!Number.isFinite(mProp) || mProp < 0 || mProp > spec.propellantMass) {
+      throw new Error(`飞船初始推进剂必须为 0～${spec.propellantMass} kg`)
+    }
     const ei = config.entryInterface
     const site = { name: '再入界面', latitude: ei.latitude, longitude: ei.longitude, elevation: ei.altitude }
     const r = siteEciPosition(site, 0)
@@ -415,7 +419,7 @@ export function createInitialState(config: SimConfig): VehicleState {
     const z = Q.rotate(aligned, { x: 0, y: 0, z: 1 })
     const roll = Math.atan2(V.dot(axis, V.cross(z, windward)), V.dot(z, windward))
     const q = Q.multiply(Q.fromAxisAngle(axis, roll), aligned)
-    return { t: 0, r, v, q, w: V.zero(), mProp: spec.propellantMass, mRcs: spec.rcs.propellantMass, phase: 'HYPERSONIC_ENTRY' }
+    return { t: 0, r, v, q, w: V.zero(), mProp, mRcs: spec.rcs.propellantMass, phase: 'HYPERSONIC_ENTRY' }
   }
   const site = launchSiteFor(config)
   const t = 0

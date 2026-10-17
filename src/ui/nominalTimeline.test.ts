@@ -17,6 +17,14 @@ function snapshot() {
 }
 
 describe('mergeTimeline', () => {
+  it('飞船使用真实默认 EI 阶段时间，捕获时间保持未知', () => {
+    const nodes = mergeTimeline([], 'TOWER_CATCH', 'STARSHIP')
+    expect(nodes.map(n => n.phase)).toEqual(['HYPERSONIC_ENTRY', 'BELLY_FLOP', 'LANDING_FLIP', 'LANDING_BURN', 'CATCH'])
+    expect(nodes.map(n => n.t)).toEqual([0, 848.255, 1036.770, 1041.800, null])
+    const actual = mergeTimeline([{ t: 1100, phase: 'CATCH', label: 'caught', snapshot: snapshot() }], 'TOWER_CATCH', 'STARSHIP')
+    expect(actual.at(-1)).toMatchObject({ t: 1100, actual: true })
+  })
+
   it('RTLS 剖面给出固定节点集合，全部未发生时都标为标称值', () => {
     const nodes = mergeTimeline([], 'RTLS')
     expect(nodes.map((n) => n.phase)).toEqual(RTLS_ARC_PHASES)

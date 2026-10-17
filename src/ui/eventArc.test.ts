@@ -16,6 +16,29 @@ import type { FlightEvent } from '@/types'
 
 const HALF = 0.235
 
+it('飞船 EI 时钟和未知捕获不会伪造节点位置，切换任务会重建', () => {
+  const panel = createEventArc()
+  panel.update(1076, [], 'TOWER_CATCH', 'STARSHIP')
+  expect(panel.element.querySelector('.ui-arc__clock-time')!.textContent).toBe('EI+17:56')
+  expect(panel.element.textContent).toContain('捕获时间待验证')
+  const labels = [...panel.element.querySelectorAll('.ui-arc__label')].map(n => n.textContent)
+  expect(labels).toEqual(['ENTRY', 'BELLY', 'FLIP', 'LANDING', 'CATCH'])
+  const catchDot = panel.element.querySelectorAll('.ui-arc__dot')[4]!
+  expect(catchDot.classList.contains('ui-arc__dot--done')).toBe(false)
+  expect((catchDot as SVGElement).style.opacity).toBe('0')
+  expect(panel.element.innerHTML).not.toMatch(/NaN|Infinity/)
+  const paths = [...panel.element.querySelectorAll('path')]
+  expect(paths[0]!.getAttribute('d')).toMatch(/ 780 96$/)
+  panel.update(1077, [{ t: 1077, phase: 'CATCH', label: 'caught', snapshot: snapshot() }], 'TOWER_CATCH', 'STARSHIP')
+  expect(panel.element.textContent).not.toContain('捕获时间待验证')
+  expect(catchDot.classList.contains('ui-arc__dot--actual')).toBe(true)
+  panel.update(0, [], 'TOWER_CATCH', 'SUPER_HEAVY')
+  expect(panel.element.querySelectorAll('.ui-arc__dot').length).toBe(7)
+  expect(panel.element.querySelector('.ui-arc__clock-time')!.textContent).toBe('T+00:00:00')
+  panel.update(3661, [], 'TOWER_CATCH', 'STARSHIP')
+  expect(panel.element.querySelector('.ui-arc__clock-time')!.textContent).toBe('EI+61:01')
+})
+
 function snapshot() {
   return { altitude: 0, speed: 0, mach: 0, dynamicPressure: 0, mass: 0 }
 }
