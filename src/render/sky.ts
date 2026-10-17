@@ -404,14 +404,19 @@ export class SkyAtmosphere {
    * 不能只按第一个相机算一次——分屏下两个视口会共享同一套 uniform 从而互相
    * 污染）。调用方须保证在渲染该相机之前完成这次 update。
    */
-  update(camera: THREE.Camera): void {
+  update(camera: THREE.Camera, curved = false): void {
     const cameraPosition = camera.getWorldPosition(new THREE.Vector3())
     this.domeMesh.position.copy(cameraPosition)
 
-    const altitude = cameraPosition.y
+    const altitude = curved ? cameraPosition.clone().add(new THREE.Vector3(0, EARTH.equatorialRadius, 0)).length() - EARTH.equatorialRadius : cameraPosition.y
     this.domeMaterial.uniforms.uAltitude.value = altitude
     ;(this.glowMaterial.uniforms.uCameraPosition.value as THREE.Vector3).copy(cameraPosition)
     this.glowMaterial.uniforms.uGlowVisibility.value = glowVisibility(altitude)
+  }
+
+  /** 辉光顶点在渲染坐标系中，视点必须使用同一坐标系。 */
+  setWorldOffset(offset: THREE.Vector3): void {
+    ;(this.glowMaterial.uniforms.uCameraPosition.value as THREE.Vector3).sub(offset)
   }
 
   /** 夜间：地面天顶/地平线换成夜空配色（高空仍按同一条公式过渡到太空黑），星点常显。 */

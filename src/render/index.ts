@@ -22,9 +22,10 @@ import { enuToThreeVector3 } from './adapters'
 import { SkyAtmosphere } from './sky'
 import { CloudLayer } from './clouds'
 import { ParticleSystem, type ParticleContext } from './particles'
-import { SITES, TOWER } from '@/core/constants'
+import { EARTH, SITES, TOWER } from '@/core/constants'
 import { PostProcessingPipeline } from './postprocessing'
 import { applyShadowFlags } from './shadowRig'
+import { FloatingOrigin, WORLD_OFFSET_UNIFORM } from './floatingOrigin'
 
 export type { CameraMode } from './cameras'
 export type { RenderSetup } from './renderSetup'
@@ -117,6 +118,8 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   sceneContext.scene.add(clouds.object)
   sceneContext.scene.add(particles.object)
 
+  const floatingOrigin = new FloatingOrigin(sceneContext.scene)
+
   // PAD 机位在发射台与着陆区两个候选点间按距火箭远近硬切（见 cameras.ts
   // selectPadSite）。着陆区就是 ENU 原点——场景以当前回收任务的目标着陆点
   // 为坐标原点（world.ts 顶部注释），不需要额外查表。
@@ -179,14 +182,17 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
       // 天空按当前相机各更新一次：分屏时两个相机高度可能差很多（例如 PAD
       // 机位在地面、ORBIT 机位跟着箭体飞到几十公里高空），共用一份 uniform
       // 会让其中一个视口的天空错成另一台相机的高度。
-      sky.update(camera)
+      sky.update(camera, setup.vehicle === 'STARSHIP')
       // 阴影窗口同理按当前相机的观察距离各摆一次：three 每次 render 都会重画
       // 阴影贴图（shadowMap.autoUpdate），分屏两个视口各自得到匹配自己距离的窗口，
       // 不多花一次阴影绘制。
       camera.getWorldPosition(cameraWorldPosition)
       clouds.updateForCamera(cameraWorldPosition)
       sceneContext.shadowRig.update(focus, cameraWorldPosition.distanceTo(focus))
-      postprocessing.renderViewport(index, camera, viewport)
+      floatingOrigin.render(camera, setup.vehicle === 'STARSHIP', () => {
+        sky.setWorldOffset(WORLD_OFFSET_UNIFORM.value)
+        postprocessing.renderViewport(index, camera, viewport)
+      })
     })
     postprocessing.releaseSlotsFrom(active.length)
   }
@@ -231,6 +237,11 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
       position: rocket.getBodyPosition(),
       quaternion: rocket.getBodyQuaternion(),
       velocity: enuToThreeVector3(derived.enuVelocity),
+      localUp: derived.targetEnuFrame
+        ? enuToThreeVector3(derived.targetEnuFrame.up)
+        : setup.vehicle === 'STARSHIP'
+          ? rocket.getBodyPosition().clone().add(new THREE.Vector3(0, EARTH.equatorialRadius, 0)).normalize()
+          : undefined,
       onboardLocalOffset: rocket.getOnboardCameraOffset(),
       onboardLocalAim: rocket.getOnboardCameraAim(),
     })
@@ -263,13 +274,13 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
 
   /** 箭型变了：箭体模型与挂在它挂点上的尾焰整体换掉。 */
   function rebuildVehicle(vehicle: RenderVehicle): void {
-    sceneContext.scene.remove(rocket.object)
+    floatingOrigin.root.remove(rocket.object)
     plume.dispose()
     rocket.dispose()
     rocket = createVehicleModel(vehicle)
     plume = new PlumeSystem(rocket)
     applyShadowFlags(rocket.object)
-    sceneContext.scene.add(rocket.object)
+    floatingOrigin.root.add(rocket.object)
     rcsNozzles = rocket.getRcsMounts().map(() => ({ position: new THREE.Vector3(), direction: new THREE.Vector3() }))
     particleContext.rcsNozzles = rcsNozzles
     trail.reset()
@@ -290,12 +301,12 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     appliedRecoveryMode = newConfig.recoveryMode
     appliedDroneShipSite = newConfig.droneShipSite
 
-    sceneContext.scene.remove(world.object)
+    floatingOrigin.root.remove(world.object)
     world.dispose()
     world = new WorldScenery({ recoveryMode: appliedRecoveryMode, droneShipSite: appliedDroneShipSite, site: setup.site })
     applyShadowFlags(world.object)
     world.setNightMode(nightMode)
-    sceneContext.scene.add(world.object)
+    floatingOrigin.root.add(world.object)
 
     // PAD 机位的发射台锚点绑死在构造时那次 launchPadWorldPosition，布景重建后
     // 必须同步告诉 CameraRig，否则镜头继续盯着旧坐标（见该方法注释）。

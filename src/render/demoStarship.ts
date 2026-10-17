@@ -46,6 +46,7 @@ function assemble(input: {
   gridfin?: [number, number, number, number]
   flaps?: [number, number, number, number]
   rcs: boolean
+  heatFlux?: number
   mechanism: CatchMechanismState
 }): DemoSample {
   const verticalSpeed = (input.altitudeNext - input.altitude) / input.dt
@@ -63,6 +64,7 @@ function assemble(input: {
     phase: input.phase,
   }
   const derived: DerivedState = {
+    ...(input.heatFlux === undefined ? {} : { heatFlux: input.heatFlux }),
     altitude: input.altitude,
     terminalHeight: input.altitude - TOWER.catchPlaneHeight,
     downrange: Math.abs(input.east),
@@ -320,6 +322,8 @@ export const starshipDemo: DemoScenario = {
     return assemble({
       t,
       phase: phaseFrom(SHIP_PHASES, t),
+      // 演示脚本曲线，仅表达辉光动作，不充当物理计算。
+      heatFlux: sampleCurve([[0, 0], [200, 150_000], [500, 400_000], [760, 50_000], [900, 0]], t),
       east: sampleCurve(SHIP_EAST_M, t),
       altitude: sampleCurve(SHIP_ALTITUDE_M, t),
       eastNext: sampleCurve(SHIP_EAST_M, t + dt),

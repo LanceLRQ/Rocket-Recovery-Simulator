@@ -25,6 +25,9 @@ import { starshipDemo, superHeavyDemo, type DemoSample, type DemoScenario } from
 // ============================================================
 
 const PHASE_START: Record<Phase, number> = {
+  HYPERSONIC_ENTRY: 1e9,
+  BELLY_FLOP: 1e9,
+  LANDING_FLIP: 1e9,
   PRELAUNCH: -2,
   LIFTOFF: 0,
   PITCH_KICK: 10,

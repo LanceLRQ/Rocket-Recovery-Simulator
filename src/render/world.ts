@@ -942,10 +942,10 @@ vec3 landPatchSurfaceColor(vec2 worldXZ) {
  */
 export function injectLandPatchShaderCode(shader: { vertexShader: string; fragmentShader: string }): void {
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', `varying vec3 vLandWorldPosition;\n#include <common>`)
+    .replace('#include <common>', `uniform vec3 uWorldOffset;\nvarying vec3 vLandWorldPosition;\n#include <common>`)
     .replace(
       '#include <begin_vertex>',
-      `#include <begin_vertex>\nvLandWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+      `#include <begin_vertex>\nvLandWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz + uWorldOffset;`,
     )
 
   shader.fragmentShader = shader.fragmentShader
@@ -1041,10 +1041,10 @@ vec3 seaPatchSurfaceColor(vec2 worldXZ) {
  */
 export function injectSeaPatchShaderCode(shader: { vertexShader: string; fragmentShader: string }): void {
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', `varying vec3 vSeaWorldPosition;\n#include <common>`)
+    .replace('#include <common>', `uniform vec3 uWorldOffset;\nvarying vec3 vSeaWorldPosition;\n#include <common>`)
     .replace(
       '#include <begin_vertex>',
-      `#include <begin_vertex>\nvSeaWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+      `#include <begin_vertex>\nvSeaWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz + uWorldOffset;`,
     )
 
   shader.fragmentShader = shader.fragmentShader

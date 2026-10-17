@@ -13,6 +13,7 @@ import {
   buildEarthSurfaceTextures,
   type WorldSceneryConfig,
 } from './world'
+import { WORLD_OFFSET_UNIFORM } from './floatingOrigin'
 import { NOZZLE_GROUND_GAP, RocketModel } from './rocket'
 import { coastSignedDistance, waterPolygonsInScene } from './coastline'
 import { SITES } from '@/core/constants'
@@ -261,8 +262,10 @@ describe('WorldScenery 场景几何', () => {
 
     // 顶点着色器：按世界坐标（不是 UV）算出的世界位置被传给片元着色器
     expect(fakeShader.vertexShader).toContain(
-      'vLandWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+      'vLandWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz + uWorldOffset;',
     )
+
+    expect(fakeShader.uniforms.uWorldOffset).toBe(WORLD_OFFSET_UNIFORM)
 
     // 片元着色器：diffuseColor 被替换成按世界坐标算出的颜色，而不是保留 three
     // 默认的常量 diffuse 或退回顶点色插值
@@ -370,6 +373,8 @@ describe('WorldScenery 场景几何', () => {
       {} as THREE.WebGLRenderer,
     )
 
+    expect(fakeShader.uniforms.uWorldOffset).toBe(WORLD_OFFSET_UNIFORM)
+    expect(fakeShader.vertexShader).toContain('vSeaWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz + uWorldOffset;')
     expect(fakeShader.fragmentShader).toContain(
       'diffuseColor.rgb = seaPatchSurfaceColor(vSeaWorldPosition.xz);',
     )

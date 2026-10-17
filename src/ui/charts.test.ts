@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { STARSHIP_SPEC } from '@/vehicle/starship'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import type {
   ActuatorState,
@@ -250,4 +251,33 @@ describe('createChartsPanel', () => {
     const panel = createChartsPanel()
     expect(() => panel.dispose()).not.toThrow()
   })
+})
+
+it('飞船显示热流与非引力过载曲线，切回猎鹰移除这两张', () => {
+  const panel = createChartsPanel()
+  const samples = makeSamples(20).map((sample) => ({ ...sample, derived: { ...sample.derived, heatFlux: 200000, gLoad: 2 } }))
+  panel.update(makeFakeView(samples), 1, STARSHIP_SPEC)
+  expect(panel.element.querySelectorAll('.ui-chart__canvas').length).toBe(6)
+  expect(panel.element.textContent).toContain('热流')
+  expect(panel.element.textContent).toContain('非引力过载')
+  panel.update(makeFakeView(samples), 1, FALCON9_SPEC)
+  expect(panel.element.querySelectorAll('.ui-chart__canvas').length).toBe(4)
+})
+
+it('热流与过载曲线标注实际采样峰值', () => {
+  const fillText = vi.fn()
+  const ctx = new Proxy({ fillText }, { get(target, key) { return key in target ? target[key as keyof typeof target] : vi.fn() } })
+  const spy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
+  try {
+    const panel = createChartsPanel()
+    const samples = makeSamples(3).map((sample, index) => ({ ...sample, derived: { ...sample.derived,
+      heatFlux: [100000, 300000, 200000][index], gLoad: [1, 2, 3][index],
+    } }))
+    panel.update(makeFakeView(samples), 1, STARSHIP_SPEC)
+    const labels = fillText.mock.calls.map((call) => String(call[0]))
+    expect(labels.some((label) => label.includes('峰值 300.00 kW/m²'))).toBe(true)
+    expect(labels.some((label) => label.includes('峰值 3.00 g'))).toBe(true)
+  } finally {
+    spy.mockRestore()
+  }
 })

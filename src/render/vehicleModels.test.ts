@@ -156,10 +156,18 @@ describe('飞船模型', () => {
     expect(folded.max.x).toBeLessThan(SHIP_RADIUS + 0.5)
   })
 
-  it('再入辉光：海平面低速为 0，70 km / 7.5 km/s 饱和，随速度单调', () => {
-    expect(shipHeatingLevel(1.225, 80)).toBe(0)
-    expect(shipHeatingLevel(8.3e-5, 7_500)).toBe(1)
-    const levels = [3_000, 4_000, 5_000, 6_000].map((v) => shipHeatingLevel(8.3e-5, v))
+  it('辉光只读取仿真热流，缺省关闭，不由密度或对地速度估算', () => {
+    model.update(s.state, { ...s.derived, airDensity: 0, groundSpeed: 0, heatFlux: 3e5 }, s.actuator, 0)
+    expect(model.body.heatUniform.value).toBe(1)
+    model.update(s.state, { ...s.derived, airDensity: 1, groundSpeed: 7800 }, s.actuator, 0)
+    expect(model.body.heatUniform.value).toBe(0)
+    model.reset()
+  })
+
+  it('再入辉光：低热流为 0，高热流饱和，随物理热流单调', () => {
+    expect(shipHeatingLevel(0)).toBe(0)
+    expect(shipHeatingLevel(3e5)).toBe(1)
+    const levels = [5e4, 1e5, 2e5, 4e5].map((flux) => shipHeatingLevel(flux))
     for (let i = 1; i < levels.length; i++) expect(levels[i]!).toBeGreaterThanOrEqual(levels[i - 1]!)
   })
 })
@@ -172,4 +180,25 @@ describe('猎鹰 9 号尾焰参数不变', () => {
     expect(rocket.plumeProfile.firingIndices).toBe(firingEngineIndices)
     rocket.dispose()
   })
+})
+
+
+it('飞船真实姿态读取目标 ENU 鼻轴与迎风面，演示仍沿用欧拉姿态', () => {
+  const model = new StarshipModel()
+  const s = sample('HYPERSONIC_ENTRY')
+  s.state.r.x = 5e6
+  s.derived.targetEnuFrame = {
+    nose: { x: 0.8, y: 0, z: 0.6 },
+    belly: { x: 0.6, y: 0, z: -0.8 },
+    up: { x: 0.6, y: 0, z: 0.8 },
+  }
+  model.update(s.state, s.derived, s.actuator, 0)
+  const nose = new THREE.Vector3(0, 1, 0).applyQuaternion(model.getBodyQuaternion())
+  const belly = new THREE.Vector3(0, 0, 1).applyQuaternion(model.getBodyQuaternion())
+  expect(nose.distanceTo(new THREE.Vector3(0.8, 0.6, 0))).toBeLessThan(1e-10)
+  expect(belly.distanceTo(new THREE.Vector3(0.6, -0.8, 0))).toBeLessThan(1e-10)
+  s.state.r.x = 0
+  model.update(s.state, s.derived, s.actuator, 0)
+  expect(new THREE.Vector3(0, 1, 0).applyQuaternion(model.getBodyQuaternion()).y).toBeCloseTo(1, 10)
+  model.dispose()
 })

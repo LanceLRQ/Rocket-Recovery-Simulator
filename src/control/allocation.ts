@@ -13,10 +13,16 @@ import type { Vec3 } from '@/types'
 import { V, clamp, smoothstep } from '@/core/math'
 import type { EngineCount } from '@/types'
 import { rcsMaxTorquePerAxis, type VehicleSpec } from '@/vehicle/spec'
-import { gridfinDeflectionsForMoment, gridfinMoment } from '@/vehicle/aeroModel'
+import { gridfinDeflectionsForMoment, gridfinMoment, starshipAero } from '@/vehicle/aeroModel'
+import { updateFlaps } from '@/vehicle/flap'
 
 export interface AllocationInput {
   spec: VehicleSpec
+  bodyAirflow?: Vec3
+  mach?: number
+  flapActual?: [number, number, number, number]
+  /** 下一物理步时长，用真实作动速率回算已达成力矩。 */
+  flapDt?: number
   /** 来自 control/attitude.ts 的角加速度指令 (rad/s²) */
   angularAccelCmd: Vec3
   /** 质心距箭底的距离 (m)，derived.comOffset——万向节在箭底，此即 TVC 力臂 */
@@ -41,6 +47,7 @@ export interface AllocationInput {
 }
 
 export interface AllocationResult {
+  flap?: [number, number, number, number]
   gimbalPitch: number
   gimbalYaw: number
   gridfin: [number, number, number, number]
@@ -166,6 +173,24 @@ export function allocateControl(input: AllocationInput): AllocationResult {
   const tvcAchieved = V.create(0, pitchResult.achieved, yawResult.achieved)
   let residual = V.sub(torqueCmd, tvcAchieved)
 
+  if (input.spec.flaps && input.bodyAirflow && input.flapActual) {
+    const body = starshipAero(input.spec, input.bodyAirflow, input.mach ?? 0, input.dynamicPressure,
+      input.comOffset, input.flapActual).bodyMoment
+    const flaps = allocateFlaps(input.spec, V.sub(residual, body), input.bodyAirflow, input.mach ?? 0,
+      input.dynamicPressure, input.comOffset, input.flapActual)
+    // 指令在两个物理步间保持；目标可超出单步行程，已达成量只计实际能走到的角度。
+    const reached = updateFlaps(input.flapActual, flaps.angles, input.flapDt ?? 0, input.spec)
+    const achieved = starshipAero(input.spec, input.bodyAirflow, input.mach ?? 0,
+      input.dynamicPressure, input.comOffset, reached).flapMoment
+    residual = V.sub(V.sub(residual, body), achieved)
+    const rcs = rcsAllocate(input.spec, residual, 1)
+    if (V.length(residual) > 1) saturated.push('flap_limit')
+    if (rcs.saturated) saturated.push('rcs_limit')
+    return { gimbalPitch: pitchResult.angle, gimbalYaw: yawResult.angle, gridfin: [0, 0, 0, 0],
+      flap: flaps.angles, rcsTorque: rcs.torque, rcsFiring: rcs.firing, saturated,
+      achievedTorque: V.add(V.add(V.add(tvcAchieved, body), achieved), rcs.torque) }
+  }
+
   // ---- 第二级：栅格翼 ----
   const gridfinResult = gridfinAllocate(input.spec, residual, wGridfin, input.dynamicPressure, input.gridfinDeployRatio)
   if (gridfinResult.saturated) saturated.push('gridfin_limit')
@@ -193,4 +218,54 @@ export function allocateControl(input: AllocationInput): AllocationResult {
     saturated,
     achievedTorque,
   }
+}
+
+/** 当前角附近差分线性化 + 有界坐标下降最小二乘；非线性回算决定最终残差。 */
+export function allocateFlaps(
+  spec: VehicleSpec, target: Vec3, airflow: Vec3, mach: number, dynamicPressure: number,
+  comOffset: number, current: [number, number, number, number], dt?: number,
+): { angles: [number, number, number, number]; achieved: Vec3 } {
+  const reach = dt === undefined ? Math.PI / 2 : (spec.flaps?.rate ?? 0) * Math.max(0, dt)
+  const lower = current.map(a => Math.max(0, a - reach))
+  const upper = current.map(a => Math.min(Math.PI / 2, a + reach))
+  const angles: [number, number, number, number] = [...current]
+  const forward = (a: typeof angles) => starshipAero(spec, airflow, mach, dynamicPressure, comOffset, a).flapMoment
+  for (let iteration = 0; iteration < 24; iteration++) {
+    const actual = forward(angles)
+    const residual = V.sub(target, actual)
+    if (V.length(residual) < .01) break
+    const jacobian = angles.map((a, i) => {
+      const minus: typeof angles = [...angles]
+      const plus: typeof angles = [...angles]
+      minus[i] = Math.max(0, a - 1e-4)
+      plus[i] = Math.min(Math.PI / 2, a + 1e-4)
+      return V.scale(V.sub(forward(plus), forward(minus)), 1 / (plus[i]! - minus[i]!))
+    })
+    const delta = [0, 0, 0, 0]
+    let error = residual
+    for (let sweep = 0; sweep < 160; sweep++) {
+      for (let i = 0; i < 4; i++) {
+        const column = jacobian[i]!
+        const gain = V.dot(column, column)
+        if (gain < 1e-12) continue
+        const next = clamp(delta[i]! + V.dot(column, error) / gain,
+          Math.max(lower[i]! - angles[i]!, -.25), Math.min(upper[i]! - angles[i]!, .25))
+        error = V.sub(error, V.scale(column, next - delta[i]!))
+        delta[i] = next
+      }
+    }
+    // 回溯只接受真实正向模型残差减少，硬边界始终有效。
+    let accepted = false
+    for (let line = 0; line < 8; line++) {
+      const scale = 2 ** -line
+      const candidate = angles.map((a, i) => clamp(a + scale * delta[i]!, lower[i]!, upper[i]!)) as typeof angles
+      if (V.length(V.sub(target, forward(candidate))) < V.length(residual)) {
+        candidate.forEach((a, i) => { angles[i] = a })
+        accepted = true
+        break
+      }
+    }
+    if (!accepted) break
+  }
+  return { angles, achieved: forward(angles) }
 }

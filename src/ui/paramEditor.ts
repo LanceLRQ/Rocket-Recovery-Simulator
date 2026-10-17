@@ -11,6 +11,7 @@ import type { CameraMode } from '@/render'
 import type { UiCallbacks } from './index'
 import { DEG } from '@/core/math'
 import { SITES } from '@/core/constants'
+import { solveEntryInterface } from '@/sim/entryInterfacePlacement'
 import { missionConfig, missionOf } from '@/vehicle/missions'
 
 export interface ParamEditorPanel {
@@ -146,6 +147,7 @@ function addCheckbox(
 const MISSION_OPTIONS: ReadonlyArray<{ value: MissionId; label: string }> = [
   { value: 'F9_RTLS', label: '猎鹰 9 号 · 返场着陆 (RTLS)' },
   { value: 'F9_ASDS', label: '猎鹰 9 号 · 海上驳船 (ASDS)' },
+  { value: 'SHIP_CATCH', label: '飞船 · 塔臂捕获' },
   { value: 'SH_CATCH', label: '超重助推器 · 塔臂捕获' },
 ]
 
@@ -160,6 +162,7 @@ const CAMERA_OPTIONS: ReadonlyArray<{ value: CameraMode; label: string }> = [
   { value: 'PAD', label: '地面机位' },
   { value: 'ORBIT', label: '自由环绕' },
   { value: 'SPLIT', label: '分屏' },
+  { value: 'ENTRY', label: '再入追踪' },
 ]
 
 /** 星舰基地才有的塔顶机位（没有塔的布景选它会回落到地面机位） */
@@ -168,6 +171,7 @@ const TOWER_CAMERA_OPTION: { value: CameraMode; label: string } = { value: 'TOWE
 /** 箭型相关控件的取值范围 */
 const VEHICLE_RANGES = {
   FALCON9: { dryMass: { min: 15_000, max: 35_000, step: 100 }, payload: { min: 0, max: 23_000, step: 500 } },
+  STARSHIP: { dryMass: { min: 100_000, max: 150_000, step: 1_000 }, payload: { min: 0, max: 0, step: 1 } },
   SUPER_HEAVY: { dryMass: { min: 200_000, max: 300_000, step: 1_000 }, payload: { min: 0, max: 100_000, step: 1_000 } },
 } as const
 
@@ -215,6 +219,40 @@ export function createParamEditorPanel(
     const isFalcon = config.vehicle === 'FALCON9'
     const ranges = VEHICLE_RANGES[config.vehicle]
 
+    if (config.vehicle === 'STARSHIP' && config.entryInterface) {
+      const ei = config.entryInterface
+      for (const [key, label, scale] of [
+        ['altitude', 'EI 高度 (km)', 1000], ['speed', 'EI 惯性速度 (m/s)', 1],
+        ['flightPathAngle', 'EI 航迹角 (°)', DEG], ['heading', 'EI 航向 (°)', DEG],
+      ] as const) {
+        addNumber(body, label, { initial: ei[key] / scale, step: 0.1 }, value => {
+          emit({ entryInterface: { ...config.entryInterface!, [key]: value * scale } })
+        })
+      }
+      const solve = el('button', 'ui-button', '重新解算 EI')
+      const status = el('div', 'ui-field__value', '目标：Mach3/30km 交接点地面投影；容差 50 km')
+      solve.type = 'button'
+      solve.addEventListener('click', async () => {
+        solve.disabled = true
+        status.textContent = '正在离线解算，每次迭代约 16 秒…'
+        const snapshot = config
+        try {
+          const result = await solveEntryInterface(snapshot, { onProgress: (iteration, residual) => {
+            status.textContent = `第 ${iteration} 次：交接投影残差 ${(residual / 1000).toFixed(1)} km`
+          } })
+          if (config !== snapshot) {
+            status.textContent = '参数已改变，请按当前参数重新解算'
+          } else {
+            emit({ entryInterface: result.entryInterface })
+            status.textContent = `${result.converged ? '已收敛' : result.stalled ? '停滞，返回最优' : '达到迭代上限'}：残差 ${(result.residual / 1000).toFixed(1)} km，${(result.elapsedMs / 1000).toFixed(1)} 秒；重置后生效`
+          }
+        } catch (error) {
+          status.textContent = error instanceof Error ? error.message : String(error)
+        } finally { solve.disabled = false }
+      })
+      body.append(solve, status)
+    }
+
     // 超重固定走 13 → 3 两档（docs/13 §7.5），台数下拉只对猎鹰 9 号有意义
     if (isFalcon) {
       addSelect(body, '着陆发动机台数', LANDING_ENGINE_OPTIONS, config.landingEngineCount === 3 ? '3' : '1', (value) => {
@@ -239,6 +277,15 @@ export function createParamEditorPanel(
       { min: 0.8, max: 1.2, step: 0.01, initial: config.thrustScale, format: (v) => v.toFixed(2) },
       (value) => emit({ thrustScale: value }),
     )
+
+    if (config.vehicle === 'STARSHIP') {
+      addRange(body, '大气密度偏差', {
+        min: 0.9, max: 1.1, step: 0.01, initial: config.atmosphereDensityScale ?? 1,
+        format: (value) => `${((value - 1) * 100).toFixed(0)}%`,
+      }, (value) => {
+        if (Number.isFinite(value) && value > 0) emit({ atmosphereDensityScale: Math.min(1.1, Math.max(0.9, value)) })
+      })
+    }
 
     const windSpeedControl = addRange(
       body,

@@ -36,8 +36,8 @@ export function createEnvironmentModel(config: SimConfig): EnvironmentModel {
   const spec = vehicleSpec(config.vehicle)
   return {
     gravityMagnitude,
-    dragAcceleration: (altitude, speed, mass) => dragAcceleration(spec, altitude, speed, mass),
-    atmosphere: atmosphereAt,
+    dragAcceleration: (altitude, speed, mass) => dragAcceleration(spec, altitude, speed, mass, config.atmosphereDensityScale ?? 1),
+    atmosphere: (altitude) => atmosphereAt(altitude, config.atmosphereDensityScale ?? 1),
     wind: (altitude) => {
       const scale = config.windEstimateScale
       if (scale === 0) return { x: 0, y: 0, z: 0 }

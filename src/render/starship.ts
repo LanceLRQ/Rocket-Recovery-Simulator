@@ -46,19 +46,12 @@ const FORWARD_FLAP = { y0: 43.5, y1: 51, spanRoot: 3.4, spanTip: 2.0 }
 const AFT_FLAP = { y0: 1.5, y1: 13.5, spanRoot: 4.6, spanTip: 3.8 }
 const FLAP_THICKNESS = 0.3
 
-/** 再入加热：Sutton-Graves 驻点热流（W/m²）映射到 [0,1] 的发光强度 [近似] */
-const SUTTON_GRAVES_K = 1.7415e-4
-const NOSE_EFFECTIVE_RADIUS = 4.5
+/** 物理热流映射到辉光；5e4 W/m² 开始发光、3e5 饱和 [近似]。 */
 const HEAT_FLUX_START = 5e4
 const HEAT_FLUX_FULL = 3e5
 
-/**
- * 再入辉光强度（纯函数，供单测）：q̇ = k·√(ρ/R_n)·v³，5e4 W/m² 开始发光、3e5 饱和。
- * P3 接上 `physics/heating.ts` 的真实热流前，渲染层按大气密度与空速自己估。
- */
-export function shipHeatingLevel(airDensity: number, airSpeed: number): number {
-  const flux = SUTTON_GRAVES_K * Math.sqrt(Math.max(0, airDensity) / NOSE_EFFECTIVE_RADIUS) * airSpeed ** 3
-  const t = Math.min(1, Math.max(0, (flux - HEAT_FLUX_START) / (HEAT_FLUX_FULL - HEAT_FLUX_START)))
+export function shipHeatingLevel(heatFlux: number): number {
+  const t = Math.min(1, Math.max(0, (heatFlux - HEAT_FLUX_START) / (HEAT_FLUX_FULL - HEAT_FLUX_START)))
   return t * t * (3 - 2 * t)
 }
 
@@ -366,10 +359,17 @@ export class StarshipModel implements VehicleModel {
 
   update(_state: VehicleState, derived: DerivedState, actuator: ActuatorState, _dt: number): void {
     this.body.group.position.copy(enuToThreeVector3(derived.enuPosition))
-    this.body.group.quaternion.copy(attitudeToThreeQuaternion(derived.pitch, derived.yaw, derived.roll))
+    if (derived.targetEnuFrame && (_state.r.x !== 0 || _state.r.y !== 0 || _state.r.z !== 0)) {
+      const nose = enuToThreeVector3(derived.targetEnuFrame.nose)
+      const belly = enuToThreeVector3(derived.targetEnuFrame.belly)
+      const lateral = new THREE.Vector3().crossVectors(nose, belly).normalize()
+      this.body.group.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(lateral, nose, belly))
+    } else {
+      this.body.group.quaternion.copy(attitudeToThreeQuaternion(derived.pitch, derived.yaw, derived.roll))
+    }
     this.body.setGimbal(actuator.gimbalPitch, actuator.gimbalYaw)
     if (actuator.flapActual) this.body.setFlapAngles(actuator.flapActual)
-    this.body.heatUniform.value = shipHeatingLevel(derived.airDensity, derived.groundSpeed)
+    this.body.heatUniform.value = shipHeatingLevel(derived.heatFlux ?? 0)
   }
 
   reset(): void {

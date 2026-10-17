@@ -837,3 +837,23 @@ describe('CHASE 航向 180° 反向（返场点火）时不朝箭体俯冲', () 
     rig.dispose()
   })
 })
+
+
+describe('ENTRY 再入追踪', () => {
+  it('侧后方机位使用当地曲面竖直方向，整体平移不改变观察偏移', () => {
+    const rig = new CameraRig(document.createElement('canvas'), new THREE.Vector3(), new THREE.Vector3())
+    rig.setMode('ENTRY')
+    const localUp = new THREE.Vector3(0.6, 0.8, 0)
+    const target = makeCameraTarget({ position: new THREE.Vector3(5e6, 80e3, 30), velocity: new THREE.Vector3(0, 0, -7400), localUp })
+    rig.update(0, target)
+    const camera = rig.getActiveCameras()[0]!.camera
+    expect(camera.up.distanceTo(localUp)).toBeLessThan(1e-10)
+    const offset = camera.position.clone().sub(target.position)
+    expect(offset.dot(target.velocity)).toBeLessThan(0)
+    expect(offset.dot(localUp)).toBeGreaterThan(0)
+    target.position.add(new THREE.Vector3(1e6, 3e6, -2e6))
+    rig.update(0.1, target)
+    expect(camera.position.clone().sub(target.position).distanceTo(offset)).toBeLessThan(1e-8)
+    rig.dispose()
+  })
+})

@@ -15,6 +15,7 @@
 
 import * as THREE from 'three'
 import { EARTH } from '@/core/constants'
+import { WORLD_OFFSET_UNIFORM } from './floatingOrigin'
 import { SUN_DIRECTION } from './sky'
 import { tileableNoiseTexture } from './textures'
 
@@ -27,6 +28,7 @@ const CLOUD_DISC_RADIUS_M = 600_000
 const WIND_M_S = new THREE.Vector2(6, -5.3)
 
 export const CLOUD_UNIFORMS = {
+  uWorldOffset: WORLD_OFFSET_UNIFORM,
   uCloudNoise: { value: tileableNoiseTexture({ size: 256, seed: 419 }) as THREE.Texture },
   /** 风漂移（噪声贴图坐标），update() 按仿真时间推进，暂停时云也停 */
   uCloudDrift: { value: new THREE.Vector2() },
@@ -81,14 +83,16 @@ const CLOUD_VERTEX_SHADER = /* glsl */ `
 #include <logdepthbuf_pars_vertex>
 uniform float uAltitude;
 uniform float uEarthRadius;
+uniform vec3 uWorldOffset;
 varying vec3 vWorldPosition;
 
 void main() {
   vec4 world = modelMatrix * vec4(position, 1.0);
-  float d2 = dot(world.xz, world.xz);
+  vec2 globalXZ = world.xz + uWorldOffset.xz;
+  float d2 = dot(globalXZ, globalXZ);
   float shell = uEarthRadius + uAltitude;
-  world.y = uAltitude - d2 / (shell + sqrt(max(shell * shell - d2, 0.0)));
-  vWorldPosition = world.xyz;
+  world.y = uAltitude - d2 / (shell + sqrt(max(shell * shell - d2, 0.0))) - uWorldOffset.y;
+  vWorldPosition = world.xyz + uWorldOffset;
   gl_Position = projectionMatrix * viewMatrix * world;
   #include <logdepthbuf_vertex>
 }
@@ -98,6 +102,7 @@ const CLOUD_FRAGMENT_SHADER = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
 ${CLOUD_DENSITY_GLSL}
+uniform vec3 uWorldOffset;
 uniform float uLayer;
 uniform float uLight;
 uniform vec3 uLightColor;
@@ -120,7 +125,7 @@ void main() {
   vec3 lit = mix(vec3(0.62, 0.65, 0.72), vec3(0.97, 0.96, 0.94), height * 0.6 + (1.0 - selfShadow) * 0.4);
   vec3 color = lit * uLightColor * uLight;
 
-  float dist = length(cameraPosition - vWorldPosition);
+  float dist = length(cameraPosition + uWorldOffset - vWorldPosition);
   // 空气透视：远处的云融进地平线的天色
   color = mix(color, uHazeColor, 1.0 - exp(-dist / 90000.0));
 

@@ -6,6 +6,9 @@ import {
   makeDerivativeFn,
   createInitialState,
 } from './rigidbody'
+import { starshipCatchConfig } from '@/vehicle/starship'
+import { eciVectorToEnu, localUp } from './frames'
+import { STARBASE_SITES } from '@/core/constants'
 import { gravityAcceleration, gravityMagnitude } from './gravity'
 import { V, Q } from '@/core/math'
 import { rk4Step } from '@/core/integrator'
@@ -316,4 +319,19 @@ describe('集成测试：9 台机满推垂直上升 10 秒', () => {
     expect(V.isFinite(state.r)).toBe(true)
     expect(V.isFinite(state.v)).toBe(true)
   })
+})
+
+
+it('飞船 EI 姿态与当地竖直方向转换到目标站点 ENU，猎鹰省略该字段', () => {
+  const config = starshipCatchConfig()
+  const state = createInitialState(config)
+  const derived = deriveState(state, idleActuator(), config, STARBASE_SITES.catch)
+  const frame = derived.targetEnuFrame!
+  const expected = (axis: { x: number; y: number; z: number }) => eciVectorToEnu(Q.rotate(state.q, axis), STARBASE_SITES.catch, state.t)
+  expect(V.length(V.sub(frame.nose, expected({ x: 1, y: 0, z: 0 })))).toBeLessThan(1e-12)
+  expect(V.length(V.sub(frame.belly, expected({ x: 0, y: 0, z: 1 })))).toBeLessThan(1e-12)
+  expect(frame.up).toEqual(eciVectorToEnu(localUp(state.r), STARBASE_SITES.catch, state.t))
+  expect(Math.abs(frame.up.x)).toBeGreaterThan(0.5)
+  const falcon = defaultSimConfig()
+  expect(deriveState(createInitialState(falcon), idleActuator(), falcon, SITES.landingZone)).not.toHaveProperty('targetEnuFrame')
 })

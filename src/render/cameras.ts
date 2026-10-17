@@ -11,7 +11,7 @@ import { LAUNCH_PAD_CLUSTER_DIRECTION } from './world'
  * `TOWER`：星舰基地塔顶俯视机位（docs/13 §6.6），看夹臂合拢最直观；没有发射塔
  * 的场站（卡纳维拉尔角）退回 PAD 机位。
  */
-export type CameraMode = 'CHASE' | 'ONBOARD' | 'PAD' | 'ORBIT' | 'SPLIT' | 'TOWER'
+export type CameraMode = 'CHASE' | 'ONBOARD' | 'PAD' | 'ORBIT' | 'SPLIT' | 'TOWER' | 'ENTRY'
 
 // ============================================================
 // 阻尼计算（纯函数，可单元测试）
@@ -488,6 +488,8 @@ export interface ActiveCamera {
 /** 相机跟随的目标信息，来自箭体当前渲染状态。 */
 export interface CameraTarget {
   position: THREE.Vector3
+  /** 目标处的当地竖直方向；缺省为场景 +Y。 */
+  localUp?: THREE.Vector3
   quaternion: THREE.Quaternion
   /** 场景（Three）坐标系下的速度矢量，CHASE 用其水平分量算航向（KSP Chase
    *  的定义，见 computeChaseHeading）。 */
@@ -502,6 +504,7 @@ export interface CameraTarget {
 export class CameraRig {
   private mode: CameraMode = 'CHASE'
 
+  private readonly entryCamera = new THREE.PerspectiveCamera(50, 1, NEAR_DEFAULT, FAR_DEFAULT)
   private readonly chaseCamera: THREE.PerspectiveCamera
   private readonly onboardCamera: THREE.PerspectiveCamera
   private readonly padCamera: THREE.PerspectiveCamera
@@ -764,6 +767,8 @@ export class CameraRig {
       this.chaseCamera.aspect = fullAspect
       this.padCamera.aspect = fullAspect
     }
+    this.entryCamera.aspect = fullAspect
+    this.entryCamera.updateProjectionMatrix()
     this.onboardCamera.aspect = fullAspect
     this.orbitCamera.aspect = fullAspect
     this.towerCamera.aspect = fullAspect
@@ -805,6 +810,23 @@ export class CameraRig {
     this.chaseCamera.lookAt(target.position)
     this.chaseCamera.near = computeDynamicNear(this.chaseOrbit.distance)
     this.chaseCamera.updateProjectionMatrix()
+
+    // ENTRY：沿当地水平速度侧后方观察，up 随地球曲面转动。
+    const entryUp = target.localUp?.clone().normalize() ?? new THREE.Vector3(0, 1, 0)
+    const entryForward = target.velocity.clone().addScaledVector(entryUp, -target.velocity.dot(entryUp))
+    if (entryForward.lengthSq() < 1e-8) {
+      entryForward.set(0, 1, 0).applyQuaternion(target.quaternion)
+      entryForward.addScaledVector(entryUp, -entryForward.dot(entryUp))
+    }
+    if (entryForward.lengthSq() < 1e-8) {
+      entryForward.copy(Math.abs(entryUp.z) < 0.9 ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(1, 0, 0))
+      entryForward.addScaledVector(entryUp, -entryForward.dot(entryUp))
+    }
+    entryForward.normalize()
+    const entrySide = new THREE.Vector3().crossVectors(entryForward, entryUp).normalize()
+    this.entryCamera.position.copy(target.position).addScaledVector(entryForward, -100).addScaledVector(entrySide, 130).addScaledVector(entryUp, 45)
+    this.entryCamera.up.copy(entryUp)
+    this.entryCamera.lookAt(target.position)
 
     // ONBOARD：箭顶外侧回望箭尾（见 rocket.ts getOnboardCameraOffset/Aim 注释），
     // 默认观察方向由“瞄准点 - 安装点”算出，onboardYaw/onboardPitch 叠加在其
@@ -870,6 +892,8 @@ export class CameraRig {
   getActiveCameras(): ActiveCamera[] {
     const full: Viewport = { x: 0, y: 0, width: this.width, height: this.height }
     switch (this.mode) {
+      case 'ENTRY':
+        return [{ camera: this.entryCamera, viewport: full }]
       case 'CHASE':
         return [{ camera: this.chaseCamera, viewport: full }]
       case 'ONBOARD':

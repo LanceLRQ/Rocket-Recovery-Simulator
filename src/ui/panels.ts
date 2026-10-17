@@ -41,6 +41,9 @@ export function formatDegrees(valueRad: number, digits = 1): string {
 
 /** 阶段中文名，供状态条、决策日志、图表共用。 */
 export const PHASE_LABELS: Record<Phase, string> = {
+  HYPERSONIC_ENTRY: '高超声速再入',
+  BELLY_FLOP: '腹部朝下下落',
+  LANDING_FLIP: '着陆翻转',
   PRELAUNCH: '待发射',
   LIFTOFF: '起飞',
   PITCH_KICK: '程序转弯',
@@ -69,6 +72,9 @@ export const PHASE_LABELS: Record<Phase, string> = {
  * 漏进画面，实测图表 canvas 里采到 `#4F9DFF` 等四种旧色。
  */
 export const PHASE_COLORS: Record<Phase, string> = {
+  HYPERSONIC_ENTRY: '#b9c0c7',
+  BELLY_FLOP: '#d7dbe0',
+  LANDING_FLIP: '#e6e9ec',
   PRELAUNCH: '#4a545f',
   LIFTOFF: '#6e7a88',
   PITCH_KICK: '#6e7a88',
@@ -167,8 +173,18 @@ export function createTelemetryPanel(): TelemetryPanel {
   const axialAccel = valueRow(body, '轴向过载', 'g')
   const mass = valueRow(body, '质量', 'kg')
   const downrange = valueRow(body, '航程', 'm')
+  const heating = el('div')
+  heating.hidden = true
+  body.appendChild(heating)
+  const heatFlux = valueRow(heating, '驻点热流', 'kW/m²')
+  const heatLoad = valueRow(heating, '累计热载', 'MJ/m²')
+  const gLoad = valueRow(heating, '非引力过载', 'g')
 
   function update(state: VehicleState, derived: DerivedState): void {
+    heating.hidden = derived.heatFlux === undefined
+    heatFlux.textContent = formatNumber((derived.heatFlux ?? 0) / 1000, 2)
+    heatLoad.textContent = formatNumber((derived.heatLoad ?? 0) / 1e6, 3)
+    gLoad.textContent = formatNumber(derived.gLoad ?? 0, 2)
     t.textContent = formatNumber(state.t, 1)
     altitude.textContent = formatNumber(derived.altitude, 0)
     speed.textContent = formatNumber(derived.speed, 1)

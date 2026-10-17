@@ -49,6 +49,8 @@ import { CATCH_LANDING_DELTA_V, computeMecoPropellantBudget } from '@/guidance/a
 import { shouldTriggerEntryBurn as triggerEntryBurn } from '@/guidance/entry'
 import { rk2BallisticStep, type BallisticState } from '@/guidance/predictor'
 import { createController, type Controller } from '@/control'
+import { allocateFlaps } from '@/control/allocation'
+import { starshipAero } from '@/vehicle/aeroModel'
 import { vehicleSpec } from '@/vehicle/spec'
 import { createActuatorState, updateActuator } from '@/vehicle/actuators'
 import { createStateMachine, evaluateTouchdown, type StateMachine } from '@/vehicle/stateMachine'
@@ -74,7 +76,7 @@ export interface Simulation {
   readonly outcome: FlightOutcome | null
   /** 停机原因，null 表示仍在推进 */
   readonly stopReason: StopReason
-  /** 数值发散时记录发生的阶段，供诊断 */
+  /** 数值发散或未实现剖面触地时的原因，供诊断 */
   readonly failureNote: string | null
   /** 发射塔机构状态（夹臂、滑车、加注臂），只有塔臂捕获任务有，供渲染层同步 */
   readonly catchMechanism: CatchMechanismState | null
@@ -405,8 +407,16 @@ export function createSimulation(config: SimConfig): Simulation {
     })
 
     state = createInitialState(cfg)
-    actuator = createActuatorState()
+    actuator = createActuatorState(vehicleSpec(cfg.vehicle))
     derived = deriveState(state, actuator, cfg, targetSite)
+    if (actuator.flapActual && derived.bodyAirflow) {
+      const spec = vehicleSpec(cfg.vehicle)
+      // EI 配平是初始条件，之后每步仍严格受真实作动速率限制。
+      const body = starshipAero(spec, derived.bodyAirflow, derived.mach, 1000, derived.comOffset, actuator.flapActual).bodyMoment
+      actuator.flapActual = allocateFlaps(spec, V.scale(body, -1), derived.bodyAirflow, derived.mach,
+        1000, derived.comOffset, actuator.flapActual).angles
+      derived = deriveState(state, actuator, cfg, targetSite)
+    }
 
     tick = 0
     accumulator = 0
@@ -414,7 +424,7 @@ export function createSimulation(config: SimConfig): Simulation {
     failureNote = null
     outcome = null
     ignitionLatched = false
-    padHoldReleased = false
+    padHoldReleased = cfg.vehicle === 'STARSHIP'
     catchState = cfg.recoveryMode === 'TOWER_CATCH' ? createCatchState() : null
     pinned = null
 
@@ -514,7 +524,12 @@ export function createSimulation(config: SimConfig): Simulation {
 
     state = nextState
 
+    const previousHeatFlux = derived.heatFlux ?? 0
+    const previousHeatLoad = derived.heatLoad ?? 0
     derived = deriveState(state, actuator, cfg, targetSite)
+    if (cfg.vehicle === 'STARSHIP') {
+      derived.heatLoad = previousHeatLoad + (previousHeatFlux + derived.heatFlux!) * 0.5 * TIMING.physicsDt
+    }
 
     if (catchState !== null) {
       updateCatch(catchState, vehicleSpec(cfg.vehicle), state, derived, TIMING.physicsDt)
@@ -542,10 +557,10 @@ export function createSimulation(config: SimConfig): Simulation {
       outcome = buildOutcome()
       stopReason = 'TOUCHDOWN'
     } else if (state.phase === 'FAILED') {
-      // 正常情况下不会走到这里——上面的数值守护会更早拦截。这是状态机自身
-      // 对"派生量非有限"的兜底检测（例如物理层某个中间量出现 0/0），留作
-      // 防御性覆盖。
-      failureNote = failureNote ?? `派生量非有限，状态机于 T+${state.t.toFixed(3)}s 判定飞行失败`
+      // 飞船后段尚未实现；其触地与状态机的数值兜底失败分开说明。
+      failureNote = failureNote ?? (result.events.some(event => event.label === 'Ballistic Ground Impact')
+        ? '飞船后段制导未实现，箭体触地'
+        : `派生量非有限，状态机于 T+${state.t.toFixed(3)}s 判定飞行失败`)
       stopReason = 'FAILED'
     }
   }

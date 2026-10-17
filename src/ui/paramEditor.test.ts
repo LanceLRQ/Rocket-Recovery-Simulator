@@ -10,7 +10,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { SimConfig } from '@/types'
 import type { UiCallbacks } from './index'
+import { starshipCatchConfig } from '@/vehicle/starship'
 import { defaultSimConfig } from '@/vehicle/falcon9'
+import { solveEntryInterface } from '@/sim/entryInterfacePlacement'
+vi.mock('@/sim/entryInterfacePlacement', () => ({ solveEntryInterface: vi.fn() }))
 import { createParamEditorPanel } from './paramEditor'
 
 const SOLVED_SITE = { name: 'ASOG', latitude: 28.263, longitude: -73.468, elevation: 0 }
@@ -121,6 +124,37 @@ describe('参数面板 · 任务剖面', () => {
     expect(panel.element.textContent).not.toContain('着陆发动机台数')
     const camera = fieldByLabel(panel.element, '相机视角').querySelector('select') as HTMLSelectElement
     expect([...camera.options].map((o) => o.value)).toContain('TOWER')
+    expect([...camera.options].map((o) => o.value)).toContain('ENTRY')
+  })
+
+  it('切到飞船任务后使用 EI 默认配置，并能切回猎鹰', () => {
+    const callbacks = makeCallbacks()
+    const panel = mount(defaultSimConfig(), callbacks)
+    let select = fieldByLabel(panel.element, '任务').querySelector('select') as HTMLSelectElement
+    select.value = 'SHIP_CATCH'
+    select.dispatchEvent(new Event('change'))
+    expect(callbacks.onMissionChange).toHaveBeenCalledWith(expect.objectContaining({ vehicle: 'STARSHIP', entryInterface: expect.objectContaining({ altitude: 120_000 }) }))
+    select = fieldByLabel(panel.element, '任务').querySelector('select') as HTMLSelectElement
+    select.value = 'F9_RTLS'
+    select.dispatchEvent(new Event('change'))
+    expect(callbacks.onMissionChange).toHaveBeenLastCalledWith(defaultSimConfig())
+  })
+
+  it('飞船 EI 输入以当前配置发出补丁，按钮使用当前参数解算', async () => {
+    const callbacks = makeCallbacks()
+    const panel = mount(starshipCatchConfig(), callbacks)
+    const altitude = fieldByLabel(panel.element, 'EI 高度 (km)').querySelector('input')!
+    altitude.value = '125'
+    altitude.dispatchEvent(new Event('change'))
+    expect(callbacks.onConfigChange).toHaveBeenLastCalledWith(expect.objectContaining({ entryInterface: expect.objectContaining({ altitude: 125000 }) }))
+    expect(panel.element.textContent).toContain('重新解算 EI')
+    expect(panel.element.textContent).toContain('交接点地面投影')
+    vi.mocked(solveEntryInterface).mockResolvedValue({ entryInterface: { ...starshipCatchConfig().entryInterface!, altitude: 125000 }, residual: 10000, iterations: 2, converged: true, stalled: false, elapsedMs: 30000, evaluationMs: [15000, 15000] })
+    const button = [...panel.element.querySelectorAll('button')].find(b => b.textContent === '重新解算 EI')!
+    button.click()
+    await Promise.resolve()
+    expect(solveEntryInterface).toHaveBeenLastCalledWith(expect.objectContaining({ entryInterface: expect.objectContaining({ altitude: 125000 }) }), expect.anything())
+    expect(panel.element.textContent).toContain('已收敛')
   })
 
   it('未布放时如实显示"固定默认位置"，不假装已经摆对', () => {
@@ -233,4 +267,14 @@ describe('参数面板 · 任务剖面', () => {
     checkbox.click()
     expect(callbacks.onNightModeChange).toHaveBeenLastCalledWith(false)
   })
+})
+
+it('飞船密度偏差默认 1，只对飞船提供，并回传倍率', () => {
+  const callbacks = makeCallbacks()
+  const panel = mount(starshipCatchConfig(), callbacks)
+  const input = fieldByLabel(panel.element, '大气密度偏差').querySelector('input') as HTMLInputElement
+  expect(input.value).toBe('1')
+  setRange(panel.element, '大气密度偏差', 1.1)
+  expect(callbacks.onConfigChange).toHaveBeenCalledWith({ atmosphereDensityScale: 1.1 })
+  expect(mount(defaultSimConfig(), makeCallbacks()).element.textContent).not.toContain('大气密度偏差')
 })

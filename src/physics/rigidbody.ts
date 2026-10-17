@@ -20,9 +20,11 @@ import type { DerivativeFn } from '@/core/integrator'
 import { V, Q, clamp } from '@/core/math'
 import { engineThrust, engineIsp, massFlowRate, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
 import { rcsMassFlowRate } from '@/vehicle/rcs'
+import { stagnationHeatFlux } from './heating'
 import { G0 } from '@/core/constants'
 import { launchSiteFor } from '@/core/sites'
 import {
+  enuVectorToEci,
   altitudeOf,
   localUp,
   siteEciPosition,
@@ -209,7 +211,7 @@ function computeThrust(
 function stateDynamics(state: VehicleState, actuator: ActuatorState, config: SimConfig) {
   const spec = vehicleSpec(config.vehicle)
   const altitude = altitudeOf(state.r)
-  const atmosphere = atmosphereAt(altitude)
+  const atmosphere = atmosphereAt(altitude, config.atmosphereDensityScale ?? 1)
   const massProps = massProperties(state.mProp, config, state.phase)
 
   const gravityForce = V.scale(gravityAcceleration(state.r, config.j2Enabled), massProps.mass)
@@ -239,6 +241,7 @@ function stateDynamics(state: VehicleState, actuator: ActuatorState, config: Sim
     q: state.q,
     atmosphere,
     gridfinDeflections: actuator.gridfinActual,
+    flapActual: actuator.flapActual,
     gridfinDeployRatio: actuator.gridfinDeployRatio,
     legDeployRatio: actuator.legDeployRatio,
     massProps,
@@ -256,6 +259,7 @@ function stateDynamics(state: VehicleState, actuator: ActuatorState, config: Sim
     dmProp,
     dmRcs,
     nonGravityForce,
+    vAir,
     altitude,
     atmosphere,
     massProps,
@@ -291,7 +295,7 @@ export function deriveState(
   config: SimConfig,
   targetSite: GeodeticSite,
 ): DerivedState {
-  const { altitude, atmosphere, massProps, aero, nonGravityForce } = stateDynamics(state, actuator, config)
+  const { altitude, atmosphere, massProps, aero, nonGravityForce, vAir } = stateDynamics(state, actuator, config)
 
   const groundVelocityEci = airRelativeVelocity(state.r, state.v, V.zero())
   const up = localUp(state.r)
@@ -327,6 +331,11 @@ export function deriveState(
   const enuVelocity = eciVectorToEnu(groundVelocityEci, targetSite, state.t)
 
   return {
+    ...(config.vehicle === 'STARSHIP' ? {
+      heatFlux: stagnationHeatFlux(atmosphere.density, V.length(vAir)),
+      heatLoad: 0,
+      gLoad: V.length(nonGravityForce) / massProps.mass / G0,
+    } : {}),
     altitude,
     // 塔臂捕获的目标站点高程就是捕获面海拔（core/sites.ts），终末高度量到捕获面；
     // 其余任务沿用海拔，见 DerivedState.terminalHeight 的注释
@@ -339,6 +348,7 @@ export function deriveState(
     dynamicPressure: aero.dynamicPressure,
     axialAccel,
     aoa: aero.aoa,
+    ...(aero.bodyAirflow ? { bodyAirflow: aero.bodyAirflow, beta: aero.beta, windwardSign: aero.windwardSign } : {}),
     mass: massProps.mass,
     airDensity: atmosphere.density,
     pitch,
@@ -346,6 +356,11 @@ export function deriveState(
     roll,
     enuPosition,
     enuVelocity,
+    ...(config.vehicle === 'STARSHIP' ? { targetEnuFrame: {
+      nose: eciVectorToEnu(xAxisEci, targetSite, state.t),
+      belly: eciVectorToEnu(bodyZEci, targetSite, state.t),
+      up: eciVectorToEnu(up, targetSite, state.t),
+    } } : {}),
     // 直接复用 stateDynamics 已算好的质量特性，不重算——重算会与力矩计算用的
     // massProps 口径不一致，这正是 comOffset/inertia 曾经缺失时的债务成因。
     comOffset: massProps.comOffset,
@@ -379,6 +394,28 @@ export function makeDerivativeFn(actuator: ActuatorState, config: SimConfig): De
 /** 构造发射台上的初始状态：静止、竖直、满推进剂。 */
 export function createInitialState(config: SimConfig): VehicleState {
   const spec = vehicleSpec(config.vehicle)
+  if (config.vehicle === 'STARSHIP') {
+    if (config.recoveryMode !== 'TOWER_CATCH' || !config.entryInterface) throw new Error('飞船需要塔臂捕获任务与 EI 初态')
+    const ei = config.entryInterface
+    const site = { name: '再入界面', latitude: ei.latitude, longitude: ei.longitude, elevation: ei.altitude }
+    const r = siteEciPosition(site, 0)
+    const direction = (elevation: number) => enuVectorToEci({
+      x: Math.cos(elevation) * Math.sin(ei.heading),
+      y: Math.cos(elevation) * Math.cos(ei.heading),
+      z: Math.sin(elevation),
+    }, site, 0)
+    const v = V.scale(direction(ei.flightPathAngle), ei.speed)
+    // 速度和航迹角属于惯性系；攻角与迎风面按扣除大气自转后的来流定义。
+    const airflow = V.normalize(airRelativeVelocity(r, v, V.zero()))
+    const liftUp = V.normalize(V.rejectFrom(localUp(r), airflow))
+    const axis = V.add(V.scale(airflow, Math.cos(ei.angleOfAttack)), V.scale(liftUp, Math.sin(ei.angleOfAttack)))
+    const windward = V.normalize(V.rejectFrom(airflow, axis))
+    const aligned = Q.fromVectors(X_AXIS, axis)
+    const z = Q.rotate(aligned, { x: 0, y: 0, z: 1 })
+    const roll = Math.atan2(V.dot(axis, V.cross(z, windward)), V.dot(z, windward))
+    const q = Q.multiply(Q.fromAxisAngle(axis, roll), aligned)
+    return { t: 0, r, v, q, w: V.zero(), mProp: spec.propellantMass, mRcs: spec.rcs.propellantMass, phase: 'HYPERSONIC_ENTRY' }
+  }
   const site = launchSiteFor(config)
   const t = 0
   const r = siteEciPosition(site, t)

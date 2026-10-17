@@ -284,3 +284,15 @@ describe('状态条', () => {
     expect(badge.textContent).toBe('待发射')
   })
 })
+
+it('飞船热流、热载和总过载使用独立单位显示，旧箭型隐藏', () => {
+  const panel = createTelemetryPanel()
+  panel.update(makeVehicleState(), makeDerivedState({ heatFlux: 250000, heatLoad: 12500000, gLoad: 2.4 }))
+  expect(readRowValue(panel.element, '驻点热流')).toBe('250.00')
+  expect(readRowValue(panel.element, '累计热载')).toBe('12.500')
+  expect(readRowValue(panel.element, '非引力过载')).toBe('2.40')
+  const row = Array.from(panel.element.querySelectorAll('.ui-row')).find((item) => item.textContent?.includes('驻点热流'))!
+  expect(row.parentElement!.hidden).toBe(false)
+  panel.update(makeVehicleState(), makeDerivedState())
+  expect(row.parentElement!.hidden).toBe(true)
+})

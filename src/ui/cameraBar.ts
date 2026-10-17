@@ -19,7 +19,7 @@ export interface CameraBarPanel {
   setMode(mode: CameraMode): void
 }
 
-/** 五个机位的按键顺序与文案；hint 对应 ui/index.ts 里接的数字快捷键 1~5。 */
+/** 机位按键顺序与文案；hint 对应 ui/index.ts 的数字快捷键。 */
 const CAMERA_BUTTONS: ReadonlyArray<{ mode: CameraMode; label: string; hint: string }> = [
   { mode: 'CHASE', label: '跟随', hint: '1' },
   { mode: 'ONBOARD', label: '箭载', hint: '2' },
@@ -28,6 +28,7 @@ const CAMERA_BUTTONS: ReadonlyArray<{ mode: CameraMode; label: string; hint: str
   { mode: 'SPLIT', label: '分屏', hint: '5' },
   // 星舰基地的塔顶机位；没有塔的布景（卡纳维拉尔角）选它回落到地面机位
   { mode: 'TOWER', label: '塔顶', hint: '6' },
+  { mode: 'ENTRY', label: '再入', hint: '7' },
 ]
 
 function el<K extends keyof HTMLElementTagNameMap>(

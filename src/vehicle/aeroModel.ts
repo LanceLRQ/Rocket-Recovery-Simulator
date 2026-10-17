@@ -18,7 +18,7 @@
  */
 
 import type { Vec3 } from '@/types'
-import { V } from '@/core/math'
+import { V, Q, clamp, smoothstep } from '@/core/math'
 import { centerOfPressureRatio, normalForceCoefficient, type VehicleSpec } from './spec'
 
 /** 箭体 +X 轴，即箭体纵轴在 BODY 系下的固定表示。 */
@@ -155,3 +155,64 @@ export function gridfinDeflectionsForMoment(
   return out
 }
 
+
+/** 飞船在 XZ 平面上的不折叠攻角；z 符号区分瓦面 / 背风面。 */
+export function starshipAirAngles(airflow: Vec3) {
+  return {
+    aoa: Math.atan2(Math.abs(airflow.z), airflow.x),
+    beta: Math.atan2(airflow.y, Math.hypot(airflow.x, airflow.z)),
+    windwardSign: airflow.z < 0 ? -1 : 1,
+  }
+}
+
+/** Allen–Perkins 横流项，Mach 2..5 平滑接改进牛顿流 [近似]。 */
+export function starshipNormalCoefficient(alpha: number, mach: number): number {
+  const cdc = 1.2 + (1.84 - 1.2) * smoothstep(2, 5, mach)
+  return Math.sin(2 * alpha) * Math.cos(alpha / 2) + .65 * cdc * (468 / 63.6) * Math.sin(alpha) ** 2
+}
+
+/** 飞船机身与四片真实平板的唯一正向模型，全部力均反抗局部来流。 */
+export function starshipAero(
+  spec: VehicleSpec, airflow: Vec3, mach: number, dynamicPressure: number,
+  comOffset: number, angles: [number, number, number, number],
+) {
+  const direction = V.normalize(airflow)
+  // 横流平面上的总夹角用于轴对称机身，显示攻角仍按 XZ 平面定义。
+  const alpha = Math.atan2(Math.hypot(direction.y, direction.z), direction.x)
+  const normal = V.scale(V.normalize({ x: 0, y: direction.y, z: direction.z }),
+    -starshipNormalCoefficient(alpha, mach) * dynamicPressure * spec.refArea)
+  const axial = { x: -Math.sign(direction.x) * 2 * direction.x ** 2 * dynamicPressure * spec.refArea, y: 0, z: 0 }
+  const bodyForce = V.add(axial, normal)
+  const bodyMoment = V.cross(aeroLeverArm(spec, mach, comOffset), normal)
+  let flapForce = V.zero()
+  let flapMoment = V.zero()
+  for (let i = 0; i < 4; i++) {
+    const front = i < 2
+    const side = i % 2 === 0 ? 1 : -1
+    const x0 = front ? 43.5 : 1.5
+    const x1 = front ? 51 : 13.5
+    // 与外观相同的卵形鼻锥与沿表面铰线；BODY +Y 与渲染 +X 相反。
+    const radius = (x: number) => x <= 39.5 ? 4.5 : Math.max(.45, 4.5 * Math.sqrt(Math.max(0, 1 - ((x - 39.5) / 12.5) ** 2)))
+    const r0 = radius(x0)
+    const r1 = radius(x1)
+    const hinge = V.normalize({ x: x1 - x0, y: -side * (r1 - r0), z: 0 })
+    const rotation = Q.fromAxisAngle(hinge, side * (Math.PI / 2 - clamp(angles[i]!, 0, Math.PI / 2)))
+    const normalPlate = Q.rotate(rotation, { x: 0, y: 0, z: 1 })
+    // 梯形真实面积中心：沿轴线积分外伸宽度，包含鼻锥根部倾斜。
+    const width0 = front ? 3.4 : 4.6
+    const width1 = front ? 2 : 3.8
+    const widthMean = (width0 + width1) / 2
+    const t = (width0 / 2 + (width1 - width0) / 3) / widthMean
+    const outward = (width0 ** 2 + width0 * width1 + width1 ** 2) / (6 * widthMean)
+    const center = V.add({ x: (x0 + x1) / 2 - comOffset, y: -side * (r0 + r1) / 2, z: 0 },
+      Q.rotate(rotation, { x: (x1 - x0) * (t - .5), y: -side * ((r1 - r0) * (t - .5) + outward), z: 0 }))
+    const incidence = V.dot(direction, normalPlate)
+    const hypersonic = smoothstep(2, 5, mach)
+    const coefficient = (1 - hypersonic) * 1.2 * incidence + hypersonic * 2 * incidence * Math.abs(incidence)
+    const area = front ? (spec.flaps?.frontArea ?? 0) : (spec.flaps?.aftArea ?? 0)
+    const force = V.scale(normalPlate, -dynamicPressure * area * coefficient)
+    flapForce = V.add(flapForce, force)
+    flapMoment = V.add(flapMoment, V.cross(center, force))
+  }
+  return { forceBody: V.add(bodyForce, flapForce), moment: V.add(bodyMoment, flapMoment), bodyMoment, flapMoment, flapForce }
+}

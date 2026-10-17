@@ -58,7 +58,7 @@ function temperatureAndPressure(
  * 给定海拔的大气状态。
  * 实现要求：0/11/20/32/47/51/71 km 各分层边界处与 US1976 标准表的偏差小于 0.5%。
  */
-export function atmosphereAt(altitude: number): AtmosphereState {
+export function atmosphereAt(altitude: number, densityScale = 1): AtmosphereState {
   // ceiling 是几何高度上界，钳位必须在几何高度域做；分层查表与气压公式
   // 则要用位势高度（见 geopotentialAltitude 注释），两者不能混用同一个量。
   const clampedAltitude = Math.min(altitude, ATMOSPHERE.ceiling)
@@ -78,6 +78,11 @@ export function atmosphereAt(altitude: number): AtmosphereState {
     finalPressure = pressure * decay
   }
 
+  if (!Number.isFinite(densityScale) || densityScale <= 0) densityScale = 1
+  if (densityScale !== 1) {
+    density *= densityScale
+    finalPressure *= densityScale
+  }
   const speedOfSound = Math.sqrt(ATMOSPHERE.gamma * ATMOSPHERE.gasConstant * temperature)
   return { density, pressure: finalPressure, temperature, speedOfSound }
 }

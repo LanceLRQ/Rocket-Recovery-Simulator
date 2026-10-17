@@ -223,6 +223,7 @@ export function defaultSimConfig(): SimConfig {
     throttleMin: FALCON9_SPEC.engine.throttleMin,
     dryMass: FALCON9_SPEC.dryMass,
     thrustScale: 1.0,
+    atmosphereDensityScale: 1,
     windEnabled: false,
     windSpeed: 0,
     // 1.0 = 制导装订的风廓线与真值一致。鲁棒性验收要显式改成非 1.0，

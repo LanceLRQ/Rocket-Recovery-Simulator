@@ -234,6 +234,7 @@ function formatTimestampForFilename(iso: string): string {
 const EXPORT_VEHICLE_PREFIX: Record<SimConfig['vehicle'], string> = {
   FALCON9: 'falcon9',
   SUPER_HEAVY: 'superheavy',
+  STARSHIP: 'starship',
 }
 
 /** 建议文件名，如 falcon9-ASDS-T569s-20260826-161559Z。不含扩展名。 */

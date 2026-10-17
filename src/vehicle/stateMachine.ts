@@ -258,9 +258,24 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
         state.phase !== 'CATCH' &&
         state.phase !== 'FAILED'
       ) {
+        if (config.vehicle === 'STARSHIP') return goTo('FAILED', 'Ballistic Ground Impact')
         return goTo('TOUCHDOWN', `Touchdown - ${evaluateTouchdown(vehicleSpec(config.vehicle), state, derived)}`)
       }
 
+      if (config.vehicle === 'STARSHIP') {
+        switch (state.phase) {
+          case 'HYPERSONIC_ENTRY':
+            if (derived.mach <= 3 || derived.altitude < 30_000) return goTo('BELLY_FLOP', 'Belly Flop')
+            break
+          case 'BELLY_FLOP':
+            if (derived.altitude < 1_000) return goTo('LANDING_FLIP', 'Landing Flip')
+            break
+          case 'LANDING_FLIP':
+            if (elapsed >= 5) return goTo('LANDING_BURN', 'Landing Burn (无制导)')
+            break
+        }
+        return { phase: state.phase, events }
+      }
       if (config.vehicle === 'SUPER_HEAVY') {
         const next = superHeavyTransition(state, derived, elapsed, config, options, goTo)
         return next ?? { phase: state.phase, events }

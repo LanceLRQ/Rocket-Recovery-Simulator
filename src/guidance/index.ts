@@ -11,6 +11,7 @@ import type { DerivedState, GuidanceCommand, GuidanceDebug, Phase, Quat, Vehicle
 import { EARTH } from '@/core/constants'
 import { Q, V } from '@/core/math'
 import { vehicleSpec } from '@/vehicle/spec'
+import { computeOpenEntry } from './entryGuidance'
 import { createAeroDescentGuidance } from './aeroDescent'
 import { createAscentGuidance } from './ascent'
 import { createBoostbackGuidance } from './boostback'
@@ -159,6 +160,10 @@ export function createGuidance(ctx: GuidanceContext): Guidance {
   const landing = createLandingGuidance(ctx)
 
   function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
+    if (ctx.config.vehicle === 'STARSHIP') {
+      return state.phase === 'HYPERSONIC_ENTRY' ? computeOpenEntry(state, derived)
+        : { ...idleCommand(state.phase, state, '飞船后段制导待实现'), qCmd: state.q }
+    }
     switch (state.phase) {
       case 'LIFTOFF':
       case 'PITCH_KICK':
@@ -180,6 +185,9 @@ export function createGuidance(ctx: GuidanceContext): Guidance {
       case 'LEG_DEPLOY':
         return landing.compute(state, derived)
 
+      case 'HYPERSONIC_ENTRY':
+      case 'BELLY_FLOP':
+      case 'LANDING_FLIP':
       case 'PRELAUNCH':
         return idleCommand(state.phase, state, '待发射，箭体锁定竖直')
 

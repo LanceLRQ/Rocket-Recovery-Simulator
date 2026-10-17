@@ -111,6 +111,7 @@ export interface UiRoot {
 /** 左上角任务名，随箭型切换 */
 const TASK_NAMES: Record<SimConfig['vehicle'], string> = {
   FALCON9: 'FALCON 9 · BOOSTER RECOVERY',
+  STARSHIP: 'STARSHIP · TOWER CATCH',
   SUPER_HEAVY: 'SUPER HEAVY · TOWER CATCH',
 }
 
@@ -228,6 +229,7 @@ export function createUi(
     '4': 'ORBIT',
     '5': 'SPLIT',
     '6': 'TOWER',
+    '7': 'ENTRY',
   }
 
   // ---- 弧形事件轴（B） ----

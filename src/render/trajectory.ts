@@ -42,9 +42,12 @@ export function trajectoryColorBucket(phase: Phase): TrajectoryColorBucket {
     case 'BOOSTBACK':
     case 'COAST':
       return 'coast'
+    case 'HYPERSONIC_ENTRY':
+    case 'BELLY_FLOP':
     case 'ENTRY_BURN':
     case 'AERO_DESCENT':
       return 'reentry'
+    case 'LANDING_FLIP':
     case 'LANDING_BURN':
     case 'LEG_DEPLOY':
     case 'TOUCHDOWN':

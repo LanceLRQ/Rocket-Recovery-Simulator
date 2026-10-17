@@ -14,6 +14,8 @@ import type { Quat, AtmosphereState, MassProperties, Vec3 } from '@/types'
 import { V, Q } from '@/core/math'
 import { dragCoefficient, type VehicleSpec } from '@/vehicle/spec'
 import {
+  starshipAero,
+  starshipAirAngles,
   X_AXIS,
   aeroLeverArm,
   angleOfAttackFromBodyAirflow,
@@ -39,11 +41,17 @@ export interface AeroInput {
   gridfinDeployRatio: number
   /** 着陆腿展开比例 [0,1]，影响阻力系数 */
   legDeployRatio: number
+  /** 飞船四片襟翼实际角度 */
+  flapActual?: [number, number, number, number]
   /** 当前质量特性，力矩计算需要质心位置 */
   massProps: MassProperties
 }
 
 export interface AeroResult {
+  /** 飞船 BODY 来流与不折叠攻角的附加信息 */
+  bodyAirflow?: Vec3
+  beta?: number
+  windwardSign?: number
   /** 气动合力 (N，ECI 系) */
   force: Vec3
   /** 气动合力矩 (N·m，BODY 系)，含箭体压心力矩与栅格翼控制力矩 */
@@ -70,6 +78,13 @@ export function aerodynamics(input: AeroInput): AeroResult {
   const vAirBody = Q.rotateInverse(q, vAir)
 
   const aoa = angleOfAttackFromBodyAirflow(vAirBody)
+
+  if (spec.flaps) {
+    const result = starshipAero(spec, vAirBody, mach, dynamicPressure, massProps.comOffset,
+      input.flapActual ?? [0, 0, 0, 0])
+    return { force: Q.rotate(q, result.forceBody), moment: result.moment, mach, dynamicPressure,
+      bodyAirflow: vAirBody, ...starshipAirAngles(vAirBody) }
+  }
 
   const legDrag = legDeployRatio * spec.landingLegs.extraDragCoefficient
   const cdTotal = dragCoefficient(spec, mach) + legDrag
@@ -109,9 +124,9 @@ function gridfinDragArea(spec: VehicleSpec): number {
  * suicide burn 点火判据与落点预报每周期要跑数百步积分，用不起完整的
  * 姿态相关气动计算，这里按零攻角的纯轴向阻力估算。
  */
-export function dragAcceleration(spec: VehicleSpec, altitude: number, speed: number, mass: number): number {
+export function dragAcceleration(spec: VehicleSpec, altitude: number, speed: number, mass: number, densityScale = 1): number {
   if (mass <= 0 || speed <= 0) return 0
-  const atmosphere = atmosphereAt(altitude)
+  const atmosphere = atmosphereAt(altitude, densityScale)
   const mach = atmosphere.speedOfSound > 0 ? speed / atmosphere.speedOfSound : 0
   const dynamicPressure = 0.5 * atmosphere.density * speed * speed
   const dragForce = dragCoefficient(spec, mach) * dynamicPressure * spec.refArea

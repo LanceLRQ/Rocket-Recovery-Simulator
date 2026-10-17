@@ -13,6 +13,7 @@ import type {
   VehicleState,
 } from '@/types'
 import { DEG } from '@/core/math'
+import { TIMING } from '@/core/constants'
 import { computeAttitudeTorque } from './attitude'
 import { allocateControl } from './allocation'
 import { computeThrottle } from './throttle'
@@ -132,7 +133,8 @@ export function createController(config: SimConfig): Controller {
     cmd: GuidanceCommand,
     actuator: ActuatorState,
   ): ActuatorCommand {
-    const slew =
+    // 飞船再入的缓变姿态使用小误差线性限速，避免标准 PD 驱动襟翼往复饱和。
+    const slew = config.vehicle === 'STARSHIP' ? { omegaMax: 2 * DEG, linearGain: 0.5 } :
       config.vehicle === 'SUPER_HEAVY' && cmd.phase === 'LANDING_BURN'
         ? SUPER_HEAVY_LANDING_SLEW[cmd.engineCount > spec.engineUsage.landingLow ? 'high' : 'low']
         : undefined
@@ -155,6 +157,7 @@ export function createController(config: SimConfig): Controller {
 
     const allocation = allocateControl({
       spec,
+      ...(spec.flaps ? { bodyAirflow: derived.bodyAirflow, mach: derived.mach, flapActual: actuator.flapActual, flapDt: TIMING.physicsDt } : {}),
       angularAccelCmd: attitude.angularAccelCmd,
       comOffset: derived.comOffset,
       inertia: derived.inertia,
@@ -183,6 +186,7 @@ export function createController(config: SimConfig): Controller {
       gimbalPitch: allocation.gimbalPitch,
       gimbalYaw: allocation.gimbalYaw,
       gridfin: gridfinDeployed ? combineGridfinCommand(spec, allocation.gridfin, cmd.gridfinCmd) : allocation.gridfin,
+      ...(allocation.flap ? { flap: allocation.flap } : {}),
       rcsTorque: allocation.rcsTorque,
       // 与传给 allocateControl 的 gridfinDeployed 同源：级间分离后即展开。
       deployGridfins: gridfinDeployed,

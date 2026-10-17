@@ -258,6 +258,8 @@ export function createChartsPanel(): ChartsPanel {
   const speedAltitudeChart = createMiniChart('速度-高度（叠加 suicide burn 边界）')
   const throttleChart = createMiniChart('节流历史')
   const dynamicPressureChart = createMiniChart('动压 q̄')
+  const heatFluxChart = createMiniChart('驻点热流（kW/m²，仅遥测）')
+  const gLoadChart = createMiniChart('非引力过载（g）')
 
   grid.appendChild(altitudeChart.wrap)
   grid.appendChild(speedAltitudeChart.wrap)
@@ -398,7 +400,39 @@ export function createChartsPanel(): ChartsPanel {
     drawAxisLabels(ctx, plotLeft, plotTop, plotHeight, qMin, qMax, (v) => `${Math.round(v)}kPa`)
   }
 
+  function drawEntryChart(chart: MiniChart, samples: readonly TelemetrySample[], field: 'heatFlux' | 'gLoad'): void {
+    const ctx = chart.canvas.getContext('2d')
+    if (!ctx || samples.length === 0) return
+    const { width, height } = syncCanvasSize(chart.canvas, ctx)
+    const { plotLeft, plotTop, plotWidth, plotHeight } = clearAndFrame(ctx, width, height)
+    const divisor = field === 'heatFlux' ? 1000 : 1
+    const values = samples.map((sample) => (sample.derived[field] ?? 0) / divisor)
+    const [tMin, tMax] = niceDomain(samples[0]!.t, samples[samples.length - 1]!.t)
+    const [yMin, yMax] = niceDomain(0, Math.max(...values))
+    const scaleX = makeScale(tMin, tMax, plotLeft, plotLeft + plotWidth)
+    const scaleY = makeScale(yMin, yMax, plotTop + plotHeight, plotTop)
+    drawPolyline(ctx, samples.map((sample, i) => ({ x: scaleX(sample.t), y: scaleY(values[i]!) })), '#ffffff')
+    const peak = Math.max(...values)
+    const peakIndex = values.indexOf(peak)
+    ctx.save()
+    ctx.fillStyle = '#ff8a1e'
+    ctx.font = '9px monospace'
+    ctx.textAlign = 'right'
+    ctx.fillText(`峰值 ${peak.toFixed(2)} ${field === 'heatFlux' ? 'kW/m²' : 'g'} · ${samples[peakIndex]!.t.toFixed(1)}s`, plotLeft + plotWidth, plotTop + 9)
+    ctx.beginPath()
+    ctx.arc(scaleX(samples[peakIndex]!.t), scaleY(peak), 2.5, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+    drawAxisLabels(ctx, plotLeft, plotTop, plotHeight, yMin, yMax, (value) => value.toFixed(1))
+  }
+
   function update(view: TelemetryView, landingEngineCount: 1 | 3, spec: VehicleSpec): void {
+    const isShip = spec.id === 'STARSHIP'
+    if (isShip && !heatFluxChart.wrap.parentElement) grid.append(heatFluxChart.wrap, gLoadChart.wrap)
+    if (!isShip) {
+      heatFluxChart.wrap.remove()
+      gLoadChart.wrap.remove()
+    }
     frame++
     if (frame % REDRAW_INTERVAL !== 1) return
 
@@ -410,6 +444,10 @@ export function createChartsPanel(): ChartsPanel {
     drawSpeedAltitudeChart(samples, landingEngineCount, spec)
     drawThrottleChart(samples, spec)
     drawDynamicPressureChart(samples)
+    if (isShip) {
+      drawEntryChart(heatFluxChart, samples, 'heatFlux')
+      drawEntryChart(gLoadChart, samples, 'gLoad')
+    }
   }
 
   function dispose(): void {

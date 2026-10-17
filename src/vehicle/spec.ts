@@ -13,6 +13,7 @@ import type { VehicleId } from '@/types'
 import { G0, ATMOSPHERE } from '@/core/constants'
 import { interpolateTable } from '@/core/math'
 import { FALCON9_SPEC } from './falcon9'
+import { STARSHIP_SPEC } from './starship'
 import { SUPER_HEAVY_SPEC } from './superHeavy'
 
 export interface EngineSpec {
@@ -164,6 +165,8 @@ export interface VehicleSpec {
    */
   engineLayout: readonly { radius: number; count: number }[]
   gridFin: GridFinSpec
+  /** 飞船四片襟翼的作动速率与单片面积，均为工程近似。 */
+  flaps?: { rate: number; frontArea: number; aftArea: number }
   rcs: RcsSpec
   landingLegs: LandingLegSpec
   upperStage: UpperStageSpec
@@ -175,6 +178,7 @@ export interface VehicleSpec {
 }
 
 const SPECS: Record<VehicleId, VehicleSpec> = {
+  STARSHIP: STARSHIP_SPEC,
   FALCON9: FALCON9_SPEC,
   SUPER_HEAVY: SUPER_HEAVY_SPEC,
 }

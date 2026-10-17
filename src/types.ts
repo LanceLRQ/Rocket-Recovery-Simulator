@@ -52,6 +52,9 @@ export type Phase =
   | 'COAST'
   | 'ENTRY_BURN'
   | 'AERO_DESCENT'
+  | 'HYPERSONIC_ENTRY'
+  | 'BELLY_FLOP'
+  | 'LANDING_FLIP'
   | 'LANDING_BURN'
   | 'LEG_DEPLOY'
   | 'TOUCHDOWN'
@@ -73,6 +76,9 @@ export const PHASES: readonly Phase[] = [
   'COAST',
   'ENTRY_BURN',
   'AERO_DESCENT',
+  'HYPERSONIC_ENTRY',
+  'BELLY_FLOP',
+  'LANDING_FLIP',
   'LANDING_BURN',
   'LEG_DEPLOY',
   'TOUCHDOWN',
@@ -84,13 +90,13 @@ export const PHASES: readonly Phase[] = [
 export type RecoveryMode = 'RTLS' | 'ASDS' | 'TOWER_CATCH'
 
 /** 箭型。参数见 `vehicle/spec.ts::vehicleSpec`。 */
-export type VehicleId = 'FALCON9' | 'SUPER_HEAVY'
+export type VehicleId = 'FALCON9' | 'SUPER_HEAVY' | 'STARSHIP'
 
 /**
  * 任务 = 箭型 + 回收方式（docs/13 §4.1）。UI 只暴露这几个组合，默认配置见
  * `vehicle/missions.ts::missionConfig`。
  */
-export type MissionId = 'F9_RTLS' | 'F9_ASDS' | 'SH_CATCH'
+export type MissionId = 'F9_RTLS' | 'F9_ASDS' | 'SH_CATCH' | 'SHIP_CATCH'
 
 /**
  * 点火台数，0 表示关机。合法取值随箭型而定（`VehicleSpec.engineCounts`），
@@ -161,6 +167,16 @@ export interface VehicleState {
  * 制导与 UI 都消费这里的数据，避免各自重复推导。
  */
 export interface DerivedState {
+  /** 飞船驻点热流 (W/m²)，仅遥测，不参与失效判决。 */
+  heatFlux?: number
+  /** 从本次 EI 初态开始积分的累计热载 (J/m²)。 */
+  heatLoad?: number
+  /** 非引力比力的模 (g)，包含推力与气动力。 */
+  gLoad?: number
+  /** 飞船的 BODY 相对大气速度，供共享气动模型与控制分配使用。 */
+  bodyAirflow?: Vec3
+  beta?: number
+  windwardSign?: number
   /** 海拔高度 (m) */
   altitude: number
   /**
@@ -212,6 +228,8 @@ export interface DerivedState {
   enuPosition: Vec3
   /** 相对目标着陆点的 ENU 速度 (m/s)，分量语义同 enuPosition。 */
   enuVelocity: Vec3
+  /** 飞船真实姿态的目标站点 ENU 表示；演示数据与其他箭型省略。 */
+  targetEnuFrame?: { nose: Vec3; belly: Vec3; up: Vec3 }
   /**
    * 质心距箭底的距离 (m)。
    *
@@ -300,6 +318,8 @@ export interface ActuatorCommand {
   gimbalYaw: number
   /** 4 片栅格翼偏角指令 (rad) */
   gridfin: [number, number, number, number]
+  /** 飞船襟翼目标角 [0, π/2]，经真实速率限幅后参与物理。 */
+  flap?: [number, number, number, number]
   /** RCS 期望力矩（体系，N·m） */
   rcsTorque: Vec3
   /** 栅格翼展开指令。级间分离后置真，与 deployLegs 同构 */
@@ -452,6 +472,16 @@ export interface CatchMechanismState {
 
 /** 仿真配置，全部由参数面板开放调节。 */
 export interface SimConfig {
+  /** EI 初态，角度为 rad，经纬度为度（docs/13 §8.1）。 */
+  entryInterface?: {
+    latitude: number
+    longitude: number
+    altitude: number
+    speed: number
+    flightPathAngle: number
+    heading: number
+    angleOfAttack: number
+  }
   /** 箭型 */
   vehicle: VehicleId
   /** 回收剖面 */
@@ -464,6 +494,8 @@ export interface SimConfig {
   dryMass: number
   /** 推力偏差系数，用于鲁棒性测试，标称 1.0 */
   thrustScale: number
+  /** 大气密度与压强倍率，缺省 1，兼容旧配置。 */
+  atmosphereDensityScale?: number
   /** 是否启用风场扰动 */
   windEnabled: boolean
   /** 地面风速 (m/s)。这是**真值**，物理层直接消费 */

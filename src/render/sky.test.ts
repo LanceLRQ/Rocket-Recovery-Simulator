@@ -4,7 +4,10 @@
 // 顶部说明）。WebGL 渲染结果不在单测范围内——ShaderMaterial 的正确性靠
 // tsc 类型检查 + 手工验收（见交付报告）。
 import { describe, expect, it } from 'vitest'
+import * as THREE from 'three'
+import { EARTH } from '@/core/constants'
 import {
+  SkyAtmosphere,
   SKY_FRAGMENT_SHADER,
   atmosphereDensityFactor,
   glowVisibility,
@@ -175,4 +178,23 @@ describe('starVisibility', () => {
     expect(b).toBeGreaterThanOrEqual(a)
     expect(c).toBeGreaterThanOrEqual(b)
   })
+})
+
+
+it('逐视口恢复相机全局高度，辉光视点转换到当前渲染原点', () => {
+  const sky = new SkyAtmosphere()
+  const camera = new THREE.PerspectiveCamera()
+  const dome = sky.object.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+  const glow = sky.object.children[1] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+  camera.position.set(5e6, 120e3, 0)
+  sky.update(camera, true)
+  const expectedAltitude = Math.hypot(5e6, EARTH.equatorialRadius + 120e3) - EARTH.equatorialRadius
+  expect(dome.material.uniforms.uAltitude!.value).toBeCloseTo(expectedAltitude, 6)
+  sky.setWorldOffset(camera.position)
+  expect((glow.material.uniforms.uCameraPosition!.value as THREE.Vector3).length()).toBe(0)
+  camera.position.set(100, 12, 50)
+  sky.update(camera)
+  expect(dome.material.uniforms.uAltitude!.value).toBe(12)
+  expect(glow.material.uniforms.uCameraPosition!.value).toEqual(camera.position)
+  sky.dispose()
 })

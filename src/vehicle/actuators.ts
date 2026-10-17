@@ -6,13 +6,15 @@
 
 import type { ActuatorCommand, ActuatorState, SimConfig } from '@/types'
 import { clamp } from '@/core/math'
-import { vehicleSpec } from './spec'
+import { vehicleSpec, type VehicleSpec } from './spec'
+import { updateFlaps } from './flap'
 import { updateEngine } from './engine'
 import { updateGridFin } from './gridfin'
 import { updateRcs } from './rcs'
 
-export function createActuatorState(): ActuatorState {
+export function createActuatorState(spec?: VehicleSpec): ActuatorState {
   return {
+    ...(spec?.flaps ? { flapActual: [Math.PI/4, Math.PI/4, Math.PI/4, Math.PI/4] as [number, number, number, number] } : {}),
     throttleActual: 0,
     enginesFiring: 0,
     gimbalPitch: 0,
@@ -71,6 +73,7 @@ export function updateActuator(
   )
 
   return {
+    ...(spec.flaps && current.flapActual ? { flapActual: updateFlaps(current.flapActual, cmd.flap ?? current.flapActual, dt, spec) } : {}),
     throttleActual: engine.throttleActual,
     enginesFiring: engine.enginesFiring,
     gimbalPitch: engine.gimbalPitch,

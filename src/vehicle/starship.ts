@@ -1,0 +1,51 @@
+/** 飞船 V3：docs/13 §3.3、§8.1、§8.9（2026-10）。未公开几何与作动参数均为近似。 */
+import type { SimConfig } from '@/types'
+import type { VehicleSpec } from './spec'
+import { DEG } from '@/core/math'
+import { SUPER_HEAVY_SPEC, superHeavyCatchConfig } from './superHeavy'
+
+export const STARSHIP_SPEC: VehicleSpec = {
+  id: 'STARSHIP',
+  totalLength: 52,
+  length: 52,
+  diameter: 9,
+  refArea: 63.6,
+  propellantMass: 20_000,
+  dryMass: 120_000,
+  tank: { bottomOffset: 38, lengthRatio: 0.15 },
+  // 仅三台海平面 Raptor 参与动力学；RVac 只用于外观和示意图。
+  engine: { ...SUPER_HEAVY_SPEC.engine, count: 3, gimballedCount: 3 },
+  engineCounts: [3, 1],
+  engineUsage: { ascent: 3, flip: 3, boostback: 3, entry: 3, landingLow: 1, landingHigh: 3 },
+  engineLayout: [{ radius: 0.35, count: 3 }, { radius: 1, count: 3 }],
+  gridFin: { ...SUPER_HEAVY_SPEC.gridFin, count: 0, area: 0, azimuths: [] },
+  flaps: { rate: 20 * DEG, frontArea: 18, aftArea: 35 },
+  // RCS 储量沿用超重的 2,000 kg [近似]，不计入现有质量模型。
+  rcs: { ...SUPER_HEAVY_SPEC.rcs, thrustPerCluster: 3_000, propellantMass: 2_000, armFromCoM: 20 },
+  landingLegs: { ...SUPER_HEAVY_SPEC.landingLegs },
+  upperStage: { thrustVacuum: 0, ispVacuum: 0, propellantMass: 0, dryMass: 0 },
+  payloadMass: 0,
+  // 压心取 0.52L [近似、无实测]：头部 20 t 推进剂下保留腹部朝下的襟翼配平裕度。
+  aero: { cdMach: [0, 30], cdValue: [0, 0], xcpMach: [0, 30], xcpRatio: [0.52, 0.52] },
+  catchPinHeight: 42,
+}
+
+export function starshipCatchConfig(): SimConfig {
+  // 真实开环 6DoF 预解：目标为 Mach3/30km 交接点地面投影，非最终捕获点。
+  return {
+    ...superHeavyCatchConfig(),
+    vehicle: 'STARSHIP',
+    dryMass: STARSHIP_SPEC.dryMass,
+    payloadMass: 0,
+    landingEngineCount: 1,
+    entryInterface: {
+      latitude: 38.45808946764046,
+      longitude: -146.28558479477022,
+      altitude: 120_000,
+      speed: 7_800,
+      flightPathAngle: -1 * DEG,
+      heading: 90 * DEG,
+      angleOfAttack: 70 * DEG,
+    },
+  }
+}
