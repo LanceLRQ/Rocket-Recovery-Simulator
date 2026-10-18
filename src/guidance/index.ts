@@ -157,7 +157,7 @@ function hotStagingCommand(state: VehicleState, engineCount: number, throttleMin
 export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidance {
   const closedEntry = ctx.config.vehicle === 'STARSHIP' && !openEntry ? createClosedEntry(ctx) : null
   const landingFlip = ctx.config.vehicle === 'STARSHIP' ? createLandingFlip(ctx) : null
-  const bellyFlop = ctx.config.vehicle === 'STARSHIP' ? createBellyFlop(ctx, landingFlip!.altitude) : null
+  const bellyFlop = ctx.config.vehicle === 'STARSHIP' ? createBellyFlop(ctx, landingFlip!.altitude, landingFlip!.aimOffset) : null
   const spec = vehicleSpec(ctx.config.vehicle)
   const hotStaging = ctx.config.vehicle === 'SUPER_HEAVY'
   const ascent = createAscentGuidance(ctx)

@@ -54,27 +54,46 @@ export function createEntryPredictor(ctx: GuidanceContext, comOffset: number) {
   }
   function evaluate(r: Vec3, v: Vec3, t: number, mass: number, bank: number, belly = false, nose?: Vec3, alpha = targetBellyAlpha) {
     const altitude = altitudeOf(r), atmosphere = ctx.env.atmosphere(altitude)
-    const up = V.normalize(r)
+    const radius = Math.sqrt(r.x * r.x + r.y * r.y + r.z * r.z)
+    const up = radius < 1e-12 ? V.zero() : { x: r.x / radius, y: r.y / radius, z: r.z / radius }
     const windEnu = ctx.env.wind(altitude)
     const wind = windEnu.x === 0 && windEnu.y === 0 && windEnu.z === 0 ? windEnu :
       frames.enuVectorToEci(windEnu, { name: '预测当地', latitude: Math.asin(localUp(r).z) / DEG,
         longitude: (Math.atan2(r.y, r.x) - EARTH.rotationRate * t) / DEG, elevation: altitude }, t)
-    const air = airVelocity(r, v, wind), speed = V.length(air), direction = V.scale(air, 1 / speed)
+    const air = airVelocity(r, v, wind), speed = Math.sqrt(air.x * air.x + air.y * air.y + air.z * air.z)
+    const inverseSpeed = 1 / speed
+    const direction = { x: air.x * inverseSpeed, y: air.y * inverseSpeed, z: air.z * inverseSpeed }
     const mach = speed / atmosphere.speedOfSound
     const x = clamp(belly ? mach * 4 : (mach - 3) / (topMach - 3) * 12, 0, 11.999999), i = Math.floor(x), f = x - i
     const table = belly ? bellyCoefficients : coefficients
-    let c = V.add(V.scale(table[i]!, 1 - f), V.scale(table[i + 1]!, f))
+    let drag = table[i]!.x * (1 - f) + table[i + 1]!.x * f
+    let lift = table[i]!.y * (1 - f) + table[i + 1]!.y * f
     if (belly && Math.abs(alpha - targetBellyAlpha) > 1e-8) {
       const airflow = { x: Math.cos(alpha), y: 0, z: Math.sin(alpha) }
       const trim = starshipSymmetricTrim(spec, alpha, mach, comOffset, actualFlaps)
       const force = starshipAero(spec, airflow, mach, 1, comOffset, trim).forceBody
-      c = { x: -V.dot(force, airflow), y: force.x * Math.sin(alpha) - force.z * Math.cos(alpha), z: 0 }
+      drag = -V.dot(force, airflow)
+      lift = force.x * Math.sin(alpha) - force.z * Math.cos(alpha)
     }
-    const liftUp = V.normalize(V.rejectFrom(nose ?? up, direction)), side = V.cross(direction, liftUp)
+    const reference = nose ?? up
+    const projection = (reference.x * direction.x + reference.y * direction.y + reference.z * direction.z) /
+      (direction.x * direction.x + direction.y * direction.y + direction.z * direction.z)
+    const liftX = reference.x - direction.x * projection
+    const liftY = reference.y - direction.y * projection
+    const liftZ = reference.z - direction.z * projection
+    const liftLength = Math.sqrt(liftX * liftX + liftY * liftY + liftZ * liftZ)
+    const liftUp = liftLength < 1e-12 ? V.zero() : { x: liftX / liftLength, y: liftY / liftLength, z: liftZ / liftLength }
+    const side = { x: direction.y * liftUp.z - direction.z * liftUp.y,
+      y: direction.z * liftUp.x - direction.x * liftUp.z, z: direction.x * liftUp.y - direction.y * liftUp.x }
     const qMass = .5 * atmosphere.density * speed * speed / mass
-    const aero = V.add(V.scale(direction, -c.x * qMass),
-      V.scale(V.add(V.scale(liftUp, Math.cos(bank)), V.scale(side, Math.sin(bank))), c.y * qMass))
-    return { acceleration: V.add(gravity(r, ctx.config.j2Enabled), aero), altitude, mach, speed, liftReference: liftUp }
+    const dragAccel = -drag * qMass, liftAccel = lift * qMass
+    const cosBank = Math.cos(bank), sinBank = Math.sin(bank), g = gravity(r, ctx.config.j2Enabled)
+    // 分量计算保留原运算顺序，避免积分的每次求值分配多个临时矢量。
+    return { acceleration: {
+      x: g.x + (direction.x * dragAccel + (liftUp.x * cosBank + side.x * sinBank) * liftAccel),
+      y: g.y + (direction.y * dragAccel + (liftUp.y * cosBank + side.y * sinBank) * liftAccel),
+      z: g.z + (direction.z * dragAccel + (liftUp.z * cosBank + side.z * sinBank) * liftAccel),
+    }, altitude, mach, speed, liftReference: liftUp }
   }
   function predict(state: VehicleState, mass: number, bank: number, initialBank = bank, toFlip = true, belly?: { nose: Vec3; bank: number; initialBank?: number; initialAlpha?: number; slew?: number }, flipAltitude = 1000) {
     if (coefficients.length === 0) refresh(30, actualFlaps)
@@ -93,10 +112,11 @@ export function createEntryPredictor(ctx: GuidanceContext, comOffset: number) {
         }
         break
       }
-      const middleV = V.add(v, V.scale(first.acceleration, dt / 2))
-      const middle = evaluate(V.add(r, V.scale(v, dt / 2)), middleV, t + dt / 2, mass, appliedBank)
+      const middleV = { x: v.x + first.acceleration.x * (dt / 2), y: v.y + first.acceleration.y * (dt / 2), z: v.z + first.acceleration.z * (dt / 2) }
+      const middle = evaluate({ x: r.x + v.x * (dt / 2), y: r.y + v.y * (dt / 2), z: r.z + v.z * (dt / 2) }, middleV, t + dt / 2, mass, appliedBank)
       previous = { r, v, t, altitude: first.altitude, mach: first.mach }
-      r = V.add(r, V.scale(middleV, dt)); v = V.add(v, V.scale(middle.acceleration, dt)); t += dt
+      r = { x: r.x + middleV.x * dt, y: r.y + middleV.y * dt, z: r.z + middleV.z * dt }
+      v = { x: v.x + middle.acceleration.x * dt, y: v.y + middle.acceleration.y * dt, z: v.z + middle.acceleration.z * dt }; t += dt
     }
     const handoff = { r, v, t }
     // 下落段仅用于剩余航程预测，真实作动器执行仍由后续制导负责。
@@ -112,15 +132,16 @@ export function createEntryPredictor(ctx: GuidanceContext, comOffset: number) {
           v = V.add(previousV, V.scale(V.sub(v, previousV), f)); t = previousT + (t - previousT) * f
           break
         }
-        const middleV = V.add(v, V.scale(first.acceleration, dt / 2))
+        const middleV = { x: v.x + first.acceleration.x * (dt / 2), y: v.y + first.acceleration.y * (dt / 2), z: v.z + first.acceleration.z * (dt / 2) }
         const middleBank = bellyBank + clamp((belly?.bank ?? 0) - bellyBank, -rate * dt / 2, rate * dt / 2)
         const middleAlpha = bellyAlpha + clamp(targetBellyAlpha - bellyAlpha, -rate * dt / 2, rate * dt / 2)
-        const middle = evaluate(V.add(r, V.scale(v, dt / 2)), middleV, t + dt / 2, mass, middleBank, true, belly ? first.liftReference : undefined, middleAlpha)
+        const middle = evaluate({ x: r.x + v.x * (dt / 2), y: r.y + v.y * (dt / 2), z: r.z + v.z * (dt / 2) }, middleV, t + dt / 2, mass, middleBank, true, belly ? first.liftReference : undefined, middleAlpha)
         bellyBank += clamp((belly?.bank ?? 0) - bellyBank, -rate * dt, rate * dt)
         bellyAlpha += clamp(targetBellyAlpha - bellyAlpha, -rate * dt, rate * dt)
         if (belly) bellyNose = middle.liftReference
         previousR = r; previousV = v; previousT = t; previousAltitude = first.altitude
-        r = V.add(r, V.scale(middleV, dt)); v = V.add(v, V.scale(middle.acceleration, dt)); t += dt
+        r = { x: r.x + middleV.x * dt, y: r.y + middleV.y * dt, z: r.z + middleV.z * dt }
+        v = { x: v.x + middle.acceleration.x * dt, y: v.y + middle.acceleration.y * dt, z: v.z + middle.acceleration.z * dt }; t += dt
       }
     }
     const target = V.add(sitePosition(ctx.targetSite, t), frames.enuVectorToEci(catchDivertPoint(ctx.config.catchDivertOffset), ctx.targetSite, t))

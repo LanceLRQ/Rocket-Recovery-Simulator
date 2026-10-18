@@ -41,7 +41,7 @@ for (const dryMass of [120000, 100000, 150000]) {
       if (sim.state.t >= nextSample) { burn.push({ ...snapshot(), q: sim.state.q, qCmd: sim.command.qCmd, w: sim.state.w }); nextSample = sim.state.t + 1 }
     }
     cycles.sort((a, b) => a - b)
-    const report = { dryMass, duration, flipPlan: sim.command.debug.flipPrediction, burn, wallMs: performance.now() - start, stages, switches,
+    const report = { dryMass, duration, flipPlan: prediction, burn, wallMs: performance.now() - start, stages, switches,
       final: snapshot(), outcome: sim.outcome, stop: sim.stopReason, failure: sim.failureNote,
       performance: { count: cycles.length, p50: cycles[Math.floor(cycles.length * .5)],
         p95: cycles[Math.floor(cycles.length * .95)], max: cycles.at(-1), iterations } }

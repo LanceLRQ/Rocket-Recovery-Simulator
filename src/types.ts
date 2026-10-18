@@ -273,7 +273,8 @@ export interface GuidanceCommand {
  * 这是"算法决策可视化"的数据源，字段含义见 docs/03 第 9 节。
  */
 export interface GuidanceDebug {
-  flipPrediction?: { altitude: number; duration: number; residual: number; iterations: number; elapsedMs: number }
+  /** 翻转预报；aimOffset 为相对下落瞄准点的 ENU 偏置 (m)，altitude 为 NaN 表示无有效点火解。 */
+  flipPrediction?: { altitude: number; duration: number; residual: number; aimOffset?: Vec3; iterations: number; elapsedMs: number }
   /** 飞船再入预测校正诊断；倾侧单位 rad，误差单位 m。 */
   entryPrediction?: { bank: number; targetBank: number; along: number; cross: number; steps: number; reachable: boolean }
   /** 剩余飞行时间估计 (s)，仅动力下降段有效，其余阶段为 NaN */

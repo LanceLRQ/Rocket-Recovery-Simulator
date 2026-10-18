@@ -235,18 +235,16 @@ export function starshipSymmetricTrim(
   let front = (current[0] + current[1]) / 2, aft = (current[2] + current[3]) / 2
   const air = { x: Math.cos(alpha), y: 0, z: Math.sin(alpha) }
   const { direction, bodyMoment } = starshipBody(spec, air, mach, 1, comOffset)
-  const pitch = (f: number, a: number) => {
-    // 无侧滑且左右同角时，两片镜像襟翼的俯仰矩相同；保持原四片累加顺序。
-    const fm = starshipFlap(spec, direction, mach, 1, comOffset, f, 0).moment.y
-    const am = starshipFlap(spec, direction, mach, 1, comOffset, a, 2).moment.y
-    return bodyMoment.y + ((((0 + fm) + fm) + am) + am)
-  }
+  // 仅重算本次差分改变的襟翼，保持原四片力矩累加顺序。
+  const pitch = (fm: number, am: number) => bodyMoment.y + ((((0 + fm) + fm) + am) + am)
+  const flapPitch = (angle: number, index: number) => starshipFlap(spec, direction, mach, 1, comOffset, angle, index).moment.y
   for (let i = 0; i < 10; i++) {
-    const moment = pitch(front, aft)
+    const fm = flapPitch(front, 0), am = flapPitch(aft, 2)
+    const moment = pitch(fm, am)
     if (Math.abs(moment) < 1e-5) break
     const epsilon = .0001
-    const df = (pitch(front + epsilon, aft) - pitch(front - epsilon, aft)) / (2 * epsilon)
-    const da = (pitch(front, aft + epsilon) - pitch(front, aft - epsilon)) / (2 * epsilon)
+    const df = (pitch(flapPitch(front + epsilon, 0), am) - pitch(flapPitch(front - epsilon, 0), am)) / (2 * epsilon)
+    const da = (pitch(fm, flapPitch(aft + epsilon, 2)) - pitch(fm, flapPitch(aft - epsilon, 2))) / (2 * epsilon)
     const gain = df * df + da * da
     if (gain < 1e-12) break
     front = clamp(front - clamp(moment * df / gain, -.15, .15), 0, Math.PI / 2)

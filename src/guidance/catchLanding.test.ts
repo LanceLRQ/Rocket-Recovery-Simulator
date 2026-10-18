@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { DerivedState, EnvironmentModel, VehicleState } from '@/types'
 import { STARBASE_SITES } from '@/core/constants'
-import { V } from '@/core/math'
+import { DEG, V } from '@/core/math'
 import { superHeavyCatchConfig } from '@/vehicle/superHeavy'
+import { starshipCatchConfig } from '@/vehicle/starship'
 import { CATCH_ARRIVAL_SPEED, CATCH_FINAL_DECEL, catchDivertPoint, catchSwitchHeight, createCatchBurnGuidance } from './catchLanding'
 import { approximateFrames, type GuidanceContext } from './predictor'
 
@@ -53,6 +54,19 @@ function derived(o: { h: number; vz: number; x?: number; y?: number; vx?: number
 }
 
 describe('塔臂捕获着陆律（docs/13 §7.5）', () => {
+  it.each([
+    { x: 5, vx: -1.5, descend: true },
+    { x: 5, vx: 1.5, descend: false },
+    { x: 100, vx: -5, descend: false },
+  ])('飞船横向剩余收敛时间决定是否等待：x=$x、vx=$vx', ({ x, vx, descend }) => {
+    const ctx = { ...makeCtx(), config: starshipCatchConfig() }
+    const guidance = createCatchBurnGuidance(ctx, { finalDecel: 2, lowMaxTilt: 30 * DEG,
+      lateralPositionGain: .3, lateralVelocityGain: .3, lateralCapture: true })
+    const command = guidance.compute(STATE, derived({ h: 50, vz: -.5, x, vx, mass: 130000 }))
+    // 余下下降时间内能收敛时允许下降；远距或正在远离时仍留在夹臂上方。
+    expect(command.aCmd.z < ENV.gravityMagnitude(50)).toBe(descend)
+  })
+
   it('低档段起点高度：以参考减速度从切换速度降到到达速度恰好走完', () => {
     const h = catchSwitchHeight(60)
     expect(h).toBeCloseTo((60 ** 2 - CATCH_ARRIVAL_SPEED ** 2) / (2 * CATCH_FINAL_DECEL), 9)

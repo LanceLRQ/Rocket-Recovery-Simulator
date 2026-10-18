@@ -23,7 +23,7 @@ export function bellyAttitude(air: Vec3, reference: Vec3, alpha: number) {
   return Q.multiply(Q.fromAxisAngle(axis, roll), aligned)
 }
 
-export function createBellyFlop(ctx: GuidanceContext, flipAltitude: () => number = () => 1000) {
+export function createBellyFlop(ctx: GuidanceContext, flipAltitude: () => number = () => 1000, flipAim: () => Vec3 = V.zero) {
   let predictor: ReturnType<typeof createEntryPredictor> | undefined
   let reference: Vec3 | undefined, previous = NaN, next = -Infinity
   let alpha = Math.PI / 2, targetAlpha = alpha, bank = 0, targetBank = 0
@@ -51,8 +51,10 @@ export function createBellyFlop(ctx: GuidanceContext, flipAltitude: () => number
         const actualNose = V.normalize(V.rejectFrom(Q.rotate(state.q, { x: 1, y: 0, z: 0 }), air))
         let initialBank = Math.atan2(V.dot(actualNose, side), V.dot(actualNose, forward))
         initialBank = bank + Math.atan2(Math.sin(initialBank - bank), Math.cos(initialBank - bank))
-        return predictor!.predict(state, derived.mass, 0, 0, true,
+        const prediction = predictor!.predict(state, derived.mass, 0, 0, true,
           { nose: reference!, bank: candidateBank, initialBank, initialAlpha: derived.aoa, slew: 1 * DEG }, flipAltitude())
+        const errorVector = V.add(prediction.errorVector, ctx.frames.enuVectorToEci(flipAim(), ctx.targetSite, prediction.t))
+        return { ...prediction, errorVector, error: V.length(errorVector) }
       }
       // 同源正向模型给出两方向小俯仰的落点灵敏度，避免假定升力符号。
       const zero = predict(Math.PI / 2, 0)

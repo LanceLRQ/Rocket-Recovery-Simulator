@@ -7,7 +7,6 @@ import { starshipCatchConfig } from '@/vehicle/starship'
 import { createEnvironmentModel, createGuidanceFrames } from '@/physics'
 import { EARTH, STARBASE_SITES } from '@/core/constants'
 import { createEntryPredictor } from './entryPredictor'
-import { catchDivertPoint } from './catchLanding'
 
 it('落点偏差沿鼻向时减小攻角，反向时增加攻角，偏置限于±10°', () => {
   expect(bellySteering(1000, 0, 0).alpha).toBeLessThan(Math.PI / 2)
@@ -56,7 +55,7 @@ it('同源预测的正负俯仰与侧向倾侧修正方向相反，真实转态�
   expect(V.length(V.sub(predict(80, 90, true).r, right.r))).toBeGreaterThan(100)
 })
 
-it('默认EI真实闭环下落到翻转入口，落点和终端速度满足约束', () => {
+it('默认EI真实闭环下落到补偿后的翻转入口，保持速度姿态约束并最终捕获', () => {
   const sim = createSimulation(starshipCatchConfig())
   let maxStep = 0, maxTracking = 0, handoff = false, prior: ReturnType<typeof Q.clone> | undefined
   while (!sim.stopReason && sim.state.t < 2400 && ['HYPERSONIC_ENTRY', 'BELLY_FLOP'].includes(sim.state.phase)) {
@@ -82,7 +81,9 @@ it('默认EI真实闭环下落到翻转入口，落点和终端速度满足约�
   expect(sim.state.t).toBeLessThan(17 * 60 * 1.2)
   expect(maxTracking).toBeLessThan(5)
   expect(maxStep).toBeLessThan(3)
-  expect(sim.command.debug.impactPointError).toBeLessThanOrEqual(100)
-  const offset = V.sub(sim.derived.enuPosition, catchDivertPoint(sim.config.catchDivertOffset))
-  expect(Math.hypot(offset.x, offset.y)).toBeLessThanOrEqual(100)
+  // 翻转入口瞄准预补偿点，距捕获盒的静态100m指标不再代表可达性；守住真正的终端判据。
+  expect(sim.command.debug.flipPrediction!.aimOffset).toBeDefined()
+  while (!sim.stopReason && sim.state.t < 2400) sim.step()
+  expect(sim.outcome?.verdict).toBe('CAUGHT')
+  expect(sim.state.mProp).toBeGreaterThan(0)
 }, 60000)

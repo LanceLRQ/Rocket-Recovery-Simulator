@@ -4,8 +4,10 @@ import { quinticFlip, canSwitchToSingle, createFlipAltitudeSolver, solveFlipDura
 import { computeAttitudeTorque } from '@/control/attitude'
 import { createSimulation } from '@/sim/simulation'
 import { createEnvironmentModel, createGuidanceFrames } from '@/physics'
-import { STARBASE_SITES } from '@/core/constants'
+import { EARTH, G0, STARBASE_SITES, TIMING } from '@/core/constants'
 import { starshipCatchConfig, STARSHIP_SPEC } from '@/vehicle/starship'
+import { createEngineState, updateEngine } from '@/vehicle/engine'
+import type { GuidanceContext } from './predictor'
 
 it('五次翻转以最短弧到当地竖直，起止角速度与角加速度为零、无额外滚转', () => {
   const q0 = Q.fromAxisAngle({ x: 1, y: 0, z: 0 }, .8), up = { x: 0, y: 0, z: 1 }
@@ -69,4 +71,54 @@ it('R4时长依据真实三台TVC权能求解，峰值加速度不超过85%权�
   expect(duration).toBeLessThan(5)
   expect(duration).toBeGreaterThan(3)
   expect((10 / Math.sqrt(3)) * (Math.PI / 2) / duration ** 2).toBeCloseTo(.85 * authority)
+})
+
+it.each([4.9, 5, 5.1])('翻转预报与200Hz真实点火响应的独立积分一致，切台时刻%ss', duration => {
+  const config = starshipCatchConfig(), sim = createSimulation(config), g = 9.81
+  const ctx: GuidanceContext = { config, targetSite: { ...STARBASE_SITES.catch, elevation: 37 },
+    frames: { enuVectorToEci: v => v, eciVectorToEnu: v => v,
+      altitudeOf: r => r.z - EARTH.equatorialRadius, localUp: () => V.create(0, 0, 1),
+      airRelativeVelocity: (_r, v) => v, gravityAcceleration: () => V.create(0, 0, -g) },
+    env: { gravityMagnitude: () => g, dragAcceleration: () => 0, wind: V.zero,
+      atmosphere: () => ({ density: 0, pressure: 101325, temperature: 288, speedOfSound: 340 }) } }
+  const state = { ...sim.state, r: V.create(0, 0, EARTH.equatorialRadius + 1500),
+    v: V.create(0, 0, -80), q: Q.identity() }
+  const plan = createFlipAltitudeSolver(ctx)(state, { ...sim.derived, mass: 140000 }, duration)
+  let h = plan.altitude, vz = -80, mass = 140000, engine = createEngineState()
+  // 独立200Hz平面积分：使用真实作动器，跨越切台时刻必须只消耗对应档位的冲量。
+  for (let i = 0; i < 24000 && (i * TIMING.physicsDt < duration || vz < -1); i++) {
+    const t = i * TIMING.physicsDt, dt = TIMING.physicsDt
+    const count = t < duration ? 3 : 1
+    const throttle = count === 3 ? config.throttleMin : mass * (g + 2) / STARSHIP_SPEC.engine.thrustSeaLevel
+    engine = updateEngine(engine, { engineCount: count, throttle, gimbalPitch: 0, gimbalYaw: 0 }, dt, STARSHIP_SPEC, config.throttleMin)
+    const thrust = engine.enginesFiring * STARSHIP_SPEC.engine.thrustSeaLevel * engine.throttleActual
+    const flow = thrust / (STARSHIP_SPEC.engine.ispSeaLevel * G0)
+    const u = Math.min(1, (t + dt / 2) / duration), angle = Math.PI / 2 * u ** 3 * (10 - 15 * u + 6 * u * u)
+    const acceleration = thrust * Math.sin(angle) / (mass - flow * dt / 2) - g
+    h += vz * dt + acceleration * dt * dt / 2
+    vz += acceleration * dt; mass -= flow * dt
+  }
+  expect(Math.abs(h - ctx.targetSite.elevation)).toBeLessThan(3)
+})
+
+it('下落瞄准点补偿翻转侧移，竖直点火不会把地球自转当成横向漂移', () => {
+  const config = starshipCatchConfig(), sim = createSimulation(config), frames = createGuidanceFrames()
+  const ctx = { config, frames, targetSite: STARBASE_SITES.catch, env: createEnvironmentModel(config) }
+  const r = frames.siteEciPosition({ ...ctx.targetSite, elevation: 1500 }, 0), up = frames.localUp(r)
+  const east = frames.enuVectorToEci(V.create(1, 0, 0), ctx.targetSite, 0)
+  const state = { ...sim.state, t: 0, r, v: V.add(V.cross(V.create(0, 0, EARTH.rotationRate), r), V.scale(up, -80)) }
+  const solve = createFlipAltitudeSolver(ctx)
+  const horizontal = solve({ ...state, q: Q.fromVectors(V.create(1, 0, 0), east) }, sim.derived)
+  expect(horizontal.aimOffset).toBeDefined()
+  expect(horizontal.aimOffset.x).toBeLessThan(-100)
+  expect(Math.abs(horizontal.aimOffset.y)).toBeLessThan(5)
+  expect(horizontal.aimOffset.z).toBe(0)
+  const vertical = solve({ ...state, q: Q.fromVectors(V.create(1, 0, 0), up) }, sim.derived)
+  expect(V.length(vertical.aimOffset)).toBeLessThan(5)
+  for (const mProp of [0, 100, 1000]) {
+    const depleted = solve({ ...state, mProp, q: Q.fromVectors(V.create(1, 0, 0), east) }, sim.derived)
+    expect(Number.isNaN(depleted.residual)).toBe(true)
+    expect(Number.isNaN(depleted.altitude)).toBe(true)
+    expect(depleted.aimOffset).toEqual(V.zero())
+  }
 })

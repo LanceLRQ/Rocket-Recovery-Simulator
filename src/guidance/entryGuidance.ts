@@ -19,9 +19,9 @@ export function entryAttitude(state: VehicleState, derived: DerivedState, bank =
   return Q.multiply(Q.fromAxisAngle(axis, roll), aligned)
 }
 
-export function computeOpenEntry(state: VehicleState, derived: DerivedState): GuidanceCommand {
+export function computeOpenEntry(state: VehicleState, derived: DerivedState, bank = 0): GuidanceCommand {
   return {
-    phase: state.phase, aCmd: V.zero(), qCmd: entryAttitude(state, derived), engineCount: 0, throttle: 0,
+    phase: state.phase, aCmd: V.zero(), qCmd: entryAttitude(state, derived, bank), engineCount: 0, throttle: 0,
     debug: { tGo: NaN, zem: NaN, zev: NaN, ignitionMargin: NaN, ignitionAltitude: NaN,
       impactPointError: NaN, saturated: [], iterations: 0, reason: '开环再入：零倾侧，Mach 攻角 70°→60°；后段未实现' },
   }

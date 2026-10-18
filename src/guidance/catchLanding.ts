@@ -195,8 +195,16 @@ export function createCatchBurnGuidance(ctx: GuidanceContext, options: CatchBurn
       const floorDecel = maxAccel * ctx.config.throttleMin - g
       const decelRef = Math.max(finalDecel, floorDecel + FLOOR_DECEL_MARGIN)
       let vRef = Math.sqrt(CATCH_ARRIVAL_SPEED ** 2 + 2 * decelRef * Math.max(h, 0))
-      if (options.lateralCapture && (Math.hypot(r.x, r.y) > 1 || Math.hypot(v.x, v.y) > .3)) {
-        vRef = Math.min(vRef, Math.max(0, (h - ((spec.catchPinHeight ?? 0) + spec.diameter / 2)) * .3))
+      if (options.lateralCapture) {
+        // 用实测趋近速率预报到达时的横向余差，允许收敛与下降同时完成。
+        const distance = Math.hypot(r.x, r.y), speed = Math.hypot(v.x, v.y)
+        const rate = Math.min(options.lateralPositionGain ?? LATERAL_POSITION_GAIN,
+          Math.max(0, -(r.x * v.x + r.y * v.y) / Math.max(distance ** 2, 1e-6)))
+        const arrivalTime = (vRef - CATCH_ARRIVAL_SPEED) / decelRef
+        const remaining = Math.exp(-rate * arrivalTime)
+        if (distance * remaining > 1 || speed * remaining > .3) {
+          vRef = Math.min(vRef, Math.max(0, (h - ((spec.catchPinHeight ?? 0) + spec.diameter / 2)) * .3))
+        }
       }
       // 节流下限也会把箭体刹停在捕获面上方远处时熄火滑行，下降率追上参考剖面再点火。
       // 推重比大于 1 时"一直开着最低推力"不是安全动作：箭体停住后只会被顶着往上爬到

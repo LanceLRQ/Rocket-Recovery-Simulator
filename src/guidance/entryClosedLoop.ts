@@ -2,7 +2,7 @@
 import type { DerivedState, VehicleState } from '@/types'
 import { DEG, clamp } from '@/core/math'
 import type { GuidanceContext } from './predictor'
-import { computeOpenEntry, entryAttitude, entryAngleOfAttack } from './entryGuidance'
+import { computeOpenEntry, entryAngleOfAttack } from './entryGuidance'
 import { createEntryPredictor, reverseEntryBank } from './entryPredictor'
 
 export function createClosedEntry(ctx: GuidanceContext) {
@@ -54,8 +54,8 @@ export function createClosedEntry(ctx: GuidanceContext) {
     const dt = Number.isFinite(previous) ? Math.max(0, state.t - previous) : 0
     previous = state.t
     applied += clamp(bank - applied, -.3 * DEG * dt, .3 * DEG * dt)
-    const command = computeOpenEntry(state, derived)
-    return { ...command, qCmd: entryAttitude(state, derived, applied),
+    const command = computeOpenEntry(state, derived, applied)
+    return { ...command,
       debug: { ...command.debug, entryPrediction: { bank: applied, targetBank: bank, along, cross, steps, reachable },
         saturated: reachable ? [] : ['entry_range_short'], impactPointError: error, iterations,
         reason: `再入预测校正：倾侧 ${(applied / DEG).toFixed(1)}°，预测翻转入口误差 ${error.toFixed(0)}m` } }
