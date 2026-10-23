@@ -51,12 +51,16 @@ export function createFlipAltitudeSolver(ctx: GuidanceContext, solveDuration = f
     const duration = solveDuration ? solveFlipDuration(state.q, up, derived, spec, ctx.config.throttleMin, ctx.config.thrustScale) : requestedDuration
     const initialAltitude = altitudeOf(state.r), targetAltitude = ctx.targetSite.elevation
     const q0 = state.q
+    // 同一次高度求解只平移初始位置，翻转姿态与候选高度无关。
+    const attitudes = new Map<number, Quat>()
     const flaps = derived.flapAngles ?? [Math.PI / 4, Math.PI / 4, Math.PI / 4, Math.PI / 4]
     const evaluate = (r: Vec3, v: Vec3, elapsed: number, mass: number, count: number, throttle: number) => {
       const h = altitudeOf(r), atmosphere = ctx.env.atmosphere(Math.max(0, h))
       const wind = frames.enuVectorToEci(ctx.env.wind(Math.max(0, h)), ctx.targetSite, state.t + elapsed)
       const air = airVelocity(r, v, wind), speed = V.length(air)
-      const q = quinticFlip(q0, up, elapsed, duration).q
+      const attitudeTime = Math.min(elapsed, duration)
+      let q = attitudes.get(attitudeTime)
+      if (!q) { q = quinticFlip(q0, up, attitudeTime, duration).q; attitudes.set(attitudeTime, q) }
       const thrustPerEngine = engineThrust(spec, atmosphere.pressure, ctx.config.thrustScale)
       const thrust = count * thrustPerEngine * throttle
       const bodyAir = Q.rotateInverse(q, air)

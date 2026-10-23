@@ -186,6 +186,9 @@ const STARSHIP_FLAP_GEOMETRY = Array.from({ length: 4 }, (_, i) => {
     center: { x: (x1 - x0) * (t - .5), y: -side * ((r1 - r0) * (t - .5) + outward), z: 0 } }
 })
 
+// RK 子步与同一翻转预报会重复使用相同角度；仅缓存板面几何，质心和气动力仍逐次计算。
+const STARSHIP_FLAP_POSES: { angle: number; normal: Vec3; center: Vec3 }[] = []
+
 function starshipBody(spec: VehicleSpec, airflow: Vec3, mach: number, dynamicPressure: number, comOffset: number) {
   const direction = V.normalize(airflow)
   // 横流平面上的总夹角用于轴对称机身，显示攻角仍按 XZ 平面定义。
@@ -200,9 +203,14 @@ function starshipBody(spec: VehicleSpec, airflow: Vec3, mach: number, dynamicPre
 
 function starshipFlap(spec: VehicleSpec, direction: Vec3, mach: number, dynamicPressure: number, comOffset: number, angle: number, i: number) {
   const { front, side, hinge, rootX, rootY, center: plateCenter } = STARSHIP_FLAP_GEOMETRY[i]!
-  const rotation = Q.fromAxisAngle(hinge, side * (Math.PI / 2 - clamp(angle, 0, Math.PI / 2)))
-  const normalPlate = Q.rotate(rotation, { x: 0, y: 0, z: 1 })
-  const center = V.add({ x: rootX - comOffset, y: rootY, z: 0 }, Q.rotate(rotation, plateCenter))
+  let pose = STARSHIP_FLAP_POSES[i]
+  if (!pose || pose.angle !== angle) {
+    const rotation = Q.fromAxisAngle(hinge, side * (Math.PI / 2 - clamp(angle, 0, Math.PI / 2)))
+    pose = { angle, normal: Q.rotate(rotation, { x: 0, y: 0, z: 1 }), center: Q.rotate(rotation, plateCenter) }
+    STARSHIP_FLAP_POSES[i] = pose
+  }
+  const normalPlate = pose.normal
+  const center = V.add({ x: rootX - comOffset, y: rootY, z: 0 }, pose.center)
   const incidence = V.dot(direction, normalPlate)
   const hypersonic = smoothstep(2, 5, mach)
   const coefficient = (1 - hypersonic) * 1.2 * incidence + hypersonic * 2 * incidence * Math.abs(incidence)

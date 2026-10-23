@@ -114,4 +114,18 @@ describe('飞船气动与真实襟翼', () => {
     expect(sim.actuator.flapActual).toHaveLength(4)
     expect(sim.state.mRcs).toBeGreaterThan(0)
   })
+  it('交错求值与原地改变襟翼角不会污染后续气动力和质心力矩', () => {
+    const angles: [number, number, number, number] = [...neutral]
+    const first = starshipAero(STARSHIP_SPEC, flow(70), 8, 1000, com, angles)
+    angles[0] += 5 * DEG
+    const moved = starshipAero(STARSHIP_SPEC, flow(70), 8, 1000, com, angles)
+    expect(moved.flapMoment).not.toEqual(first.flapMoment)
+    const shifted = starshipAero(STARSHIP_SPEC, flow(70), 8, 1000, com + 2, angles)
+    expect(shifted.forceBody).toEqual(moved.forceBody)
+    expect(V.length(V.sub(V.sub(shifted.flapMoment, moved.flapMoment),
+      V.cross(V.create(-2, 0, 0), moved.flapForce)))).toBeLessThan(1e-8)
+    starshipAero(STARSHIP_SPEC, flow(100, -1), .5, 5000, 20, [0, Math.PI / 2, 0, Math.PI / 2])
+    angles[0] = neutral[0]
+    expect(starshipAero(STARSHIP_SPEC, flow(70), 8, 1000, com, angles)).toEqual(first)
+  })
 })
