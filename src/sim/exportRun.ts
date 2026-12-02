@@ -86,9 +86,9 @@ function csvField(raw: string): string {
 }
 
 /** 拼装表头 + 数据行为 CSV 文本，末尾补一个换行符。 */
-function buildCsv(header: readonly string[], rows: readonly (readonly string[])[]): string {
+export function buildCsv(header: readonly string[], rows: readonly (readonly string[])[], lineEnding = '\n'): string {
   const lines = [header.join(','), ...rows.map((row) => row.map(csvField).join(','))]
-  return lines.join('\n') + '\n'
+  return lines.join(lineEnding) + lineEnding
 }
 
 const SAMPLES_CSV_HEADER = [

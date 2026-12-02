@@ -12,6 +12,8 @@ import type { Vec3, AtmosphereState, SimConfig } from '@/types'
 import { clamp, smoothstep, DEG } from '@/core/math'
 import { ATMOSPHERE, G0 } from '@/core/constants'
 
+export const SURFACE_WIND_HEADING_DEG = 75
+
 type AtmosphereLayer = (typeof ATMOSPHERE.layers)[number]
 
 // 预计算 86 km 顶层边界常量，高空外推跳过分层查表、Math.pow 与 Math.sqrt（逐位等价）
@@ -106,7 +108,7 @@ export function windAt(altitude: number, config: SimConfig): Vec3 {
 
   // 盛行西风，风矢量方位取罗盘方位角 75°（近乎正东、略偏北），
   // 对应中纬度急流的典型流向，与站点纬度（28.6°N）处于同一气候带。
-  const headingRad = 75 * DEG
+  const headingRad = SURFACE_WIND_HEADING_DEG * DEG
   return {
     x: speed * Math.sin(headingRad),
     y: speed * Math.cos(headingRad),

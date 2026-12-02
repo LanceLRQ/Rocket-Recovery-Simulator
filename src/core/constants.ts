@@ -144,6 +144,9 @@ export const TOWER = {
   catchPlaneHeight: 35,
 } as const
 
+/** 3D 布景与落点散点图共用的着陆坪和驳船甲板尺寸。 */
+export const RECOVERY_GEOMETRY = { padRadiusM: 43, deckLengthM: 90, deckWidthM: 50 } as const
+
 /**
  * 星舰基地的两个派生站点：同一处经纬度，高程分别取发射台台面与捕获面。
  *

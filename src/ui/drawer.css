@@ -1,4 +1,4 @@
-/* 工程抽屉：图表 / 参数 / 设置 三 Tab。
+/* 工程抽屉：图表 / 参数 / 设置 / 打靶。
  *
  * 抽屉外壳（aside.ui-drawer 的定位/宽度/scrim/折叠动画）由装配层的 ui.css 负责
  * （契约 §7）；这里只管外壳内部的布局与视觉。charts.ts / decisionLog.ts /
@@ -24,6 +24,7 @@
 .ui-drawer__tabs {
   display: flex;
   flex: 0 0 auto;
+  padding: 0 12px;
   border-bottom: 1px solid var(--hair);
 }
 
@@ -61,6 +62,23 @@
 
 .ui-drawer__pane--active {
   display: block;
+}
+
+.ui-drawer__export-counts {
+  color: var(--ink-3);
+  margin: 0 0 4px;
+}
+
+.ui-drawer__export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ui-root .ui-drawer__export-actions .ui-button {
+  min-height: 27px;
+  padding-inline: 6px;
+  white-space: nowrap;
 }
 
 /* ============================================================

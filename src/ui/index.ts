@@ -32,6 +32,7 @@ import { createEventArc } from './eventArc'
 import { SHIP_ARC_PHASES } from './nominalTimeline'
 import { createReadouts } from './readouts'
 import { createDrawer } from './drawer'
+import type { MonteCarloCallbacks } from './monteCarloPanel'
 import { createBackdrop } from './backdrop'
 import { createCameraBar } from './cameraBar'
 import { createDecisionLogModal, EXPORT_DEFS, type ExportKind } from './decisionLogModal'
@@ -98,6 +99,7 @@ export interface UiCallbacks {
    * + 终局。把动作回传出去，UI 仍然可以脱离 Simulation 单测。
    */
   onExportRun(kind: ExportKind): void
+  monteCarlo?: MonteCarloCallbacks
 }
 
 export type { ExportKind }
@@ -110,6 +112,7 @@ export interface UiRoot {
   readonly viewportElement: HTMLElement
   /** 每个渲染帧调用一次。必须是幂等的纯展示更新，不得有副作用。 */
   update(snapshot: UiSnapshot): void
+  applyConfig(config: SimConfig): void
   setFps(fps: number): void
   dispose(): void
 }
@@ -203,6 +206,15 @@ export function createUi(
     actions.appendChild(button)
   }
 
+  const monteCarloButton = el('button', 'ui-button')
+  monteCarloButton.type = 'button'
+  monteCarloButton.textContent = '打靶'
+  monteCarloButton.addEventListener('click', () => {
+    setDrawerOpen(true)
+    drawerPanel.openMonteCarlo()
+  })
+  actions.appendChild(monteCarloButton)
+
   const exportMenu = el('details', 'ui-top__export')
   const exportToggle = el('summary', 'ui-button')
   exportToggle.textContent = '导出'
@@ -291,7 +303,7 @@ export function createUi(
   const eventArc = createEventArc()
   arcbar.appendChild(eventArc.element)
 
-  // ---- 工程抽屉（D）：图表 / 参数 / 设置 三 Tab ----
+  // ---- 工程抽屉（D）：图表 / 参数 / 设置 / 打靶 ----
   const drawer = el('aside', 'ui-drawer')
   drawer.toggleAttribute('inert', root.dataset.drawer === 'closed')
   root.appendChild(drawer)
@@ -323,7 +335,10 @@ export function createUi(
   drawer.appendChild(drawerPanel.element)
 
   function toggleDrawer(): void {
-    const open = root.dataset.drawer !== 'open'
+    setDrawerOpen(root.dataset.drawer !== 'open')
+  }
+
+  function setDrawerOpen(open: boolean): void {
     root.dataset.drawer = open ? 'open' : 'closed'
     if (!open && drawer.contains(document.activeElement)) drawerButton.focus()
     drawer.toggleAttribute('inert', !open)
@@ -451,6 +466,10 @@ export function createUi(
   return {
     viewportElement,
     update,
+    applyConfig(config) {
+      missionSelect.value = missionOf(config)
+      drawerPanel.applyConfig(config)
+    },
     setFps(fps) {
       const text = `${fps} FPS`
       if (fpsLabel.textContent === text) return

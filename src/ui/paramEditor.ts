@@ -25,6 +25,7 @@ export interface ParamEditorPanel {
    */
   setCameraMode(mode: CameraMode): void
   setTimeScale(timeScale: number): void
+  applyConfig(config: SimConfig): void
   selectMission(mission: MissionId): void
 }
 
@@ -526,6 +527,10 @@ export function createParamEditorPanel(
     element,
     setCameraMode,
     selectMission,
+    applyConfig(next) {
+      config = { ...next }
+      build()
+    },
     setTimeScale(timeScale) { config.timeScale = timeScale },
   }
 }

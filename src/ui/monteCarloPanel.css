@@ -1,0 +1,126 @@
+.ui-monte-carlo {
+  font-family: var(--font-display);
+  font-size: var(--fs-sm);
+}
+
+.ui-monte-carlo__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.ui-monte-carlo__fields :is(input, select),
+.ui-monte-carlo > select {
+  min-height: 30px;
+  font-family: var(--font-display);
+  font-size: var(--fs-sm);
+}
+
+.ui-monte-carlo__note {
+  align-self: end;
+  padding-bottom: 6px;
+  color: var(--ink-3);
+}
+
+.ui-monte-carlo__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.ui-root .ui-monte-carlo__actions .ui-button {
+  min-width: 0;
+  min-height: 30px;
+  padding-inline: 7px;
+  white-space: nowrap;
+}
+
+.ui-monte-carlo__progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 6px 0 12px;
+  color: var(--ink-2);
+}
+
+.ui-monte-carlo__progress progress {
+  flex: 1 1 72px;
+  min-width: 0;
+  height: 6px;
+  appearance: none;
+  border: 0;
+  border-radius: 0;
+  background: var(--hair);
+}
+
+.ui-monte-carlo__progress progress::-webkit-progress-bar {
+  background: var(--hair);
+}
+
+.ui-monte-carlo__progress progress::-webkit-progress-value {
+  background: var(--ink-2);
+}
+
+.ui-monte-carlo__progress progress::-moz-progress-bar {
+  background: var(--ink-2);
+}
+
+.ui-monte-carlo__plot {
+  display: block;
+  width: 100%;
+  height: 210px;
+  background: #0a0e14;
+  border: 1px solid var(--hair-2);
+}
+
+.ui-monte-carlo__legend {
+  display: grid;
+  grid-template-columns: repeat(3, max-content);
+  justify-content: space-between;
+  gap: 3px 6px;
+  margin: 5px 0 10px;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+}
+
+.ui-monte-carlo__details {
+  margin: 6px 0;
+  color: var(--ink-2);
+  white-space: pre-line;
+}
+
+.ui-monte-carlo > .ui-button {
+  min-height: 28px;
+  margin: 5px 0 12px;
+}
+
+.ui-monte-carlo__stats {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 6px;
+  margin: 0;
+  color: var(--ink-3);
+}
+
+.ui-monte-carlo__stats dd {
+  margin: 0;
+  color: var(--ink);
+  text-align: right;
+}
+
+.ui-monte-carlo__verdicts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 7px 0 0;
+  padding: 6px 0 0;
+  border-top: 1px solid var(--hair-2);
+  list-style: none;
+  color: var(--ink-2);
+}

@@ -11,6 +11,7 @@
 
 import { createSimulation } from '@/sim/simulation'
 import { WorkerClient } from '@/sim/workerClient'
+import { buildMonteCarloCsv, buildMonteCarloJson, monteCarloRunConfig } from '@/sim/monteCarlo'
 import {
   buildDecisionsCsv,
   buildExportBaseName,
@@ -24,6 +25,7 @@ import type { Renderer } from '@/render'
 import { createUi } from '@/ui'
 import { STEP_SECONDS } from '@/ui/controlBar'
 import { defaultSimConfig } from '@/vehicle/falcon9'
+import { missionOf } from '@/vehicle/missions'
 import type { SimConfig, Vec3 } from '@/types'
 
 const app = document.querySelector<HTMLDivElement>('#app')
@@ -47,6 +49,15 @@ simulation.setPaused(true)
 // 两者互为前置。用延迟绑定打破：回调触发时 renderer 必定已完成构造。
 let renderer: Renderer | null = null
 
+function resetMission(next: SimConfig): void {
+  if (solveRequestId !== undefined) workerClient.cancel(solveRequestId)
+  config = next
+  simulation.reset(next)
+  simulation.setPaused(true)
+  renderer?.resetTrajectory()
+  renderer?.applyConfig(config)
+}
+
 const ui = createUi(app, config, {
   onConfigChange(patch) {
     config = { ...config, ...patch }
@@ -59,16 +70,7 @@ const ui = createUi(app, config, {
       renderer?.applyConfig(config)
     }
   },
-  onMissionChange(next) {
-    if (solveRequestId !== undefined) workerClient.cancel(solveRequestId)
-    config = next
-    simulation.reset(next)
-    // 与首次加载、重跑一致：换完任务停在待发射，等用户按开始
-    simulation.setPaused(true)
-    renderer?.resetTrajectory()
-    // 箭型与场站都可能变：布景、箭体模型、PAD / 塔顶机位锚点一起重建
-    renderer?.applyConfig(config)
-  },
+  onMissionChange: resetMission,
   async onSolveDroneShipPlacement() {
     const startedWith = config
     const job = workerClient.request('solveDroneShipSite', startedWith)
@@ -138,6 +140,26 @@ const ui = createUi(app, config, {
         triggerDownload(`${base}-decisions.csv`, 'text/csv;charset=utf-8', buildDecisionsCsv(input.view))
         break
     }
+  },
+  monteCarlo: {
+    run(settings, onProgress) {
+      const request = { ...settings, baseConfig: structuredClone(simulation.config) }
+      return { ...workerClient.request('runMonteCarlo', request, onProgress), request }
+    },
+    cancel(requestId) {
+      workerClient.cancel(requestId)
+    },
+    load(baseConfig, run) {
+      const next = monteCarloRunConfig(baseConfig, run)
+      resetMission(next)
+      ui.applyConfig(next)
+    },
+    export(format, result) {
+      const { baseConfig, seed } = result.meta
+      const name = `monte-carlo-${missionOf(baseConfig)}-${seed}`
+      if (format === 'csv') triggerDownload(`${name}.csv`, 'text/csv;charset=utf-8', buildMonteCarloCsv(result))
+      else triggerDownload(`${name}.json`, 'application/json;charset=utf-8', buildMonteCarloJson(result))
+    },
   },
 })
 

@@ -14,6 +14,7 @@
  */
 
 import * as THREE from 'three'
+import { RECOVERY_GEOMETRY } from '@/core/constants'
 import type { TrackResource } from './launchComplex'
 import { beamGeometry, mergeAll, pipeGeometry, triangularMastGeometry, worldScaledBoxGeometry } from './structureGeometry'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -27,8 +28,7 @@ import {
   type SurfaceTextures,
 } from './textures'
 
-const DECK_LENGTH = 90
-const DECK_WIDTH = 50
+const { deckLengthM: DECK_LENGTH, deckWidthM: DECK_WIDTH } = RECOVERY_GEOMETRY
 const HULL_DRAFT_M = 6
 /** 艏艉斜坡在甲板高度处向外伸出的长度 */
 const RAKE_OVERHANG_M = 6

@@ -9,12 +9,13 @@
  */
 
 import * as THREE from 'three'
+import { RECOVERY_GEOMETRY } from '@/core/constants'
 import type { TrackResource } from './launchComplex'
 import { beamGeometry, mergeAll, pipeGeometry, worldScaledBoxGeometry } from './structureGeometry'
 import { concreteTextures, corrugatedTextures, scorchDecalTexture, type SurfaceTextures } from './textures'
 import { addFloodlight, nightLampMaterial } from './siteLighting'
 
-const PAD_RADIUS = 43
+const PAD_RADIUS = RECOVERY_GEOMETRY.padRadiusM
 const PAD_TOP = 0.1
 const APRON_TOP = 0.06
 const MARKING_THICKNESS = 0.02

@@ -174,10 +174,10 @@ function readRowValue(root: HTMLElement, label: string): string | null | undefin
 }
 
 describe('工程抽屉 · 结构', () => {
-  it('三个 Tab 用两位数字编号，扫读顺序天然', () => {
+  it('四个 Tab 按两位数字编号', () => {
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
     const tabs = Array.from(drawer.element.querySelectorAll('.ui-drawer__tab')).map((t) => t.textContent)
-    expect(tabs).toEqual(['01 图表', '02 参数', '03 设置'])
+    expect(tabs).toEqual(['01 图表', '02 参数', '03 设置', '04 打靶'])
   })
 
   it('默认打开图表 Tab；charts 的 4 张画布与决策日志都原样承载', () => {
@@ -189,6 +189,26 @@ describe('工程抽屉 · 结构', () => {
     expect(panes[0]?.classList.contains('ui-drawer__pane--active')).toBe(true)
     expect(panes[1]?.classList.contains('ui-drawer__pane--active')).toBe(false)
     expect(panes[2]?.classList.contains('ui-drawer__pane--active')).toBe(false)
+    expect(panes[3]?.classList.contains('ui-drawer__pane--active')).toBe(false)
+  })
+
+  it('图表 Tab 展示记录条数并转发单次飞行导出', () => {
+    const callbacks = makeCallbacks()
+    const drawer = createDrawer(defaultSimConfig(), callbacks)
+    const snapshot = makeSnapshot()
+    drawer.update({ ...snapshot, telemetry: {
+      ...snapshot.telemetry,
+      totalRecorded: () => 2400,
+      totalDecisionsRecorded: () => 1200,
+    } })
+    const section = drawer.element.querySelector('.ui-drawer__telemetry-export')!
+    expect(section.textContent).toContain('采样 2400 · 决策 1200')
+    const buttons = [...section.querySelectorAll('button')]
+    for (const button of buttons) button.click()
+    expect(callbacks.onExportRun).toHaveBeenNthCalledWith(1, 'json')
+    expect(callbacks.onExportRun).toHaveBeenNthCalledWith(2, 'samples-csv')
+    expect(callbacks.onExportRun).toHaveBeenNthCalledWith(3, 'decisions-csv')
+    drawer.dispose()
   })
 
   it('设置 Tab 原样承载参数编辑器，驳船布放解算按钮仍在', () => {

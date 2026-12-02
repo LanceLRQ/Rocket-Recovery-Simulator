@@ -1,5 +1,4 @@
-import type { SimConfig } from '@/types'
-import type { SolveProgress, WorkerReply, WorkerRequest, WorkerResult, WorkerTask } from './workerTasks'
+import type { WorkerInput, WorkerProgress, WorkerReply, WorkerRequest, WorkerResult, WorkerTask } from './workerTasks'
 
 export class WorkerClient {
   private nextRequestId = 0
@@ -8,8 +7,8 @@ export class WorkerClient {
 
   request<T extends WorkerTask>(
     type: T,
-    config: SimConfig,
-    onProgress?: SolveProgress,
+    config: WorkerInput<T>,
+    onProgress?: WorkerProgress<T>,
   ): { requestId: number; promise: Promise<WorkerResult<T>> } {
     const requestId = ++this.nextRequestId
     const promise = new Promise<WorkerResult<T>>((resolve, reject) => {
@@ -52,7 +51,16 @@ export class WorkerClient {
           if (data.requestId !== requestId || !this.pending.has(requestId)) return
           switch (data.type) {
             case 'progress':
-              onProgress?.(data.iteration, data.residual)
+              if (type !== 'runMonteCarlo') {
+                const notify = onProgress as WorkerProgress<'solveEntryInterface'> | undefined
+                notify?.(data.iteration, data.residual)
+              }
+              break
+            case 'monteCarloProgress':
+              if (type === 'runMonteCarlo') {
+                const notify = onProgress as WorkerProgress<'runMonteCarlo'> | undefined
+                notify?.(data.progress)
+              }
               break
             case 'result':
               succeed(data.result as WorkerResult<T>)
@@ -67,7 +75,7 @@ export class WorkerClient {
           fail(new Error(event.message || '仿真 Worker 执行失败'))
         }
         try {
-          worker.postMessage({ requestId, type, config } satisfies WorkerRequest)
+          worker.postMessage({ requestId, type, config } as WorkerRequest)
         } catch (error) {
           fail(error)
         }

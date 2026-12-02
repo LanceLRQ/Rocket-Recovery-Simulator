@@ -1,5 +1,5 @@
 /**
- * 工程抽屉：图表 / 参数 / 设置 三个 Tab。
+ * 工程抽屉：图表 / 参数 / 设置 / 打靶。
  *
  * 抽屉本身不产生新的展示逻辑——三个 Tab 分别原样承载别的模块已经测试过的实现：
  * 图表（charts.ts）+ 决策日志（decisionLog.ts）、遥测/姿态/发动机三面板
@@ -7,7 +7,7 @@
  * 参数编辑器（paramEditor.ts，含驳船布放解算按钮）。本文件只做两件事：
  * 把这些模块的 DOM 挂进对应 Tab，以及在 update() 里把快照转发给它们。
  *
- * Tab 切换是纯 CSS 显隐（`ui-drawer__pane--active`），三个 Tab 的 DOM 全程都在，
+ * Tab 切换是纯 CSS 显隐（`ui-drawer__pane--active`），各 Tab 的 DOM 全程都在，
  * 不会重建——重建会打断 charts 的 canvas 与决策日志的滚动位置。
  */
 
@@ -17,7 +17,9 @@ import type { UiCallbacks, UiSnapshot } from './index'
 import { vehicleSpec } from '@/vehicle/spec'
 import { createChartsPanel } from './charts'
 import { createDecisionLogPanel } from './decisionLog'
+import { EXPORT_DEFS } from './decisionLogModal'
 import { createEngineDiagramPanel } from './engineDiagram'
+import { createMonteCarloPanel } from './monteCarloPanel'
 import { createParamEditorPanel } from './paramEditor'
 import { createAttitudePanel, createEnginePanel, createTelemetryPanel } from './panels'
 import './drawer.css'
@@ -38,6 +40,8 @@ export interface DrawerPanel {
   element: HTMLElement
   update(snapshot: UiSnapshot): void
   setOpen(open: boolean): void
+  openMonteCarlo(): void
+  applyConfig(config: SimConfig): void
   /**
    * 广播层的机位按键组改了机位时，同步设置 Tab 里那个下拉的显示值。
    *
@@ -50,12 +54,13 @@ export interface DrawerPanel {
   dispose(): void
 }
 
-type TabId = 'charts' | 'params' | 'settings'
+type TabId = 'charts' | 'params' | 'settings' | 'monteCarlo'
 
 const TAB_DEFS: ReadonlyArray<{ id: TabId; label: string }> = [
   { id: 'charts', label: '01 图表' },
   { id: 'params', label: '02 参数' },
   { id: 'settings', label: '03 设置' },
+  { id: 'monteCarlo', label: '04 打靶' },
 ]
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string): HTMLElementTagNameMap[K] {
@@ -88,8 +93,13 @@ export function createDrawer(
   function setActive(tab: TabId): void {
     if (activeTab === tab) return
     activeTab = tab
-    for (const [id, btn] of tabButtons) btn.classList.toggle('ui-drawer__tab--active', id === tab)
+    for (const [id, btn] of tabButtons) {
+      btn.classList.toggle('ui-drawer__tab--active', id === tab)
+      btn.setAttribute('aria-pressed', String(id === tab))
+    }
     for (const [id, pane] of paneEls) pane.classList.toggle('ui-drawer__pane--active', id === tab)
+    if (tab === 'monteCarlo') panes.scrollTop = 0
+    monteCarloPanel.setVisible(open && tab === 'monteCarlo')
     refresh(true)
   }
 
@@ -106,8 +116,6 @@ export function createDrawer(
     paneEls.set(def.id, pane)
   }
 
-  setActive('charts')
-
   // ---- 01 图表：charts + 发动机工作示意 + 决策日志 ----
   //
   // 发动机示意图排在四联图表之后、决策日志之前：图表读的是"整段飞行怎么走的"，
@@ -117,6 +125,21 @@ export function createDrawer(
   const chartsPanel = createChartsPanel()
   const engineDiagramPanel = createEngineDiagramPanel()
   const decisionLogPanel = createDecisionLogPanel({ onExpand: hooks.onExpandDecisionLog })
+  const telemetryExport = el('section', 'ui-panel ui-drawer__telemetry-export')
+  const exportTitle = el('h2', 'ui-panel__title')
+  exportTitle.textContent = '飞行遥测导出'
+  const exportCounts = el('div', 'ui-drawer__export-counts')
+  exportCounts.textContent = '采样 0 · 决策 0'
+  const exportActions = el('div', 'ui-drawer__export-actions')
+  for (const { kind, label } of EXPORT_DEFS) {
+    const button = el('button', 'ui-button')
+    button.type = 'button'
+    button.textContent = label
+    button.addEventListener('click', () => callbacks.onExportRun(kind))
+    exportActions.append(button)
+  }
+  telemetryExport.append(exportTitle, exportCounts, exportActions)
+  chartsPane.append(telemetryExport)
   chartsPane.appendChild(chartsPanel.element)
   chartsPane.appendChild(engineDiagramPanel.element)
   chartsPane.appendChild(decisionLogPanel.element)
@@ -141,12 +164,18 @@ export function createDrawer(
   const paramEditorPanel = createParamEditorPanel(initialConfig, callbacks)
   settingsPane.appendChild(paramEditorPanel.element)
 
+  const monteCarloPanel = createMonteCarloPanel(initialConfig.vehicle, callbacks.monteCarlo)
+  paneEls.get('monteCarlo')!.append(monteCarloPanel.element)
+  setActive('charts')
+
   function refresh(force = false): void {
     if (!open || !latestSnapshot) return
     const snapshot = latestSnapshot
     switch (activeTab) {
       case 'charts': {
         const spec = vehicleSpec(snapshot.config.vehicle)
+        const counts = `采样 ${snapshot.telemetry.totalRecorded()} · 决策 ${snapshot.telemetry.totalDecisionsRecorded()}`
+        if (exportCounts.textContent !== counts) exportCounts.textContent = counts
         chartsPanel.update(snapshot.telemetry, snapshot.config.landingEngineCount, spec, force)
         engineDiagramPanel.update(snapshot.actuator, spec)
         decisionLogPanel.update(snapshot.telemetry.decisions())
@@ -168,6 +197,9 @@ export function createDrawer(
       case 'settings':
         paramEditorPanel.setTimeScale(snapshot.config.timeScale)
         break
+      case 'monteCarlo':
+        monteCarloPanel.setVehicle(snapshot.config.vehicle)
+        break
     }
   }
 
@@ -179,17 +211,27 @@ export function createDrawer(
   function setOpen(next: boolean): void {
     if (open === next) return
     open = next
+    monteCarloPanel.setVisible(open && activeTab === 'monteCarlo')
     if (open) refresh(true)
   }
 
   function dispose(): void {
     chartsPanel.dispose()
+    monteCarloPanel.dispose()
   }
 
   return {
     element,
     update,
     setOpen,
+    openMonteCarlo() {
+      setActive('monteCarlo')
+      tabButtons.get('monteCarlo')!.focus({ preventScroll: true })
+    },
+    applyConfig(next) {
+      paramEditorPanel.applyConfig(next)
+      monteCarloPanel.setVehicle(next.vehicle)
+    },
     setCameraMode: paramEditorPanel.setCameraMode,
     selectMission(mission) {
       if (latestSnapshot) paramEditorPanel.setTimeScale(latestSnapshot.config.timeScale)

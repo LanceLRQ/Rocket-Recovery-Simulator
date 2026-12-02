@@ -241,6 +241,25 @@ describe('createUi', () => {
     ui.dispose()
   })
 
+  it('窄屏通过顶栏打靶键展开抽屉并选中第四个 Tab', () => {
+    const width = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const ui = createUi(container, defaultSimConfig(), makeCallbacks())
+    width.mockRestore()
+    const drawer = container.querySelector('.ui-drawer')!
+    expect(drawer.hasAttribute('inert')).toBe(true)
+    const action = [...container.querySelectorAll<HTMLButtonElement>('.ui-top button')]
+      .find(button => button.textContent === '打靶')!
+    action.click()
+    expect(drawer.hasAttribute('inert')).toBe(false)
+    expect(document.activeElement?.textContent).toBe('04 打靶')
+    expect(drawer.querySelector('.ui-drawer__tab--active')?.textContent).toBe('04 打靶')
+    expect(drawer.querySelector('.ui-drawer__pane--active .ui-monte-carlo')).not.toBeNull()
+    ui.dispose()
+    container.remove()
+  })
+
   it('直接在顶栏选择导出格式，操作后收起选项', () => {
     const container = document.createElement('div')
     document.body.appendChild(container)

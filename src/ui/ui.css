@@ -481,6 +481,11 @@ body {
     margin-left: 0;
   }
 
+  .ui-top__export-options {
+    left: 0;
+    right: auto;
+  }
+
   .ui-root :is(.ui-top__actions, .ui-overlay-bottom) .ui-button {
     padding-inline: 7px;
   }
