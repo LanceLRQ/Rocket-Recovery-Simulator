@@ -31,8 +31,7 @@
   flex: 1;
   padding: 11px 0 10px;
   font: 600 var(--fs-xs) / 1 var(--font-display);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--ink-3);
   border-bottom: 1.5px solid transparent;
   margin-bottom: -1px;
@@ -79,8 +78,7 @@
 
 .ui-panel__title {
   font: 600 var(--fs-xxs) / 1 var(--font-display);
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--ink-3);
   padding-bottom: 5px;
   border-bottom: 1px solid var(--hair-2);
@@ -228,8 +226,7 @@
 
 .ui-chart__title {
   font: 600 var(--fs-xxs) / 1 var(--font-display);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--ink-3);
   margin-bottom: 3px;
 }
@@ -275,8 +272,7 @@
 
 .ui-decisionlog__phase {
   font: 600 var(--fs-xxs) / 1 var(--font-display);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   /* 阶段配色仅用于文字，不再画粗色条——粗色条与发丝线分组是两种语言，
      决策日志改用后者。 */
   color: var(--phase-color, var(--ink-2));
@@ -292,8 +288,7 @@
 
 .ui-paramEditor__subheading {
   font: 600 var(--fs-xxs) / 1 var(--font-display);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--ink-3);
   margin: 16px 0 6px;
   padding-top: 10px;
@@ -366,7 +361,7 @@
   right: 3px;
   padding: 0 3px;
   background: var(--bg);
-  font: 500 7px / 1 var(--font-mono);
+  font: 500 11px / 1 var(--font-mono);
   letter-spacing: 0;
   text-transform: none;
   color: var(--ink-3);

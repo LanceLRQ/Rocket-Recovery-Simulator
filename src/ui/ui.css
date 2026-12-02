@@ -19,23 +19,23 @@ body {
 .ui-root {
   /* ---- 色：只有这些，不许新增 ---- */
   --ink: #ffffff; /* 主文字 */
-  --ink-2: #b9c0c7; /* 次级文字 */
-  --ink-3: #6e7a88; /* 三级文字，对比度下限 4.6:1，不得再暗 */
+  --ink-2: #d0d7df; /* 次级文字 */
+  --ink-3: #9aa6b5; /* 三级文字 */
   --alert: #ff8a1e; /* 全页唯一暖色 */
   --bg: #000000;
-  --hair: rgba(255, 255, 255, 0.16); /* 主发丝线 */
+  --hair: rgba(255, 255, 255, 0.14); /* 主发丝线 */
   --hair-2: rgba(255, 255, 255, 0.08); /* 次级发丝线，线要有层级 */
   --hair-3: rgba(255, 255, 255, 0.04); /* 网格底衬 */
-  --scrim: rgba(0, 0, 0, 0.62); /* 抽屉/浮层遮罩 */
+  --scrim: rgba(8, 10, 14, 0.88); /* 抽屉遮罩 */
 
   /* ---- 字体 ---- */
   --font-display: 'Barlow Semi Condensed', 'Archivo Narrow', 'Roboto Condensed', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
 
   /* ---- 字号：5 档以上，中间不断层 ---- */
-  --fs-xxs: 9px;
-  --fs-xs: 10px;
-  --fs-sm: 11px;
+  --fs-xxs: 11px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
   --fs-md: 13px;
   --fs-lg: 17px;
   --fs-xl: 26px;
@@ -44,10 +44,12 @@ body {
   /* ---- 尺寸 ---- */
   --drawer-w: 344px;
   --arc-h: 190px; /* 弧条展开高度 */
-  --arc-h-collapsed: 44px;
+  --arc-h-collapsed: 52px;
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
 
   position: relative;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
   width: 100%;
   height: 100vh;
   height: 100dvh;
@@ -108,35 +110,62 @@ body {
    ============================================================ */
 
 .ui-top {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 20;
+  grid-area: 1 / 1;
+  position: relative;
+  z-index: 31;
   display: flex;
   align-items: center;
-  gap: 18px;
-  padding: 15px 28px 0;
-  transition: right 300ms var(--ease);
-}
-
-/* 抽屉展开时顶栏必须让出抽屉宽度，否则右端内容会被抽屉盖住（实测遮住 164px）。 */
-.ui-root[data-drawer='open'] .ui-top {
-  right: var(--drawer-w);
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 28px;
+  background: rgba(8, 10, 14, 0.82);
+  border-bottom: 1px solid var(--hair);
+  transition: margin-right 300ms var(--ease);
 }
 
 .ui-top__mission {
-  font: 700 var(--fs-sm) / 1 var(--font-display);
-  letter-spacing: 0.32em;
-  text-transform: uppercase;
+  margin: 0;
+  font: 700 16px / 1.2 var(--font-display);
+  letter-spacing: 0.04em;
 }
 
 .ui-top__count {
-  margin-left: auto;
   font: 600 var(--fs-xs) / 1 var(--font-display);
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--ink-3);
+}
+
+.ui-top__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.ui-top__actions .ui-button {
+  min-height: 28px;
+  white-space: nowrap;
+}
+
+.ui-top__actions select,
+.ui-top__export summary {
+  cursor: pointer;
+}
+
+.ui-top__export {
+  position: relative;
+}
+
+.ui-top__export-options {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  display: grid;
+  gap: 4px;
+  padding: 4px;
+  background: rgb(8, 10, 14);
+  border: 1px solid var(--hair);
 }
 
 /* ---- 原状态条：现在挂在顶栏里，视觉重做，逻辑（含终局横幅）不动 ---- */
@@ -144,14 +173,13 @@ body {
 .ui-statusbar {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 6px 12px;
   flex-wrap: wrap;
 }
 
 .ui-statusbar__phase {
   font: 600 var(--fs-xs) / 1 var(--font-display);
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--ink-2);
 }
 
@@ -168,14 +196,12 @@ body {
   padding: 3px 9px;
   border: 1px solid var(--hair);
   font: 600 var(--fs-xxs) / 1 var(--font-display);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--ink-2);
 }
 
 .ui-statusbar__badge--paused {
   color: var(--ink);
-  border-color: var(--ink-3);
 }
 
 .ui-statusbar__badge--stop {
@@ -186,10 +212,6 @@ body {
 /* ---- 终局横幅：全页唯一允许"醒目"的地方，仍然只用橙/白，不引入第二色 ---- */
 
 .ui-verdict {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  margin-top: 10px;
   padding: 8px 12px;
   border: 1px solid var(--hair);
   background: rgba(0, 0, 0, 0.5);
@@ -201,8 +223,7 @@ body {
 
 .ui-verdict__title {
   font: 700 var(--fs-md) / 1 var(--font-display);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--ink);
 }
 
@@ -221,11 +242,17 @@ body {
    ============================================================ */
 
 .ui-overlay-left {
-  position: absolute;
-  left: 28px;
-  top: 64px;
+  grid-area: 2 / 1;
+  align-self: start;
+  justify-self: start;
+  position: relative;
   z-index: 15;
   width: 250px;
+  margin: 12px 0 0 28px;
+  padding: 10px 12px;
+  background: rgba(8, 10, 14, 0.76);
+  border: 1px solid var(--hair);
+  pointer-events: none;
 }
 
 /* ============================================================
@@ -237,10 +264,11 @@ body {
   left: 0;
   right: 0;
   z-index: 22;
-  bottom: calc(var(--arc-h) + 34px);
+  bottom: calc(var(--arc-h) + 16px);
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
+  gap: 12px;
   padding: 0 28px;
   transition: bottom 300ms var(--ease), right 300ms var(--ease);
   pointer-events: none;
@@ -251,16 +279,7 @@ body {
 }
 
 .ui-root[data-arc='closed'] .ui-overlay-bottom {
-  bottom: 26px;
-}
-
-/*
- * 底部浮层与顶栏、弧条一样要让出抽屉宽度。漏掉这条时实测：四个胶囊读数里
- * ALTITUDE / DESCENT / DOWNRANGE 整体落在抽屉背后（抽屉 z-index 30 > 本层 22，
- * 底色 rgba(0,0,0,.62)），SPEED 被切掉 9px——右侧三个读数等于不存在。
- */
-.ui-root[data-drawer='open'] .ui-overlay-bottom {
-  right: var(--drawer-w);
+  bottom: calc(var(--arc-h-collapsed) + 16px);
 }
 
 /* ---- 传输控制栏：方形基座按键，无卡片 ---- */
@@ -291,8 +310,7 @@ body {
 
 .ui-controlbar__label {
   font: 600 var(--fs-xxs) / 1 var(--font-display);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--ink-3);
 }
 
@@ -311,8 +329,7 @@ body {
   border: 1px solid var(--hair);
   background: rgba(6, 7, 9, 0.82);
   font: 600 var(--fs-xs) / 1 var(--font-display);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--ink-2);
 }
 
@@ -339,7 +356,12 @@ body {
 .ui-root .ui-button--active {
   background: var(--ink);
   color: #000;
-  border-color: var(--ink);
+  border-color: var(--hair);
+}
+
+.ui-root .ui-top__actions .ui-button[aria-pressed='true'] {
+  background: #303841;
+  color: var(--ink);
 }
 
 .ui-button--scale {
@@ -358,15 +380,11 @@ body {
   bottom: 0;
   z-index: 21;
   height: var(--arc-h);
-  transition: transform 320ms var(--ease), right 300ms var(--ease);
-}
-
-.ui-root[data-drawer='open'] .ui-arcbar {
-  right: var(--drawer-w);
+  transition: height 320ms var(--ease), right 300ms var(--ease);
 }
 
 .ui-root[data-arc='closed'] .ui-arcbar {
-  transform: translateY(calc(var(--arc-h) - var(--arc-h-collapsed)));
+  height: var(--arc-h-collapsed);
 }
 
 /* ============================================================
@@ -390,7 +408,7 @@ body {
 }
 
 /* ============================================================
-   响应式：桌面优先，单断点
+   响应式
    ============================================================ */
 
 @media (max-width: 1440px) {
@@ -399,10 +417,75 @@ body {
     --arc-h: 150px;
   }
 
-  /* 窄屏下左浮层的 sparkline 收起，只留制导四项——由 readouts.ts 按
-     容器尺寸自行判断是否渲染 sparkline，这里只负责给出更窄的可用宽度。 */
   .ui-overlay-left {
     width: 210px;
+  }
+}
+
+@media (width > 900px) {
+  .ui-root[data-drawer='open'] .ui-top {
+    margin-right: var(--drawer-w);
+  }
+
+  .ui-root[data-drawer='open'] :is(.ui-overlay-bottom, .ui-arcbar) {
+    right: var(--drawer-w);
+  }
+}
+
+@media (max-width: 1180px) {
+  .ui-overlay-bottom {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .ui-overlay-bottom .ui-overlay-bottom__left {
+    gap: 6px;
+  }
+
+  .ui-controlbar__scales {
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 900px) {
+  .ui-top,
+  .ui-overlay-bottom {
+    padding-inline: 16px;
+  }
+
+  .ui-overlay-left {
+    margin-left: 16px;
+  }
+
+  .ui-drawer {
+    position: relative;
+    grid-area: 2 / 1;
+    justify-self: end;
+    width: min(340px, 92vw);
+    min-height: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .ui-root {
+    --arc-h: 104px;
+  }
+
+  .ui-top__mission {
+    flex-basis: 100%;
+  }
+
+  .ui-top__actions {
+    margin-left: 0;
+  }
+
+  .ui-root :is(.ui-top__actions, .ui-overlay-bottom) .ui-button {
+    padding-inline: 7px;
+  }
+
+  .ui-button--scale {
+    min-width: 32px;
   }
 }
 

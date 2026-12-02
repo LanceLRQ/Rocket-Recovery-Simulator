@@ -4,36 +4,39 @@
  * 时刻游标——弧线、节点、标签一律用白色的不同透明度分层。
  */
 
+.ui-arcbar {
+  background: rgba(8, 10, 14, 0.78);
+  border-top: 1px solid var(--hair);
+}
+
 .ui-arc {
   position: relative;
   width: 100%;
-  height: var(--arc-h, 190px);
+  height: 100%;
+  container-type: inline-size;
   overflow: hidden;
-  transition: height 0.25s var(--ease, ease);
-}
-
-.ui-arc--collapsed {
-  height: var(--arc-h-collapsed, 44px);
 }
 
 .ui-arc__svg {
   position: absolute;
-  inset: 0;
-  width: 100%;
+  top: 0;
+  left: 16px;
+  width: calc(100% - 32px);
   height: 100%;
   display: block;
   overflow: visible;
+  pointer-events: none;
 }
 
 .ui-arc__base {
   fill: none;
-  stroke: var(--hair, rgba(255, 255, 255, 0.16));
+  stroke: var(--ink-3, #9aa6b5);
   stroke-width: 1;
 }
 
 .ui-arc__run {
   fill: none;
-  stroke: var(--ink-2, #b9c0c7);
+  stroke: var(--ink-2, #d0d7df);
   stroke-width: 1.4;
 }
 
@@ -48,7 +51,7 @@
 
 .ui-arc__dot {
   fill: none;
-  stroke: var(--ink-2, #b9c0c7);
+  stroke: var(--ink-2, #d0d7df);
   stroke-width: 1.4;
 }
 
@@ -65,27 +68,27 @@
 
 .ui-arc__label {
   font-family: var(--font-display);
-  font-size: 10px;
+  font-size: 11px;
+  /* 补偿固定 viewBox 的缩放，使节点文字在窄屏上仍保持 11px。 */
+  font-size: max(11px, calc(11px * 1560px / (100cqw - 32px)));
   letter-spacing: 0.04em;
-  fill: var(--ink-3, #6e7a88);
+  fill: var(--ink-3, #9aa6b5);
   text-anchor: middle;
   dominant-baseline: middle;
 }
 
 .ui-arc__label--done {
-  fill: var(--ink-2, #b9c0c7);
+  fill: var(--ink-2, #d0d7df);
 }
 
 .ui-arc__clock {
   position: absolute;
   left: 50%;
   bottom: 6px;
+  max-width: calc(100% - 32px);
   transform: translateX(-50%);
   text-align: center;
   pointer-events: none;
-  transition:
-    transform 0.25s var(--ease, ease),
-    bottom 0.25s var(--ease, ease);
 }
 
 .ui-arc__clock-time {
@@ -99,14 +102,35 @@
 .ui-arc__clock-task {
   font-family: var(--font-display);
   font-size: 11px;
-  letter-spacing: 0.08em;
-  color: var(--ink-3, #6e7a88);
+  line-height: 1.15;
+  letter-spacing: 0.04em;
+  color: var(--ink-3, #9aa6b5);
   margin-top: 2px;
 }
 
-/* 折叠态：时钟缩到 0.62 倍并上移，弧本身不再显示（外壳负责隐藏 svg 高度） */
+.ui-arc__clock-task:empty {
+  display: none;
+}
+
+.ui-arc--collapsed .ui-arc__svg {
+  visibility: hidden;
+}
+
 .ui-arc--collapsed .ui-arc__clock {
-  transform: translateX(-50%) scale(0.62);
   bottom: 50%;
-  margin-bottom: -11px;
+  transform: translate(-50%, 50%);
+}
+
+.ui-arc--collapsed .ui-arc__clock-time {
+  font-size: 17px;
+}
+
+@media (max-width: 640px) {
+  .ui-arc__svg {
+    top: 8px;
+  }
+
+  .ui-arc .ui-arc__clock-time {
+    font-size: 20px;
+  }
 }

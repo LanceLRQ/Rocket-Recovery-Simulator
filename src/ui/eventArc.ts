@@ -28,7 +28,7 @@ export interface EventArcPanel {
 // 几何常量（契约 §5，数值与推导过程照抄，不得重新推导）
 // ============================================================
 
-const ARC = { CX: 780, R: 3000, TOP: 96, HALF: 0.235 } as const
+const ARC = { CX: 780, R: 3000, TOP: 96, HALF: 0.235, WIDTH: 1560 } as const
 const ARC_CY = ARC.TOP + ARC.R
 /** 可视弧的弦长像素，约 1396 */
 const ARC_PX = 2 * ARC.R * Math.sin(ARC.HALF)
@@ -195,7 +195,7 @@ export function createEventArc(): EventArcPanel {
 
   const svg = document.createElementNS(SVG_NS, 'svg')
   svg.setAttribute('class', 'ui-arc__svg')
-  svg.setAttribute('viewBox', `0 ${ARC.TOP - 40} 1560 160`)
+  svg.setAttribute('viewBox', `0 ${ARC.TOP - 40} ${ARC.WIDTH} 160`)
   svg.setAttribute('preserveAspectRatio', 'xMidYMin meet')
   element.appendChild(svg)
 
@@ -274,6 +274,17 @@ export function createEventArc(): EventArcPanel {
     labelsMeasured = true
   }
 
+  let arcWidth = 0
+  const resizeObserver = typeof ResizeObserver !== 'undefined'
+    ? new ResizeObserver(([entry]) => {
+        const width = entry.contentRect.width
+        if (width === arcWidth) return
+        arcWidth = width
+        measureLabels()
+      })
+    : null
+  resizeObserver?.observe(element)
+
   // 构造时 `nodes` 还是空数组（recoveryMode 要到首次 update() 才知道），字体
   // 就绪回调改由 rebuildNodes() 在建出节点后按需重新排队，这里不用再注册一次。
 
@@ -334,6 +345,7 @@ export function createEventArc(): EventArcPanel {
       if (Math.abs(theta) > ARC.HALF * 1.02) continue
       const half = (node.width || node.text.textContent!.length * 6.4) / 2
       const { x } = arcPoint(theta, ARC.R + 21)
+      if (x - half < 0 || x + half > ARC.WIDTH) continue
       candidates.push({ id: node.phase, theta, x, halfWidth: half })
     }
     const shown = pickShownLabels(candidates)
@@ -375,6 +387,7 @@ export function createEventArc(): EventArcPanel {
   }
 
   function dispose(): void {
+    resizeObserver?.disconnect()
     element.remove()
   }
 

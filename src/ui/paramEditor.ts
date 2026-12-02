@@ -24,6 +24,8 @@ export interface ParamEditorPanel {
    * 叠在一起变成回环（两处入口互相把对方带跑）。
    */
   setCameraMode(mode: CameraMode): void
+  setTimeScale(timeScale: number): void
+  selectMission(mission: MissionId): void
 }
 
 /**
@@ -145,7 +147,7 @@ function addCheckbox(
   return input
 }
 
-const MISSION_OPTIONS: ReadonlyArray<{ value: MissionId; label: string }> = [
+export const MISSION_OPTIONS: ReadonlyArray<{ value: MissionId; label: string }> = [
   { value: 'F9_RTLS', label: '猎鹰 9 号 · 返场着陆 (RTLS)' },
   { value: 'F9_ASDS', label: '猎鹰 9 号 · 海上驳船 (ASDS)' },
   { value: 'SHIP_CATCH', label: '飞船 · 塔臂捕获' },
@@ -207,15 +209,7 @@ export function createParamEditorPanel(
 
   function build(): void {
     body.replaceChildren()
-    // 切任务 = 换一整套默认配置（箭型、站点、增益、初值），仿真与布景都要重建，面板也按
-    // 新任务重建控件——各控件的取值范围随箭型相差一个量级（干重 25 t 对 250 t）。
-    // 倍速是播放偏好，不随任务重置。
-    addSelect(body, '任务', MISSION_OPTIONS, missionOf(config), (value) => {
-      const next = { ...missionConfig(value), timeScale: config.timeScale }
-      config = next
-      callbacks.onMissionChange(next)
-      build()
-    })
+    addSelect(body, '任务', MISSION_OPTIONS, missionOf(config), selectMission)
 
     const isFalcon = config.vehicle === 'FALCON9'
     const isShip = config.vehicle === 'STARSHIP'
@@ -488,10 +482,22 @@ export function createParamEditorPanel(
 
   build()
 
+  function selectMission(mission: MissionId): void {
+    // 换任务时按新箭型重建整套参数控件，保留播放倍速。
+    config = { ...missionConfig(mission), timeScale: config.timeScale }
+    callbacks.onMissionChange(config)
+    build()
+  }
+
   function setCameraMode(mode: CameraMode): void {
     cameraMode = mode
     if (cameraSelect) cameraSelect.value = mode
   }
 
-  return { element, setCameraMode }
+  return {
+    element,
+    setCameraMode,
+    selectMission,
+    setTimeScale(timeScale) { config.timeScale = timeScale },
+  }
 }

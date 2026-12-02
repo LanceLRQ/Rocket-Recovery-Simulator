@@ -142,7 +142,7 @@ function createMiniChart(title: string): MiniChart {
   return { wrap, canvas }
 }
 
-const MARGIN = { top: 10, right: 12, bottom: 20, left: 48 }
+const MARGIN = { top: 10, right: 12, bottom: 20, left: 56 }
 
 function niceDomain(min: number, max: number): [number, number] {
   if (!Number.isFinite(min) || !Number.isFinite(max)) return [0, 1]
@@ -190,8 +190,8 @@ function drawAxisLabels(
   yMax: number,
   formatY: (v: number) => string,
 ): void {
-  ctx.fillStyle = '#6e7a88'
-  ctx.font = '9px "JetBrains Mono", "Cascadia Code", Consolas, monospace'
+  ctx.fillStyle = '#9aa6b5'
+  ctx.font = '11px "JetBrains Mono", "Cascadia Code", Consolas, monospace'
   ctx.textAlign = 'right'
   ctx.textBaseline = 'middle'
   ctx.fillText(formatY(yMax), plotLeft - 4, plotTop)
@@ -400,7 +400,7 @@ export function createChartsPanel(): ChartsPanel {
       ctx.beginPath()
       ctx.arc(x, y, 2.5, 0, Math.PI * 2)
       ctx.fill()
-      ctx.font = '9px "JetBrains Mono", "Cascadia Code", Consolas, monospace'
+      ctx.font = '11px "JetBrains Mono", "Cascadia Code", Consolas, monospace'
       ctx.textAlign = 'left'
       ctx.textBaseline = 'bottom'
       ctx.fillText('Max-Q', x + 4, y - 2)
@@ -426,7 +426,7 @@ export function createChartsPanel(): ChartsPanel {
     const peakIndex = values.indexOf(peak)
     ctx.save()
     ctx.fillStyle = '#ff8a1e'
-    ctx.font = '9px monospace'
+    ctx.font = '11px monospace'
     ctx.textAlign = 'right'
     ctx.fillText(`峰值 ${peak.toFixed(2)} ${field === 'heatFlux' ? 'kW/m²' : 'g'} · ${samples[peakIndex]!.t.toFixed(1)}s`, plotLeft + plotWidth, plotTop + 9)
     ctx.beginPath()

@@ -183,9 +183,79 @@ describe('createUi', () => {
     // 顶栏容器改名为 .ui-top（原 .ui-statusbar 现在是挂在顶栏里的子元素，
     // 承接原有的终局横幅/徽标逻辑，见 index.ts 的 createStatusBar 调用处）。
     expect(container.querySelector('.ui-top')).not.toBeNull()
+    expect(container.querySelector('h1.ui-top__mission')?.textContent).toBe('FALCON 9 · BOOSTER RECOVERY')
+    expect(container.querySelector<HTMLElement>('.ui-root')?.dataset.drawer).toBe('open')
     // 四张图表现在挂在工程抽屉的"图表"Tab 里（drawer.ts，D 负责），
     // 类名契约锁定不许改，跨模块合流后才能实际渲染出来。
     expect(container.querySelectorAll('.ui-chart__canvas').length).toBe(4)
+  })
+
+  it.each([['arc', 'S', 'open'], ['drawer', 'E', 'closed']])(
+    '窄屏下 %s 的点击和快捷键同步折叠状态', (panel, key, initial) => {
+      const width = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390)
+      const container = document.createElement('div')
+      const ui = createUi(container, defaultSimConfig(), makeCallbacks())
+      width.mockRestore()
+      const root = container.querySelector<HTMLElement>('.ui-root')!
+      const button = root.querySelector<HTMLButtonElement>(`[aria-keyshortcuts="${key}"]`)!
+      expect(root.dataset[panel]).toBe(initial)
+      expect(button.getAttribute('aria-pressed')).toBe(String(initial === 'open'))
+
+      button.click()
+      expect(root.dataset[panel]).toBe(initial === 'open' ? 'closed' : 'open')
+      expect(button.getAttribute('aria-pressed')).toBe(String(initial === 'closed'))
+      if (panel === 'arc') expect(root.querySelector('.ui-arc--collapsed')).not.toBeNull()
+      else expect(root.querySelector('.ui-drawer')?.hasAttribute('inert')).toBe(false)
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: key.toLowerCase() }))
+      expect(root.dataset[panel]).toBe(initial)
+      expect(button.getAttribute('aria-pressed')).toBe(String(initial === 'open'))
+      if (panel === 'arc') expect(root.querySelector('.ui-arc--collapsed')).toBeNull()
+      else expect(root.querySelector('.ui-drawer')?.hasAttribute('inert')).toBe(true)
+      ui.dispose()
+    },
+  )
+
+  it('直接在顶栏选择导出格式，操作后收起选项', () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const callbacks = makeCallbacks()
+    const ui = createUi(container, defaultSimConfig(), callbacks)
+    const exportMenu = container.querySelector<HTMLDetailsElement>('.ui-top details')!
+    const summary = exportMenu.querySelector('summary')!
+    const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    summary.dispatchEvent(space)
+    expect(space.defaultPrevented).toBe(false)
+    expect(callbacks.onTogglePause).not.toHaveBeenCalled()
+    for (const button of exportMenu.querySelectorAll('button')) {
+      exportMenu.open = true
+      button.click()
+      expect(exportMenu.open).toBe(false)
+      expect(document.activeElement).toBe(summary)
+    }
+    expect(vi.mocked(callbacks.onExportRun).mock.calls).toEqual([
+      ['json'], ['samples-csv'], ['decisions-csv'],
+    ])
+    ui.dispose()
+    container.remove()
+  })
+
+  it('顶栏和设置使用同一套任务，切换时保留当前倍速', () => {
+    const container = document.createElement('div')
+    const callbacks = makeCallbacks()
+    const ui = createUi(container, defaultSimConfig(), callbacks)
+    ui.update(makeSnapshot({ config: { ...defaultSimConfig(), timeScale: 4 } }))
+    const top = container.querySelector<HTMLSelectElement>('.ui-top select')!
+    expect(top.value).toBe('F9_RTLS')
+    top.value = 'SHIP_CATCH'
+    top.dispatchEvent(new Event('change'))
+    expect(callbacks.onMissionChange).toHaveBeenCalledExactlyOnceWith({ ...starshipCatchConfig(), timeScale: 4 })
+    const settings = container.querySelector<HTMLSelectElement>('.ui-paramEditor select')!
+    expect(settings.value).toBe('SHIP_CATCH')
+    settings.value = 'F9_ASDS'
+    settings.dispatchEvent(new Event('change'))
+    expect(top.value).toBe('F9_ASDS')
+    expect(callbacks.onMissionChange).toHaveBeenCalledTimes(2)
+    ui.dispose()
   })
 
   it('update() 消费完整快照不抛出异常，且连续两次调用结果一致（幂等）', () => {

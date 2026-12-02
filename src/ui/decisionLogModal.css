@@ -48,8 +48,7 @@
 .ui-decisionlog-modal__title {
   margin: 0;
   font: 600 var(--fs-lg) / 1 var(--font-display);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--ink);
 }
 
@@ -94,7 +93,7 @@
   padding: 3px 9px;
   border: 1px solid var(--hair);
   font: 500 var(--fs-xs) / 1 var(--font-display);
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   color: var(--phase-color, var(--ink-3));
 }
 
@@ -108,7 +107,7 @@
   padding: 3px 9px;
   border: 1px solid var(--hair);
   font: 500 var(--fs-xs) / 1 var(--font-display);
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   color: var(--ink-3);
 }
 
@@ -149,7 +148,7 @@
   padding: 6px 0;
   border: 1px dashed var(--hair);
   font: 500 var(--fs-xs) / 1 var(--font-display);
-  letter-spacing: 0.08em;
+  letter-spacing: 0.04em;
   text-align: center;
   color: var(--ink-3);
 }
@@ -172,8 +171,7 @@
 
 .ui-decisionlog-modal__phase {
   font: 600 var(--fs-xs) / 1 var(--font-display);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--phase-color, var(--ink-2));
 }
 
@@ -197,8 +195,7 @@
   padding: 6px 14px;
   border: 1px solid var(--hair);
   font: 600 var(--fs-xs) / 1 var(--font-display);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--ink-2);
 }
 

@@ -14,6 +14,7 @@ import type {
   DerivedState,
   FlightOutcome,
   GuidanceCommand,
+  MissionId,
   Phase,
   SimConfig,
   VehicleState,
@@ -23,6 +24,7 @@ import type { CameraMode } from '@/render'
 import type { TelemetryView } from '@/sim/telemetry'
 import type { StopReason } from '@/sim/simulation'
 import type { DroneShipPlacementResult } from '@/sim/droneShipPlacement'
+import { missionOf } from '@/vehicle/missions'
 import { createStatusBar } from './panels'
 import { createControlBar } from './controlBar'
 import { createEventArc } from './eventArc'
@@ -31,7 +33,8 @@ import { createReadouts } from './readouts'
 import { createDrawer } from './drawer'
 import { createBackdrop } from './backdrop'
 import { createCameraBar } from './cameraBar'
-import { createDecisionLogModal, type ExportKind } from './decisionLogModal'
+import { createDecisionLogModal, EXPORT_DEFS, type ExportKind } from './decisionLogModal'
+import { MISSION_OPTIONS } from './paramEditor'
 // 字体走本地包而非 Google Fonts CDN——离线可用，也不给页面加一次跨域请求。
 // 只导入用到的字重：Barlow Semi Condensed 400/500/600/700（正文/中标/粗标/顶栏），
 // JetBrains Mono 400/500（数值/单位）。
@@ -140,7 +143,7 @@ export function createUi(
   container.innerHTML = ''
 
   const root = el('div', 'ui-root')
-  root.dataset.drawer = 'open'
+  root.dataset.drawer = typeof window !== 'undefined' && window.innerWidth <= 900 ? 'closed' : 'open'
   root.dataset.arc = 'open'
   container.appendChild(root)
 
@@ -156,7 +159,7 @@ export function createUi(
   const top = el('header', 'ui-top')
   root.appendChild(top)
 
-  const taskName = el('span', 'ui-top__mission')
+  const taskName = el('h1', 'ui-top__mission')
   taskName.textContent = TASK_NAMES[initialConfig.vehicle]
   top.appendChild(taskName)
 
@@ -169,6 +172,48 @@ export function createUi(
   // 行搬进新顶栏，视觉由 ui.css 重新接管。
   const statusBar = createStatusBar()
   top.appendChild(statusBar.element)
+
+  const actions = el('div', 'ui-top__actions')
+  top.appendChild(actions)
+
+  const missionSelect = el('select', 'ui-button')
+  missionSelect.setAttribute('aria-label', '切换任务')
+  for (const { value, label } of MISSION_OPTIONS) missionSelect.add(new Option(label, value))
+  missionSelect.value = missionOf(initialConfig)
+  missionSelect.addEventListener('change', () => drawerPanel.selectMission(missionSelect.value as MissionId))
+  actions.appendChild(missionSelect)
+
+  const arcButton = el('button', 'ui-button')
+  const drawerButton = el('button', 'ui-button')
+  for (const [button, label, key, pressed, toggle] of [
+    [arcButton, '事件轴', 'S', true, toggleArc],
+    [drawerButton, '抽屉', 'E', root.dataset.drawer === 'open', toggleDrawer],
+  ] as const) {
+    button.type = 'button'
+    button.textContent = `${label} ${key}`
+    button.setAttribute('aria-keyshortcuts', key)
+    button.setAttribute('aria-pressed', String(pressed))
+    button.addEventListener('click', toggle)
+    actions.appendChild(button)
+  }
+
+  const exportMenu = el('details', 'ui-top__export')
+  const exportToggle = el('summary', 'ui-button')
+  exportToggle.textContent = '导出'
+  const exportOptions = el('div', 'ui-top__export-options')
+  for (const { kind, label } of EXPORT_DEFS) {
+    const button = el('button', 'ui-button')
+    button.type = 'button'
+    button.textContent = label
+    button.addEventListener('click', () => {
+      exportMenu.open = false
+      exportToggle.focus()
+      callbacks.onExportRun(kind)
+    })
+    exportOptions.appendChild(button)
+  }
+  exportMenu.append(exportToggle, exportOptions)
+  actions.appendChild(exportMenu)
 
   // ---- 左浮层：制导四项 + 剖面 sparkline（C） ----
   const overlayLeft = el('div', 'ui-overlay-left')
@@ -242,6 +287,7 @@ export function createUi(
 
   // ---- 工程抽屉（D）：图表 / 参数 / 设置 三 Tab ----
   const drawer = el('aside', 'ui-drawer')
+  drawer.toggleAttribute('inert', root.dataset.drawer === 'closed')
   root.appendChild(drawer)
 
   // ---- 决策日志弹层：挂在 .ui-root 下，**不能**挂进抽屉子树 ----
@@ -255,14 +301,34 @@ export function createUi(
   })
   root.appendChild(decisionLogModal.element)
 
-  // 抽屉（进而是里面的参数编辑器）拿到的是一份包了 onCameraChange 的 callbacks：
-  // 下拉自己触发的机位切换要经 selectCameraModeFromSettings 转一手同步按键组，
-  // 其余回调原样透传，装配层看到的仍是同一份行为。
-  const drawerCallbacks: UiCallbacks = { ...callbacks, onCameraChange: selectCameraModeFromSettings }
+  // 设置抽屉里的机位与任务变化同步到广播层控件，再通知装配层。
+  const drawerCallbacks: UiCallbacks = {
+    ...callbacks,
+    onCameraChange: selectCameraModeFromSettings,
+    onMissionChange(config) {
+      missionSelect.value = missionOf(config)
+      callbacks.onMissionChange(config)
+    },
+  }
   const drawerPanel = createDrawer(initialConfig, drawerCallbacks, {
     onExpandDecisionLog: () => decisionLogModal.open(),
   })
   drawer.appendChild(drawerPanel.element)
+
+  function toggleDrawer(): void {
+    const open = root.dataset.drawer !== 'open'
+    root.dataset.drawer = open ? 'open' : 'closed'
+    if (!open && drawer.contains(document.activeElement)) drawerButton.focus()
+    drawer.toggleAttribute('inert', !open)
+    drawerButton.setAttribute('aria-pressed', String(open))
+  }
+
+  function toggleArc(): void {
+    const open = root.dataset.arc !== 'open'
+    root.dataset.arc = open ? 'open' : 'closed'
+    eventArc.setCollapsed(!open)
+    arcButton.setAttribute('aria-pressed', String(open))
+  }
 
   // 快捷键：Space 播放/暂停 · → 单步 · R 重跑 · E 抽屉 · S 弧条 · 1~5 切机位。
   // 输入框聚焦时不响应，避免和参数编辑器里的 <input>/<select> 打架。
@@ -282,6 +348,7 @@ export function createUi(
     }
     switch (event.key) {
       case ' ':
+        if (event.target instanceof HTMLElement && event.target.closest('button, summary')) return
         event.preventDefault()
         callbacks.onTogglePause()
         break
@@ -294,12 +361,17 @@ export function createUi(
         break
       case 'e':
       case 'E':
-        root.dataset.drawer = root.dataset.drawer === 'open' ? 'closed' : 'open'
+        toggleDrawer()
         break
       case 's':
       case 'S':
-        root.dataset.arc = root.dataset.arc === 'open' ? 'closed' : 'open'
-        eventArc.setCollapsed(root.dataset.arc === 'closed')
+        toggleArc()
+        break
+      case 'Escape':
+        if (exportMenu.open) {
+          exportMenu.open = false
+          exportToggle.focus()
+        }
         break
       case 'l':
       case 'L':

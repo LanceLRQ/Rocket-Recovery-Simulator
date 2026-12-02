@@ -11,7 +11,7 @@
  * 不会重建——重建会打断 charts 的 canvas 与决策日志的滚动位置。
  */
 
-import type { SimConfig } from '@/types'
+import type { MissionId, SimConfig } from '@/types'
 import type { CameraMode } from '@/render'
 import type { UiCallbacks, UiSnapshot } from './index'
 import { vehicleSpec } from '@/vehicle/spec'
@@ -45,6 +45,7 @@ export interface DrawerPanel {
    * 透传只改显示值、不派发 change 事件——否则会和按键组互相触发，绕成回环。
    */
   setCameraMode(mode: CameraMode): void
+  selectMission(mission: MissionId): void
   dispose(): void
 }
 
@@ -134,6 +135,7 @@ export function createDrawer(
   settingsPane.appendChild(paramEditorPanel.element)
 
   function update(snapshot: UiSnapshot): void {
+    paramEditorPanel.setTimeScale(snapshot.config.timeScale)
     const spec = vehicleSpec(snapshot.config.vehicle)
     chartsPanel.update(snapshot.telemetry, snapshot.config.landingEngineCount, spec)
     engineDiagramPanel.update(snapshot.actuator, spec)
@@ -154,5 +156,11 @@ export function createDrawer(
     chartsPanel.dispose()
   }
 
-  return { element, update, setCameraMode: paramEditorPanel.setCameraMode, dispose }
+  return {
+    element,
+    update,
+    setCameraMode: paramEditorPanel.setCameraMode,
+    selectMission: paramEditorPanel.selectMission,
+    dispose,
+  }
 }

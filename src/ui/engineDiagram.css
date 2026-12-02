@@ -73,8 +73,7 @@
 .ui-enginediagram__details summary {
   cursor: pointer;
   font: 600 var(--fs-xxs) / 1 var(--font-display);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--ink-3);
   list-style: none;
 }
@@ -113,8 +112,7 @@
 
 .ui-enginediagram__rcs-title {
   font: 600 var(--fs-xxs) / 1 var(--font-display);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--ink-3);
 }
 

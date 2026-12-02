@@ -37,10 +37,10 @@
 }
 
 .ui-guidance__label {
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ink-2, #b9c0c7);
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--ink-2, #d0d7df);
   min-width: 64px;
 }
 
@@ -51,8 +51,8 @@
 }
 
 .ui-guidance__unit {
-  font-size: 9px;
-  color: var(--ink-3, #6e7a88);
+  font-size: 11px;
+  color: var(--ink-3, #9aa6b5);
 }
 
 /* 约束饱和：唯一橙色用途之一。 */
@@ -75,14 +75,15 @@
 }
 
 .ui-sparkline__label {
-  font-size: 9px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-3, #6e7a88);
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--ink-3, #9aa6b5);
 }
 
 .ui-sparkline__canvas {
   width: 180px;
+  max-width: 100%;
   height: 28px;
   display: block;
 }
@@ -96,22 +97,21 @@
   font-family: var(--font-mono, 'JetBrains Mono', monospace);
 }
 
-/* 无填充、无圆角卡片、无阴影——只有 1px 描边，对齐实拍直播叠层。 */
 .ui-capsule {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
   padding: 6px 18px;
-  border: 1px solid var(--hair, rgba(255, 255, 255, 0.16));
-  border-radius: 999px;
-  background: transparent;
+  border: 1px solid var(--hair, rgba(255, 255, 255, 0.14));
+  background: rgba(8, 10, 14, 0.78);
 }
 
 .ui-capsule__label {
-  font-size: 9px;
-  letter-spacing: 0.12em;
-  color: var(--ink-2, #b9c0c7);
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--ink-2, #d0d7df);
 }
 
 .ui-capsule__value {
@@ -122,8 +122,8 @@
 }
 
 .ui-capsule__unit {
-  font-size: 9px;
-  color: var(--ink-3, #6e7a88);
+  font-size: 11px;
+  color: var(--ink-3, #9aa6b5);
 }
 
 /* ============================================================
@@ -144,10 +144,10 @@
 }
 
 .ui-gauge__label {
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ink-2, #b9c0c7);
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--ink-2, #d0d7df);
 }
 
 .ui-gauge__value {
@@ -163,8 +163,8 @@
 .ui-gauge__track {
   position: relative;
   height: 16px;
-  border-top: 1px solid var(--hair, rgba(255, 255, 255, 0.16));
-  border-bottom: 1px solid var(--hair, rgba(255, 255, 255, 0.16));
+  border-top: 1px solid var(--hair, rgba(255, 255, 255, 0.14));
+  border-bottom: 1px solid var(--hair, rgba(255, 255, 255, 0.14));
 }
 
 .ui-gauge__tick {
@@ -178,14 +178,14 @@
 
 .ui-gauge__tick--major {
   height: 7px;
-  background: var(--hair, rgba(255, 255, 255, 0.16));
+  background: var(--hair, rgba(255, 255, 255, 0.14));
 }
 
 .ui-gauge__endlabel {
   position: absolute;
-  bottom: -12px;
-  font-size: 8px;
-  color: var(--ink-3, #6e7a88);
+  bottom: -15px;
+  font-size: 11px;
+  color: var(--ink-3, #9aa6b5);
   transform: translateX(-50%);
 }
 
@@ -200,26 +200,21 @@
   transform: none;
 }
 
-/* 限值禁区：斜线阴影带，节流下限一类不可用区间。 */
+/* 限值禁区：节流下限一类不可用区间。 */
 .ui-gauge__limit-band {
   position: absolute;
   top: 0;
   bottom: 0;
   left: 0;
-  background: repeating-linear-gradient(
-    -45deg,
-    var(--hair-2, rgba(255, 255, 255, 0.08)) 0,
-    var(--hair-2, rgba(255, 255, 255, 0.08)) 2px,
-    transparent 2px,
-    transparent 6px
-  );
+  background: rgba(255, 138, 30, 0.14);
+  border-right: 1px solid var(--alert);
   pointer-events: none;
 }
 
 .ui-gauge__limit-label {
   position: absolute;
-  top: -13px;
-  font-size: 8px;
+  top: -16px;
+  font-size: 11px;
   color: var(--alert, #ff8a1e);
   transform: translateX(-50%);
   white-space: nowrap;
@@ -237,4 +232,26 @@
 
 .ui-gauge__needle--alert {
   background: var(--alert, #ff8a1e);
+}
+
+@media (max-width: 1180px) {
+  .ui-capsules {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .ui-capsule {
+    flex: 1 0 78px;
+    padding: 4px 7px;
+  }
+
+  .ui-capsule__value {
+    font-size: 20px;
+  }
+}
+
+@media (max-width: 900px) {
+  .ui-sparklines {
+    display: none;
+  }
 }
