@@ -155,6 +155,8 @@ const DOWNSTREAM_RESERVE_DELTA_V = 650 + 425
 const PREDICT_HORIZON_SEC = 30
 /** 预测轨迹点数上限，保持在百点量级。 */
 const PREDICT_POINTS = 100
+const PREDICT_INTERVAL_TICKS = Math.ceil(0.2 / TIMING.physicsDt)
+const EMPTY_PREDICTED_PATH: readonly Vec3[] = []
 /** 这些阶段的弹道预测没有意义：尚未起飞、已触地、已失败。 */
 const PREDICT_INAPPLICABLE_PHASES = new Set<Phase>(['PRELAUNCH', 'TOUCHDOWN', 'FAILED'])
 
@@ -234,6 +236,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
   let actuatorCmd: ActuatorCommand
 
   let tick = 0
+  let prediction: { tick: number; phase: Phase; points: readonly Vec3[] } | undefined
   let accumulator = 0
   let paused = false
   let stopReason: StopReason = null
@@ -393,6 +396,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
 
   /** 完整地(重新)开始一次飞行：目标站点、算法实例、载具状态、遥测全部重置。 */
   function initFlight(nextConfig: SimConfig): void {
+    prediction = undefined
     cfg = nextConfig
     targetSite = targetSiteFor(cfg)
     rebuildAlgorithms()
@@ -636,6 +640,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     },
 
     updateConfig(patch: Partial<SimConfig>) {
+      prediction = undefined
       const recoveryModeChanged =
         patch.recoveryMode !== undefined && patch.recoveryMode !== cfg.recoveryMode
       const merged: SimConfig = { ...cfg, ...patch }
@@ -661,7 +666,13 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     },
 
     predictedPathEnu(): readonly Vec3[] {
-      if (PREDICT_INAPPLICABLE_PHASES.has(state.phase)) return []
+      if (PREDICT_INAPPLICABLE_PHASES.has(state.phase)) {
+        prediction = undefined
+        return EMPTY_PREDICTED_PATH
+      }
+      if (prediction?.phase === state.phase && tick - prediction.tick < PREDICT_INTERVAL_TICKS) {
+        return prediction.points
+      }
 
       const dt = PREDICT_HORIZON_SEC / PREDICT_POINTS
       let s: BallisticState = {
@@ -676,6 +687,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
         s = rk2BallisticStep(s, env, targetSite, dt)
         points.push(V.clone(s.position))
       }
+      prediction = { tick, phase: state.phase, points }
       return points
     },
   }

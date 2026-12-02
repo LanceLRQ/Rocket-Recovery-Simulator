@@ -7,7 +7,7 @@
 
 import * as THREE from 'three'
 import type { ActuatorState, CatchMechanismState, DerivedState, GeodeticSite, SimConfig, Vec3, VehicleState } from '@/types'
-import { createSceneContext } from './scene'
+import { createSceneContext, setSunShadowForAltitude, type RenderQuality } from './scene'
 import { RocketModel } from './rocket'
 import { SuperHeavyModel } from './superHeavy'
 import { StarshipModel } from './starship'
@@ -28,11 +28,13 @@ import { applyShadowFlags } from './shadowRig'
 import { FloatingOrigin, WORLD_OFFSET_UNIFORM } from './floatingOrigin'
 
 export type { CameraMode } from './cameras'
+export type { RenderQuality } from './scene'
 export type { RenderSetup } from './renderSetup'
 
 export interface Renderer {
   update(state: VehicleState, derived: DerivedState, actuator: ActuatorState): void
   setCameraMode(mode: CameraMode): void
+  setQuality(quality: RenderQuality): void
   resize(): void
   dispose(): void
   /**
@@ -234,7 +236,9 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
       // 不多花一次阴影绘制。
       camera.getWorldPosition(cameraWorldPosition)
       clouds.updateForCamera(cameraWorldPosition)
-      sceneContext.shadowRig.update(focus, cameraWorldPosition.distanceTo(focus))
+      if (sceneContext.sun.castShadow) {
+        sceneContext.shadowRig.update(focus, cameraWorldPosition.distanceTo(focus))
+      }
       floatingOrigin.render(camera, setup.vehicle === 'STARSHIP', () => {
         sky.setWorldOffset(WORLD_OFFSET_UNIFORM.value)
         postprocessing.renderViewport(index, camera, viewport)
@@ -244,6 +248,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   }
 
   function update(state: VehicleState, derived: DerivedState, actuator: ActuatorState): void {
+    setSunShadowForAltitude(sceneContext.sun, derived.altitude)
     const dt = lastT === null ? 0 : Math.max(0, state.t - lastT)
     lastT = state.t
 
@@ -400,6 +405,10 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   return {
     update,
     setCameraMode,
+    setQuality(quality) {
+      sceneContext.setQuality(quality)
+      postprocessing.setQuality(quality)
+    },
     resize,
     dispose,
     setPredictedPath,

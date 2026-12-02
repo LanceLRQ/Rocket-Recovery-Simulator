@@ -231,8 +231,39 @@ describe('工程抽屉 · Tab 切换是 CSS 显隐，不是重建', () => {
 })
 
 describe('工程抽屉 · update() 转发快照', () => {
+  it('只刷新可见 Tab，切换和展开时立即补刷最新快照', () => {
+    const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
+    const tabs = drawer.element.querySelectorAll<HTMLButtonElement>('.ui-drawer__tab')
+    const lit = () => drawer.element.querySelector('.ui-engine-matrix')!.querySelectorAll('.ui-engine-light--on').length
+
+    drawer.update(makeSnapshot({
+      derived: makeDerivedState({ altitude: 12000 }),
+      actuator: makeActuatorState({ enginesFiring: 9 }),
+    }))
+    expect(lit()).toBe(9)
+    expect(readRowValue(drawer.element, '高度')).toBe('—')
+
+    tabs[1].click()
+    expect(readRowValue(drawer.element, '高度')).toBe('12000')
+    tabs[2].click()
+    drawer.update(makeSnapshot({
+      derived: makeDerivedState({ altitude: 15000 }),
+      actuator: makeActuatorState({ enginesFiring: 1 }),
+    }))
+    expect(lit()).toBe(9)
+    expect(readRowValue(drawer.element, '高度')).toBe('12000')
+
+    drawer.setOpen(false)
+    tabs[0].click()
+    drawer.update(makeSnapshot({ actuator: makeActuatorState({ enginesFiring: 3 }) }))
+    expect(lit()).toBe(9)
+    drawer.setOpen(true)
+    expect(lit()).toBe(3)
+  })
+
   it('参数 Tab 的遥测/姿态/发动机行反映快照数值', () => {
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
+    drawer.element.querySelectorAll<HTMLButtonElement>('.ui-drawer__tab')[1].click()
     drawer.update(makeSnapshot({ derived: makeDerivedState({ altitude: 15_000, mach: 2.1 }) }))
 
     expect(readRowValue(drawer.element, '高度')).toBe('15000')
@@ -241,6 +272,7 @@ describe('工程抽屉 · update() 转发快照', () => {
 
   it('NaN 字段显示占位符而非 "NaN"——遥测/姿态/发动机行都走 formatNumber/formatDegrees', () => {
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
+    drawer.element.querySelectorAll<HTMLButtonElement>('.ui-drawer__tab')[1].click()
     drawer.update(
       makeSnapshot({
         derived: makeDerivedState({ mach: NaN, axialAccel: Infinity }),
@@ -253,6 +285,7 @@ describe('工程抽屉 · update() 转发快照', () => {
 
   it('RCS 喷气状态文本随快照切换', () => {
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
+    drawer.element.querySelectorAll<HTMLButtonElement>('.ui-drawer__tab')[1].click()
     drawer.update(makeSnapshot({ actuator: makeActuatorState({ rcsFiring: true }) }))
     expect(readRowValue(drawer.element, 'RCS')).toBe('喷气中')
     drawer.update(makeSnapshot({ actuator: makeActuatorState({ rcsFiring: false }) }))
@@ -270,6 +303,7 @@ describe('工程抽屉 · update() 转发快照', () => {
 
   it('节流下限改变时才重建节流标尺限值（不是每帧重建）', () => {
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
+    drawer.element.querySelectorAll<HTMLButtonElement>('.ui-drawer__tab')[1].click()
     drawer.update(makeSnapshot({ config: { ...defaultSimConfig(), throttleMin: 0.4 } }))
     // 同一限值再调用一次：不应产生第二条限值标签。
     drawer.update(makeSnapshot({ config: { ...defaultSimConfig(), throttleMin: 0.4 } }))

@@ -7,7 +7,7 @@
  */
 
 import type { MissionId, SimConfig } from '@/types'
-import type { CameraMode } from '@/render'
+import type { CameraMode, RenderQuality } from '@/render'
 import type { UiCallbacks } from './index'
 import { DEG } from '@/core/math'
 import { SITES } from '@/core/constants'
@@ -34,6 +34,7 @@ export interface ParamEditorPanel {
  * DOM，改类名不会悄悄弄断同步。
  */
 const CAMERA_SELECT_CLASS = 'ui-paramEditor__cameraSelect'
+let nextQualitySelectId = 0
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -59,9 +60,14 @@ function addSelect<T extends string>(
   options: ReadonlyArray<{ value: T; label: string }>,
   initial: T,
   onChange: (value: T) => void,
+  id?: string,
 ): HTMLSelectElement {
   const wrap = field(parent, label)
   const select = el('select', 'ui-field__select')
+  if (id) {
+    select.id = id
+    wrap.querySelector('label')!.htmlFor = id
+  }
   for (const opt of options) {
     const optionEl = el('option', undefined, opt.label)
     optionEl.value = opt.value
@@ -205,6 +211,8 @@ export function createParamEditorPanel(
   // 机位与夜间模式跨任务保留：重建面板时按当前值回填，不随任务重置
   let cameraMode: CameraMode = 'CHASE'
   let nightMode = false
+  let renderQuality: RenderQuality = 'high'
+  const qualitySelectId = `render-quality-${++nextQualitySelectId}`
   let cameraSelect: HTMLSelectElement | null = null
 
   function build(): void {
@@ -228,15 +236,19 @@ export function createParamEditorPanel(
       }
       const solve = el('button', 'ui-button', '重新解算 EI')
       const status = el('div', 'ui-field__value', '目标：Mach3/30km 交接点地面投影；容差 50 km')
+      status.setAttribute('role', 'status')
       solve.type = 'button'
       solve.addEventListener('click', async () => {
         solve.disabled = true
         status.textContent = '正在离线解算，每次迭代约 16 秒…'
         const snapshot = config
         try {
-          const result = await solveEntryInterface(snapshot, { onProgress: (iteration, residual) => {
+          const onProgress = (iteration: number, residual: number) => {
             status.textContent = `第 ${iteration} 次：交接投影残差 ${(residual / 1000).toFixed(1)} km`
-          } })
+          }
+          const result = await (callbacks.onSolveEntryInterface
+            ? callbacks.onSolveEntryInterface(snapshot, onProgress)
+            : solveEntryInterface(snapshot, { onProgress }))
           if (config !== snapshot) {
             status.textContent = '参数已改变，请按当前参数重新解算'
           } else {
@@ -361,6 +373,7 @@ export function createParamEditorPanel(
     // 只对 ASDS 有意义：LZ-1 是真实固定设施，驳船则按每次任务的弹道布放。
     const droneWrap = field(body, '驳船布放')
     const droneStatus = el('div', 'ui-field__value')
+    droneStatus.setAttribute('role', 'status')
     const droneButton = el('button', 'ui-button', '按弹道解算位置')
     droneButton.type = 'button'
     droneWrap.appendChild(droneStatus)
@@ -387,28 +400,35 @@ export function createParamEditorPanel(
     }
 
     droneButton.addEventListener('click', () => {
-      // 解算是同步的、要跑数次全流程仿真（约 4.5 s）。先禁用按钮并改文案，再让出
-      // 一帧给浏览器绘制，否则用户只会看到整页无响应——把"卡住"和"在算"区分开。
+      // 先让浏览器呈现忙碌状态，兼容直接执行解算的同步回调。
+      const snapshot = config
       droneButton.disabled = true
       droneStatus.textContent = '解算中…（数秒）'
-      requestAnimationFrame(() => {
-        const result = callbacks.onSolveDroneShipPlacement()
-        config = { ...config, droneShipSite: result.site }
-        // 三种结局要分开说，因为它们对用户的含义完全不同：
-        //   收敛   —— 达标了
-        //   停滞   —— 触到残差地板（制导稳态偏差，docs/06 E70），解**可用**且已是
-        //             全程最优，再解也不会更好。残差是米级，按 km 显示会变成
-        //             "0.0 km"，还会被"未收敛"三个字误导成失败。
-        //   未收敛 —— 迭代次数用尽，残差通常还是公里级，解不可用。
-        const where = describeDroneSite()
-        if (result.converged) {
-          droneStatus.textContent = `${where}（残差 ${result.residual.toFixed(0)} m）`
-        } else if (result.stalled) {
-          droneStatus.textContent = `${where}（已达残差地板 ${result.residual.toFixed(1)} m）`
-        } else {
-          droneStatus.textContent = `${where}（未收敛，残差 ${(result.residual / 1000).toFixed(1)} km）`
+      requestAnimationFrame(async () => {
+        try {
+          if (config !== snapshot) {
+            droneStatus.textContent = '参数已改变，请按当前参数重新解算'
+            return
+          }
+          const result = await callbacks.onSolveDroneShipPlacement()
+          if (config !== snapshot) {
+            droneStatus.textContent = '参数已改变，请按当前参数重新解算'
+            return
+          }
+          config = { ...config, droneShipSite: result.site }
+          const where = describeDroneSite()
+          if (result.converged) {
+            droneStatus.textContent = `${where}（残差 ${result.residual.toFixed(0)} m）`
+          } else if (result.stalled) {
+            droneStatus.textContent = `${where}（已达残差地板 ${result.residual.toFixed(1)} m）`
+          } else {
+            droneStatus.textContent = `${where}（未收敛，残差 ${(result.residual / 1000).toFixed(1)} km）`
+          }
+        } catch (error) {
+          droneStatus.textContent = error instanceof Error ? error.message : String(error)
+        } finally {
+          droneButton.disabled = config.recoveryMode !== 'ASDS'
         }
-        droneButton.disabled = config.recoveryMode !== 'ASDS'
       })
     })
 
@@ -473,6 +493,14 @@ export function createParamEditorPanel(
       callbacks.onCameraChange(value)
     })
     cameraSelect.classList.add(CAMERA_SELECT_CLASS)
+
+    addSelect<RenderQuality>(body, '渲染画质', [
+      { value: 'high', label: '高画质' },
+      { value: 'balanced', label: '流畅优先' },
+    ], renderQuality, (value) => {
+      renderQuality = value
+      callbacks.onRenderQualityChange?.(value)
+    }, qualitySelectId)
 
     addCheckbox(body, '夜间模式', nightMode, (checked) => {
       nightMode = checked

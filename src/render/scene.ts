@@ -10,6 +10,16 @@ import * as THREE from 'three'
 import { HORIZON_FALLOFF_EXPONENT, SUN_DIRECTION, skyColorAtAltitude } from './sky'
 import { ShadowRig } from './shadowRig'
 
+export type RenderQuality = 'high' | 'balanced'
+
+export function renderPixelRatio(devicePixelRatio: number, quality: RenderQuality): number {
+  return Math.min(devicePixelRatio, quality === 'high' ? 2 : 1.25)
+}
+
+export function setSunShadowForAltitude(sun: THREE.DirectionalLight, altitude: number): void {
+  sun.castShadow = altitude <= 600
+}
+
 /**
  * 色调映射算子，由 postprocessing.ts 的 OutputPass 读取 `renderer.toneMapping` 执行
  * （场景本身画进线性 HDR 目标，材质里不做色调映射）。AgX 对高亮（尾焰、Bloom
@@ -135,6 +145,7 @@ export interface SceneContext {
   /** 每个视口渲染前调用，把太阳阴影相机对准焦点（见 shadowRig.ts）。 */
   shadowRig: ShadowRig
   setNightMode(night: boolean): void
+  setQuality(quality: RenderQuality): void
   resize(width: number, height: number): void
   dispose(): void
 }
@@ -153,7 +164,7 @@ export function createSceneContext(container: HTMLElement): SceneContext {
   scene.fog = fog
 
   const renderer = new THREE.WebGLRenderer({
-    // 画布本身不开 MSAA：场景画进 postprocessing.ts 的 4× MSAA 渲染目标，画布只
+    // 画布本身不开 MSAA：场景画进 postprocessing.ts 的 MSAA 渲染目标，画布只
     // 接收最后一张全屏三角形，默认帧缓冲再开多重采样纯属浪费显存带宽。
     antialias: false,
     logarithmicDepthBuffer: true,
@@ -162,7 +173,8 @@ export function createSceneContext(container: HTMLElement): SceneContext {
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = TONE_MAPPING
   renderer.toneMappingExposure = TONE_MAPPING_EXPOSURE
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+  let quality: RenderQuality = 'high'
+  renderer.setPixelRatio(renderPixelRatio(window.devicePixelRatio, quality))
   // three r185 已弃用 PCFSoftShadowMap（设了也只会告警后回退到 PCF）；新版 PCF
   // 是硬件比较 + Vogel 盘采样，软边宽度由 light.shadow.radius 控制（见 shadowRig.ts）。
   renderer.shadowMap.enabled = true
@@ -170,6 +182,7 @@ export function createSceneContext(container: HTMLElement): SceneContext {
   container.appendChild(renderer.domElement)
 
   const sun = new THREE.DirectionalLight(SUN_COLOR, SUN_INTENSITY)
+  sun.position.copy(SUN_DIRECTION)
   scene.add(sun)
   // target 必须在场景里，matrixWorld 才会随渲染更新，阴影相机才对得准焦点。
   scene.add(sun.target)
@@ -192,7 +205,14 @@ export function createSceneContext(container: HTMLElement): SceneContext {
     fog.color.copy(night ? NIGHT.fogColor : FOG_COLOR)
   }
 
+  function setQuality(next: RenderQuality): void {
+    quality = next
+    const dpr = renderPixelRatio(window.devicePixelRatio, quality)
+    if (renderer.getPixelRatio() !== dpr) renderer.setPixelRatio(dpr)
+  }
+
   function resize(width: number, height: number): void {
+    setQuality(quality)
     renderer.setSize(width, height, true)
   }
 
@@ -206,5 +226,5 @@ export function createSceneContext(container: HTMLElement): SceneContext {
     }
   }
 
-  return { scene, renderer, sun, shadowRig, setNightMode, resize, dispose }
+  return { scene, renderer, sun, shadowRig, setNightMode, setQuality, resize, dispose }
 }

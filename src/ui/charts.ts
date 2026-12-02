@@ -16,7 +16,7 @@ import { PHASE_COLORS } from './panels'
 export interface ChartsPanel {
   element: HTMLElement
   /** @param landingEngineCount 当前配置的着陆发动机台数，供速度-高度图的边界曲线使用 */
-  update(view: TelemetryView, landingEngineCount: 1 | 3, spec: VehicleSpec): void
+  update(view: TelemetryView, landingEngineCount: 1 | 3, spec: VehicleSpec, force?: boolean): void
   dispose(): void
 }
 
@@ -277,6 +277,7 @@ export function createChartsPanel(): ChartsPanel {
   }
 
   let frame = 0
+  let hasSamples = false
 
   function drawAltitudeChart(samples: readonly TelemetrySample[], events: readonly FlightEvent[]): void {
     const ctx = altitudeChart.canvas.getContext('2d')
@@ -436,18 +437,28 @@ export function createChartsPanel(): ChartsPanel {
     drawAxisLabels(ctx, plotLeft, plotTop, plotHeight, yMin, yMax, (value) => value.toFixed(1))
   }
 
-  function update(view: TelemetryView, landingEngineCount: 1 | 3, spec: VehicleSpec): void {
+  function update(view: TelemetryView, landingEngineCount: 1 | 3, spec: VehicleSpec, force = false): void {
     const isShip = spec.id === 'STARSHIP'
     if (isShip && !heatFluxChart.wrap.parentElement) grid.append(heatFluxChart.wrap, gLoadChart.wrap)
     if (!isShip) {
       heatFluxChart.wrap.remove()
       gLoadChart.wrap.remove()
     }
-    frame++
+    frame = force ? 1 : frame + 1
     if (frame % REDRAW_INTERVAL !== 1) return
+    if (force) sizes.clear() // 隐藏时缓存的尺寸可能为零，补刷时重新测量可见画布。
 
     const samples = view.samples()
-    if (samples.length === 0) return
+    if (samples.length === 0) {
+      if (hasSamples) {
+        for (const { canvas } of [altitudeChart, speedAltitudeChart, throttleChart, dynamicPressureChart, heatFluxChart, gLoadChart]) {
+          canvas.width = canvas.width
+        }
+        hasSamples = false
+      }
+      return
+    }
+    hasSamples = true
     const events = view.events()
 
     drawAltitudeChart(samples, events)

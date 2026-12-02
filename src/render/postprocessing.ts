@@ -19,6 +19,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js'
 import { CopyShader } from 'three/examples/jsm/shaders/CopyShader.js'
 import type { Viewport } from './cameras'
+import type { RenderQuality } from './scene'
 
 /** Bloom 亮度阈值（线性 HDR）：只有尾焰、灯头、太阳盘等 > 1 的像素才发光。 */
 export const BLOOM_THRESHOLD = 1.0
@@ -102,12 +103,11 @@ export class MultisampleRenderPass extends Pass {
 export class ViewportComposer {
   readonly composer: EffectComposer
   readonly scenePass: MultisampleRenderPass
-  readonly bloomPass: UnrealBloomPass
   readonly outputPass: OutputPass
   private width: number
   private height: number
 
-  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, width: number, height: number) {
+  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, width: number, height: number, quality: RenderQuality = 'high') {
     this.width = width
     this.height = height
     // composer 自己的读写缓冲不开 MSAA（原因见 MultisampleRenderPass）。
@@ -116,11 +116,12 @@ export class ViewportComposer {
     // 尺寸一律以物理像素传入，composer 内部不再乘像素比。
     this.composer.setPixelRatio(1)
 
-    this.scenePass = new MultisampleRenderPass(scene, new THREE.Camera(), width, height, MSAA_SAMPLES)
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD)
+    this.scenePass = new MultisampleRenderPass(scene, new THREE.Camera(), width, height, quality === 'high' ? MSAA_SAMPLES : 2)
     this.outputPass = new OutputPass()
     this.composer.addPass(this.scenePass)
-    this.composer.addPass(this.bloomPass)
+    if (quality === 'high') {
+      this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(width, height), BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD))
+    }
     this.composer.addPass(this.outputPass)
   }
 
@@ -150,6 +151,7 @@ export class ViewportComposer {
  */
 export class PostProcessingPipeline {
   private readonly slots: ViewportComposer[] = []
+  private quality: RenderQuality = 'high'
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
@@ -160,7 +162,7 @@ export class PostProcessingPipeline {
     const { width, height } = viewportTargetSize(viewport, this.renderer.getPixelRatio())
     let composer = this.slots[slot]
     if (composer === undefined) {
-      composer = new ViewportComposer(this.renderer, this.scene, width, height)
+      composer = new ViewportComposer(this.renderer, this.scene, width, height, this.quality)
       this.slots[slot] = composer
     } else {
       composer.setSize(width, height)
@@ -175,6 +177,12 @@ export class PostProcessingPipeline {
     this.renderer.setScissorTest(true)
     composer.render(camera)
     this.renderer.setScissorTest(false)
+  }
+
+  setQuality(quality: RenderQuality): void {
+    if (quality === this.quality) return
+    this.releaseSlotsFrom(0)
+    this.quality = quality
   }
 
   /** 释放编号 ≥ count 的视口资源（从分屏切回单屏后，第二套渲染目标不再占显存）。 */

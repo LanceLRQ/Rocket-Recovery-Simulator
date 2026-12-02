@@ -66,6 +66,60 @@ function nextFrame(): Promise<void> {
 }
 
 describe('参数面板 · 任务剖面', () => {
+  it('画质默认高画质，切换后回传档位且跨任务保留', () => {
+    const onRenderQualityChange = vi.fn()
+    const panel = mount(defaultSimConfig(), makeCallbacks({ onRenderQualityChange }))
+    const select = fieldByLabel(panel.element, '渲染画质').querySelector('select')!
+    expect(select.value).toBe('high')
+    expect(select.labels?.[0]?.textContent).toBe('渲染画质')
+    select.value = 'balanced'
+    select.dispatchEvent(new Event('change'))
+    expect(onRenderQualityChange).toHaveBeenCalledExactlyOnceWith('balanced')
+    panel.selectMission('SHIP_CATCH')
+    expect(fieldByLabel(panel.element, '渲染画质').querySelector('select')!.value).toBe('balanced')
+  })
+
+  it('优先使用 EI 解算回调，并显示迭代进度', async () => {
+    const config = starshipCatchConfig()
+    const onSolveEntryInterface = vi.fn<NonNullable<UiCallbacks['onSolveEntryInterface']>>()
+    const callbacks = makeCallbacks({ onSolveEntryInterface })
+    const panel = mount(config, callbacks)
+    const button = [...panel.element.querySelectorAll('button')].find(b => b.textContent === '重新解算 EI')!
+    const result = {
+      entryInterface: { ...config.entryInterface!, altitude: 125000 },
+      residual: 21000, iterations: 1, converged: true, stalled: false, elapsedMs: 12000, evaluationMs: [12000],
+    }
+    onSolveEntryInterface.mockImplementation(async (_config, onProgress) => {
+      onProgress(1, 21000)
+      return result
+    })
+    button.click()
+    expect(button.disabled).toBe(true)
+    expect(panel.element.textContent).toContain('第 1 次：交接投影残差 21.0 km')
+    await Promise.resolve()
+    expect(callbacks.onConfigChange).toHaveBeenCalledExactlyOnceWith({ entryInterface: result.entryInterface })
+    expect(button.disabled).toBe(false)
+  })
+
+  it('异步驳船解算期间保持禁用，返回结果后恢复', async () => {
+    const result = { site: SOLVED_SITE, residual: 33, iterations: 3, converged: true, stalled: false }
+    let resolve!: (value: typeof result) => void
+    const promise = new Promise<typeof result>(done => { resolve = done })
+    const panel = mount({ ...defaultSimConfig(), recoveryMode: 'ASDS' }, makeCallbacks({
+      onSolveDroneShipPlacement: () => promise,
+    }))
+    const row = fieldByLabel(panel.element, '驳船布放')
+    const button = row.querySelector('button')!
+    button.click()
+    await nextFrame()
+    expect(button.disabled).toBe(true)
+    expect(row.textContent).toContain('解算中')
+    resolve(result)
+    await promise
+    expect(button.disabled).toBe(false)
+    expect(row.textContent).toContain('残差 33 m')
+  })
+
   it('飞船分区隐藏上升段并按箭型恢复默认控件与数值', () => {
     const callbacks = makeCallbacks()
     const panel = mount(defaultSimConfig(), callbacks)

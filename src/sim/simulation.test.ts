@@ -4,6 +4,38 @@ import { defaultSimConfig } from '@/vehicle/falcon9'
 import { starshipCatchConfig } from '@/vehicle/starship'
 import { createSimulation } from './simulation'
 
+describe('预测轨迹缓存', () => {
+  it('暂停时复用轨迹，推进满 0.2 s 时刷新', () => {
+    const sim = createSimulation(defaultSimConfig())
+    sim.stepBy(25)
+    sim.setPaused(true)
+    const initial = sim.predictedPathEnu()
+    expect(initial.length).toBeGreaterThan(1)
+    sim.advance(1)
+    expect(sim.predictedPathEnu()).toBe(initial)
+    sim.stepBy(0.195)
+    expect(sim.predictedPathEnu()).toBe(initial)
+    sim.stepBy(0.005)
+    expect(sim.predictedPathEnu()).not.toBe(initial)
+  })
+
+  it('阶段、配置或重置变化立即刷新', () => {
+    const sim = createSimulation(defaultSimConfig())
+    const beforeLaunch = sim.predictedPathEnu()
+    expect(sim.predictedPathEnu()).toBe(beforeLaunch)
+    sim.step()
+    expect(sim.state.t).toBeLessThan(0.2)
+    const launched = sim.predictedPathEnu()
+    expect(launched).not.toBe(beforeLaunch)
+    sim.updateConfig({ windSpeed: 10 })
+    const configured = sim.predictedPathEnu()
+    expect(configured).not.toBe(launched)
+    sim.reset()
+    expect(sim.predictedPathEnu()).not.toBe(configured)
+    expect(sim.predictedPathEnu()).toHaveLength(0)
+  })
+})
+
 describe('createSimulation：可复现性', () => {
   it('相同初始配置跑相同步数两次，末状态逐字段完全一致', () => {
     const run = () => {

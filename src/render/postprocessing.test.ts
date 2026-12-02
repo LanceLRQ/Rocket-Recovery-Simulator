@@ -43,13 +43,14 @@ function stubRenderer(pixelRatio = 1) {
 }
 
 function allTargets(vc: ViewportComposer): THREE.WebGLRenderTarget[] {
+  const bloom = vc.composer.passes.find(pass => pass instanceof UnrealBloomPass)!
   return [
     vc.composer.renderTarget1,
     vc.composer.renderTarget2,
     vc.scenePass.target,
-    vc.bloomPass.renderTargetBright,
-    ...vc.bloomPass.renderTargetsHorizontal,
-    ...vc.bloomPass.renderTargetsVertical,
+    bloom.renderTargetBright,
+    ...bloom.renderTargetsHorizontal,
+    ...bloom.renderTargetsVertical,
   ]
 }
 
@@ -62,7 +63,7 @@ describe('ViewportComposer', () => {
     expect(passes[0]).toBeInstanceOf(MultisampleRenderPass)
     expect(passes[1]).toBeInstanceOf(UnrealBloomPass)
     expect(passes[2]).toBeInstanceOf(OutputPass)
-    expect(vc.bloomPass.threshold).toBe(BLOOM_THRESHOLD)
+    expect((passes[1] as UnrealBloomPass).threshold).toBe(BLOOM_THRESHOLD)
     expect(BLOOM_THRESHOLD).toBe(1.0)
 
     expect(vc.scenePass.target.samples).toBe(MSAA_SAMPLES)
@@ -80,7 +81,7 @@ describe('ViewportComposer', () => {
     const vc = new ViewportComposer(renderer, new THREE.Scene(), 1600, 1200)
     expect([vc.composer.renderTarget1.width, vc.composer.renderTarget1.height]).toEqual([1600, 1200])
     expect([vc.scenePass.target.width, vc.scenePass.target.height]).toEqual([1600, 1200])
-    expect(vc.bloomPass.renderTargetBright.width).toBe(800)
+    expect((vc.composer.passes[1] as UnrealBloomPass).renderTargetBright.width).toBe(800)
   })
 
   it('setSize 同步所有渲染目标（含 MSAA 目标与 Bloom 各级 mip）', () => {
@@ -89,8 +90,9 @@ describe('ViewportComposer', () => {
     vc.setSize(1000, 500)
     expect([vc.composer.renderTarget1.width, vc.composer.renderTarget2.height]).toEqual([1000, 500])
     expect([vc.scenePass.target.width, vc.scenePass.target.height]).toEqual([1000, 500])
-    expect(vc.bloomPass.renderTargetBright.width).toBe(500)
-    expect(vc.bloomPass.renderTargetsVertical[1].width).toBe(250)
+    const bloom = vc.composer.passes[1] as UnrealBloomPass
+    expect(bloom.renderTargetBright.width).toBe(500)
+    expect(bloom.renderTargetsVertical[1].width).toBe(250)
   })
 
   it('dispose 释放全部渲染目标', () => {
@@ -152,5 +154,39 @@ describe('PostProcessingPipeline', () => {
 
     pipeline.dispose()
     expect(disposeSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('动态切换到流畅档时释放两个视口的旧目标，恢复高画质时重新开启 Bloom', () => {
+    const { renderer } = stubRenderer()
+    const used: ViewportComposer[] = []
+    vi.spyOn(ViewportComposer.prototype, 'render').mockImplementation(function (this: ViewportComposer) {
+      used.push(this)
+    })
+    const pipeline = new PostProcessingPipeline(renderer, new THREE.Scene())
+    const camera = new THREE.PerspectiveCamera()
+    const viewport = { x: 0, y: 0, width: 400, height: 300 }
+    pipeline.renderViewport(0, camera, viewport)
+    pipeline.renderViewport(1, camera, viewport)
+    const highTargets = used.flatMap(allTargets)
+    const onDispose = vi.fn()
+    highTargets.forEach(target => target.addEventListener('dispose', onDispose))
+
+    pipeline.setQuality('balanced')
+    expect(onDispose).toHaveBeenCalledTimes(highTargets.length)
+    pipeline.renderViewport(0, camera, viewport)
+    const balanced = used[2]
+    expect(balanced.scenePass.target.samples).toBe(2)
+    expect(balanced.composer.passes).toEqual([balanced.scenePass, balanced.outputPass])
+    const balancedDisposed = vi.fn()
+    balanced.scenePass.target.addEventListener('dispose', balancedDisposed)
+
+    pipeline.setQuality('balanced')
+    expect(balancedDisposed).not.toHaveBeenCalled()
+    pipeline.setQuality('high')
+    expect(balancedDisposed).toHaveBeenCalledOnce()
+    pipeline.renderViewport(0, camera, viewport)
+    expect(used[3].scenePass.target.samples).toBe(4)
+    expect(used[3].composer.passes[1]).toBeInstanceOf(UnrealBloomPass)
+    pipeline.dispose()
   })
 })

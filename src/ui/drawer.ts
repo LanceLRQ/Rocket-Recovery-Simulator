@@ -37,6 +37,7 @@ export interface DrawerHooks {
 export interface DrawerPanel {
   element: HTMLElement
   update(snapshot: UiSnapshot): void
+  setOpen(open: boolean): void
   /**
    * 广播层的机位按键组改了机位时，同步设置 Tab 里那个下拉的显示值。
    *
@@ -80,10 +81,16 @@ export function createDrawer(
 
   const tabButtons = new Map<TabId, HTMLButtonElement>()
   const paneEls = new Map<TabId, HTMLElement>()
+  let activeTab: TabId
+  let open = true
+  let latestSnapshot: UiSnapshot | undefined
 
   function setActive(tab: TabId): void {
+    if (activeTab === tab) return
+    activeTab = tab
     for (const [id, btn] of tabButtons) btn.classList.toggle('ui-drawer__tab--active', id === tab)
     for (const [id, pane] of paneEls) pane.classList.toggle('ui-drawer__pane--active', id === tab)
+    refresh(true)
   }
 
   for (const def of TAB_DEFS) {
@@ -134,22 +141,45 @@ export function createDrawer(
   const paramEditorPanel = createParamEditorPanel(initialConfig, callbacks)
   settingsPane.appendChild(paramEditorPanel.element)
 
-  function update(snapshot: UiSnapshot): void {
-    paramEditorPanel.setTimeScale(snapshot.config.timeScale)
-    const spec = vehicleSpec(snapshot.config.vehicle)
-    chartsPanel.update(snapshot.telemetry, snapshot.config.landingEngineCount, spec)
-    engineDiagramPanel.update(snapshot.actuator, spec)
-    decisionLogPanel.update(snapshot.telemetry.decisions())
+  function refresh(force = false): void {
+    if (!open || !latestSnapshot) return
+    const snapshot = latestSnapshot
+    switch (activeTab) {
+      case 'charts': {
+        const spec = vehicleSpec(snapshot.config.vehicle)
+        chartsPanel.update(snapshot.telemetry, snapshot.config.landingEngineCount, spec, force)
+        engineDiagramPanel.update(snapshot.actuator, spec)
+        decisionLogPanel.update(snapshot.telemetry.decisions())
+        break
+      }
+      case 'params': {
+        const spec = vehicleSpec(snapshot.config.vehicle)
+        telemetryPanel.update(snapshot.state, snapshot.derived, snapshot.config.vehicle)
+        attitudePanel.update(snapshot.state, snapshot.derived)
+        enginePanel.update(snapshot.actuator, spec)
 
-    telemetryPanel.update(snapshot.state, snapshot.derived, snapshot.config.vehicle)
-    attitudePanel.update(snapshot.state, snapshot.derived)
-    enginePanel.update(snapshot.actuator, spec)
-
-    const throttleLimitPct = snapshot.config.throttleMin * 100
-    if (lastThrottleLimitPct === null || Math.abs(lastThrottleLimitPct - throttleLimitPct) > 1e-9) {
-      enginePanel.setThrottleLimit(throttleLimitPct)
-      lastThrottleLimitPct = throttleLimitPct
+        const throttleLimitPct = snapshot.config.throttleMin * 100
+        if (lastThrottleLimitPct === null || Math.abs(lastThrottleLimitPct - throttleLimitPct) > 1e-9) {
+          enginePanel.setThrottleLimit(throttleLimitPct)
+          lastThrottleLimitPct = throttleLimitPct
+        }
+        break
+      }
+      case 'settings':
+        paramEditorPanel.setTimeScale(snapshot.config.timeScale)
+        break
     }
+  }
+
+  function update(snapshot: UiSnapshot): void {
+    latestSnapshot = snapshot
+    refresh()
+  }
+
+  function setOpen(next: boolean): void {
+    if (open === next) return
+    open = next
+    if (open) refresh(true)
   }
 
   function dispose(): void {
@@ -159,8 +189,12 @@ export function createDrawer(
   return {
     element,
     update,
+    setOpen,
     setCameraMode: paramEditorPanel.setCameraMode,
-    selectMission: paramEditorPanel.selectMission,
+    selectMission(mission) {
+      if (latestSnapshot) paramEditorPanel.setTimeScale(latestSnapshot.config.timeScale)
+      paramEditorPanel.selectMission(mission)
+    },
     dispose,
   }
 }

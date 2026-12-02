@@ -129,7 +129,8 @@ body {
   letter-spacing: 0.04em;
 }
 
-.ui-top__count {
+.ui-top__count,
+.ui-top__fps {
   font: 600 var(--fs-xs) / 1 var(--font-display);
   letter-spacing: 0.04em;
   color: var(--ink-3);

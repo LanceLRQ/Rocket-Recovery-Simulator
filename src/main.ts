@@ -10,7 +10,7 @@
  */
 
 import { createSimulation } from '@/sim/simulation'
-import { solveDroneShipSite } from '@/sim/droneShipPlacement'
+import { WorkerClient } from '@/sim/workerClient'
 import {
   buildDecisionsCsv,
   buildExportBaseName,
@@ -24,7 +24,7 @@ import type { Renderer } from '@/render'
 import { createUi } from '@/ui'
 import { STEP_SECONDS } from '@/ui/controlBar'
 import { defaultSimConfig } from '@/vehicle/falcon9'
-import type { SimConfig } from '@/types'
+import type { SimConfig, Vec3 } from '@/types'
 
 const app = document.querySelector<HTMLDivElement>('#app')
 if (!app) throw new Error('缺少挂载点 #app')
@@ -33,6 +33,8 @@ if (!app) throw new Error('缺少挂载点 #app')
 // 但驳船布放解算需要"当前完整配置"作为输入，所以这里必须同步维护。
 let config: SimConfig = defaultSimConfig()
 const simulation = createSimulation(config)
+const workerClient = new WorkerClient()
+let solveRequestId: number | undefined
 
 // 页面加载后不自动起跑，等用户在控制栏按"开始"。
 //
@@ -58,6 +60,7 @@ const ui = createUi(app, config, {
     }
   },
   onMissionChange(next) {
+    if (solveRequestId !== undefined) workerClient.cancel(solveRequestId)
     config = next
     simulation.reset(next)
     // 与首次加载、重跑一致：换完任务停在待发射，等用户按开始
@@ -66,8 +69,12 @@ const ui = createUi(app, config, {
     // 箭型与场站都可能变：布景、箭体模型、PAD / 塔顶机位锚点一起重建
     renderer?.applyConfig(config)
   },
-  onSolveDroneShipPlacement() {
-    const result = solveDroneShipSite(config)
+  async onSolveDroneShipPlacement() {
+    const startedWith = config
+    const job = workerClient.request('solveDroneShipSite', startedWith)
+    solveRequestId = job.requestId
+    const result = await job.promise
+    if (config !== startedWith) throw new Error('参数已改变，请按当前参数重新解算')
     // 即使没收敛也把当前最好的位置应用下去并如实回传：面板会显示残差，让用户
     // 看到"解到哪一步"，而不是悄悄退回固定默认值假装成功。
     config = { ...config, droneShipSite: result.site }
@@ -77,6 +84,11 @@ const ui = createUi(app, config, {
     // 否则解算完还是看着旧位置的驳船。
     renderer?.applyConfig(config)
     return result
+  },
+  onSolveEntryInterface(config, onProgress) {
+    const job = workerClient.request('solveEntryInterface', config, onProgress)
+    solveRequestId = job.requestId
+    return job.promise
   },
   onReset() {
     simulation.reset()
@@ -96,6 +108,9 @@ const ui = createUi(app, config, {
   },
   onNightModeChange(night) {
     renderer?.setNightMode(night)
+  },
+  onRenderQualityChange(quality) {
+    renderer?.setQuality(quality)
   },
   onExportRun(kind) {
     // 配置读 simulation.config 而不是本文件那份镜像：Simulation 可能对入参限幅
@@ -131,6 +146,10 @@ renderer = createRenderer(ui.viewportElement, config)
 window.addEventListener('resize', () => renderer?.resize())
 
 let lastFrameMs: number | null = null
+let lastPredictedPath: readonly Vec3[] | undefined
+const FPS_WINDOW_MS = 500
+const frameTimes: number[] = []
+let lastFpsUpdateMs: number | undefined
 
 function frame(nowMs: number): void {
   // 首帧没有上一帧可参照，按零增量处理，避免把页面加载耗时当成仿真时间推进
@@ -138,17 +157,32 @@ function frame(nowMs: number): void {
   lastFrameMs = nowMs
 
   simulation.advance(wallDt)
+  const { state, derived, actuator, command, telemetry, outcome, stopReason, paused, config } = simulation
 
   if (renderer) {
-    renderer.update(simulation.state, simulation.derived, simulation.actuator)
+    const predictedPath = simulation.predictedPathEnu()
+    if (predictedPath !== lastPredictedPath) {
+      renderer.setPredictedPath(predictedPath)
+      lastPredictedPath = predictedPath
+    }
+    renderer.update(state, derived, actuator)
     const mechanism = simulation.catchMechanism
     if (mechanism) renderer.setCatchMechanism(mechanism)
-    renderer.setPredictedPath(simulation.predictedPathEnu())
-    const impactError = simulation.command.debug.impactPointError
+    const impactError = command.debug.impactPointError
     renderer.setImpactError(Number.isFinite(impactError) ? impactError : null)
   }
 
-  ui.update(simulation)
+  ui.update({ state, derived, actuator, command, telemetry, outcome, stopReason, paused, config })
+
+  frameTimes.push(nowMs)
+  lastFpsUpdateMs ??= nowMs
+  if (nowMs - lastFpsUpdateMs >= FPS_WINDOW_MS) {
+    const firstRecent = frameTimes.findIndex(time => time >= nowMs - FPS_WINDOW_MS)
+    frameTimes.splice(0, firstRecent)
+    const fps = frameTimes.length > 1 ? (frameTimes.length - 1) * 1000 / (nowMs - frameTimes[0]) : 1 / wallDt
+    ui.setFps(Math.round(fps))
+    lastFpsUpdateMs = nowMs
+  }
 
   requestAnimationFrame(frame)
 }

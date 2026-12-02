@@ -215,6 +215,32 @@ describe('createUi', () => {
     },
   )
 
+  it('窄屏抽屉打开时用最近快照同步图表', () => {
+    const width = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390)
+    const container = document.createElement('div')
+    const ui = createUi(container, defaultSimConfig(), makeCallbacks())
+    width.mockRestore()
+    const drawerButton = container.querySelector<HTMLButtonElement>('[aria-keyshortcuts="E"]')!
+    const lit = () => container.querySelector('.ui-engine-matrix')!.querySelectorAll('.ui-engine-light--on').length
+
+    ui.update(makeSnapshot({ actuator: { ...makeActuatorState(), enginesFiring: 3 } }))
+    expect(lit()).toBe(0)
+    drawerButton.click()
+    expect(lit()).toBe(3)
+    ui.dispose()
+  })
+
+  it('FPS 在收到帧率前隐藏，收到帧率后显示在顶栏', () => {
+    const container = document.createElement('div')
+    const ui = createUi(container, defaultSimConfig(), makeCallbacks())
+    const fps = container.querySelector<HTMLElement>('.ui-top .ui-top__fps')!
+    expect(fps.hidden).toBe(true)
+    ui.setFps(60)
+    expect(fps.hidden).toBe(false)
+    expect(fps.textContent).toBe('60 FPS')
+    ui.dispose()
+  })
+
   it('直接在顶栏选择导出格式，操作后收起选项', () => {
     const container = document.createElement('div')
     document.body.appendChild(container)

@@ -20,10 +20,11 @@ import type {
   VehicleState,
 } from '@/types'
 import { PHASES } from '@/types'
-import type { CameraMode } from '@/render'
+import type { CameraMode, RenderQuality } from '@/render'
 import type { TelemetryView } from '@/sim/telemetry'
 import type { StopReason } from '@/sim/simulation'
 import type { DroneShipPlacementResult } from '@/sim/droneShipPlacement'
+import type { EntryPlacementOptions, EntryPlacementResult } from '@/sim/entryInterfacePlacement'
 import { missionOf } from '@/vehicle/missions'
 import { createStatusBar } from './panels'
 import { createControlBar } from './controlBar'
@@ -46,7 +47,7 @@ import '@fontsource/jetbrains-mono/400.css'
 import '@fontsource/jetbrains-mono/500.css'
 import './ui.css'
 
-/** 每帧传给 UI 的只读快照。Simulation 在结构上满足这个形状，可直接传入。 */
+/** 装配层每帧传给 UI 的展示快照。 */
 export interface UiSnapshot {
   state: VehicleState
   derived: DerivedState
@@ -82,13 +83,13 @@ export interface UiCallbacks {
   onCameraChange(mode: CameraMode): void
   /** 夜间模式开关（设置抽屉"光照"下拉）：true = 夜间。 */
   onNightModeChange(night: boolean): void
-  /**
-   * 按当前配置解算 ASDS 驳船布放位置，应用到仿真，并把结果回传给面板显示。
-   *
-   * ⚠️ **同步阻塞数秒**（要跑 3 次全流程仿真，实测约 4.5 s）。UI 侧必须先把
-   * 按钮置为不可用并让浏览器画一帧，否则用户看到的是整页卡死而不是"解算中"。
-   */
-  onSolveDroneShipPlacement(): DroneShipPlacementResult
+  onRenderQualityChange?(quality: RenderQuality): void
+  /** 按当前配置解算 ASDS 驳船布放位置，应用到仿真，并把结果回传给面板显示。 */
+  onSolveDroneShipPlacement(): DroneShipPlacementResult | Promise<DroneShipPlacementResult>
+  onSolveEntryInterface?(
+    config: SimConfig,
+    onProgress: NonNullable<EntryPlacementOptions['onProgress']>,
+  ): Promise<EntryPlacementResult>
   /**
    * 导出本次飞行数据。
    *
@@ -109,6 +110,7 @@ export interface UiRoot {
   readonly viewportElement: HTMLElement
   /** 每个渲染帧调用一次。必须是幂等的纯展示更新，不得有副作用。 */
   update(snapshot: UiSnapshot): void
+  setFps(fps: number): void
   dispose(): void
 }
 
@@ -172,6 +174,10 @@ export function createUi(
   // 行搬进新顶栏，视觉由 ui.css 重新接管。
   const statusBar = createStatusBar()
   top.appendChild(statusBar.element)
+
+  const fpsLabel = el('span', 'ui-top__fps')
+  fpsLabel.hidden = true
+  top.appendChild(fpsLabel)
 
   const actions = el('div', 'ui-top__actions')
   top.appendChild(actions)
@@ -313,6 +319,7 @@ export function createUi(
   const drawerPanel = createDrawer(initialConfig, drawerCallbacks, {
     onExpandDecisionLog: () => decisionLogModal.open(),
   })
+  drawerPanel.setOpen(root.dataset.drawer === 'open')
   drawer.appendChild(drawerPanel.element)
 
   function toggleDrawer(): void {
@@ -321,6 +328,7 @@ export function createUi(
     if (!open && drawer.contains(document.activeElement)) drawerButton.focus()
     drawer.toggleAttribute('inert', !open)
     drawerButton.setAttribute('aria-pressed', String(open))
+    drawerPanel.setOpen(open)
   }
 
   function toggleArc(): void {
@@ -440,5 +448,15 @@ export function createUi(
     container.innerHTML = ''
   }
 
-  return { viewportElement, update, dispose }
+  return {
+    viewportElement,
+    update,
+    setFps(fps) {
+      const text = `${fps} FPS`
+      if (fpsLabel.textContent === text) return
+      fpsLabel.textContent = text
+      fpsLabel.hidden = false
+    },
+    dispose,
+  }
 }

@@ -20,15 +20,20 @@ export interface EntryPlacementOptions {
   maxIterations?: number
   stallLimit?: number
   onProgress?: (iteration: number, residual: number) => void
+  signal?: AbortSignal
   /** 单测可注入独立残差函数；生产始终使用真实 6DoF。 */
   evaluate?: (config: SimConfig) => Promise<{ latitude: number; longitude: number }>
 }
 const yieldThread = () => new Promise<void>(resolve => setTimeout(resolve, 0))
-export async function entryHandoff(config: SimConfig) {
+export async function entryHandoff(config: SimConfig, signal?: AbortSignal) {
+  signal?.throwIfAborted()
   const sim = createSimulation(config, { openEntry: true })
   for (let i = 0; i < 400_000 && sim.state.phase === 'HYPERSONIC_ENTRY' && !sim.stopReason; i++) {
     sim.step()
-    if (i % 2000 === 1999) await yieldThread()
+    if (i % 2000 === 1999) {
+      await yieldThread()
+      signal?.throwIfAborted()
+    }
   }
   if (sim.state.phase !== 'BELLY_FLOP') throw new Error('EI 未达到 Mach3/30km 交接')
   const up = localUp(sim.state.r)
@@ -43,8 +48,10 @@ export async function solveEntryInterface(config: SimConfig, options: EntryPlace
   const evaluationMs: number[] = []
   const tolerance = options.tolerance ?? 50_000
   for (let i = 0; i < (options.maxIterations ?? 6); i++) {
+    options.signal?.throwIfAborted()
     const began = performance.now()
-    const endpoint = await (options.evaluate ?? entryHandoff)({ ...config, entryInterface: candidate })
+    const endpoint = await (options.evaluate ?? entryHandoff)({ ...config, entryInterface: candidate }, options.signal)
+    options.signal?.throwIfAborted()
     evaluationMs.push(performance.now() - began)
     iterations++
     const dLat = STARBASE_SITES.catch.latitude - endpoint.latitude
