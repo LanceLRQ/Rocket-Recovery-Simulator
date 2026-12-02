@@ -124,9 +124,16 @@ function gridfinDragArea(spec: VehicleSpec): number {
  * suicide burn 点火判据与落点预报每周期要跑数百步积分，用不起完整的
  * 姿态相关气动计算，这里按零攻角的纯轴向阻力估算。
  */
-export function dragAcceleration(spec: VehicleSpec, altitude: number, speed: number, mass: number, densityScale = 1): number {
+export function dragAcceleration(
+  spec: VehicleSpec,
+  altitude: number,
+  speed: number,
+  mass: number,
+  densityScale = 1,
+  precomputedAtmosphere?: AtmosphereState,
+): number {
   if (mass <= 0 || speed <= 0) return 0
-  const atmosphere = atmosphereAt(altitude, densityScale)
+  const atmosphere = precomputedAtmosphere ?? atmosphereAt(altitude, densityScale)
   const mach = atmosphere.speedOfSound > 0 ? speed / atmosphere.speedOfSound : 0
   const dynamicPressure = 0.5 * atmosphere.density * speed * speed
   const dragForce = dragCoefficient(spec, mach) * dynamicPressure * spec.refArea

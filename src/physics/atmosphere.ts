@@ -14,16 +14,41 @@ import { ATMOSPHERE, G0 } from '@/core/constants'
 
 type AtmosphereLayer = (typeof ATMOSPHERE.layers)[number]
 
+// 预计算 86 km 顶层边界常量，高空外推跳过分层查表、Math.pow 与 Math.sqrt（逐位等价）
+const CEILING_H = (ATMOSPHERE.geopotentialRadius * ATMOSPHERE.ceiling) / (ATMOSPHERE.geopotentialRadius + ATMOSPHERE.ceiling)
+const CEILING_LAYER = ATMOSPHERE.layers[ATMOSPHERE.layers.length - 1]!
+const CEILING_DH = CEILING_H - CEILING_LAYER.baseAltitude
+const CEILING_TEMP = CEILING_LAYER.baseTemperature + CEILING_LAYER.lapseRate * CEILING_DH
+const CEILING_PRESSURE =
+  Math.abs(CEILING_LAYER.lapseRate) < 1e-12
+    ? CEILING_LAYER.basePressure * Math.exp((-G0 * CEILING_DH) / (ATMOSPHERE.gasConstant * CEILING_LAYER.baseTemperature))
+    : CEILING_LAYER.basePressure *
+      Math.pow(CEILING_TEMP / CEILING_LAYER.baseTemperature, -G0 / (ATMOSPHERE.gasConstant * CEILING_LAYER.lapseRate))
+const CEILING_DENSITY0 = CEILING_PRESSURE / (ATMOSPHERE.gasConstant * CEILING_TEMP)
+const CEILING_SCALE_HEIGHT = (ATMOSPHERE.gasConstant * CEILING_TEMP) / G0
+const CEILING_SOUND_SPEED = Math.sqrt(ATMOSPHERE.gamma * ATMOSPHERE.gasConstant * CEILING_TEMP)
+
 /**
  * 给定海拔的大气状态（US1976 分层解析式，几何高度转位势高度后查表，0~86 km，以上等温外推）。
  * 实现要求：0/11/20/32/47/51/71 km 各分层边界处与 US1976 标准表的偏差小于 0.5%。
  */
 export function atmosphereAt(altitude: number, densityScale = 1): AtmosphereState {
+  if (altitude > ATMOSPHERE.ceiling) {
+    const decay = Math.exp(-(altitude - ATMOSPHERE.ceiling) / CEILING_SCALE_HEIGHT)
+    let density = CEILING_DENSITY0 * decay
+    let finalPressure = CEILING_PRESSURE * decay
+    if (!Number.isFinite(densityScale) || densityScale <= 0) densityScale = 1
+    if (densityScale !== 1) {
+      density *= densityScale
+      finalPressure *= densityScale
+    }
+    return { density, pressure: finalPressure, temperature: CEILING_TEMP, speedOfSound: CEILING_SOUND_SPEED }
+  }
+
   // ceiling 是几何高度上界，钳位必须在几何高度域做；分层查表与气压公式
   // 则要用位势高度（见 geopotentialAltitude 注释），两者不能混用同一个量。
-  const clampedAltitude = Math.min(altitude, ATMOSPHERE.ceiling)
   const r0 = ATMOSPHERE.geopotentialRadius
-  const h = (r0 * clampedAltitude) / (r0 + clampedAltitude)
+  const h = (r0 * altitude) / (r0 + altitude)
   const layers = ATMOSPHERE.layers
   let layer: AtmosphereLayer = layers[0]!
   for (let i = 1; i < layers.length; i++) {
@@ -39,17 +64,7 @@ export function atmosphereAt(altitude: number, densityScale = 1): AtmosphereStat
       : layer.basePressure *
         Math.pow(temperature / layer.baseTemperature, -G0 / (ATMOSPHERE.gasConstant * layer.lapseRate))
   let finalPressure = pressure
-  const density0 = pressure / (ATMOSPHERE.gasConstant * temperature)
-  let density = density0
-
-  // 86 km（几何高度）以上没有分层数据。一级最高只飞到约 140 km，那里气动力
-  // 已可忽略，用等温标高外推只是为了避免数值断裂，不追求热层的真实物理。
-  if (altitude > ATMOSPHERE.ceiling) {
-    const scaleHeight = (ATMOSPHERE.gasConstant * temperature) / G0
-    const decay = Math.exp(-(altitude - ATMOSPHERE.ceiling) / scaleHeight)
-    density = density0 * decay
-    finalPressure = pressure * decay
-  }
+  let density = pressure / (ATMOSPHERE.gasConstant * temperature)
 
   if (!Number.isFinite(densityScale) || densityScale <= 0) densityScale = 1
   if (densityScale !== 1) {

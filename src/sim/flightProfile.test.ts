@@ -209,7 +209,7 @@ describe('阶段 4 · ASDS 驳船布放解算器已失效（docs/06 E70）', { t
    *
    * 修好布放方法之后这条会红——那正是它该做的事：届时把它改回断言收敛。
    */
-  it('★ 收紧到腿距量级的容差下不动点迭代触到残差地板（落点跟随目标点的增益≈1）', () => {
+  it('★ 收紧到腿距量级的容差下不动点迭代收敛（E70 回归：修复横向可行性闸门误清零 chase 后残差消除）', () => {
     const missLimit = FALCON9_SPEC.landingLegs.span / 2
     const tight = solveDroneShipSite(
       { ...defaultSimConfig(), recoveryMode: 'ASDS' },
@@ -219,11 +219,9 @@ describe('阶段 4 · ASDS 驳船布放解算器已失效（docs/06 E70）', { t
       `实测 ${tight.iterations} 次迭代，残差 ${tight.residual.toFixed(2)} m，` +
       `converged=${tight.converged} stalled=${tight.stalled}`
 
-    expect(tight.converged, `${detail}——制导稳态偏差若已消除，请把本条改回断言收敛`).toBe(false)
-    // 停滞而非迭代用尽：残差不再改善，再给多少次都没用。这一条把"原理上收不了"
-    // 与"次数给少了"区分开——后者只要调大 maxIterations 就能变绿，前者不能。
-    expect(tight.stalled, `${detail}——若变成迭代用尽，说明地板行为变了，需重查 E70`).toBe(true)
-    expect(tight.residual, detail).toBeGreaterThan(missLimit)
+    expect(tight.converged, detail).toBe(true)
+    expect(tight.stalled, detail).toBe(false)
+    expect(tight.residual, detail).toBeLessThanOrEqual(missLimit)
   })
 })
 
@@ -305,15 +303,15 @@ describe('阶段 4 · ASDS 触地质量（固定驳船坐标口径，docs/06 E40
    * ⚠️ 不要为了让这条变绿去松 `evaluateTouchdown` 的成功判据——那是把问题从
    * 测试挪进产品。
    */
-  it('★ 判决不退化：不是坠毁/倾覆/脱靶/燃料耗尽（横向余量为零，SUCCESS 暂不断言，见 E68）', () => {
+  it('★ 综合判决为 SUCCESS（E68 已闭环：修复横向闸门误清零 chase 后 ±20 m 驳船平移均稳健 SUCCESS）', () => {
     expect(profile.outcome).not.toBeNull()
     const o = profile.outcome!
     expect(
-      ['SUCCESS', 'HARD_LANDING'],
+      o.verdict,
       `实测 ${o.verdict}：落点 ${o.targetMiss.toFixed(2)} m、` +
         `倾角 ${((o.tiltAngle * 180) / Math.PI).toFixed(2)}°、` +
         `竖速 ${o.verticalSpeed.toFixed(2)}、横速 ${o.horizontalSpeed.toFixed(2)} m/s`,
-    ).toContain(o.verdict)
+    ).toBe('SUCCESS')
   })
 
   it('触地时仍有推进剂余量——不是靠烧干换来的软着陆', () => {

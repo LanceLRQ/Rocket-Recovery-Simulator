@@ -10,6 +10,7 @@ import { engineIsp, engineThrust, massFlowRate, vehicleSpec } from '@/vehicle/sp
 import {
   attitudeFromEnuThrustDirection,
   predictImpactPoint,
+  predictStateAfterApogeeAtAltitude,
   predictStateAtAltitude,
   rk2BallisticStep,
   type BallisticState,
@@ -41,39 +42,66 @@ function simulateEntryBurn(
   ctx: GuidanceContext,
 ): BallisticState {
   const spec = vehicleSpec(ctx.config.vehicle)
-  let pos = V.clone(position)
-  let vel = V.clone(velocity)
+  const dryMass = ctx.config.dryMass
+  const thrustScale = ctx.config.thrustScale
+  const engineCount = spec.engineUsage.entry
+  const env = ctx.env
+  let px = position.x
+  let py = position.y
+  let pz = position.z
+  let vx = velocity.x
+  let vy = velocity.y
+  let vz = velocity.z
   let m = mass
-  let remaining = Math.max(0, burnDuration)
+  let remaining = burnDuration > 0 ? burnDuration : 0
 
   while (remaining > 0) {
-    if (m <= ctx.config.dryMass) break
+    if (m <= dryMass) break
 
-    const dt = Math.min(BURN_STEP_DT, remaining)
-    const altitude = Math.max(0, pos.z)
-    const pressure = ctx.env.atmosphere(altitude).pressure
-    const thrust = spec.engineUsage.entry * engineThrust(spec, pressure, ctx.config.thrustScale)
+    const dt = remaining < BURN_STEP_DT ? remaining : BURN_STEP_DT
+    const altitude = pz > 0 ? pz : 0
+    const pressure = env.atmosphere(altitude).pressure
+    const thrust = engineCount * engineThrust(spec, pressure, thrustScale)
     const isp = engineIsp(spec, pressure)
-    const g = ctx.env.gravityMagnitude(altitude)
-    // 阻力沿气流相对速度（见 predictor.ts ballisticAccel 的说明）。
-    // ⚠️ 推力方向仍取**对地速度**的反向：再入燃烧是 retrograde 减速，
-    // 要抵消的是箭体相对地面的速度，不是相对气团的速度。这两个量在这里
-    // 必须分开，混用会让姿态指令随风偏转。
-    const speed = V.length(vel)
-    const vAir = V.sub(vel, ctx.env.wind(altitude))
-    const airSpeed = V.length(vAir)
-    const dragMag = ctx.env.dragAcceleration(altitude, airSpeed, m)
-    const dragAccel = airSpeed > 1e-6 ? V.scale(V.normalize(vAir), -dragMag) : V.zero()
-    const thrustDir = speed > 1e-6 ? V.normalize(V.negate(vel)) : V.create(0, 0, 1)
-    const accel = V.add(V.add(V.scale(thrustDir, thrust / m), V.create(0, 0, -g)), dragAccel)
+    const g = env.gravityMagnitude(altitude)
+    const speed = Math.sqrt(vx * vx + vy * vy + vz * vz)
+    const w = env.wind(altitude)
+    const vax = vx - w.x
+    const vay = vy - w.y
+    const vaz = vz - w.z
+    const airSpeed = Math.sqrt(vax * vax + vay * vay + vaz * vaz)
+    const dragMag = env.dragAcceleration(altitude, airSpeed, m)
+    let dax = 0
+    let day = 0
+    let daz = 0
+    if (airSpeed > 1e-6) {
+      const negDrag = -dragMag
+      dax = (vax / airSpeed) * negDrag
+      day = (vay / airSpeed) * negDrag
+      daz = (vaz / airSpeed) * negDrag
+    }
+    const aThrust = thrust / m
+    let tax = 0
+    let tay = 0
+    let taz = aThrust
+    if (speed > 1e-6) {
+      tax = (-vx / speed) * aThrust
+      tay = (-vy / speed) * aThrust
+      taz = (-vz / speed) * aThrust
+    }
 
-    vel = V.add(vel, V.scale(accel, dt))
-    pos = V.add(pos, V.scale(vel, dt))
-    m = Math.max(m - massFlowRate(thrust, isp) * dt, ctx.config.dryMass)
+    vx += (tax + dax) * dt
+    vy += (tay + day) * dt
+    vz += (taz - g + daz) * dt
+    px += vx * dt
+    py += vy * dt
+    pz += vz * dt
+    const mNext = m - massFlowRate(thrust, isp) * dt
+    m = mNext > dryMass ? mNext : dryMass
     remaining -= dt
   }
 
-  return { t: 0, position: pos, velocity: vel, mass: m }
+  return { t: 0, position: { x: px, y: py, z: pz }, velocity: { x: vx, y: vy, z: vz }, mass: m }
 }
 
 /** 燃烧 burnDuration 秒后继续无动力下坠，返回到达 40km 高度时的速度大小 (m/s)。 */
@@ -190,19 +218,7 @@ export function predictEntryInterfaceState(
   ctx: GuidanceContext,
   opts: { dt?: number; maxTime?: number } = {},
 ): BallisticState | null {
-  const dt = opts.dt ?? 5
-  const maxTime = opts.maxTime ?? 900
-  const site = ctx.targetSite
-
-  let s = initial
-  while (s.t - initial.t < maxTime && s.velocity.z > 0) {
-    const next = rk2BallisticStep(s, ctx.env, site, dt)
-    if (next.position.z <= 0) return null // 还没到远地点就已触地，不存在再入交接
-    s = next
-  }
-
-  const crossing = predictStateAtAltitude(s, ENTRY_TRIGGER_ALTITUDE, ctx.env, site, { dt, maxTime })
-  return crossing.reached ? crossing.state : null
+  return predictStateAfterApogeeAtAltitude(initial, ENTRY_TRIGGER_ALTITUDE, ctx.env, ctx.targetSite, opts)
 }
 
 /**
@@ -234,13 +250,12 @@ export function predictEntryInterfaceVelocity(initial: BallisticState, ctx: Guid
  * 从当前状态起算，这是 predictEntryInterfaceState 的既有语义（见 entry.test.ts
  * 对应用例），不是退化处理。
  */
-export function predictImpactPointThroughEntryBurn(
+export function predictImpactPointFromEntryInterface(
+  atInterface: BallisticState | null,
   initial: BallisticState,
   burnDuration: number,
   ctx: GuidanceContext,
 ): ImpactPrediction {
-  // 交接点的位置要继续往下积分成落点，用与落点预报同量级的细步长。
-  const atInterface = predictEntryInterfaceState(initial, ctx, { dt: 0.5 })
   if (atInterface === null) {
     // 预报窗口内根本落不了地（例如轨迹接近水平）：没有交接点可言，退回纯弹道。
     return predictImpactPoint(initial, ctx.env, ctx.targetSite)
@@ -253,6 +268,16 @@ export function predictImpactPointThroughEntryBurn(
     ctx,
   )
   return predictImpactPoint({ ...afterBurn, t: atInterface.t }, ctx.env, ctx.targetSite)
+}
+
+export function predictImpactPointThroughEntryBurn(
+  initial: BallisticState,
+  burnDuration: number,
+  ctx: GuidanceContext,
+): ImpactPrediction {
+  // 交接点的位置要继续往下积分成落点，用与落点预报同量级的细步长。
+  const atInterface = predictEntryInterfaceState(initial, ctx, { dt: 0.5 })
+  return predictImpactPointFromEntryInterface(atInterface, initial, burnDuration, ctx)
 }
 
 /** 供状态机判断 COAST → ENTRY_BURN 转换：h < 70km 且预测 40km 处速度超限。 */

@@ -32,18 +32,34 @@ export * from './rigidbody'
  * 因为要读 `config`，本函数**必须在配置变化时重建**（`sim/simulation.ts` 的
  * `rebuildAlgorithms`），不能像以前那样在飞行开始时建一次就一直用。
  */
+const ZERO_WIND = { x: 0, y: 0, z: 0 }
+
 export function createEnvironmentModel(config: SimConfig): EnvironmentModel {
   const spec = vehicleSpec(config.vehicle)
+  const densityScale = config.atmosphereDensityScale ?? 1
+  const windScale = config.windEstimateScale
+  const windOff = !config.windEnabled || windScale === 0 || config.windSpeed === 0
+  // 单槽高度缓存：制导积分每步会在同一高度连续查询 atmosphere(h) 与 dragAcceleration(h, v, m)，
+  // 命中缓存直接复用同一份大气结果，逐位等价且砍半 atmosphereAt 调用。
+  let cachedAlt = Number.NaN
+  let cachedAtm = atmosphereAt(0, densityScale)
+  const getAtm = (altitude: number) => {
+    if (altitude === cachedAlt) return cachedAtm
+    cachedAlt = altitude
+    cachedAtm = atmosphereAt(altitude, densityScale)
+    return cachedAtm
+  }
   return {
     gravityMagnitude,
-    dragAcceleration: (altitude, speed, mass) => dragAcceleration(spec, altitude, speed, mass, config.atmosphereDensityScale ?? 1),
-    atmosphere: (altitude) => atmosphereAt(altitude, config.atmosphereDensityScale ?? 1),
-    wind: (altitude) => {
-      const scale = config.windEstimateScale
-      if (scale === 0) return { x: 0, y: 0, z: 0 }
-      const w = windAt(altitude, config)
-      return scale === 1 ? w : { x: w.x * scale, y: w.y * scale, z: w.z * scale }
-    },
+    dragAcceleration: (altitude, speed, mass) =>
+      dragAcceleration(spec, altitude, speed, mass, densityScale, getAtm(altitude)),
+    atmosphere: getAtm,
+    wind: windOff
+      ? () => ZERO_WIND
+      : (altitude) => {
+          const w = windAt(altitude, config)
+          return windScale === 1 ? w : { x: w.x * windScale, y: w.y * windScale, z: w.z * windScale }
+        },
   }
 }
 

@@ -166,6 +166,8 @@ export interface LateralGateInput {
   /** 当前构型满推力可给出的加速度幅值 (m/s²) */
   maxAccelAvail: number
   coneHalfAngleRad: number
+  /** 可选：待抵消的横向扰动加速度（如横风气动加速度），优先与刹车项一并分配预算 */
+  disturbanceLat?: { x: number; y: number }
 }
 
 export interface LateralGateResult {
@@ -215,16 +217,26 @@ export function applyLateralFeasibilityGate(input: LateralGateInput): LateralGat
   const capByMagnitude = Math.sqrt(Math.max(0, input.maxAccelAvail ** 2 - vertical ** 2))
   const cap = Math.min(capByAngle, capByMagnitude)
 
-  const brake = V.create((-4 * input.v.x) / input.tGo, (-4 * input.v.y) / input.tGo, 0)
+  const dx = input.disturbanceLat?.x ?? 0
+  const dy = input.disturbanceLat?.y ?? 0
+  const brake = V.create((-4 * input.v.x) / input.tGo - dx, (-4 * input.v.y) / input.tGo - dy, 0)
   const chase = V.create((-6 * input.r.x) / input.tGo ** 2, (-6 * input.r.y) / input.tGo ** 2, 0)
+
+  // 若合成需求本身在可用配额 cap 内，且当前横速距物理刹车极限仍有充分裕度
+  // （t_stop = |v_lat|/cap <= 0.45·t_go），直接原样通过，避免误把反向 chase 清零
+  // 导致过度刹车；一旦逼近刹车极限则切回"先刹车、后追点"防止高速冲过目标。
+  const combined = V.add(brake, chase)
+  const vLatMag = Math.hypot(input.v.x, input.v.y)
+  if (V.length(combined) <= cap + 1e-9 && vLatMag <= 0.45 * cap * input.tGo + 1e-9) {
+    return { aCmd: V.create(combined.x, combined.y, vertical), gated: false }
+  }
 
   const brakeClamped = V.clampMagnitude(brake, cap)
   const remaining = Math.max(0, cap - V.length(brakeClamped))
   const chaseClamped = V.clampMagnitude(chase, remaining)
   const lateral = V.add(brakeClamped, chaseClamped)
 
-  const gated = V.length(brake) + V.length(chase) > cap + 1e-9
-  return { aCmd: V.create(lateral.x, lateral.y, vertical), gated }
+  return { aCmd: V.create(lateral.x, lateral.y, vertical), gated: true }
 }
 
 /**
@@ -298,29 +310,6 @@ export interface TouchdownPredictionOptions {
   stage?: { lowEngineCount: number; switchSpeed: number; lowThrottle?: number }
 }
 
-/** (h,v,m) 处的竖直加速度（向下为正）与当时的推力/比冲，供 RK2 中点法复用。 */
-function verticalAccel(
-  h: number,
-  v: number,
-  m: number,
-  env: EnvironmentModel,
-  opts: TouchdownPredictionOptions,
-  thrustScale: number,
-): { a: number; thrust: number; isp: number } {
-  const pressure = env.atmosphere(Math.max(h, 0)).pressure
-  const lowStage = opts.stage !== undefined && v <= opts.stage.switchSpeed ? opts.stage : undefined
-  const engineCount = lowStage !== undefined ? lowStage.lowEngineCount : opts.engineCount
-  const throttle = lowStage?.lowThrottle ?? opts.throttle
-  const thrust = engineCount * engineThrust(opts.spec, pressure, thrustScale) * throttle
-  const isp = engineIsp(opts.spec, pressure)
-  const g = env.gravityMagnitude(Math.max(h, 0))
-  const dragMag = env.dragAcceleration(Math.max(h, 0), Math.abs(v), m)
-  // 阻力恒与运动方向相反：下落（v>0）时阻力向上，需要从下行加速度里减去
-  const dragAccel = v >= 0 ? -dragMag : dragMag
-  const a = -thrust / m + g + dragAccel
-  return { a, thrust, isp }
-}
-
 /**
  * 一维竖直数值积分：假设从给定状态立刻按给定节流点火，预测触地时的残余速度
  * （向下为正）。
@@ -365,22 +354,46 @@ export function predictTouchdownVelocity(
   // 数万米高空耗光燃料再自由落体砸毁（900 m/s 入口闭环仿真复现）。
   if (v <= 0) return Number.POSITIVE_INFINITY
 
-  while (t < maxTime) {    if (m <= opts.dryMass) return Number.POSITIVE_INFINITY
+  const spec = opts.spec
+  const dryMass = opts.dryMass
+  const stage = opts.stage
+  const baseCount = opts.engineCount
+  const baseThrottle = opts.throttle
+  const halfDt = dt / 2
 
-    // RK2（中点法）：触地速度对点火时机的局部灵敏度很陡（实测约 3~4 (m/s)/m），
-    // 一阶半隐式欧拉即便配合末步插值，全程累积的截断误差仍能达到 5 m/s 量级，
-    // 足以让 suicide burn 判据失准。二阶格式把同样步长下的误差压低一个量级，
-    // 不需要把步长缩到不现实的地步就能满足触地精度要求。
-    const k1 = verticalAccel(h, v, m, env, opts, thrustScale)
-    const gAt = env.gravityMagnitude(Math.max(h, 0))
-    const vMid = v + k1.a * (dt / 2)
-    const hMid = h - v * (dt / 2)
-    const mMid = m - massFlowRate(k1.thrust, k1.isp) * (dt / 2)
-    const k2 = verticalAccel(hMid, vMid, mMid, env, opts, thrustScale)
+  while (t < maxTime) {
+    if (m <= dryMass) return Number.POSITIVE_INFINITY
 
-    const vNext = v + k2.a * dt
+    // RK2（中点法）内联展开，消除每步临时对象分配与冗余环境查询，浮点顺序与原实现逐位一致
+    const h1 = h > 0 ? h : 0
+    const p1 = env.atmosphere(h1).pressure
+    const low1 = stage !== undefined && v <= stage.switchSpeed ? stage : undefined
+    const ec1 = low1 !== undefined ? low1.lowEngineCount : baseCount
+    const thr1 = low1?.lowThrottle ?? baseThrottle
+    const T1 = ec1 * engineThrust(spec, p1, thrustScale) * thr1
+    const isp1 = engineIsp(spec, p1)
+    const g1 = env.gravityMagnitude(h1)
+    const drag1 = env.dragAcceleration(h1, v >= 0 ? v : -v, m)
+    const a1 = -T1 / m + g1 + (v >= 0 ? -drag1 : drag1)
+
+    const vMid = v + a1 * halfDt
+    const hMid = h - v * halfDt
+    const mMid = m - massFlowRate(T1, isp1) * halfDt
+
+    const h2 = hMid > 0 ? hMid : 0
+    const p2 = env.atmosphere(h2).pressure
+    const low2 = stage !== undefined && vMid <= stage.switchSpeed ? stage : undefined
+    const ec2 = low2 !== undefined ? low2.lowEngineCount : baseCount
+    const thr2 = low2?.lowThrottle ?? baseThrottle
+    const T2 = ec2 * engineThrust(spec, p2, thrustScale) * thr2
+    const isp2 = engineIsp(spec, p2)
+    const g2 = env.gravityMagnitude(h2)
+    const drag2 = env.dragAcceleration(h2, vMid >= 0 ? vMid : -vMid, mMid)
+    const a2 = -T2 / mMid + g2 + (vMid >= 0 ? -drag2 : drag2)
+
+    const vNext = v + a2 * dt
     const hNext = h - vMid * dt
-    const mNext = m - massFlowRate(k2.thrust, k2.isp) * dt
+    const mNext = m - massFlowRate(T2, isp2) * dt
 
     // 跨越临界条件的那一步内做线性插值，把结果对齐到临界时刻，避免步长本身
     // 引入的量化偏差（自由下坠段速度可达 200+ m/s，粗步长对应每步数米跨度）。
@@ -388,7 +401,7 @@ export function predictTouchdownVelocity(
       const denom = v - vNext
       const frac = Math.abs(denom) > 1e-9 ? v / denom : 0
       const hAtZeroV = h + (hNext - h) * frac
-      return -Math.sqrt(2 * gAt * Math.max(hAtZeroV, 0))
+      return -Math.sqrt(2 * g1 * (hAtZeroV > 0 ? hAtZeroV : 0))
     }
     if (hNext <= 0) {
       const denom = h - hNext
@@ -404,47 +417,58 @@ export function predictTouchdownVelocity(
   return Number.POSITIVE_INFINITY
 }
 
-function verticalFreeFallAccel(h: number, v: number, m: number, env: EnvironmentModel): number {
-  const alt = Math.max(h, 0)
-  const g = env.gravityMagnitude(alt)
-  const dragMag = env.dragAcceleration(alt, Math.abs(v), m)
-  const dragAccel = v >= 0 ? -dragMag : dragMag
-  return g + dragAccel
-}
-
 /**
- * 从当前状态无动力自由下坠到目标高度，返回到达时的竖直速度（向下为正）。
- * 同样用 RK2 中点法 + 末步线性插值，原因与 predictTouchdownVelocity 一致：
- * 自由下坠段速度可达 200+ m/s，精度不够会让 solveIgnitionAltitude 的二分
- * 搜索收敛到偏差数米到十几米的错误点火高度。
+ * 按需向前积分自由下坠曲线并缓存每个步进节点 (h, v)，供 solveIgnitionAltitude
+ * 二分/割线迭代 O(log N) 查表，避免在多轮求根里反复从头积分同一条无动力下坠轨迹。
+ * 查表线性插值公式与原逐点调用 `freeFallVelocityAt` 逐位一致。
  */
-function freeFallVelocityAt(
-  targetAltitude: number,
+function createFreeFallLookup(
   from: VerticalKinematics,
   env: EnvironmentModel,
   dt = 0.02,
-): number {
+): (targetAltitude: number) => number {
+  const hs: number[] = [from.altitude]
+  const vs: number[] = [from.verticalSpeed]
   let h = from.altitude
   let v = from.verticalSpeed
   const m = from.mass
-  if (h <= targetAltitude) return v
-  while (h > targetAltitude) {
-    const a1 = verticalFreeFallAccel(h, v, m, env)
-    const vMid = v + a1 * (dt / 2)
-    const hMid = h - v * (dt / 2)
-    const a2 = verticalFreeFallAccel(hMid, vMid, m, env)
+  const halfDt = dt / 2
 
-    const vNext = v + a2 * dt
-    const hNext = h - vMid * dt
-    if (hNext <= targetAltitude) {
-      const span = h - hNext
-      const frac = span > 1e-9 ? (h - targetAltitude) / span : 1
-      return v + (vNext - v) * frac
+  return (targetAltitude: number): number => {
+    if (hs[0]! <= targetAltitude) return vs[0]!
+    while (h > targetAltitude) {
+      const alt1 = h > 0 ? h : 0
+      const g1 = env.gravityMagnitude(alt1)
+      const d1 = env.dragAcceleration(alt1, v >= 0 ? v : -v, m)
+      const a1 = g1 + (v >= 0 ? -d1 : d1)
+      const vMid = v + a1 * halfDt
+      const hMid = h - v * halfDt
+
+      const alt2 = hMid > 0 ? hMid : 0
+      const g2 = env.gravityMagnitude(alt2)
+      const d2 = env.dragAcceleration(alt2, vMid >= 0 ? vMid : -vMid, m)
+      const a2 = g2 + (vMid >= 0 ? -d2 : d2)
+
+      v = v + a2 * dt
+      h = h - vMid * dt
+      hs.push(h)
+      vs.push(v)
     }
-    v = vNext
-    h = hNext
+    let lo = 0
+    let hi = hs.length - 1
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1
+      if (hs[mid]! > targetAltitude) lo = mid
+      else hi = mid
+    }
+    const h0 = hs[lo]!
+    const h1 = hs[hi]!
+    const v0 = vs[lo]!
+    const v1 = vs[hi]!
+    const span = h0 - h1
+    const frac = span > 1e-9 ? (h0 - targetAltitude) / span : 1
+    return v0 + (v1 - v0) * frac
   }
-  return v
 }
 
 export interface IgnitionAltitudeResult {
@@ -475,6 +499,73 @@ export interface IgnitionAltitudeResult {
  */
 const IGNITION_HINT_WINDOW = 150
 
+/**
+ * 割线-二分混合求根（Illinois 变体）：在保证每步严格夹逼单调根的前提下，
+ * 利用连续残差的局部线性性在 3~5 次求值内收敛到 `tol = 0.05 m`（纯二分在
+ * 300 m 热启动区间需 13 次、全区间需 17 次），遇到非有限端点自动回退中点。
+ */
+function solveBracketedRoot(
+  fn: (x: number) => number,
+  a0: number,
+  b0: number,
+  fa0: number,
+  fb0: number,
+  tol = 0.05,
+  maxIter = 40,
+  fTol = 1e-12,
+): { root: number; converged: boolean; iterations: number } {
+  let a = a0
+  let b = b0
+  let fa = fa0
+  let fb = fb0
+  if (Math.abs(fa) <= fTol) return { root: a, converged: true, iterations: 0 }
+  if (Math.abs(fb) <= fTol) return { root: b, converged: true, iterations: 0 }
+  if (!Number.isFinite(fa) || !Number.isFinite(fb) || fa * fb > 0) {
+    return { root: 0.5 * (a + b), converged: false, iterations: 0 }
+  }
+
+  let faEff = fa
+  let fbEff = fb
+  let side = 0
+  let iter = 0
+  while (iter < maxIter && b - a > tol) {
+    iter++
+    let c: number
+    if (Math.abs(fbEff - faEff) < 1e-12) {
+      c = 0.5 * (a + b)
+    } else {
+      const sec = a - (faEff * (b - a)) / (fbEff - faEff)
+      const margin = 0.02 * (b - a)
+      c = sec > a + margin && sec < b - margin ? sec : 0.5 * (a + b)
+    }
+    const fc = fn(c)
+    if (!Number.isFinite(fc)) {
+      const mid = 0.5 * (a + b)
+      if (c === mid) return { root: mid, converged: false, iterations: iter }
+      b = c
+      fb = fc
+      fbEff = fc
+      side = 0
+      continue
+    }
+    if (Math.abs(fc) <= fTol) return { root: c, converged: true, iterations: iter }
+    if ((fa > 0 && fc > 0) || (fa < 0 && fc < 0)) {
+      a = c
+      fa = fc
+      faEff = fc
+      if (side > 0) fbEff *= 0.5
+      side = 1
+    } else {
+      b = c
+      fb = fc
+      fbEff = fc
+      if (side < 0) faEff *= 0.5
+      side = -1
+    }
+  }
+  return { root: 0.5 * (a + b), converged: b - a <= tol, iterations: iter }
+}
+
 export function solveIgnitionAltitude(
   current: VerticalKinematics,
   env: EnvironmentModel,
@@ -486,60 +577,78 @@ export function solveIgnitionAltitude(
    * 全区间二分。
    */
   hint?: number,
+  /** 调用方已算好的 `predictTouchdownVelocity(current, env, opts) - targetTouchdownVelocity`，避免重复首步积分。 */
+  precomputedAtCurrent?: number,
 ): IgnitionAltitudeResult {
-  const residual = (h: number): number => {
-    const vAtH = freeFallVelocityAt(h, current, env)
-    return (
-      predictTouchdownVelocity({ altitude: h, verticalSpeed: vAtH, mass: current.mass }, env, opts) -
-      targetTouchdownVelocity
-    )
-  }
-
   const hi = current.altitude
   if (hi <= 0) return { altitude: 0, converged: true, iterations: 0 }
 
-  const atCurrent = residual(hi)
-  if (!Number.isFinite(atCurrent)) {
-    // ⚠️ `+∞` 与"点晚了"**必须分开**，尽管它们在 `>= 0` 这个判据下同号。
-    //
-    // 这里的 `+∞` 来自 predictTouchdownVelocity 的燃料耗尽/超时哨兵，语义是
-    // "从这么高的地方一路全推力烧下去，会先把燃料烧干"——这在气动下降段的
-    // 高空是**常态**，正确动作是"还不到点火时候，继续下坠"。而"点晚了"是
-    // 一个有限的正残差。
-    //
-    // 混同的后果实测过：装配层改用高度穿越判据后，本函数在 60 km 处返回
-    // `altitude = hi`（当前高度）且 `converged = true`，判据读成"该点火了"
-    // 于是在 60 km 点火，烧干后自由落体触地 229.6 m/s；给判据加负余量后
-    // 条件变成 `h <= h − 余量`，**永远不成立、全程不点火**，剩 8.89 t 燃料砸地。
-    //
-    // 另外，`+∞` 时残差在 [0, hi] 上不再单调：高处 `+∞`、中段为负、贴地为正，
-    // 有两个变号点，bisect 的前提本就不成立。如实报"窗口未开启"，等箭体降到
-    // 残差有限（此时单调性恢复）再解。
+  const atCurrentRaw =
+    precomputedAtCurrent !== undefined
+      ? precomputedAtCurrent
+      : predictTouchdownVelocity({ altitude: hi, verticalSpeed: current.verticalSpeed, mass: current.mass }, env, opts) -
+        targetTouchdownVelocity
+  if (!Number.isFinite(atCurrentRaw)) {
     return { altitude: Number.NaN, converged: false, iterations: 0 }
   }
-  if (atCurrent >= 0) {
+  if (atCurrentRaw >= 0) {
     // 当前高度立即点火已经触地过快（或恰好为零），说明点火时机已到甚至偏晚，无需二分
     return { altitude: hi, converged: true, iterations: 0 }
   }
+
+  const lookupFreeFall = createFreeFallLookup(current, env)
+  // 当 targetTouchdownVelocity === 0 时，负侧折算为 -sqrt(2*g*dh) 在零点处导数奇异；
+  // 映射到带符号动能空间 f * |f| 后，两侧均近似为关于 h 的直线，割线法 1~2 步即可收敛。
+  const useEnergyMap = targetTouchdownVelocity === 0
+  const mapVal = (raw: number): number => (useEnergyMap ? raw * Math.abs(raw) : raw)
+  // 能量空间 |f*|f|| <= 0.4 等价于 |dh| <= 0.4 / (2*9.8) ≈ 0.02 m（细于 tol=0.05 m）
+  const fTol = useEnergyMap ? 0.4 : 0.02
+  const atCurrent = mapVal(atCurrentRaw)
+
+  const residual = (h: number): number => {
+    const vAtH = lookupFreeFall(h)
+    const raw =
+      predictTouchdownVelocity({ altitude: h, verticalSpeed: vAtH, mass: current.mass }, env, opts) -
+      targetTouchdownVelocity
+    return Number.isFinite(raw) ? mapVal(raw) : raw
+  }
+
+  // 先在上一周期解的极窄邻域 (±3 m) 试一次线性化割线夹逼（单周期点火高度漂移 < 0.2 m），
+  // 命中后仅需 2~3 次求值即可收敛到 0.05 m 内，且跳过 residual(0) 的多余积分。
+  if (hint !== undefined && Number.isFinite(hint)) {
+    const loTight = Math.max(0, hint - 3)
+    const upTight = Math.min(hi, hint + 3)
+    if (upTight > loTight) {
+      const fLo = residual(loTight)
+      const fUp = upTight === hi ? atCurrent : residual(upTight)
+      if (Number.isFinite(fLo) && Number.isFinite(fUp) && fLo >= 0 && fUp <= 0) {
+        const solved = solveBracketedRoot(residual, loTight, upTight, fLo, fUp, 0.05, 40, fTol)
+        if (solved.converged) {
+          return { altitude: solved.root, iterations: solved.iterations, converged: true }
+        }
+      }
+    }
+    const lo = Math.max(0, hint - IGNITION_HINT_WINDOW)
+    const up = Math.min(hi, hint + IGNITION_HINT_WINDOW)
+    if (up > lo) {
+      const fLo = residual(lo)
+      const fUp = up === hi ? atCurrent : residual(up)
+      if (Number.isFinite(fLo) && Number.isFinite(fUp) && fLo >= 0 && fUp <= 0) {
+        const solved = solveBracketedRoot(residual, lo, up, fLo, fUp, 0.05, 40, fTol)
+        if (solved.converged) {
+          return { altitude: solved.root, iterations: solved.iterations, converged: true }
+        }
+      }
+    }
+  }
+
   const atGround = residual(0)
   if (atGround < 0) {
     // 兜底：TWR_min > 1 理论上保证贴地点火必然触地过快（残差非负），出现说明参数不自洽
     return { altitude: 0, converged: false, iterations: 0 }
   }
 
-  // 先在上一周期解的邻域里试一次窄区间；没夹住根就照常全区间求解。
-  if (hint !== undefined && Number.isFinite(hint)) {
-    const lo = Math.max(0, hint - IGNITION_HINT_WINDOW)
-    const up = Math.min(hi, hint + IGNITION_HINT_WINDOW)
-    if (up > lo) {
-      const warm = bisect(residual, lo, up, { tol: 0.05, maxIter: 40 })
-      if (warm.converged) {
-        return { altitude: warm.root, iterations: warm.iterations, converged: true }
-      }
-    }
-  }
-
-  const result = bisect(residual, 0, hi, { tol: 0.05, maxIter: 40 })
+  const result = solveBracketedRoot(residual, 0, hi, atGround, atCurrent, 0.05, 40, fTol)
   return { altitude: result.root, iterations: result.iterations, converged: result.converged }
 }
 
@@ -1082,7 +1191,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     // 换 opts/target，换支路后的根与上一支路无关，拿旧解当中心毫无意义
     // （夹不住时也只是白花两次残差求值，但语义上不该跨支路传）。
     const hint = singleUsable === prevSingleUsable && prevIgnitionAltitude !== null ? prevIgnitionAltitude : undefined
-    const solved = solveIgnitionAltitude(vertical, ctx.env, opts, target, hint)
+    const solved = solveIgnitionAltitude(vertical, ctx.env, opts, target, hint, margin)
 
     if (solved.converged && Number.isFinite(solved.altitude)) {
       prevIgnitionAltitude = solved.altitude
@@ -1224,6 +1333,28 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     //
     // 两端都没有可交易的余地，都应该把推力整体交给油门解算器；只有中间那段
     // "停得住、但还有富余可以拿去修落点"的区间才是 ZEM/ZEV 真正的用武之地。
+    // 装订风场对近竖直箭体产生的侧向气动加速度前馈（零风时严格为 0）。
+    // 细长圆柱体在近竖直下落时的法向力 CN(α) = 2·sin(α)·cos(α) = 2·(|v_h|/|v|)·(|v_z|/|v|)，
+    // 化简得 F_N = ρ·S_ref·|v_z|·(-v_h)；取含风相对气流与无风对地速度的差量作为纯风扰前馈。
+    let windDistX = 0
+    let windDistY = 0
+    const windEnu = ctx.env.wind(altitude)
+    if (windEnu.x * windEnu.x + windEnu.y * windEnu.y > 1e-9) {
+      const atm = ctx.env.atmosphere(altitude)
+      const vax = v.x - windEnu.x
+      const vay = v.y - windEnu.y
+      const vaz = v.z - windEnu.z
+      const vAirSpeed = Math.sqrt(vax * vax + vay * vay + vaz * vaz)
+      const vSpeed = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+      const coeff = (atm.density * spec.refArea) / mass
+      const aAirX = vAirSpeed > 1e-6 ? -coeff * Math.abs(vaz) * vax : 0
+      const aAirY = vAirSpeed > 1e-6 ? -coeff * Math.abs(vaz) * vay : 0
+      const aNoWindX = vSpeed > 1e-6 ? -coeff * Math.abs(v.z) * v.x : 0
+      const aNoWindY = vSpeed > 1e-6 ? -coeff * Math.abs(v.z) * v.y : 0
+      windDistX = aAirX - aNoWindX
+      windDistY = aAirY - aNoWindY
+    }
+
     if (altitude < TERMINAL_ALTITUDE || floorMargin <= 0 || margin > 0) {
       terminalMode = true
       const throttleSolve = solveTerminalThrottle(
@@ -1236,27 +1367,14 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
         ctx.config.throttleMin,
       )
       const verticalAccelCmd = (throttleSolve.throttle * engineCount * perEngineThrust) / mass
-      // 横向修正让位于竖直安全：终端模式的职责是"抑制横向机动，专注垂直速度
-      // 归零"（docs/03 §5.6 原文），不该跟刚解出来的竖直油门抢同一份推力预算。
-      //
-      // 只按方向锥角度（tan(20°)·verticalAccelCmd）钳横向不够：那只保证合成
-      // 向量落在 20° 锥内，不保证落在 applyThrustConstraints 的**幅值**上限
-      // 内——当 verticalAccelCmd 本身已经接近满推力可用值（throttleSolve.
-      // throttle 接近 1.0，"满油门都来不及"的那类局面）时，horizontal+vertical
-      // 合成幅值 = verticalAccelCmd/cos(20°) 会超过 maxThrust/mass，被
-      // applyThrustConstraints 的 throttle_max 幅值钳位整体等比缩小——缩小
-      // 的不只是横向，连刚才二分求出的、本该精确停住的竖直分量也被一起
-      // 稀释了（实测复现：RTLS 全流程在落点误差数万米量级、横向修正持续
-      // 顶格的工况下，终端模式全程 throttle_max 饱和，触地仍砸出 60+ m/s，
-      // 正是这个稀释）。用"幅值锥"（sqrt(可用最大幅值² − verticalAccelCmd²)）
-      // 与"角度锥"取更小者，保证合成向量同时满足两个约束，
-      // applyThrustConstraints 不需要再等比缩小，verticalAccelCmd 能被
-      // 原样保留。
       const maxAccelAvail = (engineCount * perEngineThrust) / mass
       const lateralCapByAngle = verticalAccelCmd * Math.tan(THRUST_CONE_HALF_ANGLE)
       const lateralCapByMagnitude = Math.sqrt(Math.max(0, maxAccelAvail ** 2 - verticalAccelCmd ** 2))
       const lateralCap = Math.min(lateralCapByAngle, lateralCapByMagnitude)
-      const lateralCmd = V.clampMagnitude(V.create(-TERMINAL_LATERAL_KP * v.x, -TERMINAL_LATERAL_KP * v.y, 0), lateralCap)
+      const lateralCmd = V.clampMagnitude(
+        V.create(-TERMINAL_LATERAL_KP * v.x - windDistX, -TERMINAL_LATERAL_KP * v.y - windDistY, 0),
+        lateralCap,
+      )
       aCmd = {
         x: lateralCmd.x,
         y: lateralCmd.y,
@@ -1276,19 +1394,32 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       tGoOut = Math.min(tGoOut, verticalTimeBudget(altitude, v.z))
       prevTGo = tGoOut
 
-      const zemZev = zemZevAcceleration(r, v, g, tGoOut)
+      const gEff = windDistX !== 0 || windDistY !== 0 ? { x: windDistX, y: windDistY, z: g.z } : g
+      const zemZev = zemZevAcceleration(r, v, gEff, tGoOut)
       zemMag = V.length(zemZev.zem)
       zevMag = V.length(zemZev.zev)
+      const maxAccelAvail = (engineCount * perEngineThrust) / mass
+      // 有风且竖直减速仍有裕度（margin < -10 m/s）时，允许从满推力中为抵消横风留出
+      // 至多 14° 横向锥角余量（仅消耗 <=3% 竖直推力，低于点火判据已预留的 cos(20°)=6%），
+      // 避免高空满推力段横向预算归零导致箭体被强横风连续吹偏数十米。
+      const windMag = Math.hypot(windDistX, windDistY)
+      const reserveFrac = windMag > 1e-6 && margin < -10 ? clamp((-margin - 10) / 30, 0, 1) : 0
+      const vertCap = reserveFrac > 0 ? maxAccelAvail * Math.cos(14 * DEG * reserveFrac) : maxAccelAvail
+      const gatedInputCmd =
+        reserveFrac > 0 && zemZev.aCmd.z > vertCap
+          ? { x: zemZev.aCmd.x, y: zemZev.aCmd.y, z: vertCap }
+          : zemZev.aCmd
       // 横向可行性闸门（见 applyLateralFeasibilityGate 注释）。放在
       // applyThrustConstraints 之前，是为了让"削减"发生在横向而不是等比缩小
       // 整条指令——后者会把竖直分量一起稀释掉。
       const gate = applyLateralFeasibilityGate({
-        aCmd: zemZev.aCmd,
+        aCmd: gatedInputCmd,
         r,
         v,
         tGo: tGoOut,
-        maxAccelAvail: (engineCount * perEngineThrust) / mass,
+        maxAccelAvail,
         coneHalfAngleRad: THRUST_CONE_HALF_ANGLE,
+        disturbanceLat: windMag > 1e-6 ? { x: windDistX, y: windDistY } : undefined,
       })
       if (gate.gated) saturated.push('lateral_authority')
       aCmd = gate.aCmd

@@ -78,54 +78,86 @@ export interface BallisticState {
  * 离心项只贡献 0.04km（已被 gravityMagnitude 给出的有效重力吸收），
  * 相对两项主修正可忽略——这里测过、故意不做，不是漏做。
  */
-function ballisticAccel(state: BallisticState, env: EnvironmentModel, site: GeodeticSite): Vec3 {
-  const altitude = Math.max(0, state.position.z)
+function ballisticAccelScalar(
+  px: number,
+  py: number,
+  pz: number,
+  vx: number,
+  vy: number,
+  vz: number,
+  mass: number,
+  env: EnvironmentModel,
+  omegaY: number,
+  omegaZ: number,
+  out: Float64Array,
+): void {
+  const altitude = pz > 0 ? pz : 0
   const g = env.gravityMagnitude(altitude)
-  // 阻力沿**气流相对速度**，不是对地速度。ENU 是随地球自转的站心系，
-  // `state.velocity` 已是对地速度，减去风矢量即得气流相对速度。
-  //
-  // ⚠️ 补这一项之前预报器完全不建模风，后果是闭环消不掉的**偏置**而不是精度
-  // 略差：箭体被风推着走，预报器却按对地速度算阻力，同样的误差每周期重新产生，
-  // 反馈只能追不能消。实测地面风 15 m/s 时点火时刻制导"以为"落点误差 59 m、
-  // 实际 115 m（比值 1.96，且 8/10/15 m/s 三档比值稳定在 1.5~2.0）。
-  // 见 docs/06 E47 与 `EnvironmentModel.wind` 的契约注释。
-  const vAir = V.sub(state.velocity, env.wind(altitude))
-  const airSpeed = V.length(vAir)
-  const dragMag = env.dragAcceleration(altitude, airSpeed, state.mass)
-  const dragAccel = airSpeed > 1e-9 ? V.scale(V.normalize(vAir), -dragMag) : V.zero()
+  const w = env.wind(altitude)
+  const vax = vx - w.x
+  const vay = vy - w.y
+  const vaz = vz - w.z
+  const airSpeed = Math.sqrt(vax * vax + vay * vay + vaz * vaz)
+  const dragMag = env.dragAcceleration(altitude, airSpeed, mass)
+  let dax = 0
+  let day = 0
+  let daz = 0
+  if (airSpeed > 1e-9) {
+    const negDrag = -dragMag
+    dax = (vax / airSpeed) * negDrag
+    day = (vay / airSpeed) * negDrag
+    daz = (vaz / airSpeed) * negDrag
+  }
 
-  // (a) 重力指向地心，而非恒为 -z。ENU 原点在着陆点地表，地心在 ENU 系下
-  // 位于 (0, 0, -R)：箭体偏离着陆点上空越远，重力的水平分量越明显，
-  // 旧实现漏掉这一项会让预报的水平航程系统性偏大。
-  const { x, y, z } = state.position
-  const toCenter = V.create(-x, -y, -(EARTH.equatorialRadius + z))
-  const gravityAccel = V.scale(V.normalize(toCenter), g)
+  const tcx = -px
+  const tcy = -py
+  const tcz = -(EARTH.equatorialRadius + pz)
+  const tcLen = Math.sqrt(tcx * tcx + tcy * tcy + tcz * tcz)
+  const gax = tcLen >= 1e-12 ? (tcx / tcLen) * g : 0
+  const gay = tcLen >= 1e-12 ? (tcy / tcLen) * g : 0
+  const gaz = tcLen >= 1e-12 ? (tcz / tcLen) * g : 0
 
-  // (b) 科里奥利加速度 a_cor = -2·Ω×v。ENU 随地球自转，Ω 在 ENU 分量下
-  // 由站点纬度决定（自转轴沿地理北极方向，投影到 east/north/up 只剩
-  // north、up 两个分量，east 分量恒为零）。
-  const phi = site.latitude * DEG
-  const omegaEnu = V.create(0, EARTH.rotationRate * Math.cos(phi), EARTH.rotationRate * Math.sin(phi))
-  const coriolisAccel = V.scale(V.cross(omegaEnu, state.velocity), -2)
+  // omegaEnu = (0, omegaY, omegaZ), cross(omegaEnu, v) * -2
+  const cax = (omegaY * vz - omegaZ * vy) * -2
+  const cay = (omegaZ * vx) * -2
+  const caz = (-omegaY * vx) * -2
 
-  return V.add(V.add(gravityAccel, dragAccel), coriolisAccel)
+  out[0] = gax + dax + cax
+  out[1] = gay + day + cay
+  out[2] = gaz + daz + caz
 }
+
+const SCRATCH_A0 = new Float64Array(3)
+const SCRATCH_AM = new Float64Array(3)
 
 /** RK2（中点法）弹道预报单步，重力（地心方向）+ 科氏 + 阻力。 */
 export function rk2BallisticStep(state: BallisticState, env: EnvironmentModel, site: GeodeticSite, dt: number): BallisticState {
-  const a0 = ballisticAccel(state, env, site)
-  const midState: BallisticState = {
-    t: state.t + dt / 2,
-    position: V.add(state.position, V.scale(state.velocity, dt / 2)),
-    velocity: V.add(state.velocity, V.scale(a0, dt / 2)),
-    mass: state.mass,
-  }
-  const aMid = ballisticAccel(midState, env, site)
+  const phi = site.latitude * DEG
+  const omegaY = EARTH.rotationRate * Math.cos(phi)
+  const omegaZ = EARTH.rotationRate * Math.sin(phi)
+  const halfDt = dt / 2
+  const px = state.position.x
+  const py = state.position.y
+  const pz = state.position.z
+  const vx = state.velocity.x
+  const vy = state.velocity.y
+  const vz = state.velocity.z
+  const mass = state.mass
+
+  ballisticAccelScalar(px, py, pz, vx, vy, vz, mass, env, omegaY, omegaZ, SCRATCH_A0)
+  const mpx = px + vx * halfDt
+  const mpy = py + vy * halfDt
+  const mpz = pz + vz * halfDt
+  const mvx = vx + SCRATCH_A0[0]! * halfDt
+  const mvy = vy + SCRATCH_A0[1]! * halfDt
+  const mvz = vz + SCRATCH_A0[2]! * halfDt
+
+  ballisticAccelScalar(mpx, mpy, mpz, mvx, mvy, mvz, mass, env, omegaY, omegaZ, SCRATCH_AM)
   return {
     t: state.t + dt,
-    position: V.add(state.position, V.scale(midState.velocity, dt)),
-    velocity: V.add(state.velocity, V.scale(aMid, dt)),
-    mass: state.mass,
+    position: { x: px + mvx * dt, y: py + mvy * dt, z: pz + mvz * dt },
+    velocity: { x: vx + SCRATCH_AM[0]! * dt, y: vy + SCRATCH_AM[1]! * dt, z: vz + SCRATCH_AM[2]! * dt },
+    mass,
   }
 }
 
@@ -166,28 +198,60 @@ export function predictImpactPoint(
     }
   }
 
-  let s = initial
-  while (s.t - initial.t < maxTime) {
-    const next = rk2BallisticStep(s, env, site, dt)
-    if (next.position.z <= 0) {
-      // 整步跨越地面时线性插值到 z=0，避免落点因粗步长而产生台阶误差
-      const denom = s.position.z - next.position.z
-      const frac = denom > 1e-9 ? s.position.z / denom : 1
-      const point = V.lerp(s.position, next.position, frac)
-      const velocity = V.lerp(s.velocity, next.velocity, frac)
+  const phi = site.latitude * DEG
+  const omegaY = EARTH.rotationRate * Math.cos(phi)
+  const omegaZ = EARTH.rotationRate * Math.sin(phi)
+  const halfDt = dt / 2
+  const mass = initial.mass
+  const t0 = initial.t
+
+  let t = t0
+  let px = initial.position.x
+  let py = initial.position.y
+  let pz = initial.position.z
+  let vx = initial.velocity.x
+  let vy = initial.velocity.y
+  let vz = initial.velocity.z
+
+  while (t - t0 < maxTime) {
+    ballisticAccelScalar(px, py, pz, vx, vy, vz, mass, env, omegaY, omegaZ, SCRATCH_A0)
+    const mpx = px + vx * halfDt
+    const mpy = py + vy * halfDt
+    const mpz = pz + vz * halfDt
+    const mvx = vx + SCRATCH_A0[0]! * halfDt
+    const mvy = vy + SCRATCH_A0[1]! * halfDt
+    const mvz = vz + SCRATCH_A0[2]! * halfDt
+
+    ballisticAccelScalar(mpx, mpy, mpz, mvx, mvy, mvz, mass, env, omegaY, omegaZ, SCRATCH_AM)
+    const npx = px + mvx * dt
+    const npy = py + mvy * dt
+    const npz = pz + mvz * dt
+    const nvx = vx + SCRATCH_AM[0]! * dt
+    const nvy = vy + SCRATCH_AM[1]! * dt
+    const nvz = vz + SCRATCH_AM[2]! * dt
+
+    if (npz <= 0) {
+      const denom = pz - npz
+      const frac = denom > 1e-9 ? pz / denom : 1
       return {
-        point: V.create(point.x, point.y, 0),
-        velocity,
-        timeToImpact: s.t - initial.t + frac * dt,
+        point: { x: px + (npx - px) * frac, y: py + (npy - py) * frac, z: 0 },
+        velocity: { x: vx + (nvx - vx) * frac, y: vy + (nvy - vy) * frac, z: vz + (nvz - vz) * frac },
+        timeToImpact: t - t0 + frac * dt,
         reachedGround: true,
       }
     }
-    s = next
+    t += dt
+    px = npx
+    py = npy
+    pz = npz
+    vx = nvx
+    vy = nvy
+    vz = nvz
   }
   return {
-    point: V.create(s.position.x, s.position.y, 0),
-    velocity: s.velocity,
-    timeToImpact: s.t - initial.t,
+    point: { x: px, y: py, z: 0 },
+    velocity: { x: vx, y: vy, z: vz },
+    timeToImpact: t - t0,
     reachedGround: false,
   }
 }
@@ -215,25 +279,163 @@ export function predictStateAtAltitude(
 
   if (initial.position.z <= targetAltitude) return { state: initial, reached: true }
 
-  let s = initial
-  while (s.t - initial.t < maxTime) {
-    const next = rk2BallisticStep(s, env, site, dt)
-    if (next.position.z <= targetAltitude) {
-      const denom = s.position.z - next.position.z
-      const frac = denom > 1e-9 ? (s.position.z - targetAltitude) / denom : 1
+  const phi = site.latitude * DEG
+  const omegaY = EARTH.rotationRate * Math.cos(phi)
+  const omegaZ = EARTH.rotationRate * Math.sin(phi)
+  const halfDt = dt / 2
+  const mass = initial.mass
+  const t0 = initial.t
+
+  let t = t0
+  let px = initial.position.x
+  let py = initial.position.y
+  let pz = initial.position.z
+  let vx = initial.velocity.x
+  let vy = initial.velocity.y
+  let vz = initial.velocity.z
+
+  while (t - t0 < maxTime) {
+    ballisticAccelScalar(px, py, pz, vx, vy, vz, mass, env, omegaY, omegaZ, SCRATCH_A0)
+    const mpx = px + vx * halfDt
+    const mpy = py + vy * halfDt
+    const mpz = pz + vz * halfDt
+    const mvx = vx + SCRATCH_A0[0]! * halfDt
+    const mvy = vy + SCRATCH_A0[1]! * halfDt
+    const mvz = vz + SCRATCH_A0[2]! * halfDt
+
+    ballisticAccelScalar(mpx, mpy, mpz, mvx, mvy, mvz, mass, env, omegaY, omegaZ, SCRATCH_AM)
+    const npx = px + mvx * dt
+    const npy = py + mvy * dt
+    const npz = pz + mvz * dt
+    const nvx = vx + SCRATCH_AM[0]! * dt
+    const nvy = vy + SCRATCH_AM[1]! * dt
+    const nvz = vz + SCRATCH_AM[2]! * dt
+
+    if (npz <= targetAltitude) {
+      const denom = pz - npz
+      const frac = denom > 1e-9 ? (pz - targetAltitude) / denom : 1
       return {
         state: {
-          t: s.t + frac * dt,
-          position: V.lerp(s.position, next.position, frac),
-          velocity: V.lerp(s.velocity, next.velocity, frac),
-          mass: s.mass,
+          t: t + frac * dt,
+          position: { x: px + (npx - px) * frac, y: py + (npy - py) * frac, z: pz + (npz - pz) * frac },
+          velocity: { x: vx + (nvx - vx) * frac, y: vy + (nvy - vy) * frac, z: vz + (nvz - vz) * frac },
+          mass,
         },
         reached: true,
       }
     }
-    s = next
+    t += dt
+    px = npx
+    py = npy
+    pz = npz
+    vx = nvx
+    vy = nvy
+    vz = nvz
   }
-  return { state: s, reached: false }
+  return {
+    state: {
+      t,
+      position: { x: px, y: py, z: pz },
+      velocity: { x: vx, y: vy, z: vz },
+      mass,
+    },
+    reached: false,
+  }
+}
+
+/**
+ * 先沿上升段滑过远地点（vz <= 0），再沿下降段积分到目标高度（标量化零分配版本）。
+ * 与 entry.ts 的 `predictEntryInterfaceState` 原实现逐位一致。
+ */
+export function predictStateAfterApogeeAtAltitude(
+  initial: BallisticState,
+  targetAltitude: number,
+  env: EnvironmentModel,
+  site: GeodeticSite,
+  opts: { dt?: number; maxTime?: number } = {},
+): BallisticState | null {
+  const dt = opts.dt ?? 5
+  const maxTime = opts.maxTime ?? 900
+  const phi = site.latitude * DEG
+  const omegaY = EARTH.rotationRate * Math.cos(phi)
+  const omegaZ = EARTH.rotationRate * Math.sin(phi)
+  const halfDt = dt / 2
+  const mass = initial.mass
+  const t0 = initial.t
+
+  let t = t0
+  let px = initial.position.x
+  let py = initial.position.y
+  let pz = initial.position.z
+  let vx = initial.velocity.x
+  let vy = initial.velocity.y
+  let vz = initial.velocity.z
+
+  // 1. 滑过远地点
+  while (t - t0 < maxTime && vz > 0) {
+    ballisticAccelScalar(px, py, pz, vx, vy, vz, mass, env, omegaY, omegaZ, SCRATCH_A0)
+    const mpx = px + vx * halfDt
+    const mpy = py + vy * halfDt
+    const mpz = pz + vz * halfDt
+    const mvx = vx + SCRATCH_A0[0]! * halfDt
+    const mvy = vy + SCRATCH_A0[1]! * halfDt
+    const mvz = vz + SCRATCH_A0[2]! * halfDt
+
+    ballisticAccelScalar(mpx, mpy, mpz, mvx, mvy, mvz, mass, env, omegaY, omegaZ, SCRATCH_AM)
+    const npx = px + mvx * dt
+    const npy = py + mvy * dt
+    const npz = pz + mvz * dt
+    if (npz <= 0) return null
+    t += dt
+    px = npx
+    py = npy
+    pz = npz
+    vx += SCRATCH_AM[0]! * dt
+    vy += SCRATCH_AM[1]! * dt
+    vz += SCRATCH_AM[2]! * dt
+  }
+
+  // 2. 下降穿过 targetAltitude
+  if (pz <= targetAltitude) {
+    return { t, position: { x: px, y: py, z: pz }, velocity: { x: vx, y: vy, z: vz }, mass }
+  }
+  const tApogee = t
+  while (t - tApogee < maxTime) {
+    ballisticAccelScalar(px, py, pz, vx, vy, vz, mass, env, omegaY, omegaZ, SCRATCH_A0)
+    const mpx = px + vx * halfDt
+    const mpy = py + vy * halfDt
+    const mpz = pz + vz * halfDt
+    const mvx = vx + SCRATCH_A0[0]! * halfDt
+    const mvy = vy + SCRATCH_A0[1]! * halfDt
+    const mvz = vz + SCRATCH_A0[2]! * halfDt
+
+    ballisticAccelScalar(mpx, mpy, mpz, mvx, mvy, mvz, mass, env, omegaY, omegaZ, SCRATCH_AM)
+    const npx = px + mvx * dt
+    const npy = py + mvy * dt
+    const npz = pz + mvz * dt
+    const nvx = vx + SCRATCH_AM[0]! * dt
+    const nvy = vy + SCRATCH_AM[1]! * dt
+    const nvz = vz + SCRATCH_AM[2]! * dt
+
+    if (npz <= targetAltitude) {
+      const denom = pz - npz
+      const frac = denom > 1e-9 ? (pz - targetAltitude) / denom : 1
+      return {
+        t: t + frac * dt,
+        position: { x: px + (npx - px) * frac, y: py + (npy - py) * frac, z: pz + (npz - pz) * frac },
+        velocity: { x: vx + (nvx - vx) * frac, y: vy + (nvy - vy) * frac, z: vz + (nvz - vz) * frac },
+        mass,
+      }
+    }
+    t += dt
+    px = npx
+    py = npy
+    pz = npz
+    vx = nvx
+    vy = nvy
+    vz = nvz
+  }
+  return null
 }
 
 // ============================================================

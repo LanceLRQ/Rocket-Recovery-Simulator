@@ -404,6 +404,25 @@ describe('ZEM/ZEV 横向可行性闸门', () => {
     expect(result.gated).toBe(false)
     expect(result.aCmd).toEqual(input.aCmd)
   })
+
+  it('★ E68 回归：箭体飞向目标（chase 与 brake 反向抵消）且刹车时间有裕度时，不误清零 chase', () => {
+    // 复现 ASDS 标称与 RTLS 有风场景：x=+120 m，vx=-20 m/s，tGo=10 s，cap=7.28 m/s²
+    // brake = +8.0 (> cap)，chase = -7.2，合成 = +0.8 <= cap，且 t_stop = 20/7.28 = 2.75 s <= 0.45*10
+    const input = gateCase({ rLat: 120, vLat: -20, tGo: 10, vertical: 20, maxAccelAvail: 30 })
+    const result = applyLateralFeasibilityGate(input)
+    expect(result.gated).toBe(false)
+    expect(result.aCmd.x).toBeCloseTo(0.8, 6)
+  })
+
+  it('有风前馈 disturbanceLat 参与横向指令并受方向锥约束', () => {
+    const input = {
+      ...gateCase({ rLat: 0, vLat: 0, tGo: 10, vertical: 20, maxAccelAvail: 30 }),
+      disturbanceLat: { x: 1.5, y: 0 },
+    }
+    const result = applyLateralFeasibilityGate(input)
+    expect(result.gated).toBe(false)
+    expect(result.aCmd.x).toBeCloseTo(-1.5, 6)
+  })
 })
 
 // ============================================================

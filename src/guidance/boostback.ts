@@ -13,7 +13,12 @@ import { engineIsp, engineThrust, massFlowRate, vehicleSpec } from '@/vehicle/sp
 import { attitudeFromEnuThrustDirection, type BallisticState, type GuidanceContext } from './predictor'
 import { estimateBoostbackDeltaV } from './ascent'
 import { catchDivertPoint } from './catchLanding'
-import { predictEntryInterfaceState, predictImpactPointThroughEntryBurn, solveEntryBurnDuration } from './entry'
+import {
+  predictEntryInterfaceState,
+  predictImpactPointFromEntryInterface,
+  predictImpactPointThroughEntryBurn,
+  solveEntryBurnDuration,
+} from './entry'
 
 const BURN_STEP_DT = 0.2 // s，燃烧段积分步长，比预报器 0.5s 更细——推力量级远大于阻力，步长太粗会明显偏航
 const CONVERGE_THRESHOLD = 500 // m，docs/03 2.2 节收敛判据
@@ -104,37 +109,60 @@ function simulateBoostbackBurn(
   ctx: GuidanceContext,
 ): BallisticState {
   const spec = vehicleSpec(ctx.config.vehicle)
-  let pos = V.clone(r)
-  let vel = V.clone(v)
+  const dryMass = ctx.config.dryMass
+  const thrustScale = ctx.config.thrustScale
+  const engineCount = spec.engineUsage.boostback
+  const env = ctx.env
+  let px = r.x
+  let py = r.y
+  let pz = r.z
+  let vx = v.x
+  let vy = v.y
+  let vz = v.z
   let m = mass
-  let remaining = Math.max(0, x.tBurn)
+  let remaining = x.tBurn > 0 ? x.tBurn : 0
   const dir = thrustDirection(r, x.thetaBb, x.psiBb)
+  const dx = dir.x
+  const dy = dir.y
+  const dz = dir.z
 
   while (remaining > 0) {
-    if (m <= ctx.config.dryMass) break // 燃料已耗尽：候选解本身不可行，交给残差把牛顿迭代拉回可行区间
+    if (m <= dryMass) break // 燃料已耗尽：候选解本身不可行，交给残差把牛顿迭代拉回可行区间
 
-    const dt = Math.min(BURN_STEP_DT, remaining)
-    const altitude = Math.max(0, pos.z)
-    const pressure = ctx.env.atmosphere(altitude).pressure
-    const thrust = spec.engineUsage.boostback * engineThrust(spec, pressure, ctx.config.thrustScale)
+    const dt = remaining < BURN_STEP_DT ? remaining : BURN_STEP_DT
+    const altitude = pz > 0 ? pz : 0
+    const pressure = env.atmosphere(altitude).pressure
+    const thrust = engineCount * engineThrust(spec, pressure, thrustScale)
     const isp = engineIsp(spec, pressure)
-    const g = ctx.env.gravityMagnitude(altitude)
-    // 阻力沿气流相对速度（见 predictor.ts ballisticAccel 的说明）。返场燃烧
-    // 发生在 60~130 km，风在此高度已衰减到接近零，这一项对返场解影响甚微；
-    // 补上是为了口径统一——同一条弹道的燃烧段与滑行段不该用两套阻力模型。
-    const vAir = V.sub(vel, ctx.env.wind(altitude))
-    const airSpeed = V.length(vAir)
-    const dragMag = ctx.env.dragAcceleration(altitude, airSpeed, m)
-    const dragAccel = airSpeed > 1e-6 ? V.scale(V.normalize(vAir), -dragMag) : V.zero()
-    const accel = V.add(V.add(V.scale(dir, thrust / m), V.create(0, 0, -g)), dragAccel)
-
-    vel = V.add(vel, V.scale(accel, dt))
-    pos = V.add(pos, V.scale(vel, dt))
-    m = Math.max(m - massFlowRate(thrust, isp) * dt, ctx.config.dryMass)
+    const g = env.gravityMagnitude(altitude)
+    const w = env.wind(altitude)
+    const vax = vx - w.x
+    const vay = vy - w.y
+    const vaz = vz - w.z
+    const airSpeed = Math.sqrt(vax * vax + vay * vay + vaz * vaz)
+    const dragMag = env.dragAcceleration(altitude, airSpeed, m)
+    let dax = 0
+    let day = 0
+    let daz = 0
+    if (airSpeed > 1e-6) {
+      const negDrag = -dragMag
+      dax = (vax / airSpeed) * negDrag
+      day = (vay / airSpeed) * negDrag
+      daz = (vaz / airSpeed) * negDrag
+    }
+    const aThrust = thrust / m
+    vx += (dx * aThrust + dax) * dt
+    vy += (dy * aThrust + day) * dt
+    vz += (dz * aThrust - g + daz) * dt
+    px += vx * dt
+    py += vy * dt
+    pz += vz * dt
+    const mNext = m - massFlowRate(thrust, isp) * dt
+    m = mNext > dryMass ? mNext : dryMass
     remaining -= dt
   }
 
-  return { t: 0, position: pos, velocity: vel, mass: m }
+  return { t: 0, position: { x: px, y: py, z: pz }, velocity: { x: vx, y: vy, z: vz }, mass: m }
 }
 
 /**
@@ -152,9 +180,13 @@ function predictBurnImpactPoint(
   x: BoostbackSolution,
   entryBurnDuration: number,
   ctx: GuidanceContext,
+  precomputed?: { ballistic: BallisticState; atInterface: BallisticState | null },
 ): Vec3 {
-  const ballistic = simulateBoostbackBurn(r, v, mass, x, ctx)
-  const impact = predictImpactPointThroughEntryBurn(ballistic, entryBurnDuration, ctx).point
+  const impact =
+    precomputed !== undefined
+      ? predictImpactPointFromEntryInterface(precomputed.atInterface, precomputed.ballistic, entryBurnDuration, ctx)
+          .point
+      : predictImpactPointThroughEntryBurn(simulateBoostbackBurn(r, v, mass, x, ctx), entryBurnDuration, ctx).point
   if (ctx.config.recoveryMode !== 'TOWER_CATCH') return impact
   return V.sub(impact, catchDivertPoint(ctx.config.catchDivertOffset))
 }
@@ -188,14 +220,15 @@ function newtonStep(
   mass: number,
   entryBurnDuration: number,
   ctx: GuidanceContext,
+  precomputed?: { ballistic: BallisticState; atInterface: BallisticState | null },
 ): { next: BoostbackSolution; residual: number } {
-  const f0 = predictBurnImpactPoint(r, v, mass, x, entryBurnDuration, ctx)
+  const f0 = predictBurnImpactPoint(r, v, mass, x, entryBurnDuration, ctx, precomputed)
+  const residual = magnitude2(f0)
+  if (residual < CONVERGE_THRESHOLD) return { next: x, residual }
+
   const f1 = predictBurnImpactPoint(r, v, mass, { ...x, tBurn: x.tBurn + DELTA_T_BURN }, entryBurnDuration, ctx)
   const f2 = predictBurnImpactPoint(r, v, mass, { ...x, thetaBb: x.thetaBb + DELTA_THETA }, entryBurnDuration, ctx)
   const f3 = predictBurnImpactPoint(r, v, mass, { ...x, psiBb: x.psiBb + DELTA_PSI }, entryBurnDuration, ctx)
-
-  const residual = magnitude2(f0)
-  if (residual < CONVERGE_THRESHOLD) return { next: x, residual }
 
   // J = [[dFx/dTBurn, dFx/dTheta, dFx/dPsi], [dFy/dTBurn, dFy/dTheta, dFy/dPsi]]
   const j11 = (f1.x - f0.x) / DELTA_T_BURN
@@ -293,7 +326,8 @@ export function createBoostbackGuidance(ctx: GuidanceContext): BoostbackGuidance
     // 的台阶跳变污染有限差分雅可比）。用本周期起始解跑出的弹道来解算，
     // 相当于把"解燃烧时长"与"解返场控制量"拆成跨周期的不动点迭代——
     // 返场解收敛时这一项自然也收敛。
-    const atInterface = predictEntryInterfaceState(simulateBoostbackBurn(r, v, mass, solution, ctx), ctx, {
+    const ballistic0 = simulateBoostbackBurn(r, v, mass, solution, ctx)
+    const atInterface = predictEntryInterfaceState(ballistic0, ctx, {
       dt: 0.5,
     })
     const entryBurnDuration =
@@ -304,7 +338,8 @@ export function createBoostbackGuidance(ctx: GuidanceContext): BoostbackGuidance
     let residual = Number.NaN
     let iterations = 0
     for (let i = 0; i < MAX_ITERATIONS_PER_CYCLE; i++) {
-      const step = newtonStep(solution, r, v, mass, entryBurnDuration, ctx)
+      const precomputed = i === 0 ? { ballistic: ballistic0, atInterface } : undefined
+      const step = newtonStep(solution, r, v, mass, entryBurnDuration, ctx, precomputed)
       residual = step.residual
       iterations++
       if (step.next === solution) break // 已收敛或雅可比奇异，本周期到此为止
