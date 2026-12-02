@@ -21,20 +21,21 @@ const MEAN_EARTH_RADIUS = (2 * EARTH.equatorialRadius + EARTH.polarRadius) / 3
 
 /** ECI 位置处的重力加速度矢量 (m/s²)，指向地心。 */
 export function gravityAcceleration(rEci: Vec3, j2Enabled = false): Vec3 {
-  const r = V.length(rEci)
+  const r = Math.sqrt(rEci.x * rEci.x + rEci.y * rEci.y + rEci.z * rEci.z)
   if (r < 1e-6) return V.zero()
 
   const invR = 1 / r
   const baseCoeff = -EARTH.mu * invR * invR * invR
 
   if (!j2Enabled) {
-    return V.scale(rEci, baseCoeff)
+    return { x: rEci.x * baseCoeff, y: rEci.y * baseCoeff, z: rEci.z * baseCoeff }
   }
 
   // 标准 J2 带谐项摄动公式。z 分量沿地轴，ECI 与 ECEF 绕 Z 轴的相对转动
   // 不改变 z/r，故直接用 ECI 坐标计算与用 ECEF 坐标计算等价。
   const zr = rEci.z * invR
-  const reOverR2 = (EARTH.equatorialRadius * invR) ** 2
+  const reOverR = EARTH.equatorialRadius * invR
+  const reOverR2 = reOverR * reOverR
   const j2Term = 1.5 * EARTH.j2 * reOverR2
   const radialFactor = 1 + j2Term * (1 - 5 * zr * zr)
   const axialFactor = 1 + j2Term * (3 - 5 * zr * zr)

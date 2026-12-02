@@ -13,7 +13,13 @@ import type { Vec3 } from '@/types'
 import { V, clamp, smoothstep } from '@/core/math'
 import type { EngineCount } from '@/types'
 import { rcsMaxTorquePerAxis, type VehicleSpec } from '@/vehicle/spec'
-import { gridfinDeflectionsForMoment, gridfinMoment, starshipAero } from '@/vehicle/aeroModel'
+import {
+  gridfinDeflectionsForMoment,
+  gridfinMoment,
+  STARSHIP_FLAP_FRONT_CENTER_WEIGHT,
+  STARSHIP_FLAP_NEUTRAL_ANGLE,
+  starshipAero,
+} from '@/vehicle/aeroModel'
 import { updateFlaps } from '@/vehicle/flap'
 
 export interface AllocationInput {
@@ -177,7 +183,7 @@ export function allocateControl(input: AllocationInput): AllocationResult {
     const body = starshipAero(input.spec, input.bodyAirflow, input.mach ?? 0, input.dynamicPressure,
       input.comOffset, input.flapActual).bodyMoment
     const flaps = allocateFlaps(input.spec, V.sub(residual, body), input.bodyAirflow, input.mach ?? 0,
-      input.dynamicPressure, input.comOffset, input.flapActual)
+      input.dynamicPressure, input.comOffset, input.flapActual, undefined, input.flapDt ?? 0)
     // 指令在两个物理步间保持；目标可超出单步行程，已达成量只计实际能走到的角度。
     const reached = updateFlaps(input.flapActual, flaps.angles, input.flapDt ?? 0, input.spec)
     const achieved = starshipAero(input.spec, input.bodyAirflow, input.mach ?? 0,
@@ -220,37 +226,94 @@ export function allocateControl(input: AllocationInput): AllocationResult {
   }
 }
 
+type FlapAngles = [number, number, number, number]
+
+// 同一二次型用于角度代价、沿零空间的斜率和曲率。前翼在大展开角附近横向权能下降。
+const symmetryWeight = 24
+const frontCenterWeight = STARSHIP_FLAP_FRONT_CENTER_WEIGHT
+const neutralFlapAngle = STARSHIP_FLAP_NEUTRAL_ANGLE
+const torqueTolerance = .01
+function trimMetric(a: number[], b: number[]) {
+  return symmetryWeight * ((a[0] - a[1]) * (b[0] - b[1]) + (a[2] - a[3]) * (b[2] - b[3]))
+    + frontCenterWeight * (a[0] * b[0] + a[1] * b[1]) + a[2] * b[2] + a[3] * b[3]
+}
+
+function trimCost(angles: FlapAngles) {
+  const offset = angles.map(angle => angle - neutralFlapAngle)
+  return trimMetric(offset, offset)
+}
+
+/** 线性力矩等式的通解为 correction + step * direction。 */
+function flapDirections(columns: Vec3[], error: Vec3, symmetric: boolean) {
+  const [a, b, c, d] = columns
+  if (symmetric) {
+    // 镜像平面内只剩俯仰等式。即使横向雅可比降秩，这个二维配平问题仍有解。
+    const front = a.y + b.y, aft = c.y + d.y
+    const gain = front * front + aft * aft
+    if (gain === 0) return
+    const pitch = error.y / gain
+    return { correction: [front * pitch, front * pitch, aft * pitch, aft * pitch], direction: [aft, aft, -front, -front] }
+  }
+  const ab = V.cross(a, b), cd = V.cross(c, d)
+  const direction = [V.dot(b, cd), -V.dot(a, cd), V.dot(d, ab), -V.dot(c, ab)]
+  const largest = Math.max(...direction.map(Math.abs))
+  if (largest <= 1e-10 * Math.max(...columns.map(column => V.length(column))) ** 3) return
+  // 略去最大子式对应的列，用剩余三列求一个特解。
+  const skip = direction.findIndex(value => Math.abs(value) === largest)
+  const j = (skip + 1) % 4, k = (skip + 2) % 4, l = (skip + 3) % 4
+  const u = columns[j], v = columns[k], w = columns[l]
+  const vw = V.cross(v, w), det = V.dot(u, vw)
+  const correction = [0, 0, 0, 0]
+  correction[j] = V.dot(error, vw) / det
+  correction[k] = V.dot(error, V.cross(w, u)) / det
+  correction[l] = V.dot(error, V.cross(u, v)) / det
+  return { correction, direction }
+}
+
 /** 当前角附近差分线性化 + 有界坐标下降最小二乘；非线性回算决定最终残差。 */
 export function allocateFlaps(
   spec: VehicleSpec, target: Vec3, airflow: Vec3, mach: number, dynamicPressure: number,
-  comOffset: number, current: [number, number, number, number], dt?: number,
-): { angles: [number, number, number, number]; achieved: Vec3 } {
+  comOffset: number, current: FlapAngles, dt?: number,
+  // 控制指令保持两个物理步。只有次级偏好必须在第一步走完。
+  flapDt?: number,
+): { angles: FlapAngles; achieved: Vec3 } {
   const reach = dt === undefined ? Math.PI / 2 : (spec.flaps?.rate ?? 0) * Math.max(0, dt)
   const lower = current.map(a => Math.max(0, a - reach))
   const upper = current.map(a => Math.min(Math.PI / 2, a + reach))
-  const angles: [number, number, number, number] = [...current]
-  const forward = (a: typeof angles) => starshipAero(spec, airflow, mach, dynamicPressure, comOffset, a).flapMoment
+  let angles: FlapAngles = [...current]
+  const forward = (a: FlapAngles) => starshipAero(spec, airflow, mach, dynamicPressure, comOffset, a).flapMoment
+  const linearize = (at: FlapAngles, knownMoment?: Vec3) => at.map((a, i) => {
+    if (knownMoment) {
+      // 次级在收敛点差分，复用已知力矩，每列只需一次正向求值。
+      const shifted: FlapAngles = [...at]
+      shifted[i] = a + (a + 1e-6 <= Math.PI / 2 ? 1e-6 : -1e-6)
+      return V.scale(V.sub(forward(shifted), knownMoment), 1 / (shifted[i] - a))
+    }
+    const minus: FlapAngles = [...at], plus: FlapAngles = [...at]
+    minus[i] = Math.max(0, a - 1e-4)
+    plus[i] = Math.min(Math.PI / 2, a + 1e-4)
+    return V.scale(V.sub(forward(plus), forward(minus)), 1 / (plus[i] - minus[i]))
+  })
+  let achieved = forward(angles)
+  if (reach === 0 || dynamicPressure === 0) return { angles, achieved }
   for (let iteration = 0; iteration < 24; iteration++) {
-    const actual = forward(angles)
-    const residual = V.sub(target, actual)
-    if (V.length(residual) < .01) break
-    const jacobian = angles.map((a, i) => {
-      const minus: typeof angles = [...angles]
-      const plus: typeof angles = [...angles]
-      minus[i] = Math.max(0, a - 1e-4)
-      plus[i] = Math.min(Math.PI / 2, a + 1e-4)
-      return V.scale(V.sub(forward(plus), forward(minus)), 1 / (plus[i]! - minus[i]!))
-    })
+    const residual = V.sub(target, achieved)
+    if (V.length(residual) < torqueTolerance) break
+    const jacobian = linearize(angles)
     const delta = [0, 0, 0, 0]
-    let error = residual
+    // 同一次线性化内系数与边界不变；标量残差保留原浮点运算顺序。
+    const columns = jacobian.map((column, i) => ({ ...column, gain: V.dot(column, column),
+      lower: Math.max(lower[i]! - angles[i]!, -.25), upper: Math.min(upper[i]! - angles[i]!, .25) }))
+    let ex = residual.x, ey = residual.y, ez = residual.z
     for (let sweep = 0; sweep < 160; sweep++) {
       for (let i = 0; i < 4; i++) {
-        const column = jacobian[i]!
-        const gain = V.dot(column, column)
-        if (gain < 1e-12) continue
-        const next = clamp(delta[i]! + V.dot(column, error) / gain,
-          Math.max(lower[i]! - angles[i]!, -.25), Math.min(upper[i]! - angles[i]!, .25))
-        error = V.sub(error, V.scale(column, next - delta[i]!))
+        const column = columns[i]!
+        if (column.gain < 1e-12) continue
+        const next = clamp(delta[i]! + (column.x * ex + column.y * ey + column.z * ez) / column.gain, column.lower, column.upper)
+        const change = next - delta[i]!
+        ex = ex - column.x * change
+        ey = ey - column.y * change
+        ez = ez - column.z * change
         delta[i] = next
       }
     }
@@ -259,13 +322,73 @@ export function allocateFlaps(
     for (let line = 0; line < 8; line++) {
       const scale = 2 ** -line
       const candidate = angles.map((a, i) => clamp(a + scale * delta[i]!, lower[i]!, upper[i]!)) as typeof angles
-      if (V.length(V.sub(target, forward(candidate))) < V.length(residual)) {
-        candidate.forEach((a, i) => { angles[i] = a })
+      const moment = forward(candidate)
+      if (V.length(V.sub(target, moment)) < V.length(residual)) {
+        angles = candidate
+        achieved = moment
         accepted = true
         break
       }
     }
     if (!accepted) break
   }
-  return { angles, achieved: forward(angles) }
+  const budget = flapDt === undefined ? reach : Math.min(reach, (spec.flaps?.rate ?? 0) * Math.max(0, flapDt))
+  const unlimited = dt === undefined && flapDt === undefined
+  if (dynamicPressure <= 0 || budget === 0 || V.length(V.sub(target, achieved)) >= torqueTolerance
+    || angles.some((a, i) => Math.abs(a - current[i]) > budget)) return { angles, achieved }
+
+  // EI 从共同的中立点搜索候选。飞行中从主解出发，整个候选须在第一物理步内可达。
+  let trial: FlapAngles = unlimited ? [neutralFlapAngle, neutralFlapAngle, neutralFlapAngle, neutralFlapAngle] : angles
+  let symmetric = false
+  let pairing = false
+  if (Math.abs(airflow.y) <= 1e-12 * V.length(airflow) && Math.hypot(target.x, target.z) < 1e-8) {
+    const front = (trial[0] + trial[1]) / 2, aft = (trial[2] + trial[3]) / 2
+    const paired: FlapAngles = [front, front, aft, aft]
+    if (unlimited || paired.every((angle, i) => Math.abs(angle - current[i]) <= budget / 2)) {
+      pairing = !unlimited && paired.some((x, i) => x !== angles[i])
+      trial = paired
+      symmetric = true
+    }
+  }
+  let moment = trial === angles ? achieved : forward(trial)
+  let bestCost = trimCost(angles)
+  if (pairing && trimCost(trial) < bestCost && V.length(V.sub(target, moment)) < torqueTolerance) return { angles: trial, achieved: moment }
+  for (let i = 0; i < 4; i++) {
+    lower[i] = Math.max(0, current[i] - budget)
+    upper[i] = Math.min(Math.PI / 2, current[i] + budget)
+  }
+  let jacobian: Vec3[] | undefined
+  const maxStep = unlimited ? .15 : budget / 2
+  for (let iteration = 0; iteration < (unlimited ? 48 : 3); iteration++) {
+    if (unlimited || !jacobian) jacobian = linearize(trial, moment)
+    const basis = flapDirections(jacobian, V.sub(target, moment), symmetric)
+    if (!basis) break
+    const { correction, direction } = basis
+    // 后两次飞行求值仅作最小角位移的力矩回拉；首步及 EI 沿等式约束最小化次级代价。
+    const seekingTrim = unlimited || (iteration === 0 && !pairing)
+    const offset = trial.map((angle, i) => angle + correction[i] - neutralFlapAngle)
+    // 以全行程的十分之一为渐近尺度，小偏差随每步行程平滑收敛。
+    const relaxation = unlimited ? 1 : Math.min(1, budget / (.1 * Math.PI / 2))
+    const step = seekingTrim ? -relaxation * trimMetric(offset, direction) / trimMetric(direction, direction)
+      : -correction.reduce((sum, x, i) => sum + x * direction[i], 0) / direction.reduce((sum, x) => sum + x * x, 0)
+    const delta = correction.map((x, i) => x + step * direction[i])
+    const largest = Math.max(...delta.map(Math.abs))
+    // 静态对称曲线在轻载时弯曲较大；缩短投影步，避免两侧往复直到耗尽迭代预算。
+    let fraction = Math.min(unlimited && symmetric ? .4 : unlimited ? .5 : 1, maxStep / largest)
+    for (let i = 0; i < 4; i++) {
+      if (delta[i] > 0) fraction = Math.min(fraction, (upper[i] - trial[i]) / delta[i])
+      if (delta[i] < 0) fraction = Math.min(fraction, (lower[i] - trial[i]) / delta[i])
+    }
+    if (fraction * largest < 1e-10) break
+    trial = trial.map((angle, i) => clamp(angle + fraction * delta[i], lower[i], upper[i])) as FlapAngles
+    moment = forward(trial)
+    const cost = trimCost(trial)
+    if (cost < bestCost && V.length(V.sub(target, moment)) < torqueTolerance) {
+      angles = trial
+      achieved = moment
+      bestCost = cost
+      if (!unlimited) break
+    }
+  }
+  return { angles, achieved }
 }

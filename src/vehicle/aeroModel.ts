@@ -18,7 +18,7 @@
  */
 
 import type { Vec3 } from '@/types'
-import { V, Q, clamp, smoothstep } from '@/core/math'
+import { V, clamp, smoothstep } from '@/core/math'
 import { centerOfPressureRatio, normalForceCoefficient, type VehicleSpec } from './spec'
 
 /** 箭体 +X 轴，即箭体纵轴在 BODY 系下的固定表示。 */
@@ -181,82 +181,287 @@ const STARSHIP_FLAP_GEOMETRY = Array.from({ length: 4 }, (_, i) => {
   const widthMean = (width0 + width1) / 2
   const t = (width0 / 2 + (width1 - width0) / 3) / widthMean
   const outward = (width0 ** 2 + width0 * width1 + width1 ** 2) / (6 * widthMean)
-  return { front, side, hinge: V.normalize({ x: x1 - x0, y: -side * (r1 - r0), z: 0 }),
+  // Q.fromAxisAngle 会再次归一化铰轴，这一步只依赖固定几何。
+  const hinge = V.normalize({ x: x1 - x0, y: -side * (r1 - r0), z: 0 })
+  return { front, side, hinge: V.normalize(hinge),
     rootX: (x0 + x1) / 2, rootY: -side * (r0 + r1) / 2,
     center: { x: (x1 - x0) * (t - .5), y: -side * ((r1 - r0) * (t - .5) + outward), z: 0 } }
 })
 
-// RK 子步与同一翻转预报会重复使用相同角度；仅缓存板面几何，质心和气动力仍逐次计算。
-const STARSHIP_FLAP_POSES: { angle: number; normal: Vec3; center: Vec3 }[] = []
-
-function starshipBody(spec: VehicleSpec, airflow: Vec3, mach: number, dynamicPressure: number, comOffset: number) {
-  const direction = V.normalize(airflow)
-  // 横流平面上的总夹角用于轴对称机身，显示攻角仍按 XZ 平面定义。
-  const alpha = Math.atan2(Math.hypot(direction.y, direction.z), direction.x)
-  const normal = V.scale(V.normalize({ x: 0, y: direction.y, z: direction.z }),
-    -starshipNormalCoefficient(alpha, mach) * dynamicPressure * spec.refArea)
-  const axial = { x: -Math.sign(direction.x) * 2 * direction.x ** 2 * dynamicPressure * spec.refArea, y: 0, z: 0 }
-  const bodyForce = V.add(axial, normal)
-  const bodyMoment = V.cross(aeroLeverArm(spec, mach, comOffset), normal)
-  return { direction, bodyForce, bodyMoment }
+// 机身在横流方向上的有符号力。
+function bodyNormal(spec: VehicleSpec, x: number, y: number, z: number, mach: number, pressure: number) {
+  return -starshipNormalCoefficient(Math.atan2(Math.hypot(y, z), x), mach) * pressure * spec.refArea
 }
 
-function starshipFlap(spec: VehicleSpec, direction: Vec3, mach: number, dynamicPressure: number, comOffset: number, angle: number, i: number) {
-  const { front, side, hinge, rootX, rootY, center: plateCenter } = STARSHIP_FLAP_GEOMETRY[i]!
-  let pose = STARSHIP_FLAP_POSES[i]
-  if (!pose || pose.angle !== angle) {
-    const rotation = Q.fromAxisAngle(hinge, side * (Math.PI / 2 - clamp(angle, 0, Math.PI / 2)))
-    pose = { angle, normal: Q.rotate(rotation, { x: 0, y: 0, z: 1 }), center: Q.rotate(rotation, plateCenter) }
-    STARSHIP_FLAP_POSES[i] = pose
+type FlapAngles = [number, number, number, number]
+type AeroMoments = { bodyMoment: Vec3; flapMoment: Vec3; moment: Vec3; flapForce: Vec3 }
+
+function flapHalfAngle(index: number, angle: number) {
+  return STARSHIP_FLAP_GEOMETRY[index]!.side * (Math.PI / 2 - clamp(angle, 0, Math.PI / 2)) * .5
+}
+
+/** 高度求解期间四片舵角固定，预计算四片板面法向 (nx, ny, nz) 写入调用方缓冲（12 槽），避免步内重复旋转与多态反优化。 */
+export function prepareStarshipFlapNormals(angles: FlapAngles, out = new Float64Array(12)): Float64Array {
+  for (let i = 0; i < 4; i++) {
+    const { hinge } = STARSHIP_FLAP_GEOMETRY[i]!
+    const half = flapHalfAngle(i, angles[i]!)
+    const sin = Math.sin(half), w = Math.cos(half)
+    const qx = hinge.x * sin, qy = hinge.y * sin
+    const tx = 2 * qy, ty = -2 * qx
+    const base = i * 3
+    out[base] = tx * w
+    out[base + 1] = ty * w
+    out[base + 2] = 1 + (qx * ty - qy * tx)
   }
-  const normalPlate = pose.normal
-  const center = V.add({ x: rootX - comOffset, y: rootY, z: 0 }, pose.center)
-  const incidence = V.dot(direction, normalPlate)
-  const hypersonic = smoothstep(2, 5, mach)
+  return out
+}
+
+// 仅需配平时返回单片俯仰矩。正向模型按原顺序累加力，可选地同时累加三个力矩分量。
+function starshipFlap(
+  index: number, angle: number, x: number, y: number, z: number, hypersonic: number,
+  pressureArea: number, comOffset: number, force?: Vec3, moment?: Vec3,
+) {
+  const { hinge, center, rootX, rootY } = STARSHIP_FLAP_GEOMETRY[index]!
+  const half = flapHalfAngle(index, angle)
+  const sin = Math.sin(half), w = Math.cos(half)
+  const qx = hinge.x * sin, qy = hinge.y * sin
+  // Q.rotate 的 t = 2(q × v)。板面法向初始为 +Z，板心初始在 XY 平面。
+  const tx = 2 * qy, ty = -2 * qx
+  const nx = tx * w, ny = ty * w, nz = 1 + (qx * ty - qy * tx)
+  const incidence = x * nx + y * ny + z * nz
   const coefficient = (1 - hypersonic) * 1.2 * incidence + hypersonic * 2 * incidence * Math.abs(incidence)
-  const area = front ? (spec.flaps?.frontArea ?? 0) : (spec.flaps?.aftArea ?? 0)
-  const force = V.scale(normalPlate, -dynamicPressure * area * coefficient)
-  return { force, moment: V.cross(center, force) }
+  const magnitude = pressureArea * coefficient
+  const fx = nx * magnitude, fy = ny * magnitude, fz = nz * magnitude
+  if (force) {
+    force.x += fx; force.y += fy; force.z += fz
+    if (!moment) return 0
+  }
+  const tz = 2 * (qx * center.y - qy * center.x)
+  const cx = rootX - comOffset + (center.x + qy * tz), cz = tz * w
+  const pitch = cz * fx - cx * fz
+  if (moment) {
+    const cy = rootY + (center.y - qx * tz)
+    moment.x += cy * fz - cz * fy
+    moment.y += pitch
+    moment.z += cx * fy - cy * fx
+  }
+  return pitch
+}
+
+function accumulateStarshipAero(
+  spec: VehicleSpec, airX: number, airY: number, airZ: number, mach: number,
+  pressure: number, comOffset: number, angles: FlapAngles, out: Vec3, moments?: AeroMoments,
+) {
+  const length = Math.sqrt(airX * airX + airY * airY + airZ * airZ)
+  const x = length < 1e-12 ? 0 : airX / length
+  const y = length < 1e-12 ? 0 : airY / length
+  const z = length < 1e-12 ? 0 : airZ / length
+  const crossflow = Math.sqrt(y * y + z * z)
+  const normal = bodyNormal(spec, x, y, z, mach, pressure)
+  const bodyY = (crossflow < 1e-12 ? 0 : y / crossflow) * normal
+  const bodyZ = (crossflow < 1e-12 ? 0 : z / crossflow) * normal
+  const bodyX = -Math.sign(x) * 2 * x ** 2 * pressure * spec.refArea
+  const hypersonic = smoothstep(2, 5, mach)
+  const front = -pressure * (spec.flaps?.frontArea ?? 0), aft = -pressure * (spec.flaps?.aftArea ?? 0)
+  const flapForce = moments?.flapForce ?? out
+  flapForce.x = 0; flapForce.y = 0; flapForce.z = 0
+  for (let i = 0; i < 4; i++) {
+    starshipFlap(i, angles[i]!, x, y, z, hypersonic, i < 2 ? front : aft, comOffset, flapForce, moments?.flapMoment)
+  }
+  out.x = bodyX + flapForce.x; out.y = bodyY + flapForce.y; out.z = bodyZ + flapForce.z
+  if (moments) {
+    const lever = centerOfPressureRatio(spec, mach) * spec.length - comOffset
+    moments.bodyMoment.y = -lever * bodyZ; moments.bodyMoment.z = lever * bodyY
+    moments.moment.x = moments.flapMoment.x
+    moments.moment.y = moments.bodyMoment.y + moments.flapMoment.y
+    moments.moment.z = moments.bodyMoment.z + moments.flapMoment.z
+  }
+  return out
+}
+
+/** 预测器仅取合力，写入调用方提供的矢量（单态接受舵角数组）。 */
+export function starshipAeroForceBody(
+  spec: VehicleSpec, airX: number, airY: number, airZ: number, mach: number,
+  dynamicPressure: number, comOffset: number, angles: FlapAngles, out: Vec3,
+) {
+  return accumulateStarshipAero(spec, airX, airY, airZ, mach, dynamicPressure, comOffset, angles, out)
+}
+
+/** 固定舵角下复用预计算法向求合力，供翻转高度求解器单态热路径使用。 */
+export function starshipAeroForceBodyPrecomputed(
+  spec: VehicleSpec, airX: number, airY: number, airZ: number, mach: number,
+  pressure: number, normals: Float64Array, out: Vec3,
+) {
+  const length = Math.sqrt(airX * airX + airY * airY + airZ * airZ)
+  const x = length < 1e-12 ? 0 : airX / length
+  const y = length < 1e-12 ? 0 : airY / length
+  const z = length < 1e-12 ? 0 : airZ / length
+  const crossflow = Math.sqrt(y * y + z * z)
+  const normal = bodyNormal(spec, x, y, z, mach, pressure)
+  let fx = -Math.sign(x) * 2 * x * x * pressure * spec.refArea
+  let fy = (crossflow < 1e-12 ? 0 : y / crossflow) * normal
+  let fz = (crossflow < 1e-12 ? 0 : z / crossflow) * normal
+  const hypersonic = smoothstep(2, 5, mach)
+  const front = -pressure * (spec.flaps?.frontArea ?? 0), aft = -pressure * (spec.flaps?.aftArea ?? 0)
+  for (let i = 0; i < 4; i++) {
+    const base = i * 3
+    const nx = normals[base]!, ny = normals[base + 1]!, nz = normals[base + 2]!
+    const incidence = x * nx + y * ny + z * nz
+    const coefficient = (1 - hypersonic) * 1.2 * incidence + hypersonic * 2 * incidence * Math.abs(incidence)
+    const magnitude = (i < 2 ? front : aft) * coefficient
+    fx += nx * magnitude; fy += ny * magnitude; fz += nz * magnitude
+  }
+  out.x = fx; out.y = fy; out.z = fz
+  return out
 }
 
 /** 飞船机身与四片真实平板的唯一正向模型，全部力均反抗局部来流。 */
 export function starshipAero(
   spec: VehicleSpec, airflow: Vec3, mach: number, dynamicPressure: number,
-  comOffset: number, angles: [number, number, number, number],
+  comOffset: number, angles: FlapAngles,
 ) {
-  const { direction, bodyForce, bodyMoment } = starshipBody(spec, airflow, mach, dynamicPressure, comOffset)
-  let flapForce = V.zero()
-  let flapMoment = V.zero()
-  for (let i = 0; i < 4; i++) {
-    const { force, moment } = starshipFlap(spec, direction, mach, dynamicPressure, comOffset, angles[i]!, i)
-    flapForce = V.add(flapForce, force)
-    flapMoment = V.add(flapMoment, moment)
-  }
-  return { forceBody: V.add(bodyForce, flapForce), moment: V.add(bodyMoment, flapMoment), bodyMoment, flapMoment, flapForce }
+  const result = { forceBody: V.zero(), moment: V.zero(), bodyMoment: V.zero(), flapMoment: V.zero(), flapForce: V.zero() }
+  accumulateStarshipAero(spec, airflow.x, airflow.y, airflow.z, mach, dynamicPressure, comOffset, angles, result.forceBody, result)
+  return result
 }
 
-/** 对称再入配平：沿当前位置附近的最小角度改变量消除俯仰矩。仅供预测建表。 */
+export const STARSHIP_FLAP_FRONT_CENTER_WEIGHT = 6
+export const STARSHIP_FLAP_NEUTRAL_ANGLE = Math.PI / 4
+
+/** 规范对称配平：消除俯仰矩，同时沿零空间最小化与 allocateFlaps 同源的居中代价。 */
 export function starshipSymmetricTrim(
   spec: VehicleSpec, alpha: number, mach: number, comOffset: number,
-  current: [number, number, number, number],
+  _current?: [number, number, number, number],
 ): [number, number, number, number] {
-  let front = (current[0] + current[1]) / 2, aft = (current[2] + current[3]) / 2
-  const air = { x: Math.cos(alpha), y: 0, z: Math.sin(alpha) }
-  const { direction, bodyMoment } = starshipBody(spec, air, mach, 1, comOffset)
-  // 仅重算本次差分改变的襟翼，保持原四片力矩累加顺序。
-  const pitch = (fm: number, am: number) => bodyMoment.y + ((((0 + fm) + fm) + am) + am)
-  const flapPitch = (angle: number, index: number) => starshipFlap(spec, direction, mach, 1, comOffset, angle, index).moment.y
-  for (let i = 0; i < 10; i++) {
-    const fm = flapPitch(front, 0), am = flapPitch(aft, 2)
-    const moment = pitch(fm, am)
-    if (Math.abs(moment) < 1e-5) break
-    const epsilon = .0001
-    const df = (pitch(flapPitch(front + epsilon, 0), am) - pitch(flapPitch(front - epsilon, 0), am)) / (2 * epsilon)
-    const da = (pitch(fm, flapPitch(aft + epsilon, 2)) - pitch(fm, flapPitch(aft - epsilon, 2))) / (2 * epsilon)
+  return starshipSymmetricTrimInto(spec, alpha, mach, comOffset, [0, 0, 0, 0])
+}
+
+function symmetricPitch(body: number, front: number, aft: number) {
+  return body + ((((0 + front) + front) + aft) + aft)
+}
+
+// 对称纵平面 (y=0) 单片襟翼的俯仰矩与精确解析导数 d(pitch)/d(angle)，供配平迭代零分配复用。
+const trimOut = { pitch: 0, dPitch: 0 }
+function starshipFlapPitchAndDerivative(
+  index: number, angle: number, x: number, z: number, hypersonic: number,
+  pressureArea: number, comOffset: number,
+) {
+  const { side, hinge, center, rootX } = STARSHIP_FLAP_GEOMETRY[index]!
+  const half = side * (Math.PI / 2 - clamp(angle, 0, Math.PI / 2)) * .5
+  const s = Math.sin(half), w = Math.cos(half)
+  const dh = -.5 * side
+  const ds = w * dh, dw = -s * dh
+  const qx = hinge.x * s, qy = hinge.y * s
+  const dqx = hinge.x * ds, dqy = hinge.y * ds
+  const tx = 2 * qy, ty = -2 * qx
+  const dtx = 2 * dqy, dty = -2 * dqx
+  const nx = tx * w, nz = 1 + (qx * ty - qy * tx)
+  const dnx = dtx * w + tx * dw
+  const dnz = dqx * ty + qx * dty - dqy * tx - qy * dtx
+  const incidence = x * nx + z * nz
+  const dInc = x * dnx + z * dnz
+  const absInc = Math.abs(incidence)
+  const coefficient = (1 - hypersonic) * 1.2 * incidence + hypersonic * 2 * incidence * absInc
+  const dCoeff = ((1 - hypersonic) * 1.2 + hypersonic * 4 * absInc) * dInc
+  const magnitude = pressureArea * coefficient
+  const dMag = pressureArea * dCoeff
+  const fx = nx * magnitude, fz = nz * magnitude
+  const dfx = dnx * magnitude + nx * dMag, dfz = dnz * magnitude + nz * dMag
+  const tz = 2 * (qx * center.y - qy * center.x)
+  const dtz = 2 * (dqx * center.y - dqy * center.x)
+  const cx = rootX - comOffset + (center.x + qy * tz), cz = tz * w
+  const dcx = dqy * tz + qy * dtz, dcz = dtz * w + tz * dw
+  trimOut.pitch = cz * fx - cx * fz
+  trimOut.dPitch = dcz * fx + cz * dfx - dcx * fz - cx * dfz
+}
+
+function solveSymmetricTrim(
+  initFront: number, initAft: number, x: number, z: number, hypersonic: number,
+  frontArea: number, aftArea: number, comOffset: number, bodyPitch: number, angles: FlapAngles,
+): number {
+  const wf = STARSHIP_FLAP_FRONT_CENTER_WEIGHT
+  let front = clamp(initFront, 0, Math.PI / 2), aft = clamp(initAft, 0, Math.PI / 2)
+  let prevG = NaN, prevT = 0
+  for (let i = 0; i < 40; i++) {
+    starshipFlapPitchAndDerivative(0, front, x, z, hypersonic, frontArea, comOffset)
+    const fm = trimOut.pitch, df = 2 * trimOut.dPitch
+    starshipFlapPitchAndDerivative(2, aft, x, z, hypersonic, aftArea, comOffset)
+    const am = trimOut.pitch, da = 2 * trimOut.dPitch
+    const moment = symmetricPitch(bodyPitch, fm, am)
     const gain = df * df + da * da
-    if (gain < 1e-12) break
-    front = clamp(front - clamp(moment * df / gain, -.15, .15), 0, Math.PI / 2)
-    aft = clamp(aft - clamp(moment * da / gain, -.15, .15), 0, Math.PI / 2)
+    // 导数退化（例如 90° 攻角全收拢奇异点）返回 Infinity，触发外部回退到中立角初值重解。
+    if (gain < 1e-12) {
+      angles[0] = angles[1] = front; angles[2] = angles[3] = aft
+      return Infinity
+    }
+    let df0 = -moment * df / gain
+    let da0 = -moment * da / gain
+    const newtonMax = Math.max(Math.abs(df0), Math.abs(da0))
+    if (newtonMax > .2) {
+      const s = .2 / newtonMax
+      df0 *= s; da0 *= s
+    }
+    // 沿一维切线零空间 (da, -df) 最小化同源二次居中代价 wf·(f-π/4)² + (a-π/4)²。
+    // 用相邻步割线斜率自动吸收约束流形曲率（避免固定无阻尼步长在最优解两侧振荡），收敛后仅需数步即可到机器精度。
+    let dFront = df0, dAft = da0
+    if (i < 32 && newtonMax < .12) {
+      const denom = wf * da * da + df * df
+      const g = wf * (front + df0 - STARSHIP_FLAP_NEUTRAL_ANGLE) * da - (aft + da0 - STARSHIP_FLAP_NEUTRAL_ANGLE) * df
+      let effDenom = denom * 1.8
+      if (!Number.isNaN(prevG) && Math.abs(prevT) > 1e-12) {
+        const secant = (g - prevG) / prevT
+        if (secant > .25 * denom && secant < 20 * denom) effDenom = secant
+      }
+      let t = effDenom > 1e-12 ? -g / effDenom : 0
+      // 若沿零空间会撞硬边界，先把 t 钳在可行切线段内，保证边界点仍优先消俯仰矩。
+      let tMin = -Infinity, tMax = Infinity
+      if (Math.abs(da) > 1e-12) {
+        const a = (0 - (front + df0)) / da, b = (Math.PI / 2 - (front + df0)) / da
+        tMin = Math.max(tMin, Math.min(a, b)); tMax = Math.min(tMax, Math.max(a, b))
+      }
+      if (Math.abs(df) > 1e-12) {
+        const a = ((aft + da0) - Math.PI / 2) / df, b = (aft + da0) / df
+        tMin = Math.max(tMin, Math.min(a, b)); tMax = Math.min(tMax, Math.max(a, b))
+      }
+      t = tMin <= tMax ? clamp(t, tMin, tMax) : 0
+      const nullMax = Math.max(Math.abs(t * da), Math.abs(t * df))
+      if (nullMax > .15) t *= .15 / nullMax
+      prevG = g; prevT = t
+      dFront += t * da; dAft -= t * df
+    } else {
+      prevG = NaN; prevT = 0
+    }
+    const nextFront = clamp(front + dFront, 0, Math.PI / 2)
+    const nextAft = clamp(aft + dAft, 0, Math.PI / 2)
+    const moved = Math.max(Math.abs(nextFront - front), Math.abs(nextAft - aft))
+    front = nextFront; aft = nextAft
+    if ((Math.abs(moment) < 1e-6 && moved < 1e-9) || (moved === 0 && (i >= 32 || newtonMax >= .12))) {
+      angles[0] = angles[1] = front; angles[2] = angles[3] = aft
+      return moment
+    }
   }
-  return [front, front, aft, aft]
+  // 达到迭代上限时按最终角度重算残差，避免拿更新前的旧残差误判热启动回退。
+  starshipFlapPitchAndDerivative(0, front, x, z, hypersonic, frontArea, comOffset)
+  const fmFinal = trimOut.pitch
+  starshipFlapPitchAndDerivative(2, aft, x, z, hypersonic, aftArea, comOffset)
+  angles[0] = angles[1] = front; angles[2] = angles[3] = aft
+  return symmetricPitch(bodyPitch, fmFinal, trimOut.pitch)
+}
+
+/** 写入预测器自己的角度缓冲，懒建气动表时无需为每个节点分配数组。支持可选邻近节点热启动种子。 */
+export function starshipSymmetricTrimInto(
+  spec: VehicleSpec, alpha: number, mach: number, comOffset: number, angles: FlapAngles,
+  seedFront = STARSHIP_FLAP_NEUTRAL_ANGLE, seedAft = STARSHIP_FLAP_NEUTRAL_ANGLE,
+): FlapAngles {
+  const cos = Math.cos(alpha), sin = Math.sin(alpha), length = Math.sqrt(cos * cos + sin * sin)
+  const x = cos / length, z = sin / length
+  const normalZ = (Math.abs(z) < 1e-12 ? 0 : z / Math.abs(z)) * bodyNormal(spec, x, 0, z, mach, 1)
+  const bodyPitch = -(centerOfPressureRatio(spec, mach) * spec.length - comOffset) * normalZ
+  const hypersonic = smoothstep(2, 5, mach)
+  const frontArea = -(spec.flaps?.frontArea ?? 0), aftArea = -(spec.flaps?.aftArea ?? 0)
+  const lastMoment = solveSymmetricTrim(seedFront, seedAft, x, z, hypersonic, frontArea, aftArea, comOffset, bodyPitch, angles)
+  if (Math.abs(lastMoment) > 1e-5 && (seedFront !== STARSHIP_FLAP_NEUTRAL_ANGLE || seedAft !== STARSHIP_FLAP_NEUTRAL_ANGLE)) {
+    solveSymmetricTrim(STARSHIP_FLAP_NEUTRAL_ANGLE, STARSHIP_FLAP_NEUTRAL_ANGLE, x, z, hypersonic, frontArea, aftArea, comOffset, bodyPitch, angles)
+  }
+  return angles
 }

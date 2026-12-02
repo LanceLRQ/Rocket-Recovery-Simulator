@@ -174,6 +174,52 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   /** render() 热路径复用的相机世界坐标暂存。 */
   const cameraWorldPosition = new THREE.Vector3()
 
+  function warmupScene(): void {
+    const { renderer, scene } = sceneContext
+    const active = cameraRig.getActiveCameras()[0]
+    const gl = renderer.getContext?.()
+    if (!active || !gl || gl.isContextLost()) return
+
+    const hidden: THREE.Object3D[] = []
+    const culled: THREE.Mesh[] = []
+    const geometry = particles.object.geometry
+    const instanceCount = geometry.instanceCount
+    const target = renderer.getRenderTarget()
+    const viewport = renderer.getViewport(new THREE.Vector4())
+    const scissor = renderer.getScissor(new THREE.Vector4())
+    const scissorTest = renderer.getScissorTest()
+    try {
+      // scene 包含 floatingOrigin.root 及其子树。阴影深度材质也需要一次实际绘制。
+      scene.traverse(object => {
+        if (!object.visible) {
+          hidden.push(object)
+          object.visible = true
+        }
+        if (object instanceof THREE.Mesh && object.frustumCulled) {
+          culled.push(object)
+          object.frustumCulled = false
+        }
+      })
+      if (particles.liveCount === 0) geometry.instanceCount = 1
+      renderer.compile(scene, active.camera)
+      postprocessing.renderViewport(0, active.camera, active.viewport)
+    } finally {
+      geometry.instanceCount = instanceCount
+      for (const object of hidden) object.visible = false
+      for (const mesh of culled) mesh.frustumCulled = true
+
+      renderer.setRenderTarget(null)
+      const { x, y, width, height } = active.viewport
+      renderer.setScissor(x, y, width, height)
+      renderer.setScissorTest(true)
+      renderer.clear()
+      renderer.setViewport(viewport)
+      renderer.setScissor(scissor)
+      renderer.setScissorTest(scissorTest)
+      renderer.setRenderTarget(target)
+    }
+  }
+
   function render(): void {
     const active = cameraRig.getActiveCameras()
     // 箭体几何中心：阴影窗口的焦点。返回的是 RocketModel 内部复用的暂存向量，只读。
@@ -317,6 +363,8 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     particleContext.targetGroundY = touchdownGroundY(appliedRecoveryMode, appliedDroneShipSite, setup)
     particleContext.seaLanding = setup.site === 'CAPE' && appliedRecoveryMode === 'ASDS'
     particles.reset()
+    // rebuildVehicle 也从此入口调用；等场站和箭体都就绪后只预热一帧。
+    warmupScene()
   }
 
   function setCatchMechanism(state: CatchMechanismState): void {
@@ -348,6 +396,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     sceneContext.dispose()
   }
 
+  warmupScene()
   return {
     update,
     setCameraMode,

@@ -24,6 +24,7 @@
  */
 
 import type { DerivedState, GuidanceCommand, Vec3, VehicleState } from '@/types'
+import { TOWER } from '@/core/constants'
 import { DEG, V, clamp } from '@/core/math'
 import { engineThrust, vehicleSpec } from '@/vehicle/spec'
 import { attitudeFromEnuThrustDirection, type GuidanceContext } from './predictor'
@@ -146,6 +147,9 @@ export function createCatchBurnGuidance(ctx: GuidanceContext, options: CatchBurn
   let lowStage = false
   /** 低档段熄火滑行中（见 COAST_ENTER_CLEARANCE） */
   let coasting = false
+  /** 单台捕获避塔选侧锁存（±1），单次避让期间保持同侧避免跨越中线跳变 */
+  let avoidSide = 0
+  const towerCenterY = TOWER.faceToAxis + TOWER.width / 2
 
   /**
    * 不等降到切换速度就提前切低档的判据：高档节流下限的减速度已经比剖面要的大（再用
@@ -203,7 +207,10 @@ export function createCatchBurnGuidance(ctx: GuidanceContext, options: CatchBurn
         const arrivalTime = (vRef - CATCH_ARRIVAL_SPEED) / decelRef
         const remaining = Math.exp(-rate * arrivalTime)
         if (distance * remaining > 1 || speed * remaining > .3) {
-          vRef = Math.min(vRef, Math.max(0, (h - ((spec.catchPinHeight ?? 0) + spec.diameter / 2)) * .3))
+          // 贴近捕获中心且横速极小时不再把参考下降率压到 0，避免轻干重单台下限推力被顶起反弹；
+          // 尚在塔外（distance > 10m）且高度已低于夹臂净空时允许爬升回净空以上（同时提供充足竖直推力与侧向倾角权能），避免低空扫臂/撞塔。
+          const holdFloor = distance < 2.5 && speed < 1 ? CATCH_ARRIVAL_SPEED : distance > 10 ? -4 : 0
+          vRef = Math.min(vRef, Math.max(holdFloor, (h - ((spec.catchPinHeight ?? 0) + spec.diameter / 2)) * .3))
         }
       }
       // 节流下限也会把箭体刹停在捕获面上方远处时熄火滑行，下降率追上参考剖面再点火。
@@ -235,11 +242,48 @@ export function createCatchBurnGuidance(ctx: GuidanceContext, options: CatchBurn
       !lowStage && descent > switchSpeed ? (2 * Math.max(h - switchHeight, 0)) / (descent + switchSpeed) : 0
     const timeToPlane = Math.max(lowStageTime, 0) + highStageTime
     const divertWeight = clamp((timeToPlane - DIVERT_TIME) / DIVERT_BLEND_TIME, 0, 1)
-    const target = V.scale(divertAim, divertWeight)
+    let target = V.scale(divertAim, divertWeight)
+    // 单台捕获飞船在塔高及大倾角俯冲扫掠区（h < 220m）若 2.5s 弹道外推或直飞连线逼近塔身中心：
+    // 若箭体在塔北侧横穿且到达 x=0 前来不及压到塔南侧，则优先向北外推至 y=towerCenterY+32（箭顶背离塔墙）越过塔顶再绕回；
+    // 否则远距斜向来流压向塔南外侧 (0, -35)，近距正北来流按预测侧向 bx 锁存外缘 (avoidSide*44, -25) 避让。
+    let avoidingTower = false
+    if (options.lateralCapture && lowStage && h < 220) {
+      const bx = r.x + v.x * 2.5, by = r.y + v.y * 2.5
+      const ballisticThreat = by > 6 && Math.hypot(bx, by - towerCenterY) < 34
+      const dx = target.x - r.x, dy = target.y - r.y, len2 = dx * dx + dy * dy
+      const s = len2 > 1e-6 ? clamp((-r.x * dx + (towerCenterY - r.y) * dy) / len2, 0, 1) : 0
+      const pathThreat = r.y > 10 && Math.hypot(r.x + s * dx, r.y + s * dy - towerCenterY) < 30
+      if (ballisticThreat || pathThreat) {
+        avoidingTower = true
+        const threatY = Math.max(r.y, by)
+        const avoidWeight = clamp((threatY - 6) / 14, 0, 1)
+        const tPassX = r.x * v.x < 0 && Math.abs(v.x) > 5 ? -r.x / v.x : Infinity
+        const northClearanceBypass = r.y > towerCenterY && tPassX < 3.5 && r.y - 2.5 * tPassX * tPassX > 8
+        const waypoint = northClearanceBypass
+          ? V.create(Math.sign(v.x) * 48, towerCenterY + 32, 0)
+          : Math.abs(r.x) > 45
+            ? V.create(0, -35, 0)
+            : (() => {
+                if (avoidSide === 0) avoidSide = Math.abs(bx) > 1 ? Math.sign(bx) : (Math.abs(r.x) > 1 ? Math.sign(r.x) : 1)
+                return V.create(avoidSide * 44, -25, 0)
+              })()
+        target = V.add(V.scale(target, 1 - avoidWeight), V.scale(waypoint, avoidWeight))
+      } else {
+        avoidSide = 0
+      }
+    } else {
+      avoidSide = 0
+    }
 
-    // 竖直优先：先把竖直分量钳进 [节流下限, 满推]，横向只拿倾角锥与剩余推力里的那一份
+    // 竖直优先：先把竖直分量钳进 [节流下限, 满推]，横向只拿倾角锥与剩余推力里的那一份。
+    // 单台捕获飞船在高空或避塔且竖直刹车余量充足时，保留 15° 最小侧向推力锥，避免满推吃光横向权能。
     const minAccel = maxAccel * ctx.config.throttleMin
-    const vertical = clamp(accelUp, minAccel, maxAccel)
+    const canReserveLateral = descent <= 0 || (h > 1 && (descent ** 2) / (2 * h) < maxAccel * Math.cos(15 * DEG) - g)
+    const lateralReserveCap = options.lateralCapture && lowStage && canReserveLateral &&
+      ((h > 100 && Math.hypot(r.x + v.x * 2, r.y + v.y * 2) > 15) || (avoidingTower && descent < 4))
+      ? maxAccel * Math.cos(15 * DEG)
+      : maxAccel
+    const vertical = clamp(accelUp, minAccel, lateralReserveCap)
     if (accelUp > maxAccel) saturated.push('throttle_max')
     const maxTilt = lowStage ? lowMaxTilt : HIGH_STAGE_MAX_TILT
     const lateralCap = Math.min(vertical * Math.tan(maxTilt), Math.sqrt(Math.max(0, maxAccel ** 2 - vertical ** 2)))
@@ -248,7 +292,7 @@ export function createCatchBurnGuidance(ctx: GuidanceContext, options: CatchBurn
     const lookahead = options.lateralCapture ? 2 : 0
     let lateral = lateralCommand(V.create(r.x - target.x + v.x * lookahead, r.y - target.y + v.y * lookahead, 0), V.create(v.x, v.y, 0), lowStageBrake, lowStage, options.lateralPositionGain, options.lateralVelocityGain)
     if (lowStage && timeToPlane < UPRIGHT_TIME &&
-      (!options.lateralCapture || (Math.hypot(r.x, r.y) < 1 && Math.hypot(v.x, v.y) < .3))) lateral = V.zero()
+      (!options.lateralCapture || (h < 5 && Math.hypot(r.x, r.y) < 1 && Math.hypot(v.x, v.y) < .3))) lateral = V.zero()
     if (V.length(lateral) > lateralCap) saturated.push('lateral_authority')
     lateral = V.clampMagnitude(lateral, lateralCap)
 

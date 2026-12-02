@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { DEG, Q, V } from '@/core/math'
-import { quinticFlip, canSwitchToSingle, createFlipAltitudeSolver, solveFlipDuration } from './landingFlip'
+import { quinticFlip, canSwitchToSingle, createFlipAltitudeSolver, createLandingFlip, solveFlipDuration } from './landingFlip'
+import { bellyAttitude } from './bellyFlop'
 import { computeAttitudeTorque } from '@/control/attitude'
 import { createSimulation } from '@/sim/simulation'
 import { createEnvironmentModel, createGuidanceFrames } from '@/physics'
@@ -73,8 +74,10 @@ it('R4时长依据真实三台TVC权能求解，峰值加速度不超过85%权�
   expect((10 / Math.sqrt(3)) * (Math.PI / 2) / duration ** 2).toBeCloseTo(.85 * authority)
 })
 
-it.each([4.9, 5, 5.1])('翻转预报与200Hz真实点火响应的独立积分一致，切台时刻%ss', duration => {
-  const config = starshipCatchConfig(), sim = createSimulation(config), g = 9.81
+it.each([[4.9, 140_000, 100], [5, 140_000, 100], [5.1, 140_000, 100],
+  [4.9, 140_000, 60], [5, 140_000, 60], [5.1, 140_000, 60], [5, 170_000, 60]])(
+  '独立200Hz积分：翻转 %s s，总质量 %s kg，切台门限 %s m/s', (duration, initialMass, catchSwitchSpeed) => {
+  const config = { ...starshipCatchConfig(), catchSwitchSpeed }, sim = createSimulation(config), g = 9.81
   const ctx: GuidanceContext = { config, targetSite: { ...STARBASE_SITES.catch, elevation: 37 },
     frames: { enuVectorToEci: v => v, eciVectorToEnu: v => v,
       altitudeOf: r => r.z - EARTH.equatorialRadius, localUp: () => V.create(0, 0, 1),
@@ -83,22 +86,34 @@ it.each([4.9, 5, 5.1])('翻转预报与200Hz真实点火响应的独立积分一
       atmosphere: () => ({ density: 0, pressure: 101325, temperature: 288, speedOfSound: 340 }) } }
   const state = { ...sim.state, r: V.create(0, 0, EARTH.equatorialRadius + 1500),
     v: V.create(0, 0, -80), q: Q.identity() }
-  const plan = createFlipAltitudeSolver(ctx)(state, { ...sim.derived, mass: 140000 }, duration)
-  let h = plan.altitude, vz = -80, mass = 140000, engine = createEngineState()
+  const plan = createFlipAltitudeSolver(ctx)(state, { ...sim.derived, mass: initialMass }, duration)
+  let verticalTravel = 0, vz = -80, mass = initialMass, engine = createEngineState()
+  let switchTime = Infinity
   // 独立200Hz平面积分：使用真实作动器，跨越切台时刻必须只消耗对应档位的冲量。
   for (let i = 0; i < 24000 && (i * TIMING.physicsDt < duration || vz < -1); i++) {
     const t = i * TIMING.physicsDt, dt = TIMING.physicsDt
-    const count = t < duration ? 3 : 1
+    if (t >= duration && vz <= 0 && -vz < config.catchSwitchSpeed) switchTime = Math.min(switchTime, t)
+    const count = t < switchTime ? 3 : 1
     const throttle = count === 3 ? config.throttleMin : mass * (g + 2) / STARSHIP_SPEC.engine.thrustSeaLevel
     engine = updateEngine(engine, { engineCount: count, throttle, gimbalPitch: 0, gimbalYaw: 0 }, dt, STARSHIP_SPEC, config.throttleMin)
     const thrust = engine.enginesFiring * STARSHIP_SPEC.engine.thrustSeaLevel * engine.throttleActual
     const flow = thrust / (STARSHIP_SPEC.engine.ispSeaLevel * G0)
     const u = Math.min(1, (t + dt / 2) / duration), angle = Math.PI / 2 * u ** 3 * (10 - 15 * u + 6 * u * u)
     const acceleration = thrust * Math.sin(angle) / (mass - flow * dt / 2) - g
-    h += vz * dt + acceleration * dt * dt / 2
+    verticalTravel += vz * dt + acceleration * dt * dt / 2
     vz += acceleration * dt; mass -= flow * dt
   }
-  expect(Math.abs(h - ctx.targetSite.elevation)).toBeLessThan(3)
+  expect(Number.isFinite(switchTime)).toBe(true)
+  if (catchSwitchSpeed === 100) expect(switchTime).toBeCloseTo(duration, 10)
+  else expect(switchTime).toBeGreaterThan(duration)
+  if (initialMass === 170_000) {
+    // 在无气动刹车的平面工况中，独立积分也需要超过 20 t 主料。
+    expect(initialMass - mass).toBeGreaterThan(state.mProp)
+    expect(plan.altitude).toBeNaN()
+  } else {
+    expect(initialMass - mass).toBeLessThan(state.mProp)
+    expect(Math.abs(plan.altitude + verticalTravel - ctx.targetSite.elevation)).toBeLessThan(3)
+  }
 })
 
 it('下落瞄准点补偿翻转侧移，竖直点火不会把地球自转当成横向漂移', () => {
@@ -108,7 +123,8 @@ it('下落瞄准点补偿翻转侧移，竖直点火不会把地球自转当成�
   const east = frames.enuVectorToEci(V.create(1, 0, 0), ctx.targetSite, 0)
   const state = { ...sim.state, t: 0, r, v: V.add(V.cross(V.create(0, 0, EARTH.rotationRate), r), V.scale(up, -80)) }
   const solve = createFlipAltitudeSolver(ctx)
-  const horizontal = solve({ ...state, q: Q.fromVectors(V.create(1, 0, 0), east) }, sim.derived)
+  // 鼻向朝东且腹面朝下来流，避免任意滚转把板面升力投到北向。
+  const horizontal = solve({ ...state, q: bellyAttitude(V.scale(up, -1), east, Math.PI / 2) }, sim.derived)
   expect(horizontal.aimOffset).toBeDefined()
   expect(horizontal.aimOffset.x).toBeLessThan(-100)
   expect(Math.abs(horizontal.aimOffset.y)).toBeLessThan(5)
@@ -121,4 +137,9 @@ it('下落瞄准点补偿翻转侧移，竖直点火不会把地球自转当成�
     expect(Number.isNaN(depleted.altitude)).toBe(true)
     expect(depleted.aimOffset).toEqual(V.zero())
   }
+  // 首次即无解（如推进剂为零）时 createLandingFlip 必须保持 altitude=NaN，不得伪造初始高度触发翻转。
+  const flipGuidance = createLandingFlip(ctx)
+  const failed = flipGuidance.updateAltitude({ ...state, mProp: 0, q: Q.fromVectors(V.create(1, 0, 0), east) }, sim.derived)
+  expect(Number.isNaN(failed.altitude)).toBe(true)
+  expect(Number.isNaN(flipGuidance.altitude())).toBe(true)
 })

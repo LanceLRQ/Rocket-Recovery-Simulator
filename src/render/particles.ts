@@ -126,7 +126,7 @@ void main() {
 `
 
 export class ParticleSystem {
-  readonly object: THREE.Mesh
+  readonly object: THREE.Mesh<THREE.InstancedBufferGeometry>
 
   private readonly geometry: THREE.InstancedBufferGeometry
   private readonly material: THREE.ShaderMaterial

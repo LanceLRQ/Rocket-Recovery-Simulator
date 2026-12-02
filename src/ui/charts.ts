@@ -144,24 +144,6 @@ function createMiniChart(title: string): MiniChart {
 
 const MARGIN = { top: 10, right: 12, bottom: 20, left: 48 }
 
-/** 按 CSS 尺寸与 devicePixelRatio 同步画布像素尺寸，返回 CSS 逻辑尺寸。 */
-function syncCanvasSize(
-  canvas: HTMLCanvasElement,
-  ctx: CanvasRenderingContext2D,
-): { width: number; height: number } {
-  const dpr = window.devicePixelRatio || 1
-  const width = canvas.clientWidth || 280
-  const height = canvas.clientHeight || 140
-  const pixelWidth = Math.max(1, Math.round(width * dpr))
-  const pixelHeight = Math.max(1, Math.round(height * dpr))
-  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-    canvas.width = pixelWidth
-    canvas.height = pixelHeight
-  }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-  return { width, height }
-}
-
 function niceDomain(min: number, max: number): [number, number] {
   if (!Number.isFinite(min) || !Number.isFinite(max)) return [0, 1]
   if (min === max) {
@@ -265,6 +247,34 @@ export function createChartsPanel(): ChartsPanel {
   grid.appendChild(speedAltitudeChart.wrap)
   grid.appendChild(throttleChart.wrap)
   grid.appendChild(dynamicPressureChart.wrap)
+
+  const sizes = new Map<Element, { width: number; height: number }>()
+  const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(entries => {
+    for (const entry of entries) sizes.set(entry.target, entry.contentRect)
+  })
+  for (const chart of [altitudeChart, speedAltitudeChart, throttleChart, dynamicPressureChart, heatFluxChart, gLoadChart]) {
+    observer?.observe(chart.canvas)
+  }
+
+  /** 首次绘制同步取尺寸；之后由布局通知更新缓存，DPR 仍按当前屏幕取值。 */
+  function syncCanvasSize(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D) {
+    let size = sizes.get(canvas)
+    if (!size) {
+      size = { width: canvas.clientWidth, height: canvas.clientHeight }
+      if (observer) sizes.set(canvas, size)
+    }
+    const width = Math.round(size.width) || 280
+    const height = Math.round(size.height) || 140
+    const dpr = window.devicePixelRatio || 1
+    const pixelWidth = Math.max(1, Math.round(width * dpr))
+    const pixelHeight = Math.max(1, Math.round(height * dpr))
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+      canvas.width = pixelWidth
+      canvas.height = pixelHeight
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    return { width, height }
+  }
 
   let frame = 0
 
@@ -451,7 +461,7 @@ export function createChartsPanel(): ChartsPanel {
   }
 
   function dispose(): void {
-    // 无全局监听 / 定时器需要清理，画布随容器一并回收。
+    observer?.disconnect()
   }
 
   return { element, update, dispose }

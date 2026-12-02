@@ -1,149 +1,279 @@
-/** ECI 三自由度再入与剩余下落航程预测；系数由唯一气动正向模型预采样。 */
+/** ECI 三自由度再入与剩余下落航程预测；系数由同源规范对称配平按需采样缓存。 */
 import type { VehicleState, Vec3 } from '@/types'
 import type { GuidanceContext } from './predictor'
 import { V, DEG, clamp } from '@/core/math'
 import { EARTH } from '@/core/constants'
-import { starshipAero, starshipSymmetricTrim } from '@/vehicle/aeroModel'
+import { starshipAeroForceBody, starshipSymmetricTrimInto } from '@/vehicle/aeroModel'
 import { vehicleSpec } from '@/vehicle/spec'
 import { catchDivertPoint } from './catchLanding'
 import { entryAngleOfAttack } from './entryGuidance'
+
+/** 仿真时间反复累加 5 ms 会略小于整秒，避免到期预测被推迟一个外环周期。 */
+export const PREDICTION_TIME_EPSILON = 1e-8
+
+/** 再入倾侧指令上限与变化速率：预测与闭环执行严格共享。 */
+export const ENTRY_BANK_MAX = 135 * DEG
+export const ENTRY_BANK_RATE = .8 * DEG
+export const ENTRY_AOA_OFFSET_MIN = -10 * DEG
+export const ENTRY_AOA_RATE = .3 * DEG
 
 export const entryCorridor = (speed: number) => 500 + 12000 * clamp((speed - 900) / 6500, 0, 1)
 export const reverseEntryBank = (sign: number, cross: number, speed: number, sinceReversal = Infinity) =>
   sinceReversal >= 30 && cross * sign > entryCorridor(speed) ? -sign : sign
 
-export function createEntryPredictor(ctx: GuidanceContext, comOffset: number) {
+const ALPHA_MIN = 45 * DEG
+const ALPHA_STEP = 2.5 * DEG
+const ALPHA_COUNT = 25 // 45°..105°
+const MACH_MIN = 2
+const MACH_STEP = .75
+const MACH_COUNT = 5 // 2, 2.75, 3.5, 4.25, 5；starshipAero 在 Mach<=2 与 Mach>=5 均恒定。
+const ATM_STEP = 1000
+const ATM_COUNT = 131 // 0..130 km；单次飞行内按需采样 ctx.env.atmosphere 并做对数密度插值。
+
+/** 一个制导实例内按质心和载具复用气动/配平/大气懒表（构造时预分配首份，质心变更时分配新表以免污染已有预测器）。 */
+export function createEntryAeroCache() {
+  let offset = NaN, vehicle: GuidanceContext['config']['vehicle'] | undefined
+  let grids = {
+    aero: new Float64Array(ALPHA_COUNT * MACH_COUNT * 2).fill(NaN),
+    trim: new Float64Array(ALPHA_COUNT * MACH_COUNT * 2).fill(NaN),
+    atm: new Float64Array(ATM_COUNT * 3).fill(NaN),
+  }
+  return (id: GuidanceContext['config']['vehicle'], comOffset: number) => {
+    if (offset !== comOffset || vehicle !== id) {
+      if (!Number.isNaN(offset)) {
+        grids = {
+          aero: new Float64Array(ALPHA_COUNT * MACH_COUNT * 2).fill(NaN),
+          trim: new Float64Array(ALPHA_COUNT * MACH_COUNT * 2).fill(NaN),
+          atm: new Float64Array(ATM_COUNT * 3).fill(NaN),
+        }
+      }
+      offset = comOffset; vehicle = id
+    }
+    return grids
+  }
+}
+export type EntryAeroCache = ReturnType<typeof createEntryAeroCache>
+
+export function createEntryPredictor(ctx: GuidanceContext, comOffset: number, sharedCache = createEntryAeroCache()) {
   const frames = ctx.frames
   if (!frames.altitudeOf || !frames.siteEciPosition || !frames.airRelativeVelocity || !frames.gravityAcceleration || !frames.localUp)
     throw new Error('再入预测需要精确 ECI 环境能力')
   const altitudeOf = frames.altitudeOf, sitePosition = frames.siteEciPosition
   const airVelocity = frames.airRelativeVelocity, gravity = frames.gravityAcceleration, localUp = frames.localUp
   const spec = vehicleSpec(ctx.config.vehicle)
-  let coefficients: Vec3[] = []
-  const bellyCoefficients: Vec3[] = []
-  let topMach = 30, targetBellyAlpha = Math.PI / 2
-  let actualFlaps: [number, number, number, number] = [Math.PI / 4, Math.PI / 4, Math.PI / 4, Math.PI / 4]
-  let entrySample: { mach: number; offset: number; flaps: typeof actualFlaps; trim: typeof actualFlaps } | undefined
-  function refresh(machNow: number, actual: [number, number, number, number], alphaOffset = 0, bellyAlpha = Math.PI / 2) {
-    targetBellyAlpha = bellyAlpha; actualFlaps = actual
-    topMach = Math.max(3.01, machNow)
-    let angles: typeof actual
-    if (entrySample?.mach === topMach && entrySample.offset === alphaOffset && actual.every((angle, i) => angle === entrySample!.flaps[i])) {
-      angles = [...entrySample.trim]
-    } else {
-      angles = [...actual]
-      for (let i = 12; i >= 0; i--) {
-        const mach = 3 + (topMach - 3) * i / 12, alpha = entryAngleOfAttack(mach) + alphaOffset
-        const air = { x: Math.cos(alpha), y: 0, z: Math.sin(alpha) }
-        angles = starshipSymmetricTrim(spec, alpha, mach, comOffset, angles)
-        const force = starshipAero(spec, air, mach, 1, comOffset, angles).forceBody
-        coefficients[i] = { x: -V.dot(force, air),
-          y: V.dot(force, { x: Math.sin(alpha), y: 0, z: -Math.cos(alpha) }), z: 0 }
-      }
-      // 同一求解周期只改变下落攻角时，再入表与传入下落配平的种子均不变。
-      entrySample = { mach: topMach, offset: alphaOffset, flaps: [...actual], trim: [...angles] }
+  // 无动力再入与腹降期间主推进剂与质心恒定，按 (alpha, mach) 节点懒算并复用规范对称配平气动力。
+  const { aero: aeroGrid, trim: trimGrid, atm: atmGrid } = sharedCache(ctx.config.vehicle, comOffset)
+  const force = V.zero(), angles: [number, number, number, number] = [0, 0, 0, 0]
+  let entryAlphaOffset = 0
+  let targetBellyAlpha = Math.PI / 2
+  const aero = { alpha: NaN, mach: NaN, drag: 0, lift: 0 }
+  const atm = { density: 0, speedOfSound: 0 }
+
+  function atmNode(k: number) {
+    const slot = k * 3
+    if (Number.isNaN(atmGrid[slot])) {
+      const a = ctx.env.atmosphere(k * ATM_STEP)
+      atmGrid[slot] = a.density
+      atmGrid[slot + 1] = a.density > 0 ? Math.log(a.density) : NaN
+      atmGrid[slot + 2] = a.speedOfSound
     }
-    for (let i = 12; i >= 0; i--) {
-      const mach = i / 4, alpha = bellyAlpha
-      angles = starshipSymmetricTrim(spec, alpha, mach, comOffset, angles)
-      const air = alpha === Math.PI / 2 ? { x: 0, y: 0, z: 1 } : { x: Math.cos(alpha), y: 0, z: Math.sin(alpha) }
-      const force = starshipAero(spec, air, mach, 1, comOffset, angles).forceBody
-      bellyCoefficients[i] = alpha === Math.PI / 2 ? { x: -force.z, y: force.x, z: 0 } :
-        { x: -V.dot(force, air), y: force.x * Math.sin(alpha) - force.z * Math.cos(alpha), z: 0 }
+    return slot
+  }
+
+  function sampleAtmosphere(altitude: number) {
+    if (altitude < 0 || altitude >= (ATM_COUNT - 1) * ATM_STEP) {
+      const a = ctx.env.atmosphere(altitude)
+      atm.density = a.density; atm.speedOfSound = a.speedOfSound
+      return
+    }
+    const idx = altitude / ATM_STEP, k = idx | 0, f = idx - k
+    const s0 = atmNode(k)
+    const rho0 = atmGrid[s0]!, sos0 = atmGrid[s0 + 2]!
+    if (f < 1e-9) { atm.density = rho0; atm.speedOfSound = sos0; return }
+    const s1 = atmNode(k + 1)
+    const rho1 = atmGrid[s1]!, ln0 = atmGrid[s0 + 1]!, ln1 = atmGrid[s1 + 1]!
+    if (!Number.isNaN(ln0) && !Number.isNaN(ln1)) {
+      const x = f * (ln1 - ln0)
+      // 标准大气 1 km 步长下 |x| <= 0.17，五阶泰勒逼近 exp(x) 相对误差 < 1e-6；异常陡峭的注入大气退回精确 Math.exp。
+      atm.density = Math.abs(x) <= .5
+        ? rho0 * (1 + x * (1 + x * (.5 + x * (1 / 6 + x * (1 / 24 + x / 120)))))
+        : rho0 * Math.exp(x)
+    } else {
+      atm.density = rho0 + (rho1 - rho0) * f
+    }
+    atm.speedOfSound = sos0 + (atmGrid[s1 + 2]! - sos0) * f
+  }
+
+  function neighborTrimSlot(ai: number, mi: number) {
+    if (ai > 0) { const s = ((ai - 1) * MACH_COUNT + mi) * 2; if (!Number.isNaN(trimGrid[s])) return s }
+    if (ai + 1 < ALPHA_COUNT) { const s = ((ai + 1) * MACH_COUNT + mi) * 2; if (!Number.isNaN(trimGrid[s])) return s }
+    if (mi > 0) { const s = (ai * MACH_COUNT + (mi - 1)) * 2; if (!Number.isNaN(trimGrid[s])) return s }
+    if (mi + 1 < MACH_COUNT) { const s = (ai * MACH_COUNT + (mi + 1)) * 2; if (!Number.isNaN(trimGrid[s])) return s }
+    return -1
+  }
+
+  function gridNode(ai: number, mi: number) {
+    const slot = (ai * MACH_COUNT + mi) * 2
+    if (Number.isNaN(aeroGrid[slot])) {
+      const alpha = ALPHA_MIN + ai * ALPHA_STEP, mach = MACH_MIN + mi * MACH_STEP
+      const seed = neighborTrimSlot(ai, mi)
+      if (seed >= 0) starshipSymmetricTrimInto(spec, alpha, mach, comOffset, angles, trimGrid[seed], trimGrid[seed + 1])
+      else starshipSymmetricTrimInto(spec, alpha, mach, comOffset, angles)
+      trimGrid[slot] = angles[0]; trimGrid[slot + 1] = angles[2]
+      const x = alpha === Math.PI / 2 ? 0 : Math.cos(alpha), z = Math.sin(alpha)
+      starshipAeroForceBody(spec, x, 0, z, mach, 1, comOffset, angles, force)
+      aeroGrid[slot] = -(force.x * x + force.z * z)
+      aeroGrid[slot + 1] = force.x * z - force.z * x
+    }
+    return slot
+  }
+
+  function interpAlpha(ai: number, af: number, mi: number) {
+    const n = gridNode(ai, mi)
+    aero.drag = aeroGrid[n]!; aero.lift = aeroGrid[n + 1]!
+    if (af >= 1e-9) {
+      const m = gridNode(ai + 1, mi)
+      aero.drag += (aeroGrid[m]! - aero.drag) * af
+      aero.lift += (aeroGrid[m + 1]! - aero.lift) * af
     }
   }
-  function evaluate(r: Vec3, v: Vec3, t: number, mass: number, bank: number, belly = false, nose?: Vec3, alpha = targetBellyAlpha) {
-    const altitude = altitudeOf(r), atmosphere = ctx.env.atmosphere(altitude)
-    const radius = Math.sqrt(r.x * r.x + r.y * r.y + r.z * r.z)
-    const up = radius < 1e-12 ? V.zero() : { x: r.x / radius, y: r.y / radius, z: r.z / radius }
+
+  function sampleAero(alpha: number, mach: number) {
+    mach = clamp(mach, MACH_MIN, 5)
+    if (alpha === aero.alpha && mach === aero.mach) return
+    aero.alpha = alpha; aero.mach = mach
+    const ax = clamp((alpha - ALPHA_MIN) / ALPHA_STEP, 0, ALPHA_COUNT - 1.000001)
+    const ai = Math.floor(ax), af = ax - ai
+    if (mach <= MACH_MIN || mach >= 5) return interpAlpha(ai, af, mach <= MACH_MIN ? 0 : MACH_COUNT - 1)
+    const mx = clamp((mach - MACH_MIN) / MACH_STEP, 0, MACH_COUNT - 1.000001)
+    const mi = Math.floor(mx), mf = mx - mi
+    interpAlpha(ai, af, mi)
+    if (mf >= 1e-9) {
+      const d0 = aero.drag, l0 = aero.lift
+      interpAlpha(ai, af, mi + 1)
+      aero.drag = d0 + (aero.drag - d0) * mf; aero.lift = l0 + (aero.lift - l0) * mf
+    }
+  }
+
+  function refresh(_machNow: number, _actual: [number, number, number, number], alphaOffset = 0, bellyAlpha = Math.PI / 2) {
+    entryAlphaOffset = alphaOffset
+    targetBellyAlpha = bellyAlpha
+  }
+
+  // 坐标系回调同步消费输入；此临时存储不出现在返回给调用方的轨迹中。
+  const r = V.zero(), v = V.zero(), acceleration = V.zero(), liftUp = V.zero()
+  const sample = { altitude: 0, mach: 0, radius: 0 }
+  function evaluate(rx: number, ry: number, rz: number, vx: number, vy: number, vz: number,
+    t: number, mass: number, bank: number, belly: boolean, nose: Vec3 | undefined, alphaOrOffset: number, rSurfMid = NaN) {
+    r.x = rx; r.y = ry; r.z = rz; v.x = vx; v.y = vy; v.z = vz
+    const radius = Math.sqrt(rx * rx + ry * ry + rz * rz)
+    sample.radius = radius
+    const altitude = Number.isNaN(rSurfMid) ? altitudeOf(r) : radius - rSurfMid
+    sample.altitude = altitude
+    sampleAtmosphere(altitude)
     const windEnu = ctx.env.wind(altitude)
     const wind = windEnu.x === 0 && windEnu.y === 0 && windEnu.z === 0 ? windEnu :
       frames.enuVectorToEci(windEnu, { name: '预测当地', latitude: Math.asin(localUp(r).z) / DEG,
-        longitude: (Math.atan2(r.y, r.x) - EARTH.rotationRate * t) / DEG, elevation: altitude }, t)
-    const air = airVelocity(r, v, wind), speed = Math.sqrt(air.x * air.x + air.y * air.y + air.z * air.z)
-    const inverseSpeed = 1 / speed
-    const direction = { x: air.x * inverseSpeed, y: air.y * inverseSpeed, z: air.z * inverseSpeed }
-    const mach = speed / atmosphere.speedOfSound
-    const x = clamp(belly ? mach * 4 : (mach - 3) / (topMach - 3) * 12, 0, 11.999999), i = Math.floor(x), f = x - i
-    const table = belly ? bellyCoefficients : coefficients
-    let drag = table[i]!.x * (1 - f) + table[i + 1]!.x * f
-    let lift = table[i]!.y * (1 - f) + table[i + 1]!.y * f
-    if (belly && Math.abs(alpha - targetBellyAlpha) > 1e-8) {
-      const airflow = { x: Math.cos(alpha), y: 0, z: Math.sin(alpha) }
-      const trim = starshipSymmetricTrim(spec, alpha, mach, comOffset, actualFlaps)
-      const force = starshipAero(spec, airflow, mach, 1, comOffset, trim).forceBody
-      drag = -V.dot(force, airflow)
-      lift = force.x * Math.sin(alpha) - force.z * Math.cos(alpha)
+        longitude: (Math.atan2(ry, rx) - EARTH.rotationRate * t) / DEG, elevation: altitude }, t)
+    const air = airVelocity(r, v, wind), g = gravity(r, ctx.config.j2Enabled)
+    const speed = Math.sqrt(air.x * air.x + air.y * air.y + air.z * air.z)
+    if (speed < 1e-9) {
+      sample.mach = 0
+      acceleration.x = g.x; acceleration.y = g.y; acceleration.z = g.z
+      if (nose) { liftUp.x = nose.x; liftUp.y = nose.y; liftUp.z = nose.z }
+      else { liftUp.x = 0; liftUp.y = 0; liftUp.z = 0 }
+      return
     }
-    const reference = nose ?? up
-    const projection = (reference.x * direction.x + reference.y * direction.y + reference.z * direction.z) /
-      (direction.x * direction.x + direction.y * direction.y + direction.z * direction.z)
-    const liftX = reference.x - direction.x * projection
-    const liftY = reference.y - direction.y * projection
-    const liftZ = reference.z - direction.z * projection
-    const liftLength = Math.sqrt(liftX * liftX + liftY * liftY + liftZ * liftZ)
-    const liftUp = liftLength < 1e-12 ? V.zero() : { x: liftX / liftLength, y: liftY / liftLength, z: liftZ / liftLength }
-    const side = { x: direction.y * liftUp.z - direction.z * liftUp.y,
-      y: direction.z * liftUp.x - direction.x * liftUp.z, z: direction.x * liftUp.y - direction.y * liftUp.x }
-    const qMass = .5 * atmosphere.density * speed * speed / mass
-    const dragAccel = -drag * qMass, liftAccel = lift * qMass
-    const cosBank = Math.cos(bank), sinBank = Math.sin(bank), g = gravity(r, ctx.config.j2Enabled)
-    // 分量计算保留原运算顺序，避免积分的每次求值分配多个临时矢量。
-    return { acceleration: {
-      x: g.x + (direction.x * dragAccel + (liftUp.x * cosBank + side.x * sinBank) * liftAccel),
-      y: g.y + (direction.y * dragAccel + (liftUp.y * cosBank + side.y * sinBank) * liftAccel),
-      z: g.z + (direction.z * dragAccel + (liftUp.z * cosBank + side.z * sinBank) * liftAccel),
-    }, altitude, mach, speed, liftReference: liftUp }
+    const inverseSpeed = 1 / speed, dx = air.x * inverseSpeed, dy = air.y * inverseSpeed, dz = air.z * inverseSpeed
+    const mach = speed / atm.speedOfSound
+    sample.mach = mach
+    sampleAero(belly ? alphaOrOffset : clamp(entryAngleOfAttack(mach) + alphaOrOffset, ALPHA_MIN, 80 * DEG), mach)
+    const nx = nose ? nose.x : radius < 1e-12 ? 0 : rx / radius
+    const ny = nose ? nose.y : radius < 1e-12 ? 0 : ry / radius
+    const nz = nose ? nose.z : radius < 1e-12 ? 0 : rz / radius
+    const projection = (nx * dx + ny * dy + nz * dz) / (dx * dx + dy * dy + dz * dz)
+    const lx = nx - dx * projection, ly = ny - dy * projection, lz = nz - dz * projection
+    const length = Math.sqrt(lx * lx + ly * ly + lz * lz)
+    const ux = length < 1e-12 ? 0 : lx / length, uy = length < 1e-12 ? 0 : ly / length, uz = length < 1e-12 ? 0 : lz / length
+    if (nose) { liftUp.x = ux; liftUp.y = uy; liftUp.z = uz }
+    const qMass = .5 * atm.density * speed * speed / mass
+    const dragAccel = -aero.drag * qMass, liftAccel = aero.lift * qMass
+    let bx = ux, by = uy, bz = uz
+    if (bank !== 0) {
+      const c = Math.cos(bank), s = Math.sin(bank)
+      bx = ux * c + (dy * uz - dz * uy) * s
+      by = uy * c + (dz * ux - dx * uz) * s
+      bz = uz * c + (dx * uy - dy * ux) * s
+    }
+    acceleration.x = g.x + (dx * dragAccel + bx * liftAccel)
+    acceleration.y = g.y + (dy * dragAccel + by * liftAccel)
+    acceleration.z = g.z + (dz * dragAccel + bz * liftAccel)
   }
-  function predict(state: VehicleState, mass: number, bank: number, initialBank = bank, toFlip = true, belly?: { nose: Vec3; bank: number; initialBank?: number; initialAlpha?: number; slew?: number }, flipAltitude = 1000) {
-    if (coefficients.length === 0) refresh(30, actualFlaps)
-    let r = state.r, v = state.v, t = state.t, steps = 0, appliedBank = initialBank
+
+  function predict(
+    state: VehicleState, mass: number, bank: number, initialBank = bank, toFlip = true,
+    belly?: { nose: Vec3; bank: number; initialBank?: number; initialAlpha?: number; slew?: number },
+    flipAltitude = 1000, aoaOffset = entryAlphaOffset, initialAoaOffset = aoaOffset,
+  ) {
+    let { x: rx, y: ry, z: rz } = state.r, { x: vx, y: vy, z: vz } = state.v
+    let t = state.t, steps = 0, appliedBank = initialBank, appliedAoa = initialAoaOffset
+    let handoff = { r: state.r, v: state.v, t }, handoffMach = 3
     const dt = 2
-    let previous = { r, v, t, altitude: altitudeOf(r), mach: Infinity }
-    for (; !belly && steps < 1200; steps++) {
-      appliedBank += clamp(bank - appliedBank, -.3 * DEG * dt, .3 * DEG * dt)
-      const first = evaluate(r, v, t, mass, appliedBank)
-      if (first.mach <= 3 || first.altitude <= 30000) {
-        if (t > previous.t) {
-          const f = Math.min(first.mach <= 3 ? (previous.mach - 3) / (previous.mach - first.mach) : 1,
-            first.altitude <= 30000 ? (previous.altitude - 30000) / (previous.altitude - first.altitude) : 1)
-          r = V.add(previous.r, V.scale(V.sub(r, previous.r), f))
-          v = V.add(previous.v, V.scale(V.sub(v, previous.v), f)); t = previous.t + (t - previous.t) * f
-        }
-        break
-      }
-      const middleV = { x: v.x + first.acceleration.x * (dt / 2), y: v.y + first.acceleration.y * (dt / 2), z: v.z + first.acceleration.z * (dt / 2) }
-      const middle = evaluate({ x: r.x + v.x * (dt / 2), y: r.y + v.y * (dt / 2), z: r.z + v.z * (dt / 2) }, middleV, t + dt / 2, mass, appliedBank)
-      previous = { r, v, t, altitude: first.altitude, mach: first.mach }
-      r = { x: r.x + middleV.x * dt, y: r.y + middleV.y * dt, z: r.z + middleV.z * dt }
-      v = { x: v.x + middle.acceleration.x * dt, y: v.y + middle.acceleration.y * dt, z: v.z + middle.acceleration.z * dt }; t += dt
-    }
-    const handoff = { r, v, t }
-    // 下落段仅用于剩余航程预测，真实作动器执行仍由后续制导负责。
-    if (toFlip && altitudeOf(r) > flipAltitude) {
-      let previousR = r, previousV = v, previousT = t, previousAltitude = altitudeOf(r), bellyNose = belly?.nose
-      let bellyBank = belly?.initialBank ?? belly?.bank ?? 0, bellyAlpha = belly?.initialAlpha ?? targetBellyAlpha
-      const rate = belly?.slew ?? 2 * DEG
-      for (; steps < 1800; steps++) {
-        const first = evaluate(r, v, t, mass, bellyBank, true, bellyNose, bellyAlpha)
-        if (first.altitude <= flipAltitude) {
-          const f = clamp((previousAltitude - flipAltitude) / (previousAltitude - first.altitude), 0, 1)
-          r = V.add(previousR, V.scale(V.sub(r, previousR), f))
-          v = V.add(previousV, V.scale(V.sub(v, previousV), f)); t = previousT + (t - previousT) * f
+    // 两段都用同一个中点积分器。交接保留姿态控制量，事件位置和速度在相邻整步间插值。
+    for (let phase = belly ? 1 : 0; phase < (toFlip ? 2 : 1); phase++) {
+      const inBelly = phase === 1
+      if (inBelly && altitudeOf(handoff.r) <= flipAltitude) break
+      const targetBank = inBelly ? belly?.bank ?? appliedBank : bank
+      const targetAlpha = inBelly ? targetBellyAlpha : aoaOffset
+      const bankRate = inBelly ? belly?.slew ?? DEG : ENTRY_BANK_RATE
+      const alphaRate = inBelly ? bankRate : ENTRY_AOA_RATE
+      let appliedAlpha = inBelly ? belly?.initialAlpha ?? (belly ? targetBellyAlpha :
+        clamp(entryAngleOfAttack(handoffMach) + appliedAoa, ALPHA_MIN, 80 * DEG)) : appliedAoa
+      if (inBelly) appliedBank = belly?.initialBank ?? targetBank
+      let nose = inBelly ? belly?.nose : undefined
+      let prx = rx, pry = ry, prz = rz, pvx = vx, pvy = vy, pvz = vz, pt = t
+      let previousAltitude = 0, previousMach = Infinity, prevRSurf = NaN
+      const limit = inBelly ? 1800 : 1200
+      for (; steps < limit; steps++) {
+        evaluate(rx, ry, rz, vx, vy, vz, t, mass, appliedBank, inBelly, nose, appliedAlpha)
+        const { altitude, mach, radius } = sample
+        if (inBelly ? altitude <= flipAltitude : mach <= 3 || altitude <= 30000) {
+          handoffMach = mach
+          if (t > pt) {
+            const f = inBelly ? clamp((previousAltitude - flipAltitude) / (previousAltitude - altitude), 0, 1)
+              : Math.min(mach <= 3 ? (previousMach - 3) / (previousMach - mach) : 1,
+                altitude <= 30000 ? (previousAltitude - 30000) / (previousAltitude - altitude) : 1)
+            rx = prx + (rx - prx) * f; ry = pry + (ry - pry) * f; rz = prz + (rz - prz) * f
+            vx = pvx + (vx - pvx) * f; vy = pvy + (vy - pvy) * f; vz = pvz + (vz - pvz) * f
+            t = pt + (t - pt) * f
+            if (!inBelly) handoffMach = previousMach + (mach - previousMach) * f
+          }
           break
         }
-        const middleV = { x: v.x + first.acceleration.x * (dt / 2), y: v.y + first.acceleration.y * (dt / 2), z: v.z + first.acceleration.z * (dt / 2) }
-        const middleBank = bellyBank + clamp((belly?.bank ?? 0) - bellyBank, -rate * dt / 2, rate * dt / 2)
-        const middleAlpha = bellyAlpha + clamp(targetBellyAlpha - bellyAlpha, -rate * dt / 2, rate * dt / 2)
-        const middle = evaluate({ x: r.x + v.x * (dt / 2), y: r.y + v.y * (dt / 2), z: r.z + v.z * (dt / 2) }, middleV, t + dt / 2, mass, middleBank, true, belly ? first.liftReference : undefined, middleAlpha)
-        bellyBank += clamp((belly?.bank ?? 0) - bellyBank, -rate * dt, rate * dt)
-        bellyAlpha += clamp(targetBellyAlpha - bellyAlpha, -rate * dt, rate * dt)
-        if (belly) bellyNose = middle.liftReference
-        previousR = r; previousV = v; previousT = t; previousAltitude = first.altitude
-        r = { x: r.x + middleV.x * dt, y: r.y + middleV.y * dt, z: r.z + middleV.z * dt }
-        v = { x: v.x + middle.acceleration.x * dt, y: v.y + middle.acceleration.y * dt, z: v.z + middle.acceleration.z * dt }; t += dt
+        const rSurf = radius - altitude
+        // 亚轨道再入/腹降（速度 ≤ 8 km/s，Δlat ≤ 0.07°）下 1 s 中点按表面半径线性外推误差 < 2 cm，免去步内第二次 Bowring 反三角。
+        const rSurfMid = Number.isNaN(prevRSurf) ? NaN : rSurf + .5 * (rSurf - prevRSurf)
+        prevRSurf = rSurf
+        prx = rx; pry = ry; prz = rz; pvx = vx; pvy = vy; pvz = vz; pt = t
+        previousAltitude = altitude; previousMach = mach
+        const half = dt * .5
+        const mx = vx + acceleration.x * half, my = vy + acceleration.y * half, mz = vz + acceleration.z * half
+        const midBank = appliedBank + clamp(targetBank - appliedBank, -bankRate * half, bankRate * half)
+        const midAlpha = appliedAlpha + clamp(targetAlpha - appliedAlpha, -alphaRate * half, alphaRate * half)
+        evaluate(rx + vx * half, ry + vy * half, rz + vz * half, mx, my, mz,
+          t + half, mass, midBank, inBelly, nose ? liftUp : undefined, midAlpha, rSurfMid)
+        if (nose) nose = liftUp
+        appliedBank += clamp(targetBank - appliedBank, -bankRate * dt, bankRate * dt)
+        appliedAlpha += clamp(targetAlpha - appliedAlpha, -alphaRate * dt, alphaRate * dt)
+        rx += mx * dt; ry += my * dt; rz += mz * dt
+        vx += acceleration.x * dt; vy += acceleration.y * dt; vz += acceleration.z * dt; t += dt
+      }
+      if (!inBelly) {
+        handoff = { r: { x: rx, y: ry, z: rz }, v: { x: vx, y: vy, z: vz }, t }
+        appliedAoa = appliedAlpha
       }
     }
+    const r = { x: rx, y: ry, z: rz }, v = { x: vx, y: vy, z: vz }
     const target = V.add(sitePosition(ctx.targetSite, t), frames.enuVectorToEci(catchDivertPoint(ctx.config.catchDivertOffset), ctx.targetSite, t))
     const up = V.normalize(r), tangent = V.normalize(V.rejectFrom(V.sub(handoff.v, V.cross({ x: 0, y: 0, z: EARTH.rotationRate }, handoff.r)), up))
     const error = V.rejectFrom(V.sub(target, r), up)

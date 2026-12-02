@@ -174,13 +174,17 @@ const CATCH_NOMINAL: Record<(typeof CATCH_ARC_PHASES)[number], number> = {
   CATCH: 496.19,
 }
 
-/** 默认 120 t 飞船真实 EI 全程快照；尚未发生捕获，时间未知。 */
+/**
+ * 默认 120 t 飞船真实 EI 全程快照（`starshipCatchConfig()`，未加风扰）。
+ * 判决 CAUGHT：偏差 0.037 m、竖速 0.73 m/s、横速 0.06 m/s、余料 1.640 t；
+ * 滑车下放 15 s 后于 EI+1101.82 s 停机。
+ */
 const SHIP_NOMINAL: Record<(typeof SHIP_ARC_PHASES)[number], number | null> = {
   HYPERSONIC_ENTRY: 0,
-  BELLY_FLOP: 848.255,
-  LANDING_FLIP: 1036.770,
-  LANDING_BURN: 1041.800,
-  CATCH: null,
+  BELLY_FLOP: 847.59,
+  LANDING_FLIP: 1051.61,
+  LANDING_BURN: 1056.7,
+  CATCH: 1086.82,
 }
 
 /**

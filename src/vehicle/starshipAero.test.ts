@@ -4,6 +4,7 @@ import { STARSHIP_SPEC, starshipCatchConfig } from './starship'
 import { starshipAero, starshipAirAngles, starshipNormalCoefficient } from './aeroModel'
 import { allocateControl, allocateFlaps } from '@/control/allocation'
 import { createActuatorState, updateActuator } from './actuators'
+import { updateFlaps } from './flap'
 import { createSimulation } from '@/sim/simulation'
 import { massProperties } from '@/physics/rigidbody'
 import { aerodynamics } from '@/physics/aerodynamics'
@@ -51,6 +52,76 @@ describe('飞船气动与真实襟翼', () => {
       const ld = V.length(V.sub(force, V.scale(v, -drag))) / drag
       expect(ld).toBeGreaterThanOrEqual(.3)
       expect(ld).toBeLessThanOrEqual(.5)
+    }
+  })
+  it.each([100_000, 120_000, 150_000])('干重 %i kg 的四组 EI 初态得到同一对称配平', dryMass => {
+    const { bodyAirflow, mach, comOffset } = createSimulation({ ...starshipCatchConfig(), dryMass }).derived
+    const aero = (angles: typeof neutral) => starshipAero(STARSHIP_SPEC, bodyAirflow!, mach, 1000, comOffset, angles)
+    const target = V.scale(aero(neutral).bodyMoment, -1)
+    const starts: (typeof neutral)[] = [neutral, [85*DEG,55*DEG,8*DEG,26*DEG], [55*DEG,85*DEG,26*DEG,8*DEG], [0,0,0,0]]
+    const solutions = starts.map(start => {
+      const { angles } = allocateFlaps(STARSHIP_SPEC, target, bodyAirflow!, mach, 1000, comOffset, start)
+      const actual = aero(angles)
+      expect(V.length(actual.moment)).toBeLessThan(.01)
+      expect(Math.abs(actual.forceBody.y)).toBeLessThan(.01)
+      expect(angles[0]).toBeCloseTo(angles[1], 7)
+      expect(angles[2]).toBeCloseTo(angles[3], 7)
+      return angles
+    })
+    for (const angles of solutions) expect(angles).toEqual(solutions[0])
+    expect(Math.min(...solutions[0].map(a => Math.min(a, Math.PI / 2 - a)))).toBeGreaterThan(10 * DEG)
+  })
+  it('连续双步保持从歪斜初态收敛到同一静态配平', () => {
+    const v = flow(70)
+    const target = V.scale(starshipAero(STARSHIP_SPEC, v, 8, 1000, com, neutral).bodyMoment, -1)
+    const trim = allocateFlaps(STARSHIP_SPEC, target, v, 8, 1000, com, neutral)
+    let actual: typeof neutral = [85*DEG,55*DEG,8*DEG,26*DEG]
+    for (let i = 0; i < 1500; i++) {
+      const { flap } = allocateControl({ spec: STARSHIP_SPEC, angularAccelCmd: V.zero(), inertia: V.create(1,1,1),
+        comOffset: com, dynamicPressure: 1000, engineCount: 0, throttle: 0, thrustScale: 1,
+        gridfinDeployRatio: 0, bodyAirflow: v, mach: 8, flapActual: actual, flapDt: .005 })
+      actual = updateFlaps(updateFlaps(actual, flap!, .005, STARSHIP_SPEC), flap!, .005, STARSHIP_SPEC)
+    }
+    const aero = starshipAero(STARSHIP_SPEC, v, 8, 1000, com, actual)
+    expect(V.length(aero.moment)).toBeLessThan(.01)
+    expect(Math.abs(aero.forceBody.y)).toBeLessThan(.01)
+    for (let i = 0; i < 4; i++) expect(Math.abs(actual[i] - trim.angles[i])).toBeLessThan(.01 * DEG)
+  })
+  it('侧滑及非零滚偏力矩镜像时交换左右舵角', () => {
+    const v = { ...flow(70), y: .03 }, mirrored = { ...v, y: -v.y }
+    const target = starshipAero(STARSHIP_SPEC, v, 8, 1000, com, [48*DEG,44*DEG,42*DEG,46*DEG]).flapMoment
+    const other = { x: -target.x, y: target.y, z: -target.z }
+    const a = allocateFlaps(STARSHIP_SPEC, target, v, 8, 1000, com, neutral)
+    const b = allocateFlaps(STARSHIP_SPEC, other, mirrored, 8, 1000, com, neutral)
+    expect(V.length(V.sub(target, starshipAero(STARSHIP_SPEC, v, 8, 1000, com, a.angles).flapMoment))).toBeLessThan(.01)
+    expect(V.length(V.sub(other, starshipAero(STARSHIP_SPEC, mirrored, 8, 1000, com, b.angles).flapMoment))).toBeLessThan(.01)
+    for (let i = 0; i < 4; i++) expect(a.angles[i]).toBeCloseTo(b.angles[i ^ 1], 6)
+  })
+  it.each([25, 20000])('已配平时的次级移动在第一物理步内完成，q=%s Pa', q => {
+    const v = flow(70), actual: typeof neutral = [50*DEG,50*DEG,8*DEG,8*DEG]
+    const aero = (a: typeof neutral) => starshipAero(STARSHIP_SPEC, v, 8, q, com, a)
+    const target = aero(actual).moment
+    const result = allocateControl({ spec: STARSHIP_SPEC, angularAccelCmd: target, inertia: V.create(1,1,1),
+      comOffset: com, dynamicPressure: q, engineCount: 0, throttle: 0, thrustScale: 1,
+      gridfinDeployRatio: 0, bodyAirflow: v, mach: 8, flapActual: actual, flapDt: .005 })
+    const first = updateFlaps(actual, result.flap!, .005, STARSHIP_SPEC)
+    expect(first[2]).toBeGreaterThan(actual[2])
+    expect(first).toEqual(result.flap)
+    expect(updateFlaps(first, result.flap!, .005, STARSHIP_SPEC)).toEqual(first)
+    expect(V.length(V.sub(target, aero(first).moment))).toBeLessThan(.01)
+    expect(result.rcsFiring).toBe(false)
+  })
+  it('零动压保持角度，有限行程把主次两级都限制在硬边界内', () => {
+    const v = flow(70), start: typeof neutral = [0, Math.PI / 2, .1, 1.5]
+    expect(allocateFlaps(STARSHIP_SPEC, V.zero(), v, 8, 0, com, start).angles).toEqual(start)
+    const dt = .005, step = STARSHIP_SPEC.flaps!.rate * dt
+    const target = starshipAero(STARSHIP_SPEC, v, 8, 1000, com, start).flapMoment
+    for (const demand of [target, V.create(1e9,-1e9,1e9)]) {
+      const { angles } = allocateFlaps(STARSHIP_SPEC, demand, v, 8, 1000, com, start, dt)
+      for (let i = 0; i < 4; i++) {
+        expect(angles[i]).toBeGreaterThanOrEqual(Math.max(0, start[i] - step))
+        expect(angles[i]).toBeLessThanOrEqual(Math.min(Math.PI / 2, start[i] + step))
+      }
     }
   })
   it('可达三轴矩回算误差低于 1%，硬边界与作动速率有效', () => {

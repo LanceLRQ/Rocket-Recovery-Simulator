@@ -181,9 +181,13 @@ export function enuVectorToEci(vEnu: Vec3, site: GeodeticSite, t: number): Vec3 
  * 扣除地球自转牵连速度（大气随地球旋转）与风速——气动力算的是相对气流，不是惯性速度。
  */
 export function airRelativeVelocity(rEci: Vec3, vEci: Vec3, windEci: Vec3): Vec3 {
-  const omega: Vec3 = { x: 0, y: 0, z: EARTH.rotationRate }
-  const transportVelocity = V.cross(omega, rEci)
-  return V.sub(V.sub(vEci, transportVelocity), windEci)
+  const w = EARTH.rotationRate
+  // 与 V.sub(V.sub(vEci, V.cross({ x: 0, y: 0, z: w }, rEci)), windEci) 保持 IEEE-754 逐位一致（含 ±0 符号）。
+  return {
+    x: vEci.x - (0 * rEci.z - w * rEci.y) - windEci.x,
+    y: vEci.y - (w * rEci.x - 0 * rEci.z) - windEci.y,
+    z: vEci.z - (0 * rEci.y - 0 * rEci.x) - windEci.z,
+  }
 }
 
 /**

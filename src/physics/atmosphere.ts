@@ -15,35 +15,22 @@ import { ATMOSPHERE, G0 } from '@/core/constants'
 type AtmosphereLayer = (typeof ATMOSPHERE.layers)[number]
 
 /**
- * 几何高度 → 位势高度：H = r₀·Z / (r₀ + Z)。
- * US1976 的分层边界与气压公式都以位势高度为自变量（这样才能把 g 当常数处理），
- * 忽略这一步会让剖面在高层整体错位——位势 71 km 对应几何 71.802 km，
- * 相差约 800 m，足以让再入段密度产生百分之十量级的偏差。
+ * 给定海拔的大气状态（US1976 分层解析式，几何高度转位势高度后查表，0~86 km，以上等温外推）。
+ * 实现要求：0/11/20/32/47/51/71 km 各分层边界处与 US1976 标准表的偏差小于 0.5%。
  */
-function geopotentialAltitude(z: number): number {
+export function atmosphereAt(altitude: number, densityScale = 1): AtmosphereState {
+  // ceiling 是几何高度上界，钳位必须在几何高度域做；分层查表与气压公式
+  // 则要用位势高度（见 geopotentialAltitude 注释），两者不能混用同一个量。
+  const clampedAltitude = Math.min(altitude, ATMOSPHERE.ceiling)
   const r0 = ATMOSPHERE.geopotentialRadius
-  return (r0 * z) / (r0 + z)
-}
-
-/** 找到覆盖给定位势高度的分层（取 baseAltitude ≤ h 的最后一层）。 */
-function layerFor(h: number): AtmosphereLayer {
+  const h = (r0 * clampedAltitude) / (r0 + clampedAltitude)
   const layers = ATMOSPHERE.layers
   let layer: AtmosphereLayer = layers[0]!
-  for (const l of layers) {
+  for (let i = 1; i < layers.length; i++) {
+    const l = layers[i]!
     if (h >= l.baseAltitude) layer = l
     else break
   }
-  return layer
-}
-
-/**
- * 分层气压高度公式。等温层（lapseRate=0）用指数式，非等温层用多方式解。
- * 两者都是静力平衡方程 dP/P = -g0·dh/(R·T) 在各自条件下的解析解。
- */
-function temperatureAndPressure(
-  h: number,
-  layer: AtmosphereLayer,
-): { temperature: number; pressure: number } {
   const dh = h - layer.baseAltitude
   const temperature = layer.baseTemperature + layer.lapseRate * dh
   const pressure =
@@ -51,20 +38,6 @@ function temperatureAndPressure(
       ? layer.basePressure * Math.exp((-G0 * dh) / (ATMOSPHERE.gasConstant * layer.baseTemperature))
       : layer.basePressure *
         Math.pow(temperature / layer.baseTemperature, -G0 / (ATMOSPHERE.gasConstant * layer.lapseRate))
-  return { temperature, pressure }
-}
-
-/**
- * 给定海拔的大气状态。
- * 实现要求：0/11/20/32/47/51/71 km 各分层边界处与 US1976 标准表的偏差小于 0.5%。
- */
-export function atmosphereAt(altitude: number, densityScale = 1): AtmosphereState {
-  // ceiling 是几何高度上界，钳位必须在几何高度域做；分层查表与气压公式
-  // 则要用位势高度（见 geopotentialAltitude 注释），两者不能混用同一个量。
-  const clampedAltitude = Math.min(altitude, ATMOSPHERE.ceiling)
-  const h = geopotentialAltitude(clampedAltitude)
-  const layer = layerFor(h)
-  const { temperature, pressure } = temperatureAndPressure(h, layer)
   let finalPressure = pressure
   const density0 = pressure / (ATMOSPHERE.gasConstant * temperature)
   let density = density0

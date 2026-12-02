@@ -892,35 +892,38 @@ vec3 landPatchSurfaceColor(vec2 worldXZ) {
   // 噪声把多边形直边揉弯。
   vec4 mask = texture2D(uCoastMask, (offset + uCoastMaskHalfSize) / (2.0 * uCoastMaskHalfSize));
   float coastDistM = (mask.r * 255.0 - 128.0) / 127.0 * uCoastMaskRange;
-  coastDistM += (landFbm(worldXZ * uCoastWiggleFrequency) - 0.5) * 2.0 * uCoastWiggleM;
-  bool lagoon = mask.g > 0.5;
-
-  // 水色：外海离岸 2.5 km 内由浅转深，潟湖浅而偏绿褐、很快到底。
-  float depthT = clamp(-coastDistM / (lagoon ? 800.0 : 2500.0), 0.0, 1.0);
-  vec3 water = lagoon
-    ? mix(uLagoonColor * 1.15, uLagoonColor * 0.8, depthT)
-    : mix(uShallowSeaColor, uOceanDeepColor, depthT);
-
-  // 陆地：植被/湿地按地貌尺度噪声混合（色相必须由几十~几百米尺度驱动，低频噪声在
-  // 跟随相机看到的几百米内几乎是常数，会混成整片同一个色）；沙地/裸土斑块由独立的
-  // 公里级噪声决定；临海一条几十米宽的沙滩。
-  float inlandNoise = landFbm(worldXZ * uMidFrequency) * 0.7
-                    + landFbm(worldXZ * uFineFrequency) * 0.3;
-  vec3 land = mix(uVegetationColor, uWetlandColor, landContrast(inlandNoise));
-  float sandPatch = landContrast(landFbm(worldXZ * uCoarseFrequency + 17.0));
-  float beach = 1.0 - smoothstep(25.0, 110.0, coastDistM);
-  land = mix(land, uSandColor, max(beach * 0.85, sandPatch * 0.4));
-
+  if (coastDistM < uCoastWiggleM + 120.0) {
+    coastDistM += (landFbm(worldXZ * uCoastWiggleFrequency) - 0.5) * 2.0 * uCoastWiggleM;
+  }
   // 水陆交界 30 m 内软过渡，避免一条锯齿硬边
   landPatchLandness = smoothstep(-15.0, 15.0, coastDistM);
-  vec3 color = mix(water, land, landPatchLandness);
+  // 陆地的水深权重恒为 0；保留原 mix 的浅水端点，避免驱动重排插值时变一个尾数位。
+  bool lagoon = mask.g > 0.5;
+  vec3 color = lagoon ? uLagoonColor * 1.15 : uShallowSeaColor;
+  if (landPatchLandness < 1.0) {
+    // 外海离岸 2.5 km 内由浅转深，潟湖浅而偏绿褐、很快到底。
+    float depthT = clamp(-coastDistM / (lagoon ? 800.0 : 2500.0), 0.0, 1.0);
+    color = lagoon
+      ? mix(uLagoonColor * 1.15, uLagoonColor * 0.8, depthT)
+      : mix(uShallowSeaColor, uOceanDeepColor, depthT);
+  }
+  if (landPatchLandness > 0.0) {
+    float fineN = landFbm(worldXZ * uFineFrequency);
+    float midN = landFbm(worldXZ * uMidFrequency);
+    float coarseN = landFbm(worldXZ * uCoarseFrequency);
+    float inlandNoise = midN * 0.7 + fineN * 0.3;
+    vec3 land = mix(uVegetationColor, uWetlandColor, landContrast(inlandNoise));
+    float sandPatch = landContrast(landFbm(worldXZ * uCoarseFrequency + 17.0));
+    float beach = 1.0 - smoothstep(25.0, 110.0, coastDistM);
+    land = mix(land, uSandColor, max(beach * 0.85, sandPatch * 0.4));
+    color = mix(color, land, landPatchLandness);
 
-  // 三个尺度的明暗扰动（只作用于陆地，水面另由法线与反射提供变化）。
-  float fineDetail = landContrast(landFbm(worldXZ * uFineFrequency)) - 0.5;
-  float midDetail = landContrast(landFbm(worldXZ * uMidFrequency)) - 0.5;
-  float coarseDetail = landContrast(landFbm(worldXZ * uCoarseFrequency)) - 0.5;
-  float detail = fineDetail * 0.10 + midDetail * 0.14 + coarseDetail * 0.16;
-  color *= 1.0 + detail * landPatchLandness;
+    float fineDetail = landContrast(fineN) - 0.5;
+    float midDetail = landContrast(midN) - 0.5;
+    float coarseDetail = landContrast(coarseN) - 0.5;
+    float detail = fineDetail * 0.10 + midDetail * 0.14 + coarseDetail * 0.16;
+    color *= 1.0 + detail * landPatchLandness;
+  }
 
   // 色块外缘渐隐：陆地向深绿、水域向深海——外面是程序化地球，按各自的类别收口，
   // 不再一律收成一圈海色（西侧大片陆地突然变成一道环形海岸）。
@@ -960,7 +963,11 @@ export function injectLandPatchShaderCode(shader: { vertexShader: string; fragme
     // 水面低粗糙度（随距离抬高，见 ocean.ts）：吃环境贴图得到天空反射与菲涅尔，陆地保持哑光
     .replace(
       '#include <roughnessmap_fragment>',
-      `#include <roughnessmap_fragment>\nroughnessFactor = mix(oceanRoughness(oceanFootprint(vLandWorldPosition)), roughnessFactor, landPatchLandness);`,
+      `#include <roughnessmap_fragment>
+       float waveFootprint = oceanFootprint(vLandWorldPosition);
+       if (landPatchLandness < 1.0) {
+         roughnessFactor = mix(oceanRoughness(waveFootprint), roughnessFactor, landPatchLandness);
+       }`,
     )
     // 逐像素曲率法线 + 水域叠海浪坡度：网格每个三角形跨一公里多，插值法线在低粗糙度
     // 水面上会显出一块块折面高光；直接按"指向曲率中心的反方向"算，任何尺度都光滑。
@@ -1059,7 +1066,9 @@ export function injectSeaPatchShaderCode(shader: { vertexShader: string; fragmen
     // 白沫是哑光的，其余水面按距离给粗糙度（ocean.ts）
     .replace(
       '#include <roughnessmap_fragment>',
-      `#include <roughnessmap_fragment>\nroughnessFactor = mix(oceanRoughness(oceanFootprint(vSeaWorldPosition)), 0.9, seaFoam);`,
+      `#include <roughnessmap_fragment>
+       float waveFootprint = oceanFootprint(vSeaWorldPosition);
+       roughnessFactor = mix(oceanRoughness(waveFootprint), 0.9, seaFoam);`,
     )
     .replace(
       '#include <normal_fragment_begin>',

@@ -39,8 +39,8 @@ export function starshipCatchConfig(): SimConfig {
     payloadMass: 0,
     landingEngineCount: 1,
     entryInterface: {
-      latitude: 38.45808946764046,
-      longitude: -146.28558479477022,
+      latitude: 38.46292536549301,
+      longitude: -146.2938363268238,
       altitude: 120_000,
       speed: 7_800,
       flightPathAngle: -1 * DEG,

@@ -12,6 +12,7 @@ import { EARTH } from '@/core/constants'
 import { Q, V } from '@/core/math'
 import { vehicleSpec } from '@/vehicle/spec'
 import { computeOpenEntry } from './entryGuidance'
+import { createEntryAeroCache } from './entryPredictor'
 import { createClosedEntry } from './entryClosedLoop'
 import { createBellyFlop } from './bellyFlop'
 import { createLandingFlip } from './landingFlip'
@@ -155,9 +156,10 @@ function hotStagingCommand(state: VehicleState, engineCount: number, throttleMin
 }
 
 export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidance {
-  const closedEntry = ctx.config.vehicle === 'STARSHIP' && !openEntry ? createClosedEntry(ctx) : null
+  const aeroCache = ctx.config.vehicle === 'STARSHIP' ? createEntryAeroCache() : undefined
+  const closedEntry = ctx.config.vehicle === 'STARSHIP' && !openEntry ? createClosedEntry(ctx, aeroCache) : null
   const landingFlip = ctx.config.vehicle === 'STARSHIP' ? createLandingFlip(ctx) : null
-  const bellyFlop = ctx.config.vehicle === 'STARSHIP' ? createBellyFlop(ctx, landingFlip!.altitude, landingFlip!.aimOffset) : null
+  const bellyFlop = ctx.config.vehicle === 'STARSHIP' ? createBellyFlop(ctx, landingFlip!.altitude, landingFlip!.aimOffset, aeroCache) : null
   const spec = vehicleSpec(ctx.config.vehicle)
   const hotStaging = ctx.config.vehicle === 'SUPER_HEAVY'
   const ascent = createAscentGuidance(ctx)
@@ -169,13 +171,13 @@ export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidanc
   function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
     if (ctx.config.vehicle === 'STARSHIP') {
       if (state.phase === 'BELLY_FLOP') {
-        const prediction = landingFlip!.updateAltitude(state, derived)
+        const prediction = landingFlip!.updateAltitude(state, derived, !bellyFlop!.isFlipPredictionTick(state.t))
         const cmd = bellyFlop!.compute(state, derived)
         return { ...cmd, debug: { ...cmd.debug, flipPrediction: prediction } }
       }
       return state.phase === 'HYPERSONIC_ENTRY' ? (closedEntry?.compute(state, derived) ?? computeOpenEntry(state, derived))
         : state.phase === 'LANDING_FLIP' || state.phase === 'LANDING_BURN' ? landingFlip!.compute(state, derived)
-        : { ...idleCommand(state.phase, state, '飞船已结束动力下降'), qCmd: state.q }
+        : { phase: state.phase, qCmd: state.q, aCmd: V.zero(), engineCount: 0, throttle: 0, debug: idleDebug('飞船已结束动力下降') }
     }
     switch (state.phase) {
       case 'LIFTOFF':
