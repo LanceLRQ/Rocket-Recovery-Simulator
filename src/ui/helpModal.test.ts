@@ -63,7 +63,7 @@ it.each(['HOME', 'SIMULATION'] as const)('%s 的 ?、Shift+/ 和 F1 可打开或
   ui.setView(view)
   expect(press('?', { shiftKey: true }).defaultPrevented).toBe(true)
   expect(dialog.open).toBe(true)
-  for (const key of [' ', 'ArrowRight', '1', 'r', 'h']) press(key)
+  for (const key of [' ', 'ArrowRight', '1', 'r', 'h', 'c']) press(key)
   expect(callbacks.onTogglePause).not.toHaveBeenCalled()
   expect(callbacks.onStep).not.toHaveBeenCalled()
   expect(callbacks.onCameraChange).not.toHaveBeenCalled()
@@ -77,6 +77,27 @@ it.each(['HOME', 'SIMULATION'] as const)('%s 的 ?、Shift+/ 和 F1 可打开或
   expect(dialog.open).toBe(true)
   press('F1')
   expect(dialog.open).toBe(false)
+})
+
+it('中英文指南列出正反向机位循环与数字直达', async () => {
+  const { dialog } = mount()
+  const { resetLocaleForTests } = await import('@/i18n')
+  onTestFinished(resetLocaleForTests)
+  press('F1')
+  const cameraKeys = () => [...dialog.querySelectorAll('dt > kbd')]
+    .filter(node => ['C', 'Shift+C'].includes(node.textContent!))
+    .map(node => [node.textContent, node.parentElement?.nextElementSibling?.textContent])
+  expect(cameraKeys()).toEqual([
+    ['C', '循环切到下一个机位，倒计时和纯净画面中可用'], ['Shift+C', '循环切到上一个机位'],
+  ])
+  expect(dialog.querySelector('.ui-help-modal__camera-keys')?.textContent).toContain('7 再入')
+
+  dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
+  expect(cameraKeys()).toEqual([
+    ['C', 'Cycle to the next camera, including during the countdown and in Clean View'],
+    ['Shift+C', 'Cycle to the previous camera'],
+  ])
+  expect(dialog.querySelector('.ui-help-modal__camera-keys')?.textContent).toContain('7 Entry')
 })
 
 it('点击遮罩关闭指南，从内容区拖到遮罩时保持打开', () => {

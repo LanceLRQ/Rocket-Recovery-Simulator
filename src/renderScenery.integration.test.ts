@@ -121,6 +121,13 @@ describe('朱雀三号渲染模型', () => {
     const clearance = new THREE.Box3().setFromObject(rocket.object, true).min.y
     expect(boundsOf('zq3-first-stage').max.y - clearance).toBeCloseTo(45.5, 5)
     expect(boundsOf('zq3-upper-stage').max.y - clearance).toBeCloseTo(66.1, 5)
+    const strake = boundsOf('zq3-strake')
+    expect((strake.min.y - clearance) / 45.5).toBeCloseTo(0.15, 2)
+    expect((strake.max.y - clearance) / 45.5).toBeLessThanOrEqual(0.42)
+    const skirt = boundsOf('zq3-heat-skirt')
+    expect(skirt.min.y).toBeGreaterThan(clearance + 1.2)
+    const interstage = boundsOf('zq3-interstage')
+    expect(boundsOf('zq3-grid-fin').getCenter(new THREE.Vector3()).y).toBeCloseTo(interstage.min.y, 0)
 
     const fin = rocket.object.getObjectByName('zq3-grid-fin')!
     const stowedFin = fin.getWorldQuaternion(new THREE.Quaternion())
@@ -155,6 +162,29 @@ describe('朱雀三号渲染模型', () => {
     rocket.update(sim.state, derived, sim.actuator, 0)
     expect(stage.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(separationY, 6)
     expect(boundsOf('zq3-first-stage').min.y).toBeCloseTo(clearance, 6)
+    rocket.dispose()
+  })
+
+  it('两级筒身使用拉丝钢 PBR，整流罩、级间段和尾裙为白色，舵和腿罩为深炭黑', () => {
+    const rocket = createVehicleModel('zhuque3')
+    const materialOf = (name: string) => (rocket.object.getObjectByName(name) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>).material
+    for (const name of ['zq3-core', 'zq3-second-stage']) {
+      const material = materialOf(name)
+      expect(material.metalness).toBeGreaterThanOrEqual(0.86)
+      expect(material.metalness).toBeLessThanOrEqual(0.92)
+      expect(material.roughness).toBeGreaterThanOrEqual(0.24)
+      expect(material.roughness).toBeLessThanOrEqual(0.36)
+      expect(material.envMapIntensity).toBeGreaterThanOrEqual(1.25)
+      expect(material.map?.colorSpace).toBe(THREE.SRGBColorSpace)
+      expect(material.roughnessMap?.colorSpace).toBe(THREE.NoColorSpace)
+      expect(material.normalMap?.colorSpace).toBe(THREE.NoColorSpace)
+    }
+    for (const name of ['zq3-fairing', 'zq3-interstage', 'zq3-heat-skirt']) {
+      expect(materialOf(name).color.getHex()).toBe(0xf1f3f5)
+    }
+    for (const name of ['zq3-grid-fin', 'zq3-leg-fairing']) {
+      expect(materialOf(name).color.getHex()).toBe(0x1c2024)
+    }
     rocket.dispose()
   })
 

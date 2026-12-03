@@ -410,6 +410,8 @@ export interface StainlessSteelOptions {
   /** 纵向焊缝条数（沿 u 均布） */
   seamColumns?: number
   seed?: number
+  /** 亮面钢板的纵向拉丝与较浅的焊道。 */
+  polished?: boolean
 }
 
 /**
@@ -423,10 +425,13 @@ export function stainlessSteelTextures(options: StainlessSteelOptions = {}): Sur
   const rings = options.rings ?? 24
   const seamColumns = options.seamColumns ?? 3
   const seed = options.seed ?? 5
+  const finish = options.polished
+    ? { tone: 0.76, brushU: 3, brushV: 0.12, roughness: 0.86, beadRoughness: 0.08, beadHeight: 0.28 }
+    : { tone: 0.62, brushU: 0.5, brushV: 24, roughness: 0.5, beadRoughness: 0.18, beadHeight: 1 }
   const ringLines = Array.from({ length: rings }, (_, i) => i / rings)
   const columnLines = Array.from({ length: seamColumns }, (_, i) => (i + 0.37) / seamColumns)
   return surfaceTextures(
-    `stainless:${width}x${height}:${rings}:${seamColumns}:${seed}`,
+    `stainless:${width}x${height}:${rings}:${seamColumns}:${seed}:${!!options.polished}`,
     width,
     height,
     () => {
@@ -446,17 +451,16 @@ export function stainlessSteelTextures(options: StainlessSteelOptions = {}): Sur
           const onBead = rowDistance < beadV || colDistance < beadU
           // 回火色：焊缝两侧几个像素内由淡金过渡到淡蓝，越靠焊缝越重
           const heat = Math.max(0, 1 - Math.min(rowDistance / tintV, (colDistance * width) / (tintV * height)))
-          // 拉丝：沿环向（u）的高频细纹，v 方向几乎不变
-          const brush = tileableFbm(u * 0.5, v * 24, 64, 2, seed + ring)
+          const brush = tileableFbm(u * finish.brushU, v * finish.brushV, 64, 2, seed + ring)
           const blotch = tileableFbm(u, v, 3, 3, seed + 3)
           const grain = hash2(x, y, seed + 9)
-          const tone = 0.62 + ringTone + (brush - 0.5) * 0.05 + (blotch - 0.5) * 0.05 + (grain - 0.5) * 0.015
+          const tone = finish.tone + ringTone + (brush - 0.5) * 0.05 + (blotch - 0.5) * 0.05 + (grain - 0.5) * 0.015
           const r = tone + heat * 0.025
           const g = tone + heat * 0.014
           const b = tone + 0.012 - heat * 0.008 + heat * heat * 0.02
           setColor(field, i, r, g, b)
-          field.roughness[i] = Math.min(1, 0.5 + (brush - 0.5) * 0.08 + (blotch - 0.5) * 0.08 + (onBead ? 0.18 : 0) + heat * 0.06)
-          field.heightField[i] = onBead ? 1 : (brush - 0.5) * 0.04
+          field.roughness[i] = Math.min(1, finish.roughness + (brush - 0.5) * 0.08 + (blotch - 0.5) * 0.08 + (onBead ? finish.beadRoughness : 0) + heat * 0.06)
+          field.heightField[i] = onBead ? finish.beadHeight : (brush - 0.5) * 0.04
         }
       }
       return field

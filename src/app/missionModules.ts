@@ -110,7 +110,7 @@ export const MISSION_MODULES = {
       { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
       { title: GUIDANCE_GROUP, fields: [...ASCENT, ...ATTITUDE], advanced: true },
     ],
-    defaultCamera: 'PAD',
+    defaultCamera: 'CHASE',
   }, ['9 台 Merlin 1D', '9 Merlin 1D'], ['液氧 / RP-1', 'LOX / RP-1']),
   SUPER_HEAVY: makeModule({
     vehicle: 'SUPER_HEAVY', title: '超重助推器', code: 'Super Heavy', site: STARBASE,
@@ -132,7 +132,7 @@ export const MISSION_MODULES = {
       { title: ENVIRONMENT_GROUP, fields: ['atmosphereDensityScale', ...ENVIRONMENT] },
       { title: GUIDANCE_GROUP, fields: [...CATCH, ...ATTITUDE], advanced: true },
     ],
-    defaultCamera: 'ENTRY',
+    defaultCamera: 'CHASE',
   }, ['3 台 Raptor + 3 台真空型', '3 Raptor + 3 vacuum Raptor'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
   zhuque3: makeModule({
     vehicle: 'zhuque3', title: '朱雀三号', code: 'Zhuque-3',
@@ -157,7 +157,7 @@ export const MISSION_MODULES = {
       { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
       { title: GUIDANCE_GROUP, fields: [...ASCENT, ...ATTITUDE], advanced: true },
     ],
-    defaultCamera: 'PAD',
+    defaultCamera: 'CHASE',
   }, ['9 台天鹊-12A（TQ-12A）', '9 Tianque-12A (TQ-12A)'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
 } satisfies Record<VehicleId, MissionModule>
 

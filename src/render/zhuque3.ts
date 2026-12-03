@@ -3,18 +3,20 @@ import type { ActuatorState, DerivedState, Phase, VehicleState } from '@/types'
 import { ZHUQUE3_SPEC as spec } from '@/vehicle/zhuque3'
 import { attitudeToThreeQuaternion, enuToThreeVector3 } from './adapters'
 import { bellNozzleGeometry, fairingGeometry, gridFinGeometry, heatShieldGeometry, legPanelGeometry } from './rocketGeometry'
-import { paintSurfaceMap, stainlessSteelTextures } from './textures'
 import type { PlumeProfile, VehicleModel } from './vehicleModel'
+import { createZhuque3Livery } from './zhuque3Livery'
 
 export const ZHUQUE3_LENGTH = spec.totalLength
 /** 视觉净空。发射工位支座、喷管最低点和展开后脚底使用同一模型基准。 */
 export const ZHUQUE3_NOZZLE_CLEARANCE = 1.15
 const RADIUS = spec.diameter / 2
 const STAGE_JOINT_Y = ZHUQUE3_NOZZLE_CLEARANCE + spec.length
-const INTERSTAGE_Y = STAGE_JOINT_Y - 4.15
-const SKIRT_TOP_Y = ZHUQUE3_NOZZLE_CLEARANCE + 3.35
+const INTERSTAGE_Y = STAGE_JOINT_Y - 5.55
+const SKIRT_TOP_Y = ZHUQUE3_NOZZLE_CLEARANCE + 5.25
 const NOZZLE_HEIGHT = 1.36
 const NOZZLE_EXIT_RADIUS = 0.45
+const SKIRT_BASE_Y = ZHUQUE3_NOZZLE_CLEARANCE + NOZZLE_HEIGHT
+const SKIRT_BASE_RADIUS = RADIUS - 0.12
 const LEG_HINGE_X = RADIUS + 0.12
 const LEG_HINGE_Y = ZHUQUE3_NOZZLE_CLEARANCE + 2.9
 const FOOT_RADIUS = 0.46
@@ -55,7 +57,7 @@ export class Zhuque3Model implements VehicleModel {
   private readonly rcs: THREE.Object3D[] = []
   private readonly geometries = new Set<THREE.BufferGeometry>()
   private readonly materials = new Set<THREE.Material>()
-  private readonly textures = new Set<THREE.Texture>()
+  private readonly textures: Set<THREE.Texture>
   private readonly bodyPosition = new THREE.Vector3()
   private readonly legDirection = new THREE.Vector3()
   private readonly legGroundNormal = new THREE.Vector3()
@@ -65,44 +67,20 @@ export class Zhuque3Model implements VehicleModel {
   private readonly separationVelocity = new THREE.Vector3()
   private separationTime: number | null = null
 
-  constructor() {
+  constructor(environment?: THREE.Texture) {
     this.booster.name = 'zq3-first-stage'
     this.upperStage.name = 'zq3-upper-stage'
     this.object.add(this.booster, this.upperStage)
 
-    const brushed = stainlessSteelTextures({ height: 1536, rings: 16, seamColumns: 3, seed: 303 })
-    const livery = paintSurfaceMap(brushed.map, (ctx, width, height) => {
-      ctx.fillStyle = '#1664d8'
-      for (const start of [0.11, 0.87]) ctx.fillRect(0, height * start, width, height * 0.013)
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      for (const u of [0.25, 0.75]) {
-        ctx.save()
-        ctx.translate(u * width, height * 0.42)
-        ctx.rotate(-Math.PI / 2)
-        ctx.font = 'bold 73px Arial, sans-serif'
-        ctx.fillStyle = '#165eb7'
-        ctx.fillText('LANDSPACE', 0, 0)
-        ctx.restore()
-
-        ctx.fillStyle = '#16436c'
-        ctx.font = 'bold 28px "PingFang SC", "Noto Sans SC", sans-serif'
-        ctx.fillText('朱雀三号', u * width, height * 0.65)
-        ctx.font = 'bold 32px Arial, sans-serif'
-        ctx.fillText('ZQ-3', u * width, height * 0.685)
-      }
-    })
-    this.textures.add(brushed.map).add(brushed.roughnessMap).add(livery)
-    if (brushed.normalMap) this.textures.add(brushed.normalMap)
-    const steel = new THREE.MeshStandardMaterial({
-      map: brushed.map, roughnessMap: brushed.roughnessMap, normalMap: brushed.normalMap ?? null,
-      normalScale: new THREE.Vector2(0.48, 0.48), metalness: 0.78, roughness: 1,
-    })
-    const hull = steel.clone()
-    hull.map = livery
-    const dark = new THREE.MeshStandardMaterial({ color: 0x24282c, metalness: 0.32, roughness: 0.81 })
-    const titanium = new THREE.MeshStandardMaterial({ color: 0x646a70, metalness: 0.65, roughness: 0.68 })
-    const bell = new THREE.MeshStandardMaterial({ color: 0x74635d, metalness: 0.68, roughness: 0.68 })
+    const fairingBase = 8.6
+    const boattail = 1.3
+    const fairingBarrel = 6.15
+    const fairingHeight = ZHUQUE3_LENGTH - spec.length - fairingBase
+    const livery = createZhuque3Livery(spec.fairingDiameter!, fairingHeight, boattail, environment)
+    this.textures = livery.textures
+    const dark = new THREE.MeshStandardMaterial({ color: 0x1c2024, metalness: 0.32, roughness: 0.7 })
+    const titanium = new THREE.MeshStandardMaterial({ color: 0x838c95, metalness: 0.72, roughness: 0.43 })
+    const bell = new THREE.MeshStandardMaterial({ color: 0x78736d, metalness: 0.75, roughness: 0.5 })
 
     const add = (parent: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material | THREE.Material[], name = '') => {
       this.geometries.add(geometry)
@@ -118,24 +96,27 @@ export class Zhuque3Model implements VehicleModel {
       return mesh
     }
 
-    cylinder(this.booster, RADIUS, SKIRT_TOP_Y, INTERSTAGE_Y, hull, 'zq3-core')
-    cylinder(this.booster, RADIUS, INTERSTAGE_Y, STAGE_JOINT_Y, dark, 'zq3-interstage')
-    cylinder(this.booster, RADIUS, ZHUQUE3_NOZZLE_CLEARANCE, SKIRT_TOP_Y, dark, 'zq3-heat-skirt')
-    cylinder(this.booster, RADIUS + 0.035, STAGE_JOINT_Y - 0.18, STAGE_JOINT_Y, titanium)
+    cylinder(this.booster, RADIUS, SKIRT_TOP_Y, INTERSTAGE_Y, livery.hull, 'zq3-core')
+    cylinder(this.booster, RADIUS, INTERSTAGE_Y, STAGE_JOINT_Y, livery.interstage, 'zq3-interstage')
+    const skirt = new THREE.CylinderGeometry(RADIUS, SKIRT_BASE_RADIUS, SKIRT_TOP_Y - SKIRT_BASE_Y, 64, 1, true)
+    add(this.booster, skirt, livery.white, 'zq3-heat-skirt').position.y = (SKIRT_TOP_Y + SKIRT_BASE_Y) / 2
+    cylinder(this.booster, SKIRT_BASE_RADIUS + 0.045, SKIRT_BASE_Y, SKIRT_BASE_Y + 0.21, livery.white)
+    cylinder(this.booster, RADIUS + 0.035, STAGE_JOINT_Y - 0.11, STAGE_JOINT_Y, titanium)
     const interstageDeck = add(this.booster, new THREE.CircleGeometry(RADIUS, 64), dark)
     interstageDeck.rotation.x = -Math.PI / 2
     interstageDeck.position.y = STAGE_JOINT_Y - 1.55
 
-    const fairingBase = 11.0
-    const boattail = 1.25
-    const fairingBarrel = 3.75
-    cylinder(this.upperStage, RADIUS, 0, fairingBase, steel, 'zq3-second-stage')
-    const fairing = add(this.upperStage, fairingGeometry({
+    cylinder(this.upperStage, RADIUS, 0, fairingBase, livery.upper, 'zq3-second-stage')
+    const fairingShell = fairingGeometry({
       bodyRadius: RADIUS, fairingRadius: spec.fairingDiameter! / 2, boattailLength: boattail,
-      cylinderLength: fairingBarrel, noseLength: ZHUQUE3_LENGTH - spec.length - fairingBase - boattail - fairingBarrel,
+      cylinderLength: fairingBarrel, noseLength: fairingHeight - boattail - fairingBarrel,
       radialSegments: 64,
-    }), steel, 'zq3-fairing')
-    fairing.position.y = fairingBase
+    })
+    // LatheGeometry 默认按轮廓顶点序号分配 v。按真实高度展开，让国旗与底部肋条落在各自分段。
+    const fairingUv = fairingShell.getAttribute('uv')
+    const fairingPositions = fairingShell.getAttribute('position')
+    for (let i = 0; i < fairingUv.count; i++) fairingUv.setY(i, fairingPositions.getY(i) / fairingHeight)
+    add(this.upperStage, fairingShell, livery.fairing, 'zq3-fairing').position.y = fairingBase
     add(this.upperStage, heatShieldGeometry(RADIUS, [[0, 0]], 1.17), dark)
     // 二级喷管收在对接线内，分离后可从下方看到。
     const upperNozzle = add(this.upperStage, bellNozzleGeometry({ height: 1.5, throatRadius: 0.27, exitRadius: 1.08 }), [titanium, bell])
@@ -146,8 +127,8 @@ export class Zhuque3Model implements VehicleModel {
       const radius = RADIUS * 0.67 * ring.radius
       return [radius * Math.cos(angle), radius * Math.sin(angle)] as const
     }))
-    const deck = add(this.booster, heatShieldGeometry(RADIUS, enginePositions, 0.26), dark, 'zq3-engine-deck')
-    deck.position.y = ZHUQUE3_NOZZLE_CLEARANCE + NOZZLE_HEIGHT
+    const deck = add(this.booster, heatShieldGeometry(SKIRT_BASE_RADIUS, enginePositions, 0.26), dark, 'zq3-engine-deck')
+    deck.position.y = SKIRT_BASE_Y
     const nozzle = bellNozzleGeometry({ height: NOZZLE_HEIGHT, throatRadius: 0.18, exitRadius: NOZZLE_EXIT_RADIUS })
     enginePositions.forEach(([x, z], i) => {
       const pivot = new THREE.Group()
@@ -162,18 +143,26 @@ export class Zhuque3Model implements VehicleModel {
       this.exhaust.push(exit)
     })
 
+    const strakeBottom = ZHUQUE3_NOZZLE_CLEARANCE + spec.length * 0.15
+    const strakeTop = ZHUQUE3_NOZZLE_CLEARANCE + spec.length * 0.38
+    const strakeReach = 1.02
     const strake = new THREE.Shape()
-    strake.moveTo(RADIUS - 0.05, 8.1)
-    strake.quadraticCurveTo(RADIUS + 0.47, 10.5, RADIUS + 0.53, 15.5)
-    strake.lineTo(RADIUS + 0.53, 34.5)
-    strake.quadraticCurveTo(RADIUS + 0.49, 37.3, RADIUS - 0.05, 39.9)
+    strake.moveTo(RADIUS - 0.05, strakeBottom)
+    strake.lineTo(RADIUS + strakeReach, strakeBottom + 1.03)
+    strake.lineTo(RADIUS + strakeReach, strakeTop - 1.0)
+    strake.lineTo(RADIUS - 0.05, strakeTop)
     strake.closePath()
     const strakeGeometry = new THREE.ExtrudeGeometry(strake, { depth: 0.18, bevelThickness: 0.04, bevelSize: 0.035, bevelSegments: 2 })
     strakeGeometry.translate(0, 0, -0.09)
-    for (const angle of [0, Math.PI]) add(this.booster, strakeGeometry, titanium, 'zq3-strake').rotation.y = angle
+    const strakePositions = strakeGeometry.getAttribute('position')
+    const strakeUv = strakeGeometry.getAttribute('uv')
+    for (let i = 0; i < strakeUv.count; i++) {
+      strakeUv.setXY(i, (strakePositions.getX(i) - RADIUS) / strakeReach, (strakePositions.getY(i) - strakeBottom) / (strakeTop - strakeBottom))
+    }
+    for (const angle of [Math.PI / 2, 3 * Math.PI / 2]) add(this.booster, strakeGeometry, livery.strake, 'zq3-strake').rotation.y = angle
 
-    const finSpan = 1.55
-    const finGeometry = gridFinGeometry({ span: finSpan, chord: 1.78, depth: 0.22, cellPitch: 0.24 })
+    const finSpan = 1.8
+    const finGeometry = gridFinGeometry({ span: finSpan, chord: 1.5, depth: 0.22, cellPitch: 0.24 })
     const finVertices = finGeometry.getAttribute('position')
     for (let i = 0; i < finVertices.count; i++) {
       // 先收窄铰链端，再在宽端偏移外缘，形成 P 型局部后掠外框。
@@ -183,30 +172,36 @@ export class Zhuque3Model implements VehicleModel {
       finVertices.setZ(i, finVertices.getZ(i) * (0.57 + 0.43 * shoulder) + 0.27 * sweep - 0.12 * (1 - shoulder))
     }
     finGeometry.computeVertexNormals()
+    finGeometry.rotateZ(Math.PI)
     const finBracket = new THREE.BoxGeometry(0.34, 0.6, 0.79)
     const rcsBlock = new THREE.BoxGeometry(0.15, 0.32, 0.49)
-    const finHeight = STAGE_JOINT_Y - 2.1
+    const finHeight = INTERSTAGE_Y + 0.65
     for (let i = 0; i < spec.gridFin!.count; i++) {
       const radial = new THREE.Group()
       radial.rotation.y = i * Math.PI / 2
       this.booster.add(radial)
-      add(radial, finBracket, titanium).position.set(RADIUS + 0.09, finHeight - 0.17, 0)
+      add(radial, finBracket, titanium).position.set(RADIUS + 0.09, finHeight + 0.16, 0)
       const deployment = new THREE.Group()
       deployment.position.set(RADIUS + 0.16, finHeight, 0)
       radial.add(deployment)
       const deflection = new THREE.Group()
       deflection.position.x = 0.15
       deployment.add(deflection)
-      add(deflection, finGeometry, titanium, 'zq3-grid-fin')
+      add(deflection, finGeometry, dark, 'zq3-grid-fin')
       this.fins.push({ deployment, deflection })
       const port = add(radial, rcsBlock, dark, 'zq3-rcs-port')
       port.position.set(RADIUS + 0.06, finHeight - 1.26, 0.61)
       this.rcs.push(port)
     }
 
-    const legGeometry = legPanelGeometry({
-      length: LEG_LENGTH - 0.15, rootWidth: 1.18, tipWidth: 0.58, rootThickness: 0.44, tipThickness: 0.16,
+    const cover = legPanelGeometry({
+      length: LEG_LENGTH + 0.82, rootWidth: 1.7, tipWidth: 0.16, rootThickness: 0.46, tipThickness: 0.12,
     })
+    cover.translate(-0.12, 1.18, 0)
+    const legGeometry = legPanelGeometry({
+      length: LEG_LENGTH - 0.2, rootWidth: 0.42, tipWidth: 0.27, rootThickness: 0.28, tipThickness: 0.13,
+    })
+    legGeometry.translate(0.08, 0, 0)
     const footGeometry = new THREE.CylinderGeometry(0.36, FOOT_RADIUS, FOOT_HEIGHT, 20)
     footGeometry.translate(0, FOOT_HEIGHT / 2, 0)
     const legHinge = new THREE.BoxGeometry(0.44, 0.78, 0.94)
@@ -221,9 +216,10 @@ export class Zhuque3Model implements VehicleModel {
       add(radial, legHinge, dark)
       const main = new THREE.Group()
       radial.add(main)
-      add(main, legGeometry, titanium, 'zq3-leg-fairing')
+      add(main, cover, dark, 'zq3-leg-fairing')
+      add(main, legGeometry, titanium)
       const foot = add(main, footGeometry, dark, 'zq3-foot')
-      this.legs.push({ radial, main, foot, sleeve: add(radial, sleeve, dark), piston: add(radial, piston, titanium) })
+      this.legs.push({ radial, main, foot, sleeve: add(radial, sleeve, titanium), piston: add(radial, piston, titanium) })
     }
     this.reset()
   }
@@ -233,8 +229,8 @@ export class Zhuque3Model implements VehicleModel {
     this.booster.quaternion.copy(attitudeToThreeQuaternion(derived.pitch, derived.yaw, derived.roll))
     for (const gimbal of this.gimbals) gimbal.rotation.set(actuator.gimbalPitch, 0, actuator.gimbalYaw)
     this.fins.forEach(({ deployment, deflection }, i) => {
-      deployment.rotation.z = -Math.PI / 2 * actuator.gridfinDeployRatio
-      deflection.rotation.y = actuator.gridfinActual[i] ?? 0
+      deployment.rotation.z = Math.PI / 2 * actuator.gridfinDeployRatio
+      deflection.rotation.y = -(actuator.gridfinActual[i] ?? 0)
     })
     this.setLegDeployment(actuator.legDeployRatio, state.phase === 'TOUCHDOWN')
 

@@ -14,7 +14,7 @@ describe('createCameraBar', () => {
     const bar = createCameraBar(vi.fn())
     expect(bar.element.querySelectorAll('.ui-camerabar__button').length).toBe(7)
     expect(bar.element.querySelector('[data-mode="TOWER"]')).not.toBeNull()
-    expect(bar.element.querySelector('[data-mode="ENTRY"]')?.getAttribute('data-hint')).toBe('7')
+    expect(bar.element.querySelector('[data-mode="ENTRY"]')?.getAttribute('aria-keyshortcuts')).toBe('7')
   })
 
   it('点击按键把对应机位回传给 onSelect，且只调用一次', () => {
@@ -43,7 +43,8 @@ describe('createCameraBar', () => {
     const active = bar.element.querySelectorAll('.ui-button--active')
     expect(active.length).toBe(1)
     expect((active[0] as HTMLElement).dataset.mode).toBe('PAD')
-    expect(bar.element.querySelector('.ui-camerabar__trigger')?.textContent).toBe('机位 · 地面 ▾')
+    expect(bar.element.querySelector('.ui-camerabar__trigger')?.textContent).toBe('机位(C) · 地面(3) ▾')
+    expect(bar.element.querySelector('.ui-camerabar__trigger')?.getAttribute('aria-keyshortcuts')).toBe('C Shift+C')
     expect(onSelect).not.toHaveBeenCalled()
   })
 

@@ -105,11 +105,23 @@ uniform vec3 uHorizon;
 uniform vec3 uGround;
 uniform float uHorizonFalloff;
 uniform float uDesaturation;
+uniform bool uSteelReflections;
+uniform vec2 uSunAzimuth;
 void main() {
-  float up = normalize(vDir).y;
+  vec3 direction = normalize(vDir);
+  float up = direction.y;
   vec3 sky = mix(uZenith, uHorizon, pow(1.0 - clamp(up, 0.0, 1.0), uHorizonFalloff));
   sky = mix(sky, vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), uDesaturation);
-  gl_FragColor = vec4(mix(uGround, sky, smoothstep(-0.02, 0.0, up)), 1.0);
+  vec3 environment = mix(uGround, sky, smoothstep(-0.02, 0.0, up));
+  if (uSteelReflections) {
+    // 太阳方向的亮地平线与背光侧的开阔天光在圆筒上形成随视角移动的纵向反光。
+    float sunward = dot(direction.xz, uSunAzimuth) / max(length(direction.xz), 0.0001);
+    float sunGlow = 0.73 * pow(clamp(sunward, 0.0, 1.0), 48.0);
+    float skyGlow = 0.30 * pow(clamp(-sunward, 0.0, 1.0), 12.0);
+    float elevation = up - 0.08;
+    environment += exp(-10.0 * elevation * elevation) * (vec3(1.0, 0.97, 0.92) * sunGlow + vec3(0.81, 0.91, 1.0) * skyGlow);
+  }
+  gl_FragColor = vec4(environment, 1.0);
 }
 `
 
@@ -121,7 +133,7 @@ void main() {
  * 天空配色常量是 sRGB 显示值，这里经 Color 的 SRGBColorSpace 入口转成线性
  * （与 sky.ts 片元末尾的解码同一回事）。
  */
-function createEnvironmentTarget(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
+function createEnvironmentTarget(renderer: THREE.WebGLRenderer, steelReflections = false): THREE.WebGLRenderTarget {
   const zenith = skyColorAtAltitude(0, 1)
   const horizon = skyColorAtAltitude(0, 0)
   const geometry = new THREE.SphereGeometry(10, 64, 32)
@@ -136,6 +148,8 @@ function createEnvironmentTarget(renderer: THREE.WebGLRenderer): THREE.WebGLRend
       uGround: { value: ENVIRONMENT_GROUND_COLOR },
       uHorizonFalloff: { value: HORIZON_FALLOFF_EXPONENT },
       uDesaturation: { value: ENVIRONMENT_SKY_DESATURATION },
+      uSteelReflections: { value: steelReflections },
+      uSunAzimuth: { value: new THREE.Vector2(SUN_DIRECTION.x, SUN_DIRECTION.z).normalize() },
     },
   })
   const envScene = new THREE.Scene()
@@ -155,6 +169,7 @@ export interface SceneContext {
   sun: THREE.DirectionalLight
   /** 每个视口渲染前调用，把太阳阴影相机对准焦点（见 shadowRig.ts）。 */
   shadowRig: ShadowRig
+  steelEnvironment(): THREE.Texture
   setNightMode(night: boolean): void
   setQuality(quality: RenderQuality): void
   resize(width: number, height: number): void
@@ -208,6 +223,11 @@ export function createSceneContext(container: HTMLElement): SceneContext {
   const environmentTarget = createEnvironmentTarget(renderer)
   scene.environment = environmentTarget.texture
   scene.environmentIntensity = ENVIRONMENT_INTENSITY
+  let steelEnvironmentTarget: THREE.WebGLRenderTarget | undefined
+
+  function steelEnvironment(): THREE.Texture {
+    return (steelEnvironmentTarget ??= createEnvironmentTarget(renderer, true)).texture
+  }
 
   function setNightMode(night: boolean): void {
     sun.color.copy(night ? NIGHT.moonColor : SUN_COLOR)
@@ -232,11 +252,12 @@ export function createSceneContext(container: HTMLElement): SceneContext {
     scene.remove(sun, sun.target, fill)
     scene.environment = null
     environmentTarget.dispose()
+    steelEnvironmentTarget?.dispose()
     renderer.dispose()
     if (renderer.domElement.parentElement === container) {
       container.removeChild(renderer.domElement)
     }
   }
 
-  return { scene, renderer, sun, shadowRig, setNightMode, setQuality, resize, dispose }
+  return { scene, renderer, sun, shadowRig, steelEnvironment, setNightMode, setQuality, resize, dispose }
 }

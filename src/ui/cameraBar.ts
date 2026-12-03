@@ -14,7 +14,7 @@ export interface CameraBarPanel {
   setMode(mode: CameraMode): void
 }
 
-/** 机位按键顺序与文案；hint 对应 ui/index.ts 的数字快捷键。 */
+/** 下拉文案、数字直达与 C 键循环共用此顺序。 */
 export const CAMERA_BUTTONS: ReadonlyArray<{ mode: Exclude<CameraMode, 'SHOWCASE'>; label: BilingualText; hint: string }> = [
   { mode: 'CHASE', label: ['跟随', 'Chase'], hint: '1' },
   { mode: 'ONBOARD', label: ['箭载', 'Onboard'], hint: '2' },
@@ -30,14 +30,14 @@ export function createCameraBar(onSelect: (mode: CameraMode) => void): CameraBar
   const element = el('div', 'ui-camerabar')
   const menu = el('details', 'ui-popover ui-camerabar__menu')
   const trigger = el('summary', 'ui-button ui-camerabar__trigger')
+  trigger.setAttribute('aria-keyshortcuts', 'C Shift+C')
   const options = el('div', 'ui-popover__options ui-camerabar__options')
 
   const buttons = new Map<CameraMode, HTMLButtonElement>()
 
   for (const { mode, label, hint } of CAMERA_BUTTONS) {
-    const button = el('button', 'ui-button ui-camerabar__button', label)
+    const button = el('button', 'ui-button ui-camerabar__button', [`${label[0]}(${hint})`, `${label[1]}(${hint})`])
     button.type = 'button'
-    button.dataset.hint = hint
     button.setAttribute('aria-keyshortcuts', hint)
     button.dataset.mode = mode
     button.addEventListener('click', () => {
@@ -57,7 +57,7 @@ export function createCameraBar(onSelect: (mode: CameraMode) => void): CameraBar
       button.setAttribute('aria-pressed', String(m === mode))
     }
     const selected = buttons.get(mode)
-    const label = bi('机位', 'Cam')
+    const label = bi('机位(C)', 'Cam(C)')
     trigger.textContent = selected ? `${label} · ${selected.textContent} ▾` : `${label} ▾`
   }
 

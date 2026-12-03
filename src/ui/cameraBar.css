@@ -1,17 +1,3 @@
 .ui-camerabar__options {
   min-width: 110px;
 }
-
-.ui-root .ui-camerabar__button[data-hint] {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.ui-root .ui-camerabar__button[data-hint]::after {
-  position: static;
-  padding: 0;
-  background: none;
-  color: inherit;
-}

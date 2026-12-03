@@ -29,6 +29,10 @@ export function createHelpModal() {
           <dt><kbd>R</kbd></dt><dd>${bi('重置本次飞行', 'Reset the current flight')}</dd>
         </dl>
         <h4>${bi('机位切换', 'Cameras')}</h4>
+        <dl class="ui-help-modal__keys">
+          <dt><kbd>C</kbd></dt><dd>${bi('循环切到下一个机位，倒计时和纯净画面中可用', 'Cycle to the next camera, including during the countdown and in Clean View')}</dd>
+          <dt><kbd>Shift+C</kbd></dt><dd>${bi('循环切到上一个机位', 'Cycle to the previous camera')}</dd>
+        </dl>
         <p class="ui-help-modal__camera-keys">
           ${CAMERA_BUTTONS.map(({ label, hint }) => `<span><kbd>${hint}</kbd> ${bi(...label)}</span>`).join('')}
         </p>

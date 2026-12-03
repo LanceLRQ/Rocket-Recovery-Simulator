@@ -219,7 +219,10 @@ it('大厅与模拟器即时切换语言，保留整备输入、打开的指南�
   expect(find('.ui-top__return').textContent).toBe('← Lobby')
   expect(find('.ui-statusbar__phase').textContent).toContain('Gravity Turn')
   expect(play.textContent).toBe('▶ Resume')
-  expect(find('.ui-camerabar').textContent).toContain('Orbit')
+  expect(find('.ui-camerabar__trigger').textContent).toBe('Cam(C) · Orbit(4) ▾')
+  expect([...container.querySelectorAll('.ui-camerabar__button')].map(node => node.textContent)).toEqual([
+    'Chase(1)', 'Onboard(2)', 'Pad(3)', 'Orbit(4)', 'Split(5)', 'Tower(6)', 'Entry(7)',
+  ])
   expect(find('[role="tab"]').textContent).toBe('01 Propulsion')
   expect(find('.ui-enginediagram').textContent).toContain('Total Thrust')
   const helpButton = find<HTMLButtonElement>('.ui-top__help')
@@ -237,7 +240,10 @@ it('大厅与模拟器即时切换语言，保留整备输入、打开的指南�
   topToggle.click()
   expect(find('.ui-statusbar__phase').textContent).toContain('重力转弯')
   expect(play.textContent).toBe('▶ 继续')
-  expect(find('.ui-camerabar').textContent).toContain('环绕')
+  expect(find('.ui-camerabar__trigger').textContent).toBe('机位(C) · 环绕(4) ▾')
+  expect([...container.querySelectorAll('.ui-camerabar__button')].map(node => node.textContent)).toEqual([
+    '跟随(1)', '箭载(2)', '地面(3)', '环绕(4)', '分屏(5)', '塔顶(6)', '再入(7)',
+  ])
   expect(find('[role="tab"]').textContent).toBe('01 动力与燃料')
   expect(callbacks.onCameraChange).not.toHaveBeenCalled()
   expect(callbacks.onTogglePause).not.toHaveBeenCalled()
@@ -398,7 +404,7 @@ describe('HUD 显隐与快捷键', () => {
 
   it.each(['.ui-controlbar__scale-menu', '.ui-camerabar__menu', '.ui-top__tools'])(
     '%s 支持点击外部和 Esc 收起，Esc 将焦点还给入口', selector => {
-      const { root, press, ui } = mountHud()
+      const { root, press, ui, callbacks } = mountHud()
       const popover = root.querySelector<HTMLDetailsElement>(selector)!
       const trigger = popover.querySelector('summary')!
       trigger.click()
@@ -408,6 +414,10 @@ describe('HUD 显隐与快捷键', () => {
 
       trigger.click()
       popover.querySelector<HTMLButtonElement>('button:not([hidden])')!.focus()
+      press('c')
+      press('C', { shiftKey: true })
+      press('3')
+      expect(callbacks.onCameraChange).not.toHaveBeenCalled()
       press('Escape')
       expect(popover.open).toBe(false)
       expect(document.activeElement).toBe(trigger)
@@ -461,11 +471,12 @@ describe('HUD 显隐与快捷键', () => {
     const field = root.appendChild(document.createElement(tag))
     field.focus()
     expect(document.activeElement).toBe(field)
-    for (const key of ['h', 'G', 'b', 'S', 'e', 'T', 'r', 'L']) press(key)
+    for (const key of ['h', 'G', 'b', 'S', 'e', 'T', 'r', 'L', 'c', '4']) press(key)
     expect(menu.querySelectorAll('input:checked')).toHaveLength(6)
     expect(root.querySelector<HTMLElement>('.ui-top')?.hidden).toBe(false)
     expect(root.querySelector('.ui-decisionlog-modal--open')).toBeNull()
     expect(callbacks.onReset).not.toHaveBeenCalled()
+    expect(callbacks.onCameraChange).not.toHaveBeenCalled()
   })
 
   it('纯净画面期间仍支持飞行控制与全部七个机位', () => {
@@ -475,12 +486,29 @@ describe('HUD 显隐与快捷键', () => {
     press('ArrowRight')
     press('R')
     for (const key of '1234567') press(key)
+    press('c')
+    press('C', { shiftKey: true })
     expect(callbacks.onTogglePause).toHaveBeenCalledOnce()
     expect(callbacks.onStep).toHaveBeenCalledOnce()
     expect(callbacks.onReset).toHaveBeenCalledOnce()
     expect(vi.mocked(callbacks.onCameraChange).mock.calls).toEqual([
       ['CHASE'], ['ONBOARD'], ['PAD'], ['ORBIT'], ['SPLIT'], ['TOWER'], ['ENTRY'],
+      ['CHASE'], ['ENTRY'],
     ])
+  })
+
+  it('C 从当前机位循环切换，忽略长按、输入法和组合键', () => {
+    const { root, press, callbacks, ui } = mountHud()
+    ui.setCameraMode('PAD')
+    press('c', { metaKey: true })
+    press('c', { isComposing: true })
+    press('c', { repeat: true })
+    expect(callbacks.onCameraChange).not.toHaveBeenCalled()
+
+    press('c')
+    expect(callbacks.onCameraChange).toHaveBeenCalledExactlyOnceWith('ORBIT')
+    expect(root.querySelector<HTMLSelectElement>('.ui-paramEditor__cameraSelect')?.value).toBe('ORBIT')
+    expect(root.querySelector('.ui-camerabar__trigger')?.textContent).toBe('机位(C) · 环绕(4) ▾')
   })
 })
 
@@ -744,6 +772,7 @@ describe('createUi · 决策日志弹层', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r' }))
     window.dispatchEvent(new KeyboardEvent('keydown', { key: '3' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c' }))
 
     expect(callbacks.onTogglePause).not.toHaveBeenCalled()
     expect(callbacks.onReset).not.toHaveBeenCalled()

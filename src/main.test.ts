@@ -127,7 +127,7 @@ it('大厅待机，启动自动建压；地面倒计时按墙钟，节点闹钟�
   get<HTMLButtonElement>('.lobby-launch').click()
   expect(get('.ui-root').dataset.view).toBe('SIMULATION')
   expect(location.hash).toBe('#sim/F9_RTLS')
-  expect(preview.transitionFromShowcaseTo).toHaveBeenLastCalledWith('PAD')
+  expect(preview.transitionFromShowcaseTo).toHaveBeenLastCalledWith('CHASE')
   renderFrame()
   const clock = get('.ui-arc__clock-time')
   const countdown = get('.ui-countdown')
@@ -225,7 +225,7 @@ it('星舰自动执行 3 秒再入接入倒计时，跳过与返回都能结束�
     vehicle: 'STARSHIP', entryInterface: expect.objectContaining({ altitude: 123_000 }), initialPropellantMass: 18_000,
   }))
   get<HTMLButtonElement>('.lobby-launch').click()
-  expect(preview.transitionFromShowcaseTo).toHaveBeenLastCalledWith('ENTRY')
+  expect(preview.transitionFromShowcaseTo).toHaveBeenLastCalledWith('CHASE')
   const [initial, , actuator, remaining] = renderFrame()
   expect(initial.phase).toBe('HYPERSONIC_ENTRY')
   expect(remaining).toBe(3)
@@ -441,7 +441,28 @@ it('减少动态效果时跳过镜头推进，仿真仍自动倒计时', async (
   viewport.dispatchEvent(new PointerEvent('pointermove', { clientX: 960, clientY: 180 }))
   expect(preview.setShowcaseParallax).not.toHaveBeenCalled()
   get<HTMLButtonElement>('.lobby-launch').click()
-  expect(preview.setCameraMode).toHaveBeenLastCalledWith('PAD')
+  expect(preview.setCameraMode).toHaveBeenLastCalledWith('CHASE')
   expect(preview.transitionFromShowcaseTo).not.toHaveBeenCalled()
+  expect(renderFrame()[3]).toBe(5)
+})
+
+it('大厅按 C 不切机位，进入倒计时后 C 与 Shift+C 在纯净画面同样生效', async () => {
+  await import('./main')
+  const press = (key: string, shiftKey = false) => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true }))
+  }
+  press('c')
+  expect(preview.setCameraMode).toHaveBeenLastCalledWith('SHOWCASE')
+
+  get<HTMLButtonElement>('.lobby-launch').click()
+  expect(renderFrame()[3]).toBe(5)
+  press('c')
+  expect(preview.setCameraMode).toHaveBeenLastCalledWith('ONBOARD')
+  expect(get('.ui-camerabar__trigger').textContent).toBe('机位(C) · 箭载(2) ▾')
+
+  press('h')
+  expect(get('.ui-root').dataset.cleanHud).toBe('true')
+  press('C', true)
+  expect(preview.setCameraMode).toHaveBeenLastCalledWith('CHASE')
   expect(renderFrame()[3]).toBe(5)
 })

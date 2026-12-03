@@ -34,7 +34,7 @@ import { createDrawer } from './drawer'
 import type { AlarmCallbacks } from './alarmPanel'
 import type { MonteCarloCallbacks } from './monteCarloPanel'
 import { createBackdrop } from './backdrop'
-import { createCameraBar } from './cameraBar'
+import { CAMERA_BUTTONS, createCameraBar } from './cameraBar'
 import { createDecisionLogModal, EXPORT_DEFS, type ExportKind } from './decisionLogModal'
 import { createHelpModal } from './helpModal'
 import { createDisclaimerModal } from './disclaimerModal'
@@ -389,7 +389,7 @@ export function createUi(
   document.addEventListener('click', closeOutsideMenus)
 
   /**
-   * 广播层按键组点击 / 数字快捷键触发：更新按键组高亮、把抽屉里下拉的显示值
+   * 广播层按键组点击 / 机位快捷键触发：更新按键组高亮、把抽屉里下拉的显示值
    * 也带过去，再转发给装配层。
    *
    * 下拉挂在抽屉里的参数编辑器实例上，由 DrawerPanel.setCameraMode 透传过去
@@ -415,16 +415,6 @@ export function createUi(
     cameraMode = mode
     cameraBar.setMode(mode)
     callbacks.onCameraChange(mode)
-  }
-
-  const CAMERA_KEY_MODES: Readonly<Record<string, CameraMode>> = {
-    '1': 'CHASE',
-    '2': 'ONBOARD',
-    '3': 'PAD',
-    '4': 'ORBIT',
-    '5': 'SPLIT',
-    '6': 'TOWER',
-    '7': 'ENTRY',
   }
 
   // ---- 转播带：飞行仪表、事件轴、遥测表 ----
@@ -633,8 +623,18 @@ export function createUi(
         if (!hud.clean) decisionLogModal.open()
         break
       default: {
-        const cameraKeyMode = CAMERA_KEY_MODES[event.key]
-        if (cameraKeyMode) selectCameraModeFromBar(cameraKeyMode)
+        const directMode = CAMERA_BUTTONS.find(({ hint }) => hint === event.key)?.mode
+        const cycle = (event.key === 'c' || event.key === 'C') && !event.repeat
+        if ((!directMode && !cycle) || menus.some(menu => menu.open)) break
+        event.preventDefault()
+        if (directMode) {
+          selectCameraModeFromBar(directMode)
+        } else {
+          const current = Math.max(0, CAMERA_BUTTONS.findIndex(({ mode }) => mode === cameraMode))
+          const count = CAMERA_BUTTONS.length
+          const next = (current + (event.shiftKey ? -1 : 1) + count) % count
+          selectCameraModeFromBar(CAMERA_BUTTONS[next]!.mode)
+        }
         break
       }
     }

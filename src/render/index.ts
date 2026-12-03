@@ -77,7 +77,7 @@ const SHOWCASE_SPANS: Record<RenderVehicle, number> = {
   zhuque3: ZHUQUE3_LENGTH,
 }
 
-export function createVehicleModel(vehicle: RenderVehicle): VehicleModel {
+export function createVehicleModel(vehicle: RenderVehicle, steelEnvironment?: THREE.Texture): VehicleModel {
   switch (vehicle) {
     case 'FALCON9':
       return new RocketModel()
@@ -86,7 +86,7 @@ export function createVehicleModel(vehicle: RenderVehicle): VehicleModel {
     case 'STARSHIP':
       return new StarshipModel()
     case 'zhuque3':
-      return new Zhuque3Model()
+      return new Zhuque3Model(steelEnvironment)
   }
 }
 
@@ -103,9 +103,11 @@ function towerCameraPosition(setup: RenderSetup, padPosition: THREE.Vector3): TH
 export function createRenderer(container: HTMLElement, config: SimConfig, options: RendererOptions = {}): Renderer {
   const sceneContext = createSceneContext(container)
   const setupFor = (c: SimConfig): RenderSetup => options.setup ?? renderSetupFor(c)
+  const makeRocket = (vehicle: RenderVehicle) =>
+    createVehicleModel(vehicle, vehicle === 'zhuque3' ? sceneContext.steelEnvironment() : undefined)
   let setup = setupFor(config)
   // 箭体与尾焰随箭型重建（见 applyConfig），布景随场站 / 回收剖面重建，故都不用 const
-  let rocket = createVehicleModel(setup.vehicle)
+  let rocket = makeRocket(setup.vehicle)
   let plume = new PlumeSystem(rocket)
   let world = new WorldScenery({ ...config, site: setup.site, vehicle: options.setup?.vehicle ?? config.vehicle })
   const trail = new TrajectoryTrail((x, z) => world.surfaceHeightAt(x, z))
@@ -382,7 +384,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     floatingOrigin.root.remove(rocket.object)
     plume.dispose()
     rocket.dispose()
-    rocket = createVehicleModel(vehicle)
+    rocket = makeRocket(vehicle)
     plume = new PlumeSystem(rocket)
     cameraTarget.onboardLocalOffset = rocket.getOnboardCameraOffset()
     cameraTarget.onboardLocalAim = rocket.getOnboardCameraAim()
