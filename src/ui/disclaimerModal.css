@@ -1,0 +1,19 @@
+.ui-disclaimer-modal { --info-modal-width: 680px; }
+
+.ui-disclaimer-modal .ui-info-modal__body {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.ui-disclaimer-modal__models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink);
+}
+
+.ui-disclaimer-modal__sources { margin: 0; padding-inline-start: 1.4em; }
+.ui-disclaimer-modal__sources li + li { margin-top: 6px; }

@@ -20,6 +20,7 @@
 
 import type { FlightEvent, Phase, RecoveryMode, VehicleId } from '@/types'
 import { MISSION_MILESTONE_TIMES } from '@/core/missionMilestones'
+import { bi } from '@/i18n'
 import { missionOf } from '@/vehicle/missions'
 
 /**
@@ -102,6 +103,16 @@ const ARC_LABELS: Record<ArcPhase, string> = {
   CATCH: 'CATCH',
 }
 
+const ZQ3_ARC_LABELS: Partial<Record<ArcPhase, string>> = {
+  LIFTOFF: '起飞',
+  MECO: '主机关机',
+  BOOSTBACK: '返场点火',
+  ENTRY_BURN: '再入点火',
+  AERO_DESCENT: '气动下降',
+  LANDING_BURN: '着陆点火',
+  TOUCHDOWN: '触地',
+}
+
 /**
  * 「标称表未过期」回归测试的容差 (s)。理由见 nominalTimeline.test.ts 里对应
  * 用例的注释：仿真是确定性的，这里防的是"整定漂移几十秒但表没更新"，不是
@@ -144,7 +155,7 @@ export function mergeTimeline(
     const actualT = actualByPhase.get(phase)
     return {
       phase,
-      label: ARC_LABELS[phase],
+      label: vehicle === 'zhuque3' ? bi(ZQ3_ARC_LABELS[phase] ?? ARC_LABELS[phase], ARC_LABELS[phase]) : ARC_LABELS[phase],
       t: actualT ?? nominal[phase] ?? null,
       actual: actualT !== undefined,
     }

@@ -275,6 +275,63 @@ it('Hash 直达与前后导航恢复剖面，打开打靶时保持待机', async
   expect(renderFrame(3000)[0].t).toBe(0)
 })
 
+it('直选朱雀场坪同步展台和参数，切换语言保留同一剖面与展台', async () => {
+  await import('./main')
+  const { resetLocaleForTests } = await import('@/i18n')
+  onTestFinished(resetLocaleForTests)
+  const site = get('.lobby-site')
+  const language = get<HTMLButtonElement>('.home-lobby .ui-lang-toggle')
+  expect(site.textContent).toContain('卡纳维拉尔角')
+  language.click()
+  expect(site.textContent).toContain('Cape Canaveral')
+  get<HTMLButtonElement>('[data-vehicle="SUPER_HEAVY"]').click()
+  expect(site.textContent).toContain('Boca Chica')
+  language.click()
+  expect(site.textContent).toContain('博卡奇卡')
+
+  const minqin = get<HTMLButtonElement>('.lobby-dock [data-profile="ZQ3_DOWNRANGE"]')
+  expect(minqin).not.toBeNull()
+  minqin.click()
+  const target = get('.lobby-placement')
+  expect(location.hash).toBe('#home/ZQ3_DOWNRANGE')
+  expect(preview.applyConfig).toHaveBeenLastCalledWith(expect.objectContaining({
+    vehicle: 'zhuque3', launchSite: expect.objectContaining({ name: 'LC-96B', biome: 'gobi_desert' }),
+    targetSite: expect.objectContaining({ name: '民勤着陆坪', padShape: 'square' }),
+  }))
+  expect(preview.setCameraMode).toHaveBeenLastCalledWith('SHOWCASE')
+  expect(site.textContent).toContain('酒泉 LC-96B')
+  expect(target.textContent).toContain('民勤')
+  const configUpdates = preview.applyConfig.mock.calls.length
+
+  language.click()
+  expect(site.textContent).toContain('Jiuquan LC-96B')
+  expect(target.textContent).toContain('Minqin')
+  expect(minqin.textContent).toBe('Minqin Downrange')
+  expect(minqin.getAttribute('aria-pressed')).toBe('true')
+  expect(preview.applyConfig).toHaveBeenCalledTimes(configUpdates)
+
+  get<HTMLButtonElement>('.lobby-dock [data-profile="ZQ3_RTLS"]').click()
+  expect(location.hash).toBe('#home/ZQ3_RTLS')
+  expect(preview.applyConfig).toHaveBeenLastCalledWith(expect.objectContaining({
+    vehicle: 'zhuque3', targetSite: expect.objectContaining({ name: '酒泉返场坪', padHalfSize: 30 }),
+  }))
+  expect(target.textContent).toContain('Jiuquan RTLS')
+  language.click()
+  expect(target.textContent).toContain('酒泉')
+  expect(get('[data-mission="ZQ3_RTLS"]').getAttribute('aria-pressed')).toBe('true')
+
+  get<HTMLButtonElement>('.lobby-launch').click()
+  renderFrame()
+  const recovery = get('.ui-statusbar__recovery')
+  const milestones = () => [...document.querySelectorAll('.ui-arc__label')].map(node => node.textContent)
+  expect(location.hash).toBe('#sim/ZQ3_RTLS')
+  expect(recovery.textContent).toBe('酒泉返场回收')
+  expect(milestones()).toContain('返场点火')
+  get<HTMLButtonElement>('.ui-top .ui-lang-toggle').click()
+  expect(recovery.textContent).toBe('Jiuquan RTLS')
+  expect(milestones()).toContain('BOOSTBACK')
+})
+
 it('显示驳船迭代进度，离开大厅后取消任务并丢弃迟到的结果', async () => {
   history.replaceState(null, '', '#home/F9_ASDS')
   let resolve!: (value: unknown) => void

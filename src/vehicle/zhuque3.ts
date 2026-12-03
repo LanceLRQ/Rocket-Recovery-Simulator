@@ -4,6 +4,7 @@ import { defaultSimConfig } from './falcon9'
 import type { VehicleSpec } from './spec'
 
 const TQ12A_NOZZLES = [0, 1, 2, 3, 4, 5, 6, 7, 8]
+const TQ12A_GIMBALLED_NOZZLES = [0, 1, 3, 5, 7]
 const TQ12A_RECOVERY_NOZZLES = [0, 1, 5] // 中心机与一对对称的可摆动外圈机
 
 export const ZHUQUE3_SPEC: VehicleSpec = {
@@ -19,7 +20,8 @@ export const ZHUQUE3_SPEC: VehicleSpec = {
 
   engine: {
     count: 9,
-    gimballedCount: 5,
+    gimballedCount: TQ12A_GIMBALLED_NOZZLES.length,
+    gimballedNozzles: TQ12A_GIMBALLED_NOZZLES,
     thrustSeaLevel: 846_000,
     thrustVacuum: 960_000,
     ispSeaLevel: 293,

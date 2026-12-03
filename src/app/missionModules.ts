@@ -1,7 +1,7 @@
 import { SITES } from '@/core/constants'
 import { DEG } from '@/core/math'
 import { JIUQUAN_LC96B } from '@/core/sites'
-import { bi, type BilingualText } from '@/i18n'
+import { bi, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
 import type { CameraMode } from '@/render'
 import type { MissionId, SimConfig, VehicleId } from '@/types'
 import { missionOf } from '@/vehicle/missions'
@@ -24,6 +24,7 @@ const DIRECTIONS: readonly BilingualText[] = [
 interface MissionProfile {
   id: MissionId
   label: string
+  cardLabel: string
   recovery: string
   target: string
   extraFields?: readonly FieldId[]
@@ -43,9 +44,9 @@ interface MissionModule {
 }
 
 type MissionDefinition = Omit<MissionModule, 'specs' | 'badge' | 'site' | 'profiles' | 'parameterGroups'> & {
-  site: Omit<MissionModule['site'], 'description'> & { description: BilingualText }
-  profiles: readonly (Omit<MissionProfile, 'label' | 'recovery' | 'target'> & {
-    label: BilingualText; recovery: BilingualText; target: BilingualText
+  site: Omit<MissionModule['site'], 'name' | 'description'> & { name: BilingualText; description: BilingualText }
+  profiles: readonly (Omit<MissionProfile, 'label' | 'cardLabel' | 'recovery' | 'target'> & {
+    label: BilingualText; cardLabel?: BilingualText; recovery: BilingualText; target: BilingualText
   })[]
   parameterGroups: readonly { title: BilingualText; fields: readonly FieldId[]; advanced?: boolean }[]
 }
@@ -62,9 +63,12 @@ function makeModule(
   return {
     ...metadata,
     get title() { return bi(title, metadata.code) },
-    get site() { return { ...site, description: bi(...site.description) } },
+    get site() { return { ...site, name: bi(...site.name), description: bi(...site.description) } },
     get profiles() {
-      return profiles.map(profile => ({ ...profile, label: bi(...profile.label), recovery: bi(...profile.recovery), target: bi(...profile.target) }))
+      return profiles.map(profile => ({
+        ...profile, label: bi(...profile.label), cardLabel: bi(...(profile.cardLabel ?? profile.label)),
+        recovery: bi(...profile.recovery), target: bi(...profile.target),
+      }))
     },
     get parameterGroups() { return parameterGroups.map(group => ({ ...group, title: bi(...group.title) })) },
     get badge() { return `${spec.length} m · ${engineCount}${bi(' 台', ' engines')}` },
@@ -79,17 +83,26 @@ function makeModule(
   }
 }
 
-const STARBASE = { ...SITES.starbase, name: 'Starbase', description: ['美国得克萨斯州 · OLP-2 发射工位', 'Texas, USA · OLP-2 Launch Mount'] } as const
+const STARBASE = {
+  ...SITES.starbase,
+  name: ['博卡奇卡 Starbase', 'Boca Chica Starbase'],
+  description: ['博卡奇卡 · OLP-2 发射工位', 'Boca Chica · OLP-2 Launch Mount'],
+} as const
 const TOWER_CATCH = ['塔臂捕获', 'Tower Catch'] as const
 const FALCON9_SILHOUETTE = 'M24 2Q30 7 30 17V27L28 31V65L31 69V77L28 80V94H20V80L17 77V69L20 65V31L18 27V17Q18 7 24 2Z M20 83L14 92H20ZM28 83L34 92H28Z M20 94L19 98H29L28 94Z'
+const ZHUQUE3_SILHOUETTE = 'M24 2Q28 6 28 13V19L27.4 22V33H34L36 38H27.4V47Q31 52 31 58V82Q30 87 27.4 90V95L29 99H19L20.6 95V90Q18 87 17 82V58Q17 52 20.6 47V38H12L14 33H20.6V22L20 19V13Q20 6 24 2Z M15 34H19V36H14Z M29 34H33L34 36H29Z'
 
 export const MISSION_MODULES = {
   FALCON9: makeModule({
     vehicle: 'FALCON9', title: '猎鹰 9 号', code: 'Falcon 9',
-    site: { ...SITES.launchPad, description: ['肯尼迪航天中心 · LC-39A 发射工位', 'Kennedy Space Center · LC-39A Launch Pad'] },
+    site: {
+      ...SITES.launchPad,
+      name: ['卡纳维拉尔角 LC-39A', 'Cape Canaveral LC-39A'],
+      description: ['肯尼迪航天中心 · LC-39A 发射工位', 'Kennedy Space Center · LC-39A Launch Pad'],
+    },
     profiles: [
-      { id: 'F9_RTLS', label: ['RTLS 返场着陆', 'RTLS'], recovery: ['返场着陆', 'Return to Launch Site'], target: ['卡纳维拉尔角 LZ-1 着陆区', 'Landing Zone 1, Cape Canaveral'] },
-      { id: 'F9_ASDS', label: ['ASDS 海上驳船', 'ASDS'], recovery: ['驳船着陆', 'Drone Ship Landing'], target: ['大西洋下程 · 海上无人驳船', 'Atlantic downrange · Autonomous drone ship'], extraFields: ['solveDroneShipSite'] },
+      { id: 'F9_RTLS', label: ['RTLS 返场着陆', 'RTLS'], cardLabel: ['RTLS 陆地', 'RTLS Land'], recovery: ['返场着陆', 'Return to Launch Site'], target: ['卡纳维拉尔角 LZ-1 着陆区', 'Landing Zone 1, Cape Canaveral'] },
+      { id: 'F9_ASDS', label: ['ASDS 海上驳船', 'ASDS'], cardLabel: ['ASDS 海上', 'ASDS Sea'], recovery: ['驳船着陆', 'Drone Ship Landing'], target: ['大西洋下程 · 海上无人驳船', 'Atlantic downrange · Autonomous drone ship'], extraFields: ['solveDroneShipSite'] },
     ],
     silhouette: FALCON9_SILHOUETTE,
     parameterGroups: [
@@ -123,19 +136,29 @@ export const MISSION_MODULES = {
   }, ['3 台 Raptor + 3 台真空型', '3 Raptor + 3 vacuum Raptor'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
   zhuque3: makeModule({
     vehicle: 'zhuque3', title: '朱雀三号', code: 'Zhuque-3',
-    site: { ...JIUQUAN_LC96B, description: ['酒泉 · LC-96B 发射工位', 'Jiuquan · LC-96B Launch Pad'] },
+    site: {
+      ...JIUQUAN_LC96B,
+      name: ['酒泉 LC-96B', 'Jiuquan LC-96B'],
+      description: ['酒泉 · LC-96B 发射工位', 'Jiuquan · LC-96B Launch Pad'],
+    },
     profiles: [
-      { id: 'ZQ3_DOWNRANGE', label: ['民勤下程着陆', 'Minqin Downrange'], recovery: ['下程着陆', 'Downrange Landing'], target: ['民勤着陆坪', 'Minqin Landing Pad'] },
-      { id: 'ZQ3_RTLS', label: ['酒泉返场着陆', 'Jiuquan RTLS'], recovery: ['返场着陆', 'Return to Launch Site'], target: ['酒泉返场坪', 'Jiuquan Landing Pad'] },
+      {
+        id: 'ZQ3_DOWNRANGE', label: ZQ3_RECOVERY_LABELS.ZQ3_DOWNRANGE, recovery: ZQ3_RECOVERY_LABELS.ZQ3_DOWNRANGE,
+        cardLabel: ['民勤下航程', 'Minqin Downrange'], target: ['民勤 60 m × 60 m 方形着陆坪', 'Minqin Square Landing Pad · 60 m × 60 m'],
+      },
+      {
+        id: 'ZQ3_RTLS', label: ZQ3_RECOVERY_LABELS.ZQ3_RTLS, recovery: ZQ3_RECOVERY_LABELS.ZQ3_RTLS,
+        cardLabel: ['酒泉返场', 'Jiuquan RTLS'], target: ['酒泉 60 m × 60 m 方形返场坪', 'Jiuquan RTLS Square Pad · 60 m × 60 m'],
+      },
     ],
-    silhouette: FALCON9_SILHOUETTE,
+    silhouette: ZHUQUE3_SILHOUETTE,
     parameterGroups: [
       { title: MISSION_GROUP, fields: ['landingEngineCount', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
       { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
       { title: GUIDANCE_GROUP, fields: [...ASCENT, ...ATTITUDE], advanced: true },
     ],
     defaultCamera: 'PAD',
-  }, ['9 台天鹊-12A', '9 Tianque-12A'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
+  }, ['9 台天鹊-12A（TQ-12A）', '9 Tianque-12A (TQ-12A)'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
 } satisfies Record<VehicleId, MissionModule>
 
 type NumberKey = 'throttleMin' | 'thrustScale' | 'windSpeed' | 'windEstimateScale' | 'catchSwitchSpeed' | 'catchDivertOffset' |
@@ -266,13 +289,13 @@ export function missionLobbyModel(config: SimConfig) {
   const profile = module.profiles.find(profile => profile.id === mission)!
   return {
     vehicle: config.vehicle, mission,
-    get recoveryHelp() { return parameterHelp('recoveryMode') },
+    get recoveryHelp() { return parameterHelp('recoveryMode', config.vehicle) },
     get groups() {
       return module.parameterGroups.map((group, index) => ({
         title: group.title,
         advanced: group.advanced,
         fields: [...group.fields, ...(index === 0 ? profile.extraFields ?? [] : [])].map(id => {
-          const help = parameterHelp(id)
+          const help = parameterHelp(id, config.vehicle)
           return { id, help, ...fieldControl(id, config, help.title) }
         }),
       }))

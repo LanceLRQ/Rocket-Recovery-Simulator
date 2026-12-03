@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { targetSiteFor } from '@/core/sites'
 import { MISSIONS, missionConfig } from '@/vehicle/missions'
 import { MISSION_MODULES, missionLobbyModel } from './missionModules'
 
@@ -8,13 +9,25 @@ describe('任务模块', () => {
     expect(modules.map(module => module.vehicle)).toEqual(['FALCON9', 'SUPER_HEAVY', 'STARSHIP', 'zhuque3'])
     expect(modules.flatMap(module => module.profiles.map(profile => profile.id))).toEqual(MISSIONS)
     expect(modules.map(module => module.defaultCamera)).toEqual(['PAD', 'CHASE', 'ENTRY', 'PAD'])
-    expect(modules.map(module => module.site.name)).toEqual(['LC-39A', 'Starbase', 'Starbase', 'LC-96B'])
-    expect(new Set(modules.map(module => module.silhouette)).size).toBe(3)
-    expect(MISSION_MODULES.zhuque3.silhouette).toBe(MISSION_MODULES.FALCON9.silhouette)
+    expect(modules.map(module => module.site.name)).toEqual(['卡纳维拉尔角 LC-39A', '博卡奇卡 Starbase', '博卡奇卡 Starbase', '酒泉 LC-96B'])
+    expect(new Set(modules.map(module => module.silhouette)).size).toBe(4)
     for (const module of modules) {
       expect(module.specs).toHaveLength(4)
       expect(module.specs.every(spec => spec.label && spec.value)).toBe(true)
     }
+  })
+
+  it.each([
+    ['ZQ3_DOWNRANGE', '民勤陆地回收', '民勤'],
+    ['ZQ3_RTLS', '酒泉返场回收', '酒泉'],
+  ] as const)('%s 从酒泉飞往固定 60 m 方形场坪', (mission, label, target) => {
+    const profile = MISSION_MODULES.zhuque3.profiles.find(profile => profile.id === mission)!
+    expect(profile.label).toBe(label)
+    expect(profile.target).toContain(`${target} 60 m × 60 m`)
+    const config = missionConfig(mission)
+    expect(config.launchSite).toMatchObject({ name: 'LC-96B', biome: 'gobi_desert' })
+    expect(targetSiteFor(config)).toMatchObject({ name: expect.stringContaining(target), padShape: 'square', padHalfSize: 30 })
+    expect(config.droneShipSite).toBeNull()
   })
 
   it('只在对应的剖面提供地面起飞、海上布放、捕获或再入参数', () => {

@@ -43,7 +43,7 @@ interface LobbyVehicle {
   badge: string
   silhouette: string
   site: { name: string; latitude: number; longitude: number; description: string }
-  profiles: readonly { id: MissionId; label: string; recovery: string; target: string }[]
+  profiles: readonly { id: MissionId; label: string; cardLabel: string; recovery: string; target: string }[]
   specs: readonly { label: string; value: string }[]
 }
 
@@ -51,6 +51,7 @@ export interface HomeLobbyOptions {
   model: HomeLobbyModel
   vehicles: readonly LobbyVehicle[]
   guideButton?: HTMLButtonElement
+  disclaimerButton?: HTMLButtonElement
   callbacks: {
     onMissionChange(mission: MissionId): void
     onConfigChange(patch: Partial<SimConfig>): void
@@ -73,7 +74,7 @@ function button(className: string, label: string | BilingualText, onClick: () =>
   return node
 }
 
-export function createHomeLobby({ model, vehicles, guideButton, callbacks }: HomeLobbyOptions) {
+export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton, callbacks }: HomeLobbyOptions) {
   const id = `lobby-${++nextLobbyId}`
   const element = el('section', 'home-lobby')
   bindLocale(element, ['任务大厅', 'Mission Lobby'], 'aria-label')
@@ -102,13 +103,16 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
   if (guideButton) mastheadActions.append(guideButton)
   const languageToggle = createLanguageToggle()
   mastheadActions.append(languageToggle)
+  if (disclaimerButton) mastheadActions.append(disclaimerButton)
   masthead.append(title, el('p', 'lobby-subtitle', ['火箭回收三维仿真系统', 'Rocket Recovery Simulator']), site, mastheadActions)
 
   const dock = el('nav', 'lobby-dock')
   bindLocale(dock, ['选择载具', 'Select a Vehicle'], 'aria-label')
   const vehicleButtons = new Map<VehicleId, { item: HTMLButtonElement; name: HTMLElement; badge: HTMLElement }>()
+  const profileButtons = new Map<MissionId, HTMLButtonElement>()
   const lastProfile = new Map<VehicleId, MissionId>()
   for (const vehicle of vehicles) {
+    const card = el('div', 'lobby-card')
     const item = button('lobby-vehicle', '', () => callbacks.onMissionChange(lastProfile.get(vehicle.vehicle) ?? vehicle.profiles[0]!.id))
     item.dataset.vehicle = vehicle.vehicle
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -116,12 +120,25 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
     svg.setAttribute('aria-hidden', 'true')
     const path = document.createElementNS(svg.namespaceURI, 'path')
     path.setAttribute('d', vehicle.silhouette)
+    path.setAttribute('fill-rule', 'evenodd')
     svg.append(path)
     const name = el('span', 'lobby-vehicle__name', vehicle.title)
     const badge = el('span', 'lobby-vehicle__badge', vehicle.badge)
     item.setAttribute('aria-label', vehicle.title)
     item.append(svg, name, badge)
-    dock.append(item)
+    card.append(item)
+    const profiles = vehicle.profiles
+    if (profiles.length > 1) {
+      const choices = el('div', 'lobby-card__profiles')
+      for (const profile of profiles) {
+        const choice = button('lobby-card__profile', profile.cardLabel, () => callbacks.onMissionChange(profile.id))
+        choice.dataset.profile = profile.id
+        choices.append(choice)
+        profileButtons.set(profile.id, choice)
+      }
+      card.append(choices)
+    }
+    dock.append(card)
     vehicleButtons.set(vehicle.vehicle, { item, name, badge })
   }
 
@@ -376,10 +393,9 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
       fieldSync.clear()
       lastProfile.set(next.vehicle, next.mission)
       for (const [vehicle, { item }] of vehicleButtons) item.setAttribute('aria-pressed', String(vehicle === next.vehicle))
+      for (const [mission, choice] of profileButtons) choice.setAttribute('aria-pressed', String(mission === next.mission))
       const vehicle = vehicles.find(vehicle => vehicle.vehicle === next.vehicle)!
       const profiles = vehicle.profiles
-      const { latitude, longitude, name } = vehicle.site
-      site.textContent = `${name} · ${Math.abs(latitude).toFixed(3)}°${latitude < 0 ? 'S' : 'N'} ${Math.abs(longitude).toFixed(3)}°${longitude < 0 ? 'W' : 'E'}`
       profileRow.replaceChildren()
       const profileLabels = profiles.map(option => {
         const choice = profiles.length === 1 ? el('span', 'lobby-profile__badge')
@@ -408,8 +424,10 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
       refreshMissionCopy = model => {
         const localizedProfiles = vehicle.profiles
         const profile = localizedProfiles.find(profile => profile.id === model.mission)!
+        const { latitude, longitude, name, description } = vehicle.site
+        site.textContent = `${name} · ${Math.abs(latitude).toFixed(3)}°${latitude < 0 ? 'S' : 'N'} ${Math.abs(longitude).toFixed(3)}°${longitude < 0 ? 'W' : 'E'}`
         setupTitle.textContent = vehicle.title
-        siteDescription.textContent = `${vehicle.site.description} → ${profile.target}`
+        siteDescription.textContent = `${description} → ${profile.target}`
         localizedProfiles.forEach((option, i) => { profileLabels[i].textContent = option.label })
         recoveryHelp.update(model.recoveryHelp)
         specs.replaceChildren(...vehicle.specs.map(spec => {
@@ -432,6 +450,7 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
   document.addEventListener('click', onOutsideClick)
   document.addEventListener('keydown', onEscape)
   window.addEventListener('resize', positionHelp)
+  element.addEventListener('scroll', positionHelp)
   scroll.addEventListener('scroll', positionHelp)
   update(model)
   setCollapsed(false, false)
@@ -447,6 +466,10 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
         item.setAttribute('aria-label', vehicle.title)
         name.textContent = vehicle.title
         badge.textContent = vehicle.badge
+        for (const profile of vehicle.profiles) {
+          const choice = profileButtons.get(profile.id)
+          if (choice) choice.textContent = profile.cardLabel
+        }
       }
       update(currentModel, true)
     },
@@ -466,6 +489,7 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
       document.removeEventListener('click', onOutsideClick)
       document.removeEventListener('keydown', onEscape)
       window.removeEventListener('resize', positionHelp)
+      element.removeEventListener('scroll', positionHelp)
       scroll.removeEventListener('scroll', positionHelp)
     },
   }

@@ -154,7 +154,7 @@ export class Zhuque3Model implements VehicleModel {
       pivot.position.set(x, deck.position.y, z)
       this.booster.add(pivot)
       // 规格中的三机组是中心与一对相向外圈机。再加垂直方向的一对，形成五个可摆挂点。
-      if (i === 0 || i % 2 === 1) this.gimbals.push(pivot)
+      if (spec.engine.gimballedNozzles?.includes(i)) this.gimbals.push(pivot)
       add(pivot, nozzle, [titanium, bell], 'zq3-nozzle')
       const exit = new THREE.Object3D()
       exit.position.y = -NOZZLE_HEIGHT

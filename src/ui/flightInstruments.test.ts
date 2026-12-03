@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { resetLocaleForTests, setLocale } from '@/i18n'
 import { createFlightInstruments } from './flightInstruments'
+import { refreshLocalized } from './localizedDom'
 
 const attitude = { pitch: Math.PI / 2, yaw: 0, roll: 0 }
 const enginesOff = { enginesFiring: 0, throttleActual: 0, gimbalPitch: 0, gimbalYaw: 0 }
@@ -33,6 +35,26 @@ describe('广播发动机仪表', () => {
     expect(instruments.element.querySelectorAll('.ui-broadcast-engine__dot')).toHaveLength(6)
     expect(instruments.element.querySelector('.ui-broadcast-engine__count')?.textContent).toBe('3/6')
   })
+
+  it('朱雀九机盘显示 TQ-12A、五台可摆动喷口和 9 / 3 / 1 点火组', () => {
+    onTestFinished(resetLocaleForTests)
+    const instruments = createFlightInstruments()
+    const engine = instruments.element.querySelector('.ui-broadcast-engine')!
+    const lit = () => [...engine.querySelectorAll('.ui-broadcast-engine__dot')]
+      .flatMap((dot, index) => dot.classList.contains('ui-broadcast-engine__dot--lit') ? [index] : [])
+    for (const [enginesFiring, indexes] of [[9, [0, 1, 2, 3, 4, 5, 6, 7, 8]], [3, [0, 1, 5]], [1, [0]]] as const) {
+      instruments.update('zhuque3', attitude, { ...enginesOff, enginesFiring })
+      expect(lit()).toEqual(indexes)
+      expect(engine.querySelector('.ui-broadcast-engine__count')?.textContent).toBe(`${enginesFiring}/9`)
+    }
+    expect(engine.querySelectorAll('.ui-broadcast-engine__dot--gimballed')).toHaveLength(5)
+    expect(engine.textContent).toContain('TQ-12A')
+    expect(engine.getAttribute('aria-label')).toContain('5 台可摆动')
+    setLocale('en')
+    refreshLocalized(instruments.element)
+    expect(engine.getAttribute('aria-label')).toContain('5 gimballed engines')
+    expect(engine.getAttribute('aria-label')).toContain('9 / 3 / 1')
+  })
 })
 
 describe('广播姿态仪表', () => {
@@ -55,5 +77,21 @@ describe('广播姿态仪表', () => {
     expect(plume.getAttribute('visibility')).toBe('visible')
     instruments.update('FALCON9', attitude, enginesOff)
     expect(plume.getAttribute('visibility')).toBe('hidden')
+  })
+
+  it('朱雀有独立的箭体剪影和栅格舵开口，俯仰变化即时旋转同一剪影', () => {
+    const instruments = createFlightInstruments()
+    const rocket = instruments.element.querySelector<SVGGElement>('.ui-broadcast-attitude__rocket')!
+    const body = rocket.querySelector('.ui-broadcast-attitude__body')!
+    instruments.update('FALCON9', attitude, enginesOff)
+    const falcon = body.getAttribute('d')
+    instruments.update('zhuque3', attitude, enginesOff)
+    const zhuque = body.getAttribute('d')!
+    expect(zhuque).not.toBe(falcon)
+    expect(zhuque.match(/M/g)).toHaveLength(3)
+    expect(rocket.style.transform).toBe('rotate(0deg)')
+    instruments.update('zhuque3', { ...attitude, pitch: Math.PI / 4 }, enginesOff)
+    expect(body.getAttribute('d')).toBe(zhuque)
+    expect(rocket.style.transform).toBe('rotate(45deg)')
   })
 })

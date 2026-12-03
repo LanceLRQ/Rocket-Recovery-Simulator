@@ -40,6 +40,34 @@ it('切换火箭和剖面，只呈现当前任务的参数与解算操作', () =
   expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('F9_ASDS')
 })
 
+it.each([
+  ['FALCON9', 'F9_ASDS', 'ASDS 海上', 'F9_RTLS', '卡纳维拉尔角 LZ-1'],
+  ['zhuque3', 'ZQ3_DOWNRANGE', '民勤下航程', 'ZQ3_RTLS', '酒泉 60 m × 60 m'],
+] as const)('%s 可从另一载具直接选择两种剖面，卡片与整备区双向同步', (vehicle, initial, label, alternate, target) => {
+  const { root, callbacks } = mount('SH_CATCH')
+  const pill = (mission: MissionId) => root.querySelector<HTMLButtonElement>(`.lobby-dock [data-profile="${mission}"]`)!
+  const option = (mission: MissionId) => root.querySelector<HTMLButtonElement>(`.lobby-setup [data-mission="${mission}"]`)!
+  expect(root.querySelectorAll('.lobby-dock [data-vehicle]')).toHaveLength(4)
+  expect(pill(initial)?.textContent).toBe(label)
+  expect(pill(initial).closest('button')).toBe(pill(initial))
+  expect(pill(initial).parentElement?.closest('button')).toBeNull()
+  pill(initial).click()
+  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith(initial)
+  expect(root.querySelector(`[data-vehicle="${vehicle}"]`)?.getAttribute('aria-pressed')).toBe('true')
+  expect(pill(initial).getAttribute('aria-pressed')).toBe('true')
+  expect(option(initial).getAttribute('aria-pressed')).toBe('true')
+  expect(Boolean(root.querySelector('[data-param="solveDroneShipSite"]'))).toBe(initial === 'F9_ASDS')
+
+  pill(alternate).click()
+  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith(alternate)
+  expect(option(alternate).getAttribute('aria-pressed')).toBe('true')
+  expect(root.querySelector('.lobby-placement')?.textContent).toContain(target)
+  expect(root.querySelector('[data-param="solveDroneShipSite"]')).toBeNull()
+  option(initial).click()
+  expect(pill(alternate).getAttribute('aria-pressed')).toBe('false')
+  expect(pill(initial).getAttribute('aria-pressed')).toBe('true')
+})
+
 it('每个参数的说明从按钮打开，可用 ESC、再次点击或点击外部关闭', () => {
   const { root } = mount()
   const fields = [...root.querySelectorAll('[data-param]')]

@@ -1,33 +1,10 @@
 import { bi, type BilingualText } from '@/i18n'
 import { CAMERA_BUTTONS } from './cameraBar'
-import { bindLocale, createLanguageToggle, el } from './localizedDom'
-import './helpModal.css'
-
-let nextHelpId = 0
+import { createInfoModal } from './infoModal'
+import { bindLocale } from './localizedDom'
 
 export function createHelpModal() {
-  const element = document.createElement('dialog')
-  element.className = 'ui-help-modal'
-  element.id = `ui-help-${++nextHelpId}`
-  element.setAttribute('role', 'dialog')
-  element.setAttribute('aria-modal', 'true')
-  element.setAttribute('aria-labelledby', `${element.id}-title`)
-  element.setAttribute('closedby', 'any')
-  const header = el('header', 'ui-help-modal__header')
-  const title = el('h2', undefined, ['操作指南', 'Guide'])
-  title.id = `${element.id}-title`
-  title.tabIndex = -1
-  title.autofocus = true
-  const closeButton = el('button', 'ui-button', ['关闭', 'Close'])
-  closeButton.type = 'button'
-  const actions = el('div', 'ui-dialog-actions')
-  actions.append(closeButton, createLanguageToggle())
-  header.append(title, actions)
-  const body = el('div', 'ui-help-modal__body')
-  body.tabIndex = 0
-  body.setAttribute('role', 'region')
-  bindLocale(body, ['指南内容', 'Guide Contents'], 'aria-label')
-  element.append(header, body)
+  const { body, ...dialog } = createInfoModal('ui-help-modal', ['操作指南', 'Guide'], ['指南内容', 'Guide Contents'])
 
   function refreshLocale(): void {
     const scrollTop = body.scrollTop
@@ -35,10 +12,10 @@ export function createHelpModal() {
       <section>
         <h3>${bi('快速上手', 'Getting Started')}</h3>
         <ol>
-          <li><strong>${bi('选载具和任务。', 'Pick a vehicle and mission.')}</strong> ${bi('在大厅选择猎鹰 9、超重助推器或星舰飞船，再选择适用的回收剖面。', 'Choose Falcon 9, Super Heavy, or Starship in the lobby, then select a recovery profile.')}</li>
+        <li><strong>${bi('选载具和任务。', 'Pick a vehicle and mission.')}</strong> ${bi('在大厅选择猎鹰 9、超重助推器、星舰或朱雀三号。可在载具卡片上直选回收剖面。', 'Choose Falcon 9, Super Heavy, Starship, or Zhuque-3 in the lobby. Select a recovery profile directly on the vehicle card.')}</li>
           <li><strong>${bi('调整参数。', 'Adjust the parameters.')}</strong> ${bi('点参数旁的 <kbd>?</kbd> 查看它的作用、调整方向和标称值。', 'Use <kbd>?</kbd> next to a parameter to learn what it does, how changes affect the run, and its nominal value.')}</li>
           <li><strong>${bi('预解算目标。', 'Compute the target.')}</strong> ${bi('猎鹰 9 的 ASDS 任务可点「按弹道解算位置」布置海上驳船。星舰可点「重新解算 EI」对准再入界面。', 'For Falcon 9 ASDS, select Compute Drone Ship Position. For Starship, select Recompute EI to align entry conditions.')}</li>
-          <li><strong>${bi('启动模拟。', 'Launch the simulation.')}</strong> ${bi('猎鹰 9 和超重助推器倒计时点火发射，星舰倒计时后从 EI 接入再入。', 'Falcon 9 and Super Heavy lift off after the countdown. Starship begins at entry interface.')}</li>
+        <li><strong>${bi('启动模拟。', 'Launch the simulation.')}</strong> ${bi('猎鹰 9、超重助推器与朱雀三号倒计时点火发射，星舰倒计时后从 EI 接入再入。', 'Falcon 9, Super Heavy, and Zhuque-3 lift off after the countdown. Starship begins at entry interface.')}</li>
           <li><strong>${bi('观演和分析。', 'Watch and analyze.')}</strong> ${bi('切机位观看飞行，在工程抽屉查看实时遥测、制导决策和图表。', 'Switch cameras to follow the flight. Open the engineering drawer for live telemetry, guidance decisions, and charts.')}</li>
           <li><strong>${bi('微调重飞。', 'Tune and rerun.')}</strong> ${bi('用顶栏「返回大厅」调整任务参数，再启动一轮模拟。', 'Use Lobby in the top bar to adjust the mission parameters and launch another run.')}</li>
         </ol>
@@ -101,56 +78,12 @@ export function createHelpModal() {
   }
   refreshLocale()
 
-  const native = typeof element.showModal === 'function'
-  let previousFocus: HTMLElement | null = null
-
-  function open(trigger?: HTMLButtonElement): void {
-    if (element.open) return
-    trigger?.focus({ preventScroll: true })
-    if (native) element.showModal()
-    else {
-      previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-      element.open = true
-      title.focus({ preventScroll: true })
-    }
-    body.scrollTop = 0
-  }
-
-  function close(): void {
-    if (!element.open) return
-    if (native) element.close()
-    else {
-      element.open = false
-      previousFocus?.focus({ preventScroll: true })
-      previousFocus = null
-    }
-  }
-
-  closeButton.addEventListener('click', close)
-  if (!Reflect.has(element, 'closedBy')) {
-    let pressedOutside = false
-    function outside(event: PointerEvent): boolean {
-      if (event.target !== element) return false
-      const { left, right, top, bottom } = element.getBoundingClientRect()
-      return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom
-    }
-    element.addEventListener('pointerdown', event => { pressedOutside = outside(event) })
-    element.addEventListener('pointerup', event => {
-      if (pressedOutside && outside(event)) close()
-      pressedOutside = false
-    })
-  }
-
   function createTrigger(label: '?' | BilingualText, className: string): HTMLButtonElement {
-    const trigger = el('button', className, label)
-    trigger.type = 'button'
+    const trigger = dialog.createTrigger(label, className)
     if (label === '?') bindLocale(trigger, ['操作指南', 'Guide'], 'aria-label')
-    trigger.setAttribute('aria-haspopup', 'dialog')
-    trigger.setAttribute('aria-controls', element.id)
     trigger.setAttribute('aria-keyshortcuts', 'Shift+/ F1')
-    trigger.addEventListener('click', () => open(trigger))
     return trigger
   }
 
-  return { element, open, close, createTrigger, refreshLocale }
+  return { ...dialog, createTrigger, refreshLocale }
 }

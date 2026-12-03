@@ -5,8 +5,21 @@ import { G0 } from '@/core/constants'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import { STARSHIP_SPEC } from '@/vehicle/starship'
 import { SUPER_HEAVY_SPEC } from '@/vehicle/superHeavy'
+import { ZHUQUE3_SPEC } from '@/vehicle/zhuque3'
 import type { ActuatorState } from '@/types'
 import { createEngineDiagramPanel } from './engineDiagram'
+
+it('朱雀工程机盘把中心机和四台交错外圈机标为可摆动，三机回收全部可摆动', () => {
+  const panel = createEngineDiagramPanel()
+  panel.update(makeActuatorState({ enginesFiring: 3 }), ZHUQUE3_SPEC)
+  const lights = [...panel.element.querySelectorAll('.ui-engine-light')]
+  expect(lights.flatMap((light, index) => light.classList.contains('ui-engine-light--gimballed') ? [index] : []))
+    .toEqual([0, 1, 3, 5, 7])
+  expect(lights.flatMap((light, index) => light.classList.contains('ui-engine-light--on') ? [index] : [])).toEqual([0, 1, 5])
+  expect(panel.element.textContent).toContain('TQ-12A')
+  expect(panel.element.textContent).toContain('5 台可摆动')
+  expect(panel.element.textContent).toContain('9 / 3 / 1 编组')
+})
 
 function makeActuatorState(overrides: Partial<ActuatorState> = {}): ActuatorState {
   return {

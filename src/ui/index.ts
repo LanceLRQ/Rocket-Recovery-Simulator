@@ -37,6 +37,7 @@ import { createBackdrop } from './backdrop'
 import { createCameraBar } from './cameraBar'
 import { createDecisionLogModal, EXPORT_DEFS, type ExportKind } from './decisionLogModal'
 import { createHelpModal } from './helpModal'
+import { createDisclaimerModal } from './disclaimerModal'
 import { createHudVisibility, HUD_MODULES } from './hudVisibility'
 import { createHomeLobby, type HomeLobbyModel, type HomeLobbyOptions, type SolveStatus, type ViewPreferences } from './homeLobby'
 import { bindLocale, createLanguageToggle, el, refreshLocalized } from './localizedDom'
@@ -322,8 +323,9 @@ export function createUi(
 
   const hud = createHudVisibility(window.innerWidth > 900, renderHud)
   const help = createHelpModal()
-  actions.append(hud.menu, createLanguageToggle(), help.createTrigger('?', 'ui-button ui-top__help'))
-  root.append(hud.hint, help.element)
+  const disclaimer = createDisclaimerModal()
+  actions.append(hud.menu, createLanguageToggle(), help.createTrigger('?', 'ui-button ui-top__help'), disclaimer.createTrigger('ui-button'))
+  root.append(hud.hint, help.element, disclaimer.element)
 
   const countdown = el('div', 'ui-countdown')
   const countdownStatus = el('div', 'ui-countdown__announce')
@@ -492,6 +494,7 @@ export function createUi(
   const home = homeOptions && createHomeLobby({
     ...homeOptions,
     guideButton: help.createTrigger(['操作指南 ?', 'Guide ?'], 'lobby-preview__button'),
+    disclaimerButton: disclaimer.createTrigger('lobby-preview__button'),
     callbacks: {
       ...homeOptions.callbacks,
       onNightModeChange,
@@ -542,7 +545,10 @@ export function createUi(
   }
 
   function setView(next: ViewMode, focus = true): void {
-    if (next !== view) help.close()
+    if (next !== view) {
+      help.close()
+      disclaimer.close()
+    }
     view = next
     root.dataset.view = view
     const atHome = view === 'HOME'
@@ -565,25 +571,25 @@ export function createUi(
     return target instanceof HTMLElement && (target.matches('input, select, textarea') || target.isContentEditable)
   }
 
-  function onHelpKeyDown(event: KeyboardEvent): void {
+  function onInfoDialogKeyDown(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
-    if (help.element.open && event.key === 'Escape') {
-      // 只关闭最上层的指南，避免参数说明或决策日志同时消失。
+    const openModal = disclaimer.element.open ? disclaimer : help.element.open ? help : undefined
+    if (openModal && event.key === 'Escape') {
       event.preventDefault()
       event.stopImmediatePropagation()
-      help.close()
+      openModal.close()
       return
     }
     const question = event.key === '?' || (event.shiftKey && (event.key === '/' || event.code === 'Slash'))
     if (event.key !== 'F1' && (!question || isTypingTarget(event.target))) return
     event.preventDefault()
-    if (event.repeat) return
+    if (event.repeat || disclaimer.element.open) return
     if (help.element.open) help.close()
     else help.open()
   }
 
   function onKeyDown(event: KeyboardEvent): void {
-    if (view !== 'SIMULATION' || help.element.open || event.defaultPrevented || event.isComposing ||
+    if (view !== 'SIMULATION' || help.element.open || disclaimer.element.open || event.defaultPrevented || event.isComposing ||
       event.ctrlKey || event.metaKey || event.altKey ||
       (event.key !== 'Escape' && isTypingTarget(event.target))) return
     if (summaryDialog.open) {
@@ -633,7 +639,7 @@ export function createUi(
       }
     }
   }
-  window.addEventListener('keydown', onHelpKeyDown, true)
+  window.addEventListener('keydown', onInfoDialogKeyDown, true)
   window.addEventListener('keydown', onKeyDown)
 
   // 底衬只依赖容器尺寸，与仿真快照无关，窗口 resize 时重绘即可，不必逐帧重画。
@@ -702,10 +708,11 @@ export function createUi(
   function dispose(): void {
     unsubscribeLocale()
     document.removeEventListener('click', closeOutsideMenus)
-    window.removeEventListener('keydown', onHelpKeyDown, true)
+    window.removeEventListener('keydown', onInfoDialogKeyDown, true)
     window.removeEventListener('keydown', onKeyDown)
     window.removeEventListener('resize', onResize)
     help.close()
+    disclaimer.close()
     hud.dispose()
     backdrop.dispose()
     readouts.dispose()

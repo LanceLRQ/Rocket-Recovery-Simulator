@@ -208,7 +208,7 @@ export function createEngineDiagramPanel() {
       for (let i = 0; i < ring.count; i++) {
         const index = engineLights.length
         const angle = (i / ring.count) * Math.PI * 2 - Math.PI / 2
-        const movable = index < spec.engine.gimballedCount
+        const movable = spec.engine.gimballedNozzles?.includes(index) ?? index < spec.engine.gimballedCount
         const light = el('span', 'ui-engine-light')
         light.classList.toggle('ui-engine-light--center', ring.radius === 0)
         light.classList.toggle('ui-engine-light--small', spec.id === 'SUPER_HEAVY')
@@ -222,7 +222,9 @@ export function createEngineDiagramPanel() {
       }
     }
     bindLocale(engineType, spec.engineDisplay.name)
-    bindLocale(gimbalLabel, spec.engineDisplay.tvc)
+    const [tvcZh, tvcEn] = spec.engineDisplay.tvc
+    const groups = spec.engineCounts.join(' / ')
+    bindLocale(gimbalLabel, spec.id === 'zhuque3' ? [`${tvcZh} · ${groups} 编组`, `${tvcEn} · ${groups} firing groups`] : spec.engineDisplay.tvc)
     layoutFor = spec.id
   }
   rebuildLayout(FALCON9_SPEC)

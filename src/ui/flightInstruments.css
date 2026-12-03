@@ -49,6 +49,8 @@
   stroke: var(--ink);
 }
 
+.ui-broadcast-engine__dot--gimballed { stroke: var(--alert); }
+
 .ui-broadcast-attitude__wire,
 .ui-broadcast-attitude__ticks {
   fill: none;
@@ -73,10 +75,13 @@
 .ui-broadcast-attitude__plume { fill: var(--alert); }
 .ui-broadcast-attitude__roll { stroke: #64686d; stroke-width: 1.5; }
 
-.ui-broadcast-engine__count,
+.ui-broadcast-engine__readout,
 .ui-broadcast-attitude__pitch {
   position: absolute;
   inset: auto 0 8%;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+
+.ui-broadcast-engine__readout { display: flex; justify-content: center; align-items: baseline; gap: 3px; }
+.ui-broadcast-engine__type { color: var(--ink-2); font-size: clamp(7px, calc(var(--broadcast-dial) * 0.12), 10px); }

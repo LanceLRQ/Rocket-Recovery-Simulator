@@ -1,6 +1,11 @@
 export type Locale = 'zh' | 'en'
 export type BilingualText = readonly [zh: string, en: string]
 
+export const ZQ3_RECOVERY_LABELS = {
+  ZQ3_DOWNRANGE: ['民勤陆地回收', 'Minqin Downrange Land'],
+  ZQ3_RTLS: ['酒泉返场回收', 'Jiuquan RTLS'],
+} as const satisfies Record<string, BilingualText>
+
 const STORAGE_KEY = 'landing-sim-locale'
 const listeners = new Set<(locale: Locale) => void>()
 

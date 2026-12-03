@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { resetLocaleForTests, setLocale } from '@/i18n'
 import {
   arcPhasesFor,
   ASDS_ARC_PHASES,
@@ -17,6 +18,20 @@ function snapshot() {
 }
 
 describe('mergeTimeline', () => {
+  it('朱雀双场坪使用各自的标称时序，只有酒泉返场包含返场点火', () => {
+    onTestFinished(resetLocaleForTests)
+    const downrange = mergeTimeline([], 'ASDS', 'zhuque3')
+    expect(downrange.map(node => node.t)).toEqual([0, 130.41, 352.79, 389.8, 502.62, 539.85])
+    expect(downrange.some(node => node.phase === 'BOOSTBACK')).toBe(false)
+    expect(downrange.at(-1)).toMatchObject({ phase: 'TOUCHDOWN', label: '触地', actual: false })
+    const events: FlightEvent[] = [{ t: 160, phase: 'BOOSTBACK', label: 'Boostback', snapshot: snapshot() }]
+    expect(mergeTimeline([], 'RTLS', 'zhuque3').map(node => node.t)).toEqual([0, 126.6, 149.9, 410.16, 422.8, 476.26, 509.51])
+    setLocale('en')
+    const rtls = mergeTimeline(events, 'RTLS', 'zhuque3')
+    expect(rtls.find(node => node.phase === 'BOOSTBACK')).toMatchObject({ t: 160, label: 'BOOSTBACK', actual: true })
+    expect(rtls.at(-1)).toMatchObject({ t: 509.51, label: 'TOUCHDOWN', actual: false })
+  })
+
   it('飞船使用真实默认 EI 标称阶段与捕获时间，真实事件可覆盖', () => {
     const nodes = mergeTimeline([], 'TOWER_CATCH', 'STARSHIP')
     expect(nodes.map(n => n.phase)).toEqual(['HYPERSONIC_ENTRY', 'BELLY_FLOP', 'LANDING_FLIP', 'LANDING_BURN', 'CATCH'])

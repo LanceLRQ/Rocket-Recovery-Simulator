@@ -228,9 +228,7 @@ export function createEventArc(): EventArcPanel {
     currentRecoveryMode = recoveryMode
     currentVehicle = vehicle
     lastWindowT = null
-    // 新节点集合还没测过标签宽度：重排一次字体就绪回调，覆盖新集合；
-    // 测不到时（多数测试环境的 jsdom）由 update() 内的字符数估算兜底。
-    labelsMeasured = false
+    // 字体就绪后重测新节点，覆盖首次绘制时的宽度。
     if (typeof document !== 'undefined' && document.fonts?.ready) {
       document.fonts.ready.then(() => measureLabels()).catch(() => measureLabels())
     }
@@ -252,7 +250,6 @@ export function createEventArc(): EventArcPanel {
 
   let collapsed = false
   let winSec = computeTargetWindow(computeMinGap([], 0))
-  let labelsMeasured = false
   // 记录上一次真正推进过窗口平滑的时刻。低通滤波每调用一次就朝目标值挪一步，
   // 若不加这道门，同一个 t 被连续 update() 两次（幂等性断言正是这么测的）
   // winSec 会继续往目标滑，第二次渲染结果就会和第一次不一样——这不是画面
@@ -260,7 +257,7 @@ export function createEventArc(): EventArcPanel {
   let lastWindowT: number | null = null
 
   /**
-   * 标签宽度实测一次（等字体到位后再测，避免用系统默认字体的宽度）。
+   * 标签更新后测量宽度，字体就绪时再测一次。
    * jsdom 没有 `getComputedTextLength`，退回按字符数估算——与 demo 同一常数。
    */
   function measureLabels(): void {
@@ -272,7 +269,6 @@ export function createEventArc(): EventArcPanel {
         node.width = label.length * 6.4
       }
     }
-    labelsMeasured = true
   }
 
   let arcWidth = 0
@@ -310,14 +306,14 @@ export function createEventArc(): EventArcPanel {
       return
     }
 
-    if (!labelsMeasured) {
-      // 字体尚未就绪时先用字符数估算兜底，字体到位后 document.fonts.ready
-      // 的回调会重测一次并覆盖。
-      for (const node of nodes) node.width = (byPhase.get(node.phase)?.label.length ?? 0) * 6.4
-    }
+    let labelsChanged = false
     for (const node of nodes) {
-      node.text.textContent = byPhase.get(node.phase)?.label ?? node.phase
+      const label = byPhase.get(node.phase)?.label ?? node.phase
+      if (node.text.textContent === label) continue
+      node.text.textContent = label
+      labelsChanged = true
     }
+    if (labelsChanged) measureLabels()
 
     if (t !== lastWindowT) {
       const times = arcNodes.flatMap(n => n.t === null ? [] : [n.t])

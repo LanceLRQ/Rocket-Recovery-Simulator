@@ -26,6 +26,8 @@ export interface EngineSpec {
    * 其余推力沿箭体轴线。猎鹰 9 号全部可摆。
    */
   gimballedCount: number
+  /** 可摆动喷口在布局中的索引。未指定时按布局顺序取前 gimballedCount 台。 */
+  gimballedNozzles?: readonly number[]
   /** 单台海平面推力 (N) */
   thrustSeaLevel: number
   /** 单台真空推力 (N) */

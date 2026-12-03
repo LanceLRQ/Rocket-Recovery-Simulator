@@ -1,4 +1,5 @@
-import { getLocale } from '@/i18n'
+import { bi, getLocale, type BilingualText } from '@/i18n'
+import type { VehicleId } from '@/types'
 
 export interface ParameterHelp {
   title: string
@@ -366,6 +367,37 @@ const PARAM_HELP_EN = {
   },
 } satisfies Record<ParameterId, ParameterHelp>
 
-export function parameterHelp(id: ParameterId): ParameterHelp {
-  return (getLocale() === 'en' ? PARAM_HELP_EN : PARAM_HELP)[id]
+const ZQ3_HELP: Partial<Record<ParameterId, Partial<Record<keyof ParameterHelp, BilingualText>>>> = {
+  recoveryMode: {
+    summary: ['两个剖面均从酒泉 LC-96B 发射。切换剖面会切换回收目标与任务配置。',
+      'Both profiles launch from Jiuquan LC-96B. Switching profiles changes the recovery target and mission configuration.'],
+    effectUp: ['民勤下航程飞往甘肃民勤固定陆地场坪，跳过返场点火。',
+      'Minqin downrange flies to a fixed land pad in Minqin, Gansu, and skips the boostback burn.'],
+    effectDown: ['酒泉返场通过返场点火飞回酒泉固定陆地场坪。',
+      'Jiuquan RTLS uses a boostback burn to return to a fixed land pad in Jiuquan.'],
+    nominal: ['默认选择民勤下航程，两个目标均为 60 m × 60 m 方形场坪。',
+      'Minqin downrange is the default. Both targets are 60 m × 60 m square pads.'],
+  },
+  landingEngineCount: {
+    summary: ['设置天鹊-12A（TQ-12A）着陆点火编组。三机组合由中心机与两台对称的可摆动外圈机组成。',
+      'Selects the TQ-12A landing burn group. The three-engine group uses the center engine and two opposing gimballed outer engines.'],
+    nominal: ['两个剖面均默认三机起烧，末段切换至中心单台。',
+      'Both profiles default to a three-engine landing burn and step down to the center engine on final approach.'],
+  },
+  launchAzimuth: { nominal: ['标称方位角为民勤 137°、酒泉 136.6°。', 'Nominal headings are 137° for Minqin and 136.6° for Jiuquan.'] },
+  dryMass: { nominal: ['朱雀三号基型一级为 40 t。', 'The baseline Zhuque-3 booster has a dry mass of 40 t.'] },
+  pitchKickAngle: { nominal: ['标称偏置为民勤 7.6°、酒泉 8.75°。', 'Nominal offsets are 7.6° for Minqin and 8.75° for Jiuquan.'] },
+  gravityTurnTrigger: { nominal: ['两个剖面均为 10°。', 'Both profiles use 10°.'] },
+}
+
+export function parameterHelp(id: ParameterId, vehicle?: VehicleId): ParameterHelp {
+  const defaults = (getLocale() === 'en' ? PARAM_HELP_EN : PARAM_HELP)[id]
+  const overrides = vehicle === 'zhuque3' ? ZQ3_HELP[id] : undefined
+  if (!overrides) return defaults
+  const help: ParameterHelp = { ...defaults }
+  for (const key of ['title', 'summary', 'effectUp', 'effectDown', 'nominal'] as const) {
+    const text = overrides[key]
+    if (text) help[key] = bi(...text)
+  }
+  return help
 }
