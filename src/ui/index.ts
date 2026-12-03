@@ -504,7 +504,7 @@ export function createUi(
     root.dataset.cleanHud = String(hud.clean)
     for (const [module] of HUD_MODULES) {
       const layer = hudLayers[module]
-      const visible = module === 'backdrop' && atHome || hud.isVisible(module)
+      const visible = hud.isVisible(module)
       layer.hidden = module === 'drawer' ? hud.clean : !visible
       layer.toggleAttribute('inert', !visible || atHome && module !== 'backdrop')
     }

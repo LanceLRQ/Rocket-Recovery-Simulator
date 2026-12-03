@@ -81,11 +81,28 @@ describe('发射支座与仿真初始位置', () => {
     expect(mountTopY).toBeCloseTo(new THREE.Box3().setFromObject(rocket.object, true).min.y, 4)
     const trenchBottom = world.object.getObjectByName('flame-trench')!
     expect(new THREE.Box3().setFromObject(trenchBottom).max.y).toBeLessThan(up)
+    const floor = [-15, 10].map(z => new THREE.Raycaster(
+      world.launchPadPosition.clone().add(new THREE.Vector3(0, 5, z)), new THREE.Vector3(0, -1, 0),
+    ).intersectObject(trenchBottom)[0]?.point.y)
+    expect(floor).toEqual([expect.any(Number), expect.any(Number)])
+    expect(floor[0]).toBeGreaterThan(floor[1]! + 1)
     const padView = padStandoffDirection(world.launchPadPosition, new THREE.Vector3(), LAUNCH_PAD_CLUSTER_DIRECTION)
     const eye = padView.multiplyScalar(200).setY(8).add(world.launchPadPosition)
     const viewToRocket = new THREE.Ray(eye, rocket.getBodyPosition().clone().sub(eye).normalize())
     const towerBounds = new THREE.Box3().setFromObject(world.object.getObjectByName('lc96b-service-tower')!)
     expect(viewToRocket.intersectBox(towerBounds, new THREE.Vector3())?.distanceTo(eye) ?? Infinity).toBeGreaterThan(200)
+    expect(towerBounds.max.y - up).toBeGreaterThanOrEqual(84)
+    expect(towerBounds.max.y - up).toBeLessThanOrEqual(88)
+    const towerGap = towerBounds.distanceToPoint(world.launchPadPosition.clone().setY(up + 40)) - 2.25
+    expect(towerGap).toBeGreaterThanOrEqual(10)
+    expect(towerGap).toBeLessThanOrEqual(13)
+    const lightning = world.object.getObjectsByProperty('name', 'lc96b-lightning-mast')
+    expect(lightning).toHaveLength(4)
+    for (const mast of lightning) {
+      const height = new THREE.Box3().setFromObject(mast).getSize(new THREE.Vector3()).y
+      expect(height).toBeGreaterThanOrEqual(102)
+      expect(height).toBeLessThanOrEqual(110)
+    }
 
     const trail = new TrajectoryTrail((x, z) => world.surfaceHeightAt(x, z))
     trail.recordSample(new THREE.Vector3(east, up + 50, -north), 'LIFTOFF')
@@ -96,6 +113,32 @@ describe('发射支座与仿真初始位置', () => {
     expect(positions.getY(1)).toBe(0)
     trail.dispose()
     rocket.dispose()
+    world.dispose()
+  })
+
+  it('酒泉桁架摆臂从级间段和二级旁向塔侧摆开，并在重置时恢复', () => {
+    const world = new WorldScenery(missionConfig('ZQ3_RTLS'))
+    world.object.updateMatrixWorld(true)
+    const arms = world.object.getObjectsByProperty('name', 'lc96b-service-arm')
+    expect(arms).toHaveLength(2)
+    const reach = (arm: THREE.Object3D) => {
+      const bounds = new THREE.Box3().setFromObject(arm, true)
+      const centerY = bounds.getCenter(new THREE.Vector3()).y
+      return bounds.distanceToPoint(world.launchPadPosition.clone().setY(centerY))
+    }
+    for (const arm of arms) {
+      const height = arm.position.y
+      expect(height).toBeGreaterThanOrEqual(40)
+      expect(height).toBeLessThanOrEqual(51)
+      expect(reach(arm)).toBeGreaterThan(2.25)
+      expect(reach(arm)).toBeLessThan(3.2)
+    }
+    world.update(0.7)
+    expect(arms.every(arm => reach(arm) > 4)).toBe(true)
+    world.update(2)
+    expect(arms.every(arm => reach(arm) > 9)).toBe(true)
+    world.update(0)
+    expect(arms.every(arm => reach(arm) < 3.2)).toBe(true)
     world.dispose()
   })
 })

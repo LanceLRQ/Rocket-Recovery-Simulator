@@ -11,10 +11,10 @@
 import * as THREE from 'three'
 import type { CatchMechanismState, GeodeticSite, RecoveryMode, Site, VehicleId } from '@/types'
 import { EARTH, RECOVERY_GEOMETRY, SITES, TOWER } from '@/core/constants'
-import { launchSiteFor, surfaceElevationOf, targetSiteFor } from '@/core/sites'
+import { JIUQUAN_RTLS_PAD, launchSiteFor, surfaceElevationOf, targetSiteFor } from '@/core/sites'
 import { ZHUQUE3_SPEC } from '@/vehicle/zhuque3'
 import { preciseGeodeticOffsetEnu, enuToThreeVector3 } from './adapters'
-import { buildJiuquanLaunchComplex, buildLaunchComplex, LC96B_TRENCH_HALF_SCALE } from './launchComplex'
+import { buildJiuquanLaunchComplex, buildLaunchComplex, LC96B_TRENCH_HALF_SCALE, type JiuquanLaunchComplex } from './launchComplex'
 import { buildCoastMaskTexture, COAST_MASK_RANGE_M } from './coastline'
 import { buildStarbase, type Starbase } from './starbase'
 import type { RenderSite } from './renderSetup'
@@ -196,6 +196,7 @@ export class WorldScenery {
 
   /** 星舰基地的可动机构（滑车、夹臂、加注臂），卡纳维拉尔角布景为 null */
   private readonly starbase: Starbase | null = null
+  private readonly jiuquan: JiuquanLaunchComplex | null = null
 
   constructor(config: WorldSceneryConfig) {
     const { launch, target, vehicle } = scenerySites(config)
@@ -253,8 +254,8 @@ export class WorldScenery {
       this.starbase = this.buildStarbase()
       return
     }
-    this.buildLaunchPad(trench)
-    this.buildTargetSite()
+    this.jiuquan = this.buildLaunchPad(trench)
+    this.buildTargetSite(target)
   }
 
   get seaLanding(): boolean {
@@ -512,7 +513,7 @@ export class WorldScenery {
    * 的竖向错位。组内每个设施相对发射台中心的**局部**下沉（半径几百米）用
    * `groundEnuZ` 的二阶近似仍然成立：基准 + 只吃局部偏移的曲率差分。
    */
-  private buildLaunchPad(trench?: THREE.Vector2): void {
+  private buildLaunchPad(trench?: THREE.Vector2): JiuquanLaunchComplex | null {
     const { x, y, z } = this.launchPadPosition
     const groundYAtLocal = (dxM: number, dzM: number): number =>
       y + groundEnuZ(Math.hypot(dxM, dzM), 0, 0)
@@ -521,10 +522,13 @@ export class WorldScenery {
       groundYAtLocal,
       track: (geometry: THREE.BufferGeometry, material: THREE.Material, textures?: THREE.Texture[]) => this.track(geometry, material, textures),
     }
-    const group = trench
-      ? buildJiuquanLaunchComplex(context, ZHUQUE3_SPEC.diameter, ZHUQUE3_NOZZLE_CLEARANCE, trench)
-      : buildLaunchComplex(context)
-    this.object.add(group)
+    if (trench) {
+      const complex = buildJiuquanLaunchComplex(context, ZHUQUE3_SPEC.diameter, ZHUQUE3_NOZZLE_CLEARANCE, trench)
+      this.object.add(complex.group)
+      return complex
+    }
+    this.object.add(buildLaunchComplex(context))
+    return null
   }
 
   /**
@@ -542,10 +546,12 @@ export class WorldScenery {
     return starbase
   }
 
-  private buildTargetSite(): void {
+  private buildTargetSite(target: GeodeticSite): void {
     const groundY = this.targetSurfaceY
     if (this.landingPad?.padShape === 'square') {
-      this.object.add(buildSquareLandingZone(groundY, this.landingPad.padHalfSize, (geometry, material, textures) => this.track(geometry, material, textures)))
+      const siteMark = target.name === JIUQUAN_RTLS_PAD.name ? '中国酒泉' : '中国民勤'
+      this.object.add(buildSquareLandingZone(groundY, this.landingPad.padHalfSize, siteMark,
+        (geometry, material, textures) => this.track(geometry, material, textures)))
       return
     }
     if (this.landingPad) {
@@ -615,9 +621,10 @@ export class WorldScenery {
     this.track(geometry, material)
   }
 
-  /** 每帧调用：推进海浪（吃仿真时间，暂停时浪也停）。 */
+  /** 海浪与酒泉脐带臂共用仿真时钟，暂停停住，重置回到初态。 */
   update(simTimeS: number): void {
     this.oceanTime.value = simTimeS
+    this.jiuquan?.setUmbilicalAngle(Math.PI / 2 * THREE.MathUtils.smoothstep(simTimeS, 0, 1.4))
   }
 
   /** 星舰基地机构状态（滑车高度、夹臂开合、加注臂）；卡纳维拉尔角布景下为空操作。 */

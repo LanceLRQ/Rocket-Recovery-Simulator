@@ -12,7 +12,7 @@ import * as THREE from 'three'
 import { RECOVERY_GEOMETRY } from '@/core/constants'
 import type { TrackResource } from './launchComplex'
 import { beamGeometry, mergeAll, pipeGeometry, worldScaledBoxGeometry } from './structureGeometry'
-import { concreteTextures, corrugatedTextures, paintSurfaceMap, scorchDecalTexture, type SurfaceTextures } from './textures'
+import { concreteTextures, corrugatedTextures, landingPadConcreteTextures, paintSurfaceMap, scorchDecalTexture, type SurfaceTextures } from './textures'
 import { addFloodlight, nightLampMaterial } from './siteLighting'
 
 const PAD_RADIUS = RECOVERY_GEOMETRY.padRadiusM
@@ -200,65 +200,69 @@ export function buildLandingZone(groundY: number, track: TrackResource): THREE.G
   return group
 }
 
-export function buildSquareLandingZone(groundY: number, halfSize: number, track: TrackResource): THREE.Group {
+export function buildSquareLandingZone(groundY: number, halfSize: number, siteMark: string, track: TrackResource): THREE.Group {
   const group = new THREE.Group()
   group.name = 'target-site-complex'
   group.position.y = groundY
 
   const size = 2 * halfSize
-  const concrete = concreteTextures({ baseColor: 0x777676, slabs: 5, stains: 0.7, seed: 96 })
+  const concrete = landingPadConcreteTextures()
   const paint = paintSurfaceMap(concrete.map, (ctx, width, height) => {
+    const white = '#eef2f6'
+    const fullCircle = Math.PI * 2
+    ctx.save()
     ctx.scale(width, height)
-    const blue = ctx.createLinearGradient(0, 0.22, 0, 0.62)
-    blue.addColorStop(0, '#68b3ff')
-    blue.addColorStop(0.47, '#1664d8')
-    blue.addColorStop(1, '#104a9e')
-    ctx.fillStyle = blue
+    ctx.globalAlpha = 0.94
+    ctx.strokeStyle = white
+    ctx.lineWidth = 0.035
     ctx.beginPath()
-    ctx.moveTo(0.5, 0.23)
-    ctx.lineTo(0.69, 0.44)
-    ctx.lineTo(0.79, 0.402)
-    ctx.lineTo(0.74, 0.506)
-    ctx.lineTo(0.638, 0.55)
-    ctx.lineTo(0.5, 0.405)
-    ctx.lineTo(0.362, 0.55)
-    ctx.lineTo(0.26, 0.506)
-    ctx.lineTo(0.21, 0.402)
-    ctx.lineTo(0.31, 0.44)
-    ctx.closePath()
+    ctx.arc(0.5, 0.5, 0.468, 0, fullCircle)
+    ctx.stroke()
+
+    ctx.strokeStyle = '#f2c500'
+    ctx.lineWidth = 0.037
+    const halfGap = THREE.MathUtils.degToRad(2.4)
+    for (let quadrant = 0; quadrant < 4; quadrant++) {
+      const start = quadrant * Math.PI / 2 - Math.PI / 4
+      ctx.beginPath()
+      ctx.arc(0.5, 0.5, 0.28, start + halfGap, start + Math.PI / 2 - halfGap)
+      ctx.stroke()
+    }
+
+    ctx.globalAlpha = 1
+    ctx.fillStyle = '#0c5ec4'
+    ctx.beginPath()
+    ctx.arc(0.5, 0.5, 0.067, 0, fullCircle)
     ctx.fill()
 
-    ctx.save()
-    ctx.resetTransform()
-    ctx.fillStyle = '#dce5ef'
-    ctx.font = `bold ${0.077 * height}px Arial, sans-serif`
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('LANDSPACE', 0.5 * width, 0.664 * height, 0.57 * width)
+    // 以蓝圆半径为单位描出航拍图上的飞鸟边线与上扬箭尖。
+    ctx.translate(0.5, 0.5)
+    ctx.scale(0.067, 0.067)
+    ctx.fillStyle = white
+    ctx.beginPath()
+    ctx.moveTo(-0.42, 0.51)
+    ctx.bezierCurveTo(-0.82, -0.08, -0.63, -0.58, -0.27, -0.49)
+    ctx.bezierCurveTo(-0.07, -0.45, 0.09, -0.36, 0.19, -0.26)
+    ctx.lineTo(0.76, -0.58)
+    ctx.lineTo(0.30, -0.14)
+    ctx.bezierCurveTo(0.48, 0.03, 0.48, 0.33, 0.31, 0.42)
+    ctx.bezierCurveTo(0.14, 0.51, -0.09, 0.31, -0.25, 0.19)
+    ctx.lineTo(-0.18, 0.09)
+    ctx.bezierCurveTo(0.06, 0.27, 0.24, 0.40, 0.30, 0.23)
+    ctx.bezierCurveTo(0.37, 0.05, 0.17, -0.09, 0.06, -0.17)
+    ctx.bezierCurveTo(-0.58, -0.62, -0.57, -0.06, -0.32, 0.44)
+    ctx.closePath()
+    ctx.fill()
     ctx.restore()
 
-    for (const x of [0.062, 0.938]) {
-      for (const y of [0.062, 0.938]) {
-        ctx.save()
-        ctx.translate(x, y)
-        ctx.scale(x < 0.5 ? 1 : -1, y < 0.5 ? 1 : -1)
-        ctx.strokeStyle = '#d6ab52'
-        ctx.lineWidth = 0.012
-        ctx.beginPath()
-        ctx.moveTo(0, 0.096)
-        ctx.lineTo(0, 0)
-        ctx.lineTo(0.096, 0)
-        ctx.stroke()
-        for (let stripe = 1; stripe <= 3; stripe++) {
-          const o = 0.022 * stripe
-          ctx.beginPath()
-          ctx.moveTo(o, 0.014)
-          ctx.lineTo(0.014, o)
-          ctx.stroke()
-        }
-        ctx.restore()
-      }
-    }
+    ctx.fillStyle = white
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.font = `900 ${0.08 * height}px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif`
+    ctx.fillText(siteMark, 0.5 * width, 0.139 * height, 0.31 * width)
+    ctx.fillText('蓝箭航天', 0.5 * width, 0.671 * height, 0.31 * width)
+    ctx.font = `italic 900 ${0.094 * height}px Arial, sans-serif`
+    ctx.fillText('LANDSPACE', 0.5 * width, 0.851 * height, 0.42 * width)
   })
   const thickness = 0.24
   const padGeometry = new THREE.BoxGeometry(size, thickness, size)
@@ -277,8 +281,11 @@ export function buildSquareLandingZone(groundY: number, halfSize: number, track:
   const apronSize = size + 2 * LANDSPACE_APRON_WIDTH_M
   const apronGeometry = new THREE.BoxGeometry(apronSize, 0.14, apronSize)
   apronGeometry.translate(0, -0.14 / 2 - LANDSPACE_APRON_DROP_M, 0)
-  const compacted = concreteTextures({ baseColor: 0x9e907b, slabs: 0, stains: 0.6, seed: 97 })
-  const apronMaterial = new THREE.MeshStandardMaterial({ map: compacted.map, roughness: 0.98 })
+  const compacted = concreteTextures({ baseColor: 0x9a7e60, slabs: 0, stains: 0.85, seed: 97 })
+  const apronMaterial = new THREE.MeshStandardMaterial({
+    map: compacted.map, roughnessMap: compacted.roughnessMap, normalMap: compacted.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.24, 0.24), roughness: 1,
+  })
   const apron = new THREE.Mesh(apronGeometry, apronMaterial)
   apron.name = 'landing-apron'
   group.add(apron)

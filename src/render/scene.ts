@@ -13,7 +13,7 @@ import { ShadowRig } from './shadowRig'
 export type RenderQuality = 'high' | 'balanced'
 
 export function renderPixelRatio(devicePixelRatio: number, quality: RenderQuality): number {
-  return Math.min(devicePixelRatio, quality === 'high' ? 2 : 1.25)
+  return Math.min(devicePixelRatio || 1, quality === 'high' ? 2 : 1.25)
 }
 
 export function setSunShadowForAltitude(sun: THREE.DirectionalLight, altitude: number): void {

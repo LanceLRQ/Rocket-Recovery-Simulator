@@ -285,10 +285,18 @@ it('打开的工具菜单和参数摘要切换语言后保持原样', async () =
 })
 
 describe('HUD 显隐与快捷键', () => {
-  function mountHud() {
+  function mountHud(atHome = false) {
     const container = document.body.appendChild(document.createElement('div'))
     const callbacks = makeCallbacks()
-    const ui = createUi(container, defaultSimConfig(), callbacks)
+    const config = defaultSimConfig()
+    const ui = createUi(container, config, callbacks, atHome ? {
+      model: missionLobbyModel(config),
+      vehicles: Object.values(MISSION_MODULES),
+      callbacks: {
+        onMissionChange: vi.fn(), onConfigChange: vi.fn(), onRestoreDefaults: vi.fn(),
+        onLaunch: vi.fn(), onMonteCarlo: vi.fn(), onSolve: vi.fn(),
+      },
+    } : undefined)
     onTestFinished(() => { ui.dispose(); container.remove() })
     const root = container.querySelector<HTMLElement>('.ui-root')!
     const menu = root.querySelector<HTMLDetailsElement>('.ui-top__hud')!
@@ -306,7 +314,6 @@ describe('HUD 显隐与快捷键', () => {
     ['eventArc', '.ui-arcbar', 's'],
     ['drawer', '.ui-drawer', 'E'],
     ['topBar', '.ui-top', 't'],
-    ['backdrop', '.ui-backdrop', null],
   ])('菜单可独立显隐 %s，且与对应快捷键同步', (module, selector, key) => {
     const { root, menu, check, press } = mountHud()
     const layer = root.querySelector<HTMLElement>(selector)!
@@ -318,14 +325,32 @@ describe('HUD 显隐与快捷键', () => {
     check(module).click()
     expect(isHidden()).toBe(true)
     expect(check(module).checked).toBe(false)
-    expect(menu.querySelectorAll('input:checked')).toHaveLength(5)
-    if (key) press(key)
-    else check(module).click()
+    expect(menu.querySelectorAll('input:checked')).toHaveLength(4)
+    press(key)
     expect(isHidden()).toBe(false)
     expect(check(module).checked).toBe(true)
     if (key === 's' || key === 'E') {
       expect(root.querySelector(`[aria-keyshortcuts="${key.toUpperCase()}"][aria-pressed]`)?.getAttribute('aria-pressed')).toBe('true')
     }
+  })
+
+  it('首页和模拟器默认隐藏网格与扫描线，切换页面时沿用 HUD 勾选', () => {
+    const { root, menu, check, ui } = mountHud(true)
+    const backdrop = root.querySelector<HTMLElement>('.ui-backdrop')!
+    expect(backdrop.hidden).toBe(true)
+    ui.setView('SIMULATION')
+    expect(backdrop.hidden).toBe(true)
+    expect(check('backdrop').checked).toBe(false)
+
+    menu.querySelector('summary')!.click()
+    check('backdrop').click()
+    expect(backdrop.hidden).toBe(false)
+    ui.setView('HOME')
+    expect(backdrop.hidden).toBe(false)
+    ui.setView('SIMULATION')
+    check('backdrop').click()
+    ui.setView('HOME')
+    expect(backdrop.hidden).toBe(true)
   })
 
   it('H 即时隐藏所有叠层，淡出提示后再按 H 恢复先前各项显隐', () => {
@@ -358,11 +383,11 @@ describe('HUD 显隐与快捷键', () => {
     press('h')
     expect(check('leftTelemetry').checked).toBe(false)
     expect(check('drawer').checked).toBe(false)
-    expect(check('backdrop').checked).toBe(false)
+    expect(check('backdrop').checked).toBe(true)
     expect(check('eventArc').checked).toBe(true)
     expect(root.querySelector<HTMLElement>('.ui-overlay-left')?.hidden).toBe(true)
     expect(root.querySelector('.ui-drawer')?.hasAttribute('inert')).toBe(true)
-    expect(root.querySelector<HTMLElement>('.ui-backdrop')?.hidden).toBe(true)
+    expect(root.querySelector<HTMLElement>('.ui-backdrop')?.hidden).toBe(false)
     expect(root.querySelector<HTMLElement>('.ui-top')?.hidden).toBe(false)
     expect(root.querySelector<HTMLElement>('.ui-overlay-bottom')?.hidden).toBe(false)
     expect(root.querySelector<HTMLElement>('.ui-arcbar')?.hidden).toBe(false)
@@ -472,7 +497,7 @@ describe('HUD 显隐与快捷键', () => {
     field.focus()
     expect(document.activeElement).toBe(field)
     for (const key of ['h', 'G', 'b', 'S', 'e', 'T', 'r', 'L', 'c', '4']) press(key)
-    expect(menu.querySelectorAll('input:checked')).toHaveLength(6)
+    expect(menu.querySelectorAll('input:checked')).toHaveLength(5)
     expect(root.querySelector<HTMLElement>('.ui-top')?.hidden).toBe(false)
     expect(root.querySelector('.ui-decisionlog-modal--open')).toBeNull()
     expect(callbacks.onReset).not.toHaveBeenCalled()

@@ -20,7 +20,9 @@ it('太阳阴影在 600 m 以上关闭，回到边界及以下时恢复', () => 
   expect(sun.castShadow).toBe(true)
 })
 
-it('画质档位只限制 DPR 上限', () => {
+it('各画质档位限制 DPR 上限，缺省时使用 1', () => {
+  expect(renderPixelRatio(0, 'high')).toBe(1)
+  expect(renderPixelRatio(1.5, 'high')).toBe(1.5)
   expect(renderPixelRatio(3, 'high')).toBe(2)
   expect(renderPixelRatio(3, 'balanced')).toBe(1.25)
   expect(renderPixelRatio(1, 'balanced')).toBe(1)

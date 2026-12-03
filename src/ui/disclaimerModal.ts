@@ -26,6 +26,15 @@ export function createDisclaimerModal() {
     ]),
   )
 
+  const trademarks = el('section')
+  trademarks.append(
+    el('h3', undefined, ['外观样式、涂装与商标权属声明', 'Trademarks, Liveries & Intellectual Property Notice']),
+    el('p', undefined, [
+      '本项目中涉及的所有火箭外观样式、箭体涂装设计、着陆场坪标识、型号名称及企业徽标（包括但不限于 SpaceX、Falcon 9、Super Heavy、Starship、蓝箭航天 / LANDSPACE、朱雀三号 / ZQ-3 等）均归各自原公司及相关权利人所有。本项目为非商业性的航天科普与仿真技术演示作品，与上述机构不存在任何官方隶属、授权或背书关系；如权利方认为存在不当之处，请联系及时移除或调整。',
+      'All rocket exterior designs, liveries, landing pad markings, vehicle names, and corporate logos depicted in this simulator (including but not limited to SpaceX, Falcon 9, Super Heavy, Starship, LandSpace, and Zhuque-3 / ZQ-3) are the property of their respective owners. This is a non-commercial educational and technical simulation project with no official affiliation, endorsement, or sponsorship from any of the aforementioned organizations.',
+    ]),
+  )
+
   const models = el('section')
   const modelList = el('ul', 'ui-disclaimer-modal__models')
   for (const name of MODEL_NAMES) modelList.append(el('li', undefined, [name, name]))
@@ -45,7 +54,7 @@ export function createDisclaimerModal() {
   ] as const) sources.append(el('li', undefined, source))
   references.append(el('h3', undefined, ['参考资料与公开来源', 'References and Public Sources']), sources)
 
-  body.append(disclaimer, models, references)
+  body.append(disclaimer, trademarks, models, references)
 
   return {
     ...dialog,

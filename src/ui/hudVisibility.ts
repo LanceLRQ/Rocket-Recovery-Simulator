@@ -36,7 +36,7 @@ export function createHudVisibility(drawerOpen: boolean, onChange: () => void) {
     const check = document.createElement('input')
     check.type = 'checkbox'
     check.name = module
-    check.checked = module !== 'drawer' || drawerOpen
+    check.checked = module !== 'backdrop' && (module !== 'drawer' || drawerOpen)
     if (key) check.setAttribute('aria-keyshortcuts', key)
     check.addEventListener('change', onChange)
     const [zh, en] = label

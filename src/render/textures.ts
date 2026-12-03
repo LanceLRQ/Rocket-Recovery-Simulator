@@ -595,6 +595,44 @@ export function concreteTextures(options: ConcreteOptions = {}): SurfaceTextures
   )
 }
 
+/** 民勤式回收坪：风化层深浅分明，补磨过的中央带和分缝仍能分辨。 */
+export function landingPadConcreteTextures(): SurfaceTextures {
+  const size = 1024
+  const worn = hexToRgb(0x575650)
+  const exposed = hexToRgb(0xb7b9b5)
+  return surfaceTextures('landing-pad-concrete', size, size, () => {
+    const field = createField(size, size)
+    for (let y = 0; y < size; y++) {
+      const v = y / size
+      const row = v * 4
+      const rowJoint = Math.abs(row - Math.round(row)) / 4
+      const centerWearV = THREE.MathUtils.smoothstep(v, 0.11, 0.32) * (1 - THREE.MathUtils.smoothstep(v, 0.68, 0.89))
+      for (let x = 0; x < size; x++) {
+        const u = x / size
+        const i = y * size + x
+        const column = u * 8
+        const jointDistance = Math.min(rowJoint, Math.abs(column - Math.round(column)) / 8)
+        const joint = 1 - THREE.MathUtils.smoothstep(jointDistance, 0.0006, 0.0017)
+        const slab = hash2(Math.floor(column), Math.floor(row), 99) - 0.5
+        const grain = hash2(x, y, 107) - 0.5
+        const chips = tileableFbm(u, v, 25, 4, 103) - 0.5
+        const patina = tileableFbm(u, v, 6, 6, 96) + 0.21 * chips + 0.07 * slab
+        const centerWear = centerWearV * (1 - THREE.MathUtils.smoothstep(Math.abs(u - 0.5), 0.05, 0.16))
+        const weather = THREE.MathUtils.smoothstep(patina - 0.09 * centerWear, 0.48, 0.515)
+        const shade = 1 + 0.16 * chips + 0.1 * slab + 0.09 * grain - 0.25 * joint
+        setColor(field, i,
+          THREE.MathUtils.lerp(exposed[0], worn[0], weather) * shade,
+          THREE.MathUtils.lerp(exposed[1], worn[1], weather) * shade,
+          THREE.MathUtils.lerp(exposed[2], worn[2], weather) * shade,
+        )
+        field.roughness[i] = 0.88 + 0.07 * weather + 0.055 * grain
+        field.heightField[i] = 0.11 * chips + 0.15 * grain - 0.85 * joint
+      }
+    }
+    return field
+  }, 1.2)
+}
+
 /**
  * 防滑花纹钢甲板（菱形凸纹）+ 磨损与锈斑。驳船甲板用；烧灼痕迹另由着色器或
  * 贴花叠加，不烘进这里（烧灼位置与甲板尺寸绑定，不该随平铺重复）。

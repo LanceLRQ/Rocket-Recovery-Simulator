@@ -91,3 +91,22 @@ it('打开时可实时切换完整双语声明、五个模型名称和公开来�
   expect(dialog.open).toBe(true)
   expect(dialog.querySelector('h2')?.textContent).toBe('声明')
 })
+
+it('外观样式、涂装与商标权属声明作为独立章节实时显示完整双语原文', () => {
+  const { trigger, dialog } = mount()
+  trigger('.home-lobby').click()
+  const title = '外观样式、涂装与商标权属声明'
+  const section = [...dialog.querySelectorAll('section')].find(el => el.querySelector('h3')?.textContent === title)
+  expect(section?.querySelector('p')?.textContent).toBe(
+    '本项目中涉及的所有火箭外观样式、箭体涂装设计、着陆场坪标识、型号名称及企业徽标（包括但不限于 SpaceX、Falcon 9、Super Heavy、Starship、蓝箭航天 / LANDSPACE、朱雀三号 / ZQ-3 等）均归各自原公司及相关权利人所有。本项目为非商业性的航天科普与仿真技术演示作品，与上述机构不存在任何官方隶属、授权或背书关系；如权利方认为存在不当之处，请联系及时移除或调整。',
+  )
+  const language = dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!
+  language.click()
+  expect(dialog.open).toBe(true)
+  expect(section?.querySelector('h3')?.textContent).toBe('Trademarks, Liveries & Intellectual Property Notice')
+  expect(section?.querySelector('p')?.textContent).toBe(
+    'All rocket exterior designs, liveries, landing pad markings, vehicle names, and corporate logos depicted in this simulator (including but not limited to SpaceX, Falcon 9, Super Heavy, Starship, LandSpace, and Zhuque-3 / ZQ-3) are the property of their respective owners. This is a non-commercial educational and technical simulation project with no official affiliation, endorsement, or sponsorship from any of the aforementioned organizations.',
+  )
+  language.click()
+  expect(section?.querySelector('h3')?.textContent).toBe(title)
+})
