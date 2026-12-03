@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest'
+import { createActuatorState } from '@/vehicle/actuators'
+import { defaultSimConfig } from '@/vehicle/falcon9'
+import { createSimulation } from './simulation'
+import { LaunchCountdown } from './launchCountdown'
+
+describe('LaunchCountdown', () => {
+  it.each(['FALCON9', 'SUPER_HEAVY'] as const)('%s 先静置 2 秒，T-3 开始点火', vehicle => {
+    const countdown = new LaunchCountdown(vehicle)
+    const base = createActuatorState()
+    expect(countdown.remainingS).toBe(5)
+    countdown.update(1)
+    expect(countdown.remainingS).toBe(5)
+    countdown.start()
+    countdown.update(1.999)
+    expect(countdown.applyToActuator(base)).toMatchObject({ enginesFiring: 0, throttleActual: 0 })
+    countdown.update(0.001)
+    expect(countdown.remainingS).toBeCloseTo(3, 10)
+    expect(countdown.applyToActuator(base).enginesFiring).toBe(vehicle === 'FALCON9' ? 9 : 3)
+  })
+
+  it('猎鹰 9 号 9 台发动机在 0.8 秒内建压到满节流', () => {
+    const countdown = new LaunchCountdown('FALCON9')
+    const base = createActuatorState()
+    countdown.start()
+    countdown.update(2.4)
+    const building = countdown.applyToActuator(base)
+    expect(building.enginesFiring).toBe(9)
+    expect(building.throttleActual).toBeCloseTo(0.5, 9)
+    countdown.update(0.4)
+    expect(countdown.applyToActuator(base)).toMatchObject({ enginesFiring: 9, throttleActual: 1 })
+    expect(base).toMatchObject({ enginesFiring: 0, throttleActual: 0 })
+  })
+
+  it('超重依次点亮中心、中环和外环，建压连续上升', () => {
+    const countdown = new LaunchCountdown('SUPER_HEAVY')
+    const base = createActuatorState()
+    countdown.start()
+    countdown.update(2.3)
+    const center = countdown.applyToActuator(base)
+    countdown.update(0.3)
+    const middle = countdown.applyToActuator(base)
+    countdown.update(0.6)
+    const outer = countdown.applyToActuator(base)
+
+    expect([center.enginesFiring, middle.enginesFiring, outer.enginesFiring]).toEqual([3, 13, 33])
+    expect(center.throttleActual).toBeGreaterThan(0)
+    expect(middle.throttleActual).toBeGreaterThan(center.throttleActual)
+    expect(outer.throttleActual).toBeGreaterThan(middle.throttleActual)
+    countdown.update(1.2)
+    expect(countdown.applyToActuator(base)).toMatchObject({ enginesFiring: 33, throttleActual: 1 })
+  })
+
+  it('星舰任务在 3 秒后接入高空再入，倒计时期间保持发动机关机', () => {
+    const countdown = new LaunchCountdown('STARSHIP')
+    const base = createActuatorState()
+    countdown.start()
+    expect(countdown.remainingS).toBe(3)
+    countdown.update(2.999)
+    expect(countdown.status).toBe('running')
+    expect(countdown.applyToActuator(base)).toBe(base)
+    countdown.update(0.001)
+    expect(countdown.remainingS).toBe(0)
+    expect(countdown.status).toBe('complete')
+    expect(countdown.applyToActuator(base)).toBe(base)
+  })
+
+  it('支持取消、跳过和重置，重复开始不会把倒计时拨回去', () => {
+    const countdown = new LaunchCountdown('FALCON9')
+    const base = createActuatorState()
+    countdown.start()
+    countdown.update(3)
+    countdown.start()
+    expect(countdown.remainingS).toBe(2)
+    countdown.cancel()
+    expect(countdown.status).toBe('idle')
+    expect(countdown.remainingS).toBe(5)
+    expect(countdown.applyToActuator(base)).toBe(base)
+    countdown.start()
+    countdown.skip()
+    expect(countdown.remainingS).toBe(0)
+    expect(countdown.applyToActuator(base)).toBe(base)
+    countdown.reset()
+    expect(countdown.status).toBe('idle')
+    expect(countdown.remainingS).toBe(5)
+  })
+
+  it('倒计时归零时衔接满建压画面，物理首步与直接起飞完全一致', () => {
+    const sim = createSimulation(defaultSimConfig())
+    const reference = createSimulation(defaultSimConfig())
+    const countdown = new LaunchCountdown('FALCON9')
+    countdown.start()
+    for (let frame = 0; frame < 300; frame++) countdown.update(1 / 60)
+    expect(countdown.remainingS).toBe(0)
+    expect(countdown.status).toBe('complete')
+    expect(countdown.applyToActuator(sim.actuator)).toMatchObject({ enginesFiring: 9, throttleActual: 1 })
+    expect(sim.state).toEqual(reference.state)
+    expect(sim.actuator).toEqual(reference.actuator)
+
+    sim.step()
+    reference.step()
+    expect(countdown.applyToActuator(sim.actuator, sim.state.t).throttleActual).toBeGreaterThan(0.99)
+    expect(sim.state).toEqual(reference.state)
+    expect(sim.actuator).toEqual(reference.actuator)
+    expect(countdown.applyToActuator(sim.actuator, 1)).toBe(sim.actuator)
+  })
+})

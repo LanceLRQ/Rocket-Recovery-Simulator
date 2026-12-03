@@ -308,4 +308,6 @@ export const TIMING = {
   telemetryHz: 20,
   /** 单帧最大推进的墙钟时间 (s)，防止卡顿后仿真暴走 */
   maxFrameTime: 0.1,
+  minTimeScale: 0.25,
+  maxTimeScale: 16,
 } as const

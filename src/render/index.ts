@@ -8,9 +8,9 @@
 import * as THREE from 'three'
 import type { ActuatorState, CatchMechanismState, DerivedState, GeodeticSite, SimConfig, Vec3, VehicleState } from '@/types'
 import { createSceneContext, setSunShadowForAltitude, type RenderQuality } from './scene'
-import { RocketModel } from './rocket'
-import { SuperHeavyModel } from './superHeavy'
-import { StarshipModel } from './starship'
+import { RocketModel, TOTAL_LENGTH as FALCON9_LENGTH } from './rocket'
+import { BOOSTER_LENGTH, SuperHeavyModel } from './superHeavy'
+import { SHIP_LENGTH, StarshipModel } from './starship'
 import type { VehicleModel } from './vehicleModel'
 import { renderSetupEquals, renderSetupFor, type RenderSetup, type RenderVehicle } from './renderSetup'
 import { PlumeSystem } from './plume'
@@ -22,7 +22,7 @@ import { enuToThreeVector3 } from './adapters'
 import { SkyAtmosphere } from './sky'
 import { CloudLayer } from './clouds'
 import { ParticleSystem, type ParticleContext } from './particles'
-import { SITES, TOWER } from '@/core/constants'
+import { SITES, TIMING, TOWER } from '@/core/constants'
 import { PostProcessingPipeline } from './postprocessing'
 import { applyShadowFlags } from './shadowRig'
 import { FloatingOrigin } from './floatingOrigin'
@@ -32,8 +32,11 @@ export type { RenderQuality } from './scene'
 export type { RenderSetup } from './renderSetup'
 
 export interface Renderer {
-  update(state: VehicleState, derived: DerivedState, actuator: ActuatorState): void
+  update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, countdownRemainingS?: number): void
   setCameraMode(mode: CameraMode): void
+  setShowcaseParallax(nx: number, ny: number): void
+  transitionFromShowcaseTo(mode: CameraMode): void
+  setCameraShakeEnabled(enabled: boolean): void
   setQuality(quality: RenderQuality): void
   resize(): void
   dispose(): void
@@ -62,6 +65,12 @@ export interface Renderer {
 export interface RendererOptions {
   /** 强制指定箭型与场站（演示页面用）；缺省按 `config` 映射，见 renderSetup.ts */
   setup?: RenderSetup
+}
+
+const SHOWCASE_SPANS: Record<RenderVehicle, number> = {
+  FALCON9: FALCON9_LENGTH,
+  SUPER_HEAVY: BOOSTER_LENGTH + SHIP_LENGTH,
+  STARSHIP: SHIP_LENGTH,
 }
 
 function createVehicleModel(vehicle: RenderVehicle): VehicleModel {
@@ -127,6 +136,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   )
   cameraRig.setTowerCameraPosition(towerCameraPosition(setup, initialPad))
   const cameraLocalUp = new THREE.Vector3()
+  const showcaseCenter = new THREE.Vector3()
   const cameraTarget: CameraTarget = {
     position: rocket.getBodyPosition(),
     quaternion: rocket.getBodyQuaternion(),
@@ -136,6 +146,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   }
 
   let lastT: number | null = null
+  let lastEffectsTimeS: number | null = null
   /**
    * 相机阻尼用的**墙钟**上一帧时刻，与仿真时间分开记。
    *
@@ -255,13 +266,17 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     postprocessing.releaseSlotsFrom(active.length)
   }
 
-  function update(state: VehicleState, derived: DerivedState, actuator: ActuatorState): void {
+  function update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, countdownRemainingS?: number): void {
     setSunShadowForAltitude(sceneContext.sun, derived.altitude)
     const dt = lastT === null ? 0 : Math.max(0, state.t - lastT)
     lastT = state.t
+    // 建压时箭体和仿真时钟静止，尾焰与水汽仍随倒计时推进。归零后两套时间自然接续。
+    const effectsTimeS = countdownRemainingS === undefined ? state.t : -countdownRemainingS
+    const effectsDt = lastEffectsTimeS === null ? 0 : Math.max(0, effectsTimeS - lastEffectsTimeS)
+    lastEffectsTimeS = effectsTimeS
 
     rocket.update(state, derived, actuator, dt)
-    plume.update(derived, actuator, state.t)
+    plume.update(derived, actuator, effectsTimeS)
     world.update(state.t)
     clouds.update(state.t)
 
@@ -269,7 +284,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     trail.recordSample(position, state.phase)
 
     particleContext.phase = state.phase
-    particleContext.dt = dt
+    particleContext.dt = countdownRemainingS === undefined ? dt : Math.min(effectsDt, TIMING.maxFrameTime)
     particleContext.rocketBase.copy(rocket.getBasePosition())
     particleContext.rocketAxis.set(0, 1, 0).applyQuaternion(rocket.getBodyQuaternion())
     particleContext.enginesFiring = actuator.enginesFiring
@@ -294,6 +309,17 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
 
     cameraTarget.position = rocket.getBodyPosition()
     cameraTarget.quaternion = rocket.getBodyQuaternion()
+    if (cameraRig.getMode() === 'SHOWCASE') {
+      const span = SHOWCASE_SPANS[setup.vehicle]
+      cameraTarget.showcaseSpanM = span
+      cameraTarget.showcaseCenter = showcaseCenter.set(0, span / 2, 0)
+        .applyQuaternion(cameraTarget.quaternion).add(particleContext.rocketBase)
+    }
+    const onLaunch = state.phase === 'PRELAUNCH' || state.phase === 'LIFTOFF' || state.phase === 'PITCH_KICK'
+    cameraTarget.launchThrust = onLaunch && actuator.enginesFiring > 0
+      ? actuator.throttleActual * (actuator.enginesFiring / rocket.plumeProfile.exitRadii.length) *
+        Math.max(0, 1 - particleContext.rocketBase.distanceTo(particleContext.launchPad) / 300)
+      : 0
     enuToThreeVector3(derived.enuVelocity, cameraTarget.velocity)
     if (derived.targetEnuFrame) {
       cameraTarget.localUp = enuToThreeVector3(derived.targetEnuFrame.up, cameraLocalUp)
@@ -303,8 +329,6 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     } else {
       cameraTarget.localUp = undefined
     }
-    cameraTarget.onboardLocalOffset = rocket.getOnboardCameraOffset()
-    cameraTarget.onboardLocalAim = rocket.getOnboardCameraAim()
     cameraRig.update(cameraDt, cameraTarget)
 
     render()
@@ -312,10 +336,11 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
 
   function setCameraMode(mode: CameraMode): void {
     cameraRig.setMode(mode)
-    cameraRig.resize(
-      Math.max(1, container.clientWidth),
-      Math.max(1, container.clientHeight),
-    )
+  }
+
+  function transitionFromShowcaseTo(mode: CameraMode): void {
+    if (mode !== 'SHOWCASE') cameraRig.startLaunchTransition()
+    setCameraMode(mode)
   }
 
   function setPredictedPath(pointsEnu: readonly Vec3[]): void {
@@ -331,6 +356,8 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     rocket.reset()
     particles.reset()
     lastT = null
+    lastEffectsTimeS = null
+    cameraRig.resetTracking()
   }
 
   /** 箭型变了：箭体模型与挂在它挂点上的尾焰整体换掉。 */
@@ -340,12 +367,15 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     rocket.dispose()
     rocket = createVehicleModel(vehicle)
     plume = new PlumeSystem(rocket)
+    cameraTarget.onboardLocalOffset = rocket.getOnboardCameraOffset()
+    cameraTarget.onboardLocalAim = rocket.getOnboardCameraAim()
     applyShadowFlags(rocket.object)
     floatingOrigin.root.add(rocket.object)
     rcsNozzles = rocket.getRcsMounts().map(() => ({ position: new THREE.Vector3(), direction: new THREE.Vector3() }))
     particleContext.rcsNozzles = rcsNozzles
     trail.reset()
     lastT = null
+    lastEffectsTimeS = null
   }
 
   function applyConfig(newConfig: SimConfig): void {
@@ -374,6 +404,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     const padPosition = launchPadWorldPosition(appliedRecoveryMode, appliedDroneShipSite, setup.site)
     cameraRig.updateLaunchPadAnchor(padPosition)
     cameraRig.setTowerCameraPosition(towerCameraPosition(setup, padPosition))
+    cameraRig.resetTracking()
     particleContext.launchPad.copy(padPosition)
     particleContext.targetGroundY = touchdownGroundY(appliedRecoveryMode, appliedDroneShipSite, setup)
     particleContext.seaLanding = setup.site === 'CAPE' && appliedRecoveryMode === 'ASDS'
@@ -415,6 +446,9 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   return {
     update,
     setCameraMode,
+    transitionFromShowcaseTo,
+    setShowcaseParallax(nx, ny) { cameraRig.setShowcaseParallax(nx, ny) },
+    setCameraShakeEnabled(enabled) { cameraRig.setShakeEnabled(enabled) },
     setQuality(quality) {
       sceneContext.setQuality(quality)
       postprocessing.setQuality(quality)

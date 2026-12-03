@@ -44,7 +44,7 @@ import {
 import { rk4Step, isStateFinite } from '@/core/integrator'
 import { EARTH, G0, TIMING } from '@/core/constants'
 import { launchSiteFor, targetSiteFor } from '@/core/sites'
-import { V, Q } from '@/core/math'
+import { clamp, V, Q } from '@/core/math'
 import { catchSettleMotion } from '@/core/towerGeometry'
 import { createGuidance, type Guidance, type GuidanceContext } from '@/guidance'
 import { CATCH_LANDING_DELTA_V, computeMecoPropellantBudget } from '@/guidance/ascent'
@@ -134,6 +134,11 @@ export interface Simulation {
 const GUIDANCE_STEP_INTERVAL = Math.round(1 / (TIMING.guidanceHz * TIMING.physicsDt))
 const CONTROL_STEP_INTERVAL = Math.round(1 / (TIMING.controlHz * TIMING.physicsDt))
 const TELEMETRY_STEP_INTERVAL = Math.round(1 / (TIMING.telemetryHz * TIMING.physicsDt))
+const MAX_STEPS_PER_ADVANCE = Math.ceil(TIMING.maxFrameTime * TIMING.maxTimeScale / TIMING.physicsDt)
+
+function clampTimeScale(timeScale: number): number {
+  return clamp(Number.isNaN(timeScale) ? 1 : timeScale, TIMING.minTimeScale, TIMING.maxTimeScale)
+}
 
 /**
  * 累加器比较容差。0.1、0.005 等十进制小数在 IEEE-754 双精度下不能精确表示，
@@ -432,7 +437,8 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
   /** 完整地(重新)开始一次飞行：目标站点、算法实例、载具状态、遥测全部重置。 */
   function initFlight(nextConfig: SimConfig): void {
     prediction = undefined
-    cfg = nextConfig
+    const timeScale = clampTimeScale(nextConfig.timeScale)
+    cfg = timeScale === nextConfig.timeScale ? nextConfig : { ...nextConfig, timeScale }
     targetSite = targetSiteFor(cfg)
     rebuildAlgorithms()
     stateMachine = createStateMachine(cfg, {
@@ -600,7 +606,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
   }
 
   function advance(wallDtSeconds: number): number {
-    if (paused) return 0
+    if (paused || stopReason !== null || !(wallDtSeconds > 0)) return 0
 
     // 先截断墙钟增量，再乘倍速——顺序反了的话，切后台标签页几分钟再回来
     // 会用巨大的 wallDt 乘倍速，一次性推进上万步。
@@ -608,7 +614,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     accumulator += clamped * cfg.timeScale
 
     let steps = 0
-    while (accumulator >= TIMING.physicsDt - ACCUMULATOR_EPSILON && stopReason === null) {
+    while (steps < MAX_STEPS_PER_ADVANCE && accumulator >= TIMING.physicsDt - ACCUMULATOR_EPSILON && stopReason === null) {
       step()
       accumulator -= TIMING.physicsDt
       steps++
@@ -678,6 +684,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
         // 不一致状态。
         initFlight(merged)
       } else {
+        merged.timeScale = clampTimeScale(merged.timeScale)
         cfg = merged
         // 播放速度与重跑初值不影响本次飞行，保留制导的倾侧/翻转等内部状态。
         if (Object.keys(patch).some(key => key !== 'timeScale' && key !== 'initialPropellantMass')) {

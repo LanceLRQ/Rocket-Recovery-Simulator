@@ -593,7 +593,7 @@ export interface SimConfig {
   catchSwitchSpeed: number
   /** 姿态控制增益表 */
   gains: ControlGains
-  /** 仿真倍速 [0.25, 4] */
+  /** 仿真倍速 [0.25, 16] */
   timeScale: number
 }
 

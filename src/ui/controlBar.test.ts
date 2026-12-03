@@ -44,6 +44,16 @@ function mount(callbacks: UiCallbacks) {
 }
 
 describe('控制栏 · 主按钮三态', () => {
+  it('倒计时时可取消，且不能单步推进', () => {
+    const callbacks = makeCallbacks()
+    const { panel, play, step } = mount(callbacks)
+    panel.update(status({ countingDown: true }))
+    expect(play.textContent).toBe('取消倒计时')
+    expect(step.disabled).toBe(true)
+    play.click()
+    expect(callbacks.onTogglePause).toHaveBeenCalledOnce()
+  })
+
   it('未起跑且暂停时写「开始」——不是「继续」，页面刚加载没有可继续的东西', () => {
     const { panel, play } = mount(makeCallbacks())
     panel.update(status({ paused: true, atStart: true }))
@@ -107,6 +117,12 @@ describe('控制栏 · 单步', () => {
 })
 
 describe('控制栏 · 倍速与重跑', () => {
+  it('提供 0.25× 到 16× 的八档倍速', () => {
+    const { panel } = mount(makeCallbacks())
+    const buttons = Array.from(panel.element.querySelectorAll('.ui-button--scale'))
+    expect(buttons.map(button => button.textContent)).toEqual(['0.25×', '0.5×', '0.75×', '1×', '2×', '4×', '8×', '16×'])
+  })
+
   it('倍速按钮把选中值写回配置', () => {
     const callbacks = makeCallbacks()
     const { panel } = mount(callbacks)

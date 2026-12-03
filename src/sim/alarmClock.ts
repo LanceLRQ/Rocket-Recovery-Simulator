@@ -1,0 +1,75 @@
+import { MISSION_MILESTONE_TIMES } from '@/core/missionMilestones'
+import { PHASES, type MissionId, type Phase } from '@/types'
+
+export interface TimelineAlarm {
+  readonly id: string
+  readonly timeS: number
+  readonly label: string
+  enabled: boolean
+  triggered: boolean
+}
+
+const PRESET_LABELS: Partial<Record<Phase, string>> = {
+  MECO: '主机关机',
+  HOT_STAGING: '热分离',
+  BOOSTBACK: '返场点火',
+  ENTRY_BURN: '再入点火',
+  BELLY_FLOP: '腹部下落',
+  LANDING_FLIP: '着陆翻转',
+  LANDING_BURN: '着陆点火',
+  TOUCHDOWN: '着陆',
+  CATCH: '塔臂捕获',
+}
+
+export class AlarmClock {
+  private readonly entries: TimelineAlarm[] = []
+  private nextId = 1
+
+  get alarms(): readonly TimelineAlarm[] { return this.entries }
+
+  addAlarm(timeS: number, label: string): TimelineAlarm {
+    if (!Number.isFinite(timeS)) throw new RangeError('闹钟时间必须是有限数值')
+    const alarm = { id: String(this.nextId++), timeS, label, enabled: true, triggered: false }
+    this.entries.push(alarm)
+    this.entries.sort((a, b) => a.timeS - b.timeS)
+    return alarm
+  }
+
+  removeAlarm(id: string): void {
+    const index = this.entries.findIndex(alarm => alarm.id === id)
+    if (index !== -1) this.entries.splice(index, 1)
+  }
+
+  toggleAlarm(id: string): void {
+    const alarm = this.entries.find(alarm => alarm.id === id)
+    if (alarm) alarm.enabled = !alarm.enabled
+  }
+
+  resetTriggered(): void {
+    for (const alarm of this.entries) alarm.triggered = false
+  }
+
+  /** 切换任务时，用新任务的标称节点替换当前闹钟。 */
+  presetAlarmsForMission(mission: MissionId): readonly TimelineAlarm[] {
+    this.entries.length = 0
+    const times: Partial<Record<Phase, number>> = MISSION_MILESTONE_TIMES[mission]
+    for (const phase of PHASES) {
+      const timeS = times[phase]
+      const label = PRESET_LABELS[phase]
+      if (timeS !== undefined && label !== undefined) this.addAlarm(timeS, label)
+    }
+    return this.alarms
+  }
+
+  checkAlarmTrigger(prevTimeS: number, currentTimeS: number, timeScale: number, leadSeconds = 2): TimelineAlarm | null {
+    if (!(timeScale > 1)) return null
+    for (const alarm of this.entries) {
+      if (!(currentTimeS >= alarm.timeS - leadSeconds)) break
+      if (alarm.enabled && !alarm.triggered && prevTimeS < alarm.timeS) {
+        alarm.triggered = true
+        return alarm
+      }
+    }
+    return null
+  }
+}

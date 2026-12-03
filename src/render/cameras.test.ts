@@ -925,3 +925,188 @@ it.each(['CHASE', 'ORBIT'] as const)('%s 向地面拖拽时保持当地净空，
   rig.dispose()
   dom.remove()
 })
+
+describe('SHOWCASE 展示与起飞转场', () => {
+  const target = makeCameraTarget({ position: new THREE.Vector3(0, 35, 0) })
+
+  it('低机位把箭体向左构图，自动环绕在不同帧率下速度一致', () => {
+    function run(hz: number): THREE.Vector3 {
+      const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3(), () => 0)
+      rig.resize(1280, 720)
+      rig.setMode('SHOWCASE')
+      rig.update(0, target)
+      const camera = rig.getActiveCameras()[0]!.camera
+      camera.updateMatrixWorld(true)
+      expect(target.position.clone().project(camera).x).toBeLessThan(-0.15)
+      expect(camera.position.y).toBeGreaterThanOrEqual(1.5)
+      expect(camera.position.y).toBeLessThan(target.position.y)
+      const initial = camera.position.clone().sub(target.position)
+      for (let frame = 0; frame < hz; frame++) rig.update(1 / hz, target)
+      const offset = camera.position.clone().sub(target.position)
+      expect(Math.abs(Math.atan2(offset.x, offset.z) - Math.atan2(initial.x, initial.z))).toBeCloseTo(0.08, 5)
+      rig.dispose()
+      return offset
+    }
+
+    expect(run(30).distanceTo(run(144))).toBeLessThan(0.001)
+  })
+
+  it('鼠标视差幅度有限，拖拽可以绕箭体观察', () => {
+    const dom = document.createElement('div')
+    Object.assign(dom, { setPointerCapture: () => {} })
+    const rig = new CameraRig(dom, new THREE.Vector3(), new THREE.Vector3())
+    rig.setMode('SHOWCASE')
+    rig.update(0, target)
+    const camera = rig.getActiveCameras()[0]!.camera
+    const initial = camera.position.clone()
+    dom.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, clientX: 100 }))
+    rig.setShowcaseParallax(100, 100)
+    rig.update(1, target)
+    const withParallax = camera.position.clone()
+    expect(withParallax.distanceTo(initial)).toBeGreaterThan(0.1)
+    expect(withParallax.distanceTo(initial)).toBeLessThan(12)
+    dom.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 220 }))
+    rig.update(1, target)
+    expect(camera.position.distanceTo(withParallax)).toBeGreaterThan(25)
+    rig.dispose()
+  })
+
+  it.each(['PAD', 'CHASE', 'SPLIT'] as const)('以 0.9 秒从展示机位过渡到 %s', mode => {
+    const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3(), () => 0)
+    rig.resize(1280, 720)
+    rig.setMode('SHOWCASE')
+    rig.update(0, target)
+    const source = rig.getActiveCameras()[0]!.camera
+    const from = source.position.clone()
+    const startFov = source.fov
+    rig.startLaunchTransition(0.9)
+    rig.setMode(mode)
+    const blending = rig.getActiveCameras()[0]!.camera
+    expect(blending.position.distanceTo(from)).toBeLessThan(1e-8)
+    expect(blending.fov).toBe(startFov)
+    rig.update(0.45, target)
+    const midpoint = blending.position.clone()
+    expect(blending.position.y).toBeGreaterThanOrEqual(1.5)
+    expect(midpoint.distanceTo(from)).toBeGreaterThan(1)
+    rig.update(0.45, target)
+    const active = rig.getActiveCameras()
+    const destination = active[0]!.camera
+    expect(destination).not.toBe(blending)
+    expect(destination.position.distanceTo(midpoint)).toBeGreaterThan(1)
+    expect(blending.position.distanceTo(destination.position)).toBeLessThan(1e-8)
+    expect(blending.quaternion.angleTo(destination.quaternion)).toBeLessThan(1e-7)
+    expect(blending.fov).toBe(destination.fov)
+    expect(rig.getActiveCameras()).toBe(active)
+    expect(active).toHaveLength(mode === 'SPLIT' ? 2 : 1)
+    rig.dispose()
+  })
+
+  it('拖到目标机位的对侧后转场，镜头仍与箭体保持距离', () => {
+    const dom = document.createElement('div')
+    Object.assign(dom, { setPointerCapture: () => {} })
+    const rig = new CameraRig(dom, new THREE.Vector3(), new THREE.Vector3(), () => 0)
+    rig.resize(1280, 720)
+    rig.update(0, target)
+    const destination = rig.getActiveCameras()[0]!.camera
+    const chaseOffset = destination.position.clone().sub(target.position)
+    rig.setMode('SHOWCASE')
+    rig.update(0, target)
+    const from = rig.getActiveCameras()[0]!.camera
+    const startOffset = from.position.clone().sub(target.position)
+    const turn = Math.atan2(-chaseOffset.x, -chaseOffset.z) - Math.atan2(startOffset.x, startOffset.z)
+    dom.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, clientX: 0 }))
+    dom.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: -turn / 0.005 }))
+    rig.update(2, target)
+    const minDistance = Math.min(from.position.distanceTo(target.position), chaseOffset.length()) * 0.8
+    rig.startLaunchTransition()
+    rig.setMode('CHASE')
+
+    for (let frame = 0; frame < 54; frame++) {
+      rig.update(1 / 60, target)
+      const camera = rig.getActiveCameras()[0]!.camera
+      expect(camera.position.distanceTo(target.position)).toBeGreaterThan(minDistance)
+      camera.updateMatrixWorld(true)
+      const projected = target.position.clone().project(camera)
+      expect(Math.abs(projected.x)).toBeLessThan(0.8)
+      expect(Math.abs(projected.y)).toBeLessThan(0.8)
+    }
+    rig.dispose()
+  })
+})
+
+it('CHASE 的速度前瞻对帧率稳定，速度翻转时平滑改变瞄准方向', () => {
+  function run(hz: number): THREE.Vector3 {
+    const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3())
+    const target = makeCameraTarget({ position: new THREE.Vector3(0, 50, 0) })
+    rig.update(0, target)
+    const camera = rig.getActiveCameras()[0]!.camera
+    const neutral = camera.getWorldDirection(new THREE.Vector3())
+    target.velocity.y = 300
+    for (let frame = 0; frame < hz; frame++) rig.update(1 / hz, target)
+    const ahead = camera.getWorldDirection(new THREE.Vector3())
+    expect(ahead.y).toBeGreaterThan(neutral.y + 0.05)
+    target.velocity.y = -300
+    rig.update(1 / hz, target)
+    expect(camera.getWorldDirection(new THREE.Vector3()).distanceTo(ahead)).toBeLessThan(0.04)
+    for (let frame = 0; frame < hz; frame++) rig.update(1 / hz, target)
+    expect(camera.getWorldDirection(new THREE.Vector3()).y).toBeLessThan(neutral.y - 0.04)
+    rig.dispose()
+    return ahead
+  }
+
+  expect(run(30).distanceTo(run(144))).toBeLessThan(1e-8)
+})
+
+it('近距起飞微震默认开启，可关闭，ORBIT 和 TOWER 不受影响', () => {
+  const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3(), () => 0)
+  const target = makeCameraTarget({ position: new THREE.Vector3(0, 40, 0), launchThrust: 1 })
+  rig.setTowerCameraPosition(new THREE.Vector3(15, 140, 30))
+  rig.update(0, target)
+  const chase = rig.getActiveCameras()[0]!.camera
+  const stable = chase.position.clone()
+  rig.update(0.2, target)
+  expect(chase.position.distanceTo(stable)).toBeGreaterThan(0.005)
+  expect(chase.position.distanceTo(stable)).toBeLessThan(0.35)
+
+  for (const mode of ['ORBIT', 'TOWER'] as const) {
+    rig.setMode(mode)
+    const camera = rig.getActiveCameras()[0]!.camera
+    const before = camera.position.clone()
+    rig.update(0.2, target)
+    expect(camera.position.distanceTo(before)).toBeLessThan(1e-8)
+  }
+
+  rig.setShakeEnabled(false)
+  rig.setMode('CHASE')
+  rig.update(0.2, target)
+  expect(chase.position.distanceTo(stable)).toBeLessThan(1e-8)
+  rig.dispose()
+})
+
+it('ORBIT 滚轮缩放平滑，高速飞行时仍把箭体留在画面内', () => {
+  const dom = document.createElement('div')
+  const rig = new CameraRig(dom, new THREE.Vector3(), new THREE.Vector3())
+  const target = makeCameraTarget({ position: new THREE.Vector3(0, 50, 0) })
+  rig.resize(1280, 720)
+  rig.setMode('ORBIT')
+  rig.update(0, target)
+  const camera = rig.getActiveCameras()[0]!.camera
+  const startDistance = camera.position.distanceTo(target.position)
+  dom.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, cancelable: true }))
+  expect(camera.position.distanceTo(target.position)).toBe(startDistance)
+  rig.update(1 / 60, target)
+  const firstDistance = camera.position.distanceTo(target.position)
+  expect(firstDistance).toBeLessThan(startDistance)
+  expect(firstDistance).toBeGreaterThan(startDistance * 0.9)
+  for (let frame = 0; frame < 100; frame++) rig.update(1 / 60, target)
+  expect(camera.position.distanceTo(target.position)).toBeLessThan(startDistance * 0.7)
+
+  target.position.set(500, 80_000, 80)
+  rig.update(1 / 60, target)
+  camera.updateMatrixWorld(true)
+  const projected = target.position.clone().project(camera)
+  expect(Math.abs(projected.x)).toBeLessThan(0.75)
+  expect(Math.abs(projected.y)).toBeLessThan(0.75)
+  expect(projected.z).toBeLessThan(1)
+  rig.dispose()
+})

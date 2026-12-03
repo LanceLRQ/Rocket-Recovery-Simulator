@@ -36,7 +36,7 @@ import {
 const BODY_DIAMETER = 3.66 // [docs/01] 箭体直径
 const BODY_RADIUS = BODY_DIAMETER / 2
 const STAGE1_LENGTH = 42.6 // [docs/01] 一级长度
-const TOTAL_LENGTH = 70 // [docs/01] 全长（含整流罩）
+export const TOTAL_LENGTH = 70 // [docs/01] 全长（含整流罩）
 const UPPER_LENGTH = TOTAL_LENGTH - STAGE1_LENGTH // 二级 + 整流罩，由全长与一级长度推得
 
 const STAGE1_HALF = STAGE1_LENGTH / 2

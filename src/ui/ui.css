@@ -305,6 +305,7 @@ body {
 .ui-controlbar__scales {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
   margin-left: 10px;
 }

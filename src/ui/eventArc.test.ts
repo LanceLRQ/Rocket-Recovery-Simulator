@@ -16,6 +16,19 @@ import type { FlightEvent } from '@/types'
 
 const HALF = 0.235
 
+it('倒计时显示 T− 时钟，归零后的下一帧恢复任务时钟', () => {
+  const panel = createEventArc()
+  const clock = panel.element.querySelector('.ui-arc__clock-time')!
+  panel.update(0, [], 'RTLS', 'FALCON9', 4.99)
+  expect(clock.textContent).toBe('T-00:05')
+  panel.setCollapsed(true)
+  panel.update(0, [], 'RTLS', 'FALCON9', 0)
+  expect(clock.textContent).toBe('T-00:00')
+  panel.update(0.01, [], 'RTLS', 'FALCON9')
+  expect(clock.textContent).toBe('T+00:00:00')
+  panel.dispose()
+})
+
 it('飞船 EI 时钟展示标称五阶段与捕获节点，切换任务会重建', () => {
   const panel = createEventArc()
   panel.update(1076, [], 'TOWER_CATCH', 'STARSHIP')

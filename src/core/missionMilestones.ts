@@ -1,0 +1,91 @@
+import type { MissionId, Phase } from '@/types'
+
+/** 标称任务时间（秒），供事件轴与闹钟共用。 */
+export const MISSION_MILESTONE_TIMES = {
+  /**
+   * RTLS 标称 T+ (s)。
+   *
+   * 来源：`runFlight(defaultSimConfig())`（`defaultSimConfig()` 见
+   * `src/vehicle/falcon9.ts`：`recoveryMode: 'RTLS'`，即引擎默认整定，未加风扰）。
+   * 判决 SUCCESS，终止于 TOUCHDOWN。
+   *
+   * 最近一次重测：ENTRY_BURN 改为消费制导层的关机动作之后。**AERO_DESCENT 前移
+   * 20.30 s**（488.80 → 468.50）——这一项独自越过了 ±15 s 容差，正是回归测试该报
+   * 红的情形：主发动机早在 t=468.50（h=57.8 km）就关了，旧判据却要等高度掉到
+   * 40 km 才转阶段，那 20 秒里发动机关着、气动段制导也还没接管。其余节点变化
+   * 在 0.01~0.02 s（LANDING_BURN 527.45 → 527.44、TOUCHDOWN 547.63 → 547.61），
+   * 触地判决仍是 SUCCESS，落点 1.18 → 0.89 m、倾角 2.25° → 2.01°。
+   * 旧值：127.5 / 150.31 / 458.07 / 488.8 / 527.45 / 547.63。
+   *
+   * LIFTOFF 记 0 是 T+0 的惯例记法，状态机实际相变在 t=0.005（第一个物理步）。
+   */
+  F9_RTLS: {
+    LIFTOFF: 0,
+    MECO: 127.5,
+    BOOSTBACK: 150.31,
+    ENTRY_BURN: 458.07,
+    AERO_DESCENT: 468.5,
+    LANDING_BURN: 527.44,
+    TOUCHDOWN: 547.61,
+  },
+
+  /**
+   * ASDS 标称 T+ (s)。
+   *
+   * 来源同上，`defaultSimConfig()` 改 `recoveryMode: 'ASDS'`。`droneShipSite`
+   * 走 `SITES.droneShipSolved`（解算过的驳船位置，见 `src/core/constants.ts`
+   * 注释）——固定典型值 `SITES.droneShip` 下程失配 178 km，会让默认配置一进
+   * ASDS 就 OUT_OF_FUEL。
+   *
+   * ⚠️ **本剖面的判决是 HARD_LANDING，不是 SUCCESS**（这里以前写的是 SUCCESS，
+   * 已过期）。触地实测：落点 3.87 m、竖速 0.95 m/s、横速 1.10 m/s、倾角 3.65°、
+   * 余料 1018 kg——卡的是横速 1.10 越过成功判据要求的 1 m/s。详见
+   * `SITES.droneShipSolved` 的注释与 docs/06 E68。**弧上的标称节点与判决无关**，
+   * 这份表照样有效。
+   *
+   * 最近一次重测：ENTRY_BURN 改为消费制导层的关机动作之后。**AERO_DESCENT 前移
+   * 14.88 s**（478.18 → 463.30，理由同 RTLS 那份表），其余节点变化 0.04~0.11 s。
+   * 触地指标同时有增有减：落点 5.47 → 3.87 m（气动段多出近 15 s 修正窗口），
+   * 横速 0.10 → 1.10 m/s（同一个窗口也让横向速度积累更多），判决仍是 HARD_LANDING
+   * 但卡住它的判据从落点换成了横速。
+   * 旧值：131.76 / 432.55 / 478.18 / 554.38 / 569.0。
+   */
+  F9_ASDS: {
+    LIFTOFF: 0,
+    MECO: 131.76,
+    ENTRY_BURN: 432.55,
+    AERO_DESCENT: 463.3,
+    LANDING_BURN: 554.42,
+    TOUCHDOWN: 568.89,
+  },
+
+  /**
+   * 超重塔臂捕获标称 T+ (s)。
+   *
+   * 来源：`superHeavyCatchConfig()`（`src/vehicle/superHeavy.ts`，未加风扰）跑一次完整
+   * 仿真。判决 CAUGHT：偏差 0.28 m、竖速 0.69 m/s、横速 0.06 m/s，捕获时余料 32.6 t；
+   * 捕获后滑车执行 1.2 s 的液压缓冲，再原位锁止。
+   */
+  SH_CATCH: {
+    LIFTOFF: 0,
+    MECO: 125.56,
+    HOT_STAGING: 132.57,
+    BOOSTBACK: 152.41,
+    AERO_DESCENT: 419.35,
+    LANDING_BURN: 461.33,
+    CATCH: 496.19,
+  },
+
+  /**
+   * 默认 120 t 飞船真实 EI 全程快照（`starshipCatchConfig()`，未加风扰）。
+   * 判决 CAUGHT：偏差 0.037 m、竖速 0.73 m/s、横速 0.06 m/s、余料 1.640 t；
+   * 捕获后的液压缓冲与超重共用同一时长。
+   */
+  SHIP_CATCH: {
+    HYPERSONIC_ENTRY: 0,
+    BELLY_FLOP: 847.59,
+    LANDING_FLIP: 1051.61,
+    LANDING_BURN: 1056.7,
+    CATCH: 1086.82,
+  },
+} as const satisfies Record<MissionId, Partial<Record<Phase, number>>>

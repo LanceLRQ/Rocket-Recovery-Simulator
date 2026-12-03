@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest'
+import type { MissionId } from '@/types'
+import { AlarmClock } from './alarmClock'
+
+describe('AlarmClock', () => {
+  it('在默认提前窗口内仅于倍速播放时触发一次', () => {
+    const clock = new AlarmClock()
+    const alarm = clock.addAlarm(10, '着陆点火')
+
+    expect(clock.checkAlarmTrigger(7, 7.99, 16)).toBeNull()
+    expect(clock.checkAlarmTrigger(7.99, 8, 1)).toBeNull()
+    expect(clock.checkAlarmTrigger(7.99, 8, 16)).toMatchObject({ ...alarm, triggered: true })
+    expect(clock.checkAlarmTrigger(8, 9, 16)).toBeNull()
+  })
+
+  it('处理跨过节点的一帧，且不会追补已经错过的节点', () => {
+    const clock = new AlarmClock()
+    const alarm = clock.addAlarm(10, '分离')
+    expect(clock.checkAlarmTrigger(10, 11, 16)).toBeNull()
+    expect(clock.checkAlarmTrigger(8.99, 9, 8, 0.5)).toBeNull()
+    expect(clock.checkAlarmTrigger(9, 11, 16, 0.5)?.id).toBe(alarm.id)
+  })
+
+  it('只返回当前最早的待触发节点，并保持相同时间的添加顺序', () => {
+    const clock = new AlarmClock()
+    const later = clock.addAlarm(11, '着陆')
+    const first = clock.addAlarm(10, '着陆点火')
+    const second = clock.addAlarm(10, '发动机状态')
+
+    expect(clock.checkAlarmTrigger(8, 9, 8)?.id).toBe(first.id)
+    expect(later.triggered).toBe(false)
+    expect(clock.checkAlarmTrigger(9, 9.1, 8)?.id).toBe(second.id)
+    expect(clock.checkAlarmTrigger(9.1, 9.2, 8)?.id).toBe(later.id)
+  })
+
+  it('可以移除、停用和重新启用闹钟，重跑只重置触发状态', () => {
+    const clock = new AlarmClock()
+    const removed = clock.addAlarm(8, '删除')
+    const disabled = clock.addAlarm(9, '停用')
+    const kept = clock.addAlarm(10, '保留')
+    clock.removeAlarm(removed.id)
+    clock.toggleAlarm(disabled.id)
+    expect(clock.checkAlarmTrigger(7, 8, 8)?.id).toBe(kept.id)
+
+    clock.resetTriggered()
+    expect(clock.alarms.map(alarm => [alarm.id, alarm.enabled, alarm.triggered]))
+      .toEqual([[disabled.id, false, false], [kept.id, true, false]])
+    clock.toggleAlarm(disabled.id)
+    expect(clock.checkAlarmTrigger(7, 8, 8)?.id).toBe(disabled.id)
+  })
+
+  it.each([
+    ['F9_RTLS', 150.31, '返场点火'],
+    ['F9_ASDS', 432.55, '再入点火'],
+    ['SH_CATCH', 132.57, '热分离'],
+    ['SHIP_CATCH', 1051.61, '着陆翻转'],
+  ] as const)('%s 装入对应任务的标称节点', (mission: MissionId, timeS, label) => {
+    const clock = new AlarmClock()
+    const previous = clock.addAlarm(1, '上一个任务')
+    const presets = clock.presetAlarmsForMission(mission)
+
+    expect(presets.map(alarm => alarm.id)).not.toContain(previous.id)
+    expect(presets).toContainEqual(expect.objectContaining({ timeS, label, enabled: true, triggered: false }))
+    expect(clock.checkAlarmTrigger(timeS - 2.1, timeS - 2, 8)?.label).toBe(label)
+  })
+})

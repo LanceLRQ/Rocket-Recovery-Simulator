@@ -51,6 +51,43 @@ describe('createSimulation：可复现性', () => {
 })
 
 describe('createSimulation：advance 截断与倍速', () => {
+  it.each([0.25, 0.5, 0.75, 1, 2, 4, 8, 16])('支持 %s×，各帧余量累计到固定物理步', timeScale => {
+    const config = { ...defaultSimConfig(), timeScale }
+    const sim = createSimulation(config)
+    const fixedSteps = createSimulation(config)
+    const steps = sim.advance(0.05) + sim.advance(0.05)
+
+    expect(sim.config.timeScale).toBe(timeScale)
+    expect(steps).toBe(Math.round(0.1 * timeScale / TIMING.physicsDt))
+    expect(fixedSteps.stepBy(0.1 * timeScale)).toBe(steps)
+    expect(sim.state).toEqual(fixedSteps.state)
+    expect(sim.actuator).toEqual(fixedSteps.actuator)
+  })
+
+  it('16× 长帧按墙钟上限截断，前一帧的亚步长余量仍保留', () => {
+    const sim = createSimulation({ ...defaultSimConfig(), timeScale: 16 })
+    expect(sim.advance(0.004 / 16)).toBe(0)
+    expect(sim.advance(10)).toBe(Math.round(16 * TIMING.maxFrameTime / TIMING.physicsDt))
+    expect(sim.advance(0.001 / 16)).toBe(1)
+  })
+
+  it('创建、更新和重置均将倍速限制在 0.25× 到 16×', () => {
+    const sim = createSimulation({ ...defaultSimConfig(), timeScale: 40 })
+    expect(sim.config.timeScale).toBe(16)
+    expect(sim.advance(0.05)).toBe(160)
+    sim.updateConfig({ timeScale: 0 })
+    expect(sim.config.timeScale).toBe(0.25)
+    sim.reset({ ...defaultSimConfig(), timeScale: -1 })
+    expect(sim.config.timeScale).toBe(0.25)
+  })
+
+  it('忽略非法墙钟增量，后续有效帧照常推进', () => {
+    const sim = createSimulation(defaultSimConfig())
+    expect(sim.advance(-1)).toBe(0)
+    expect(sim.advance(NaN)).toBe(0)
+    expect(sim.advance(TIMING.physicsDt)).toBe(1)
+  })
+
   it('wallDt 远超过 maxFrameTime 时，只按 maxFrameTime × timeScale 推进，不会暴走', () => {
     const sim = createSimulation(defaultSimConfig()) // timeScale = 1.0
     const steps = sim.advance(10) // 10s 墙钟，远超 maxFrameTime=0.1s

@@ -53,6 +53,19 @@ describe('ParticleSystem', () => {
     expect(system.liveCount).toBeGreaterThan(50)
   })
 
+  it('发射台建压时已生成水汽，准备阶段关机时没有水汽', () => {
+    const system = new ParticleSystem()
+    const context = liftoffContext({ phase: 'PRELAUNCH', throttle: 0, enginesFiring: 0 })
+    system.update(context)
+    expect(system.liveCount).toBe(0)
+
+    context.throttle = 0.5
+    context.enginesFiring = 9
+    for (let i = 0; i < 10; i++) system.update(context)
+    expect(system.liveCount).toBeGreaterThan(50)
+    system.dispose()
+  })
+
   it('暂停（dt = 0）时既不生成也不移动', () => {
     const system = new ParticleSystem()
     for (let k = 0; k < 10; k++) system.update(liftoffContext())

@@ -58,11 +58,12 @@ export interface UiSnapshot {
   outcome: FlightOutcome | null
   stopReason: StopReason
   paused: boolean
+  countdownRemainingS?: number
   /**
    * 仿真当前实际生效的配置。
    *
    * UI 不能只镜像自己发出去的 patch——Simulation 可能对入参做限幅（如 timeScale
-   * 夹到 [0.25, 4]）或因 recoveryMode 变更自行重置，镜像会与真值悄悄分叉。
+   * 夹到 [0.25, 16]）或因 recoveryMode 变更自行重置，镜像会与真值悄悄分叉。
    * 展示与派生计算（如点火边界曲线用的着陆机数）一律读这里。
    */
   config: SimConfig
@@ -417,6 +418,7 @@ export function createUi(
 
   function update(snapshot: UiSnapshot): void {
     taskName.textContent = TASK_NAMES[snapshot.config.vehicle]
+    const countingDown = (snapshot.countdownRemainingS ?? 0) > 0
     // "尚未起跑"是派生的，不是仿真层的状态位：还在发射台上且仿真时间为零。
     // 单步过一次之后 t > 0，此后就是"已暂停"而非"待发射"。
     const atStart = snapshot.state.t === 0 && (snapshot.state.phase === 'PRELAUNCH' ||
@@ -426,7 +428,7 @@ export function createUi(
       vehicle: snapshot.config.vehicle,
       phase: snapshot.state.phase,
       recoveryMode: snapshot.config.recoveryMode,
-      paused: snapshot.paused,
+      paused: snapshot.paused && !countingDown,
       outcome: snapshot.outcome,
       stopReason: snapshot.stopReason,
       atStart,
@@ -439,13 +441,14 @@ export function createUi(
 
     controlBar.update({
       paused: snapshot.paused,
+      countingDown,
       atStart,
       stopped: snapshot.stopReason !== null,
       timeScale: snapshot.config.timeScale,
     })
 
     readouts.update(snapshot.state, snapshot.derived, snapshot.command, snapshot.telemetry)
-    eventArc.update(snapshot.state.t, snapshot.telemetry.events(), snapshot.config.recoveryMode, snapshot.config.vehicle)
+    eventArc.update(snapshot.state.t, snapshot.telemetry.events(), snapshot.config.recoveryMode, snapshot.config.vehicle, snapshot.countdownRemainingS)
     drawerPanel.update(snapshot)
     // 弹层吃全量决策（抽屉里那个小面板只拿 200 条滚动窗口）。关着的时候它会在
     // 第一行就返回，只留下一次赋值的开销。

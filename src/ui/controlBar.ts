@@ -14,10 +14,11 @@ import type { UiCallbacks } from './index'
 /** 单步一次推进的仿真时间。取 0.5 s：看得见姿态变化，又不会一步跨过一个阶段切换。 */
 export const STEP_SECONDS = 0.5
 
-const TIME_SCALES: readonly number[] = [0.25, 1, 2, 4]
+const TIME_SCALES: readonly number[] = [0.25, 0.5, 0.75, 1, 2, 4, 8, 16]
 
 export interface ControlBarStatus {
   paused: boolean
+  countingDown?: boolean
   /**
    * 尚未起跑（还在发射台上且仿真时间为零）。
    *
@@ -90,13 +91,13 @@ export function createControlBar(callbacks: UiCallbacks): ControlBarPanel {
       playButton.disabled = true
     } else {
       playButton.disabled = false
-      playButton.textContent = !status.paused ? '⏸ 暂停' : status.atStart ? '▶ 开始' : '▶ 继续'
+      playButton.textContent = status.countingDown ? '取消倒计时' : !status.paused ? '⏸ 暂停' : status.atStart ? '▶ 开始' : '▶ 继续'
     }
-    playButton.classList.toggle('ui-button--active', status.paused && !status.stopped)
+    playButton.classList.toggle('ui-button--active', status.paused && !status.countingDown && !status.stopped)
 
     // 单步只在暂停时开放：运行中每帧都在推进，再叠一个 0.5 s 只会让画面跳一下，
     // 用户无从判断到底是自己点的还是仿真跑的。
-    stepButton.disabled = !status.paused || status.stopped
+    stepButton.disabled = !status.paused || !!status.countingDown || status.stopped
 
     for (const { scale, node } of scaleButtons) {
       node.classList.toggle('ui-button--active', Math.abs(status.timeScale - scale) < 1e-9)

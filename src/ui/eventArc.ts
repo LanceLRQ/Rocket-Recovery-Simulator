@@ -18,7 +18,7 @@ import './eventArc.css'
 export interface EventArcPanel {
   element: HTMLElement
   /** 每帧调用。t 为任务时间 T+ (s) */
-  update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId): void
+  update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number): void
   /** 折叠态下弧要停止自适应缩放（省算力），由外壳调用 */
   setCollapsed(collapsed: boolean): void
   dispose(): void
@@ -288,14 +288,16 @@ export function createEventArc(): EventArcPanel {
   // 构造时 `nodes` 还是空数组（recoveryMode 要到首次 update() 才知道），字体
   // 就绪回调改由 rebuildNodes() 在建出节点后按需重新排队，这里不用再注册一次。
 
-  function updateClock(t: number, arcNodes: readonly ArcNode[], vehicle?: VehicleId): void {
-    clockTime.textContent = formatMissionClock(t, vehicle)
+  function updateClock(t: number, arcNodes: readonly ArcNode[], vehicle?: VehicleId, countdownRemainingS?: number): void {
+    clockTime.textContent = countdownRemainingS === undefined
+      ? formatMissionClock(t, vehicle)
+      : `T-00:${String(Math.ceil(countdownRemainingS)).padStart(2, '0')}`
     clockTask.textContent = currentTaskLabel(arcNodes, t)
     catchStatus.textContent = vehicle === 'STARSHIP' && arcNodes.some(n => n.phase === 'CATCH' && n.t === null)
       ? '捕获时间待验证' : ''
   }
 
-  function update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId): void {
+  function update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number): void {
     const arcNodes = mergeTimeline(events, recoveryMode, vehicle)
     const byPhase = new Map(arcNodes.map((n) => [n.phase, n] as const))
     if (recoveryMode !== currentRecoveryMode || vehicle !== currentVehicle) rebuildNodes(recoveryMode, vehicle)
@@ -303,7 +305,7 @@ export function createEventArc(): EventArcPanel {
     // 折叠态停止自适应缩放：不重算窗口、不重画节点/标签，只保留时钟——
     // 这是折叠态"省算力"的全部内容，弧本身在折叠时也不可见。
     if (collapsed) {
-      updateClock(t, arcNodes, vehicle)
+      updateClock(t, arcNodes, vehicle, countdownRemainingS)
       return
     }
 
@@ -378,7 +380,7 @@ export function createEventArc(): EventArcPanel {
       node.text.style.opacity = withinArc && shown.has(node.phase) ? String(fade) : '0'
     }
 
-    updateClock(t, arcNodes, vehicle)
+    updateClock(t, arcNodes, vehicle, countdownRemainingS)
   }
 
   function setCollapsed(next: boolean): void {

@@ -237,8 +237,8 @@ export class ParticleSystem {
 
     // 起飞水汽：导流槽两端出口 + 台面一圈。箭底离台面 300 m 内才有（尾焰够得着导流槽）
     const padDistance = c.rocketBase.distanceTo(c.launchPad)
-    if (firing && ascent && padDistance < 300) {
-      const strength = 1 - padDistance / 300
+    if (firing && (ascent || c.phase === 'PRELAUNCH') && padDistance < 300) {
+      const strength = (1 - padDistance / 300) * (c.phase === 'PRELAUNCH' ? c.throttle : 1)
       for (const side of [-1, 1]) {
         this.emit(`trench${side}`, 55 * strength, c.dt, () => ({
           x: c.launchPad.x + side * 36,

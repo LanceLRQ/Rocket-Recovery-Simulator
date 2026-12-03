@@ -10,6 +10,8 @@
  */
 
 import { createSimulation } from '@/sim/simulation'
+import { AlarmClock } from '@/sim/alarmClock'
+import { LaunchCountdown } from '@/sim/launchCountdown'
 import { WorkerClient } from '@/sim/workerClient'
 import { buildMonteCarloCsv, buildMonteCarloJson, monteCarloRunConfig } from '@/sim/monteCarlo'
 import {
@@ -21,7 +23,7 @@ import {
 } from '@/sim/exportRun'
 import { triggerDownload } from '@/ui/download'
 import { createRenderer } from '@/render'
-import type { Renderer } from '@/render'
+import type { CameraMode, Renderer } from '@/render'
 import { createUi } from '@/ui'
 import { STEP_SECONDS } from '@/ui/controlBar'
 import { defaultSimConfig } from '@/vehicle/falcon9'
@@ -35,6 +37,9 @@ if (!app) throw new Error('缺少挂载点 #app')
 // 但驳船布放解算需要"当前完整配置"作为输入，所以这里必须同步维护。
 let config: SimConfig = defaultSimConfig()
 const simulation = createSimulation(config)
+const alarmClock = new AlarmClock()
+alarmClock.presetAlarmsForMission(missionOf(config))
+let countdown = new LaunchCountdown(config.vehicle)
 const workerClient = new WorkerClient()
 let solveRequestId: number | undefined
 
@@ -48,23 +53,35 @@ simulation.setPaused(true)
 // renderer 需要 UI 布局出来的视口容器，而 UI 的回调又需要操作 renderer，
 // 两者互为前置。用延迟绑定打破：回调触发时 renderer 必定已完成构造。
 let renderer: Renderer | null = null
+let flightCameraMode: CameraMode = 'CHASE'
+
+function resetPlayback(): void {
+  simulation.setPaused(true)
+  countdown.reset()
+  alarmClock.resetTriggered()
+  renderer?.resetTrajectory()
+  renderer?.setCameraMode('SHOWCASE')
+}
 
 function resetMission(next: SimConfig): void {
   if (solveRequestId !== undefined) workerClient.cancel(solveRequestId)
-  config = next
   simulation.reset(next)
-  simulation.setPaused(true)
-  renderer?.resetTrajectory()
+  config = simulation.config
+  countdown = new LaunchCountdown(config.vehicle)
+  alarmClock.presetAlarmsForMission(missionOf(config))
+  resetPlayback()
   renderer?.applyConfig(config)
 }
 
 const ui = createUi(app, config, {
   onConfigChange(patch) {
-    config = { ...config, ...patch }
+    const previousRecoveryMode = config.recoveryMode
     simulation.updateConfig(patch)
+    config = simulation.config
     // recoveryMode 变更会让 Simulation 自行重置，历史轨迹随之失效
-    if (patch.recoveryMode !== undefined) {
-      renderer?.resetTrajectory()
+    if (config.recoveryMode !== previousRecoveryMode) {
+      alarmClock.presetAlarmsForMission(missionOf(config))
+      resetPlayback()
       // 布景必须跟着重建——否则切到 ASDS 后画面仍是构造时那份 RTLS 布景
       // （陆地色块/LC-39A 建筑群/RTLS 着陆坪），见 Renderer.applyConfig 注释。
       renderer?.applyConfig(config)
@@ -94,19 +111,31 @@ const ui = createUi(app, config, {
   },
   onReset() {
     simulation.reset()
-    // 重跑回到"待发射"而不是立刻开跑：与首次加载保持同一个起点，
-    // 用户改完参数按重跑后还有机会再确认一遍再放行。
-    simulation.setPaused(true)
-    renderer?.resetTrajectory()
+    resetPlayback()
   },
   onTogglePause() {
-    simulation.setPaused(!simulation.paused)
+    if (countdown.status === 'running') {
+      countdown.cancel()
+      renderer?.resetTrajectory()
+      renderer?.setCameraMode('SHOWCASE')
+    } else if (countdown.status === 'idle') {
+      countdown.start()
+      renderer?.transitionFromShowcaseTo(flightCameraMode)
+    } else {
+      simulation.setPaused(!simulation.paused)
+    }
   },
   onStep() {
+    if (!simulation.paused || countdown.status === 'running') return
+    if (countdown.status === 'idle') {
+      countdown.skip()
+      renderer?.transitionFromShowcaseTo(flightCameraMode)
+    }
     simulation.stepBy(STEP_SECONDS)
   },
   onCameraChange(mode) {
-    renderer?.setCameraMode(mode)
+    if (mode !== 'SHOWCASE') flightCameraMode = mode
+    renderer?.transitionFromShowcaseTo(mode)
   },
   onNightModeChange(night) {
     renderer?.setNightMode(night)
@@ -164,6 +193,7 @@ const ui = createUi(app, config, {
 })
 
 renderer = createRenderer(ui.viewportElement, config)
+renderer.setCameraMode('SHOWCASE')
 
 window.addEventListener('resize', () => renderer?.resize())
 
@@ -178,8 +208,20 @@ function frame(nowMs: number): void {
   const wallDt = lastFrameMs === null ? 0 : (nowMs - lastFrameMs) / 1000
   lastFrameMs = nowMs
 
-  simulation.advance(wallDt)
-  const { state, derived, actuator, command, telemetry, outcome, stopReason, paused, config } = simulation
+  let countdownRemainingS: number | undefined
+  if (countdown.status === 'running') {
+    countdown.update(wallDt)
+    countdownRemainingS = countdown.remainingS
+    if (countdownRemainingS === 0) simulation.setPaused(false)
+  } else {
+    const prevTimeS = simulation.state.t
+    if (simulation.advance(wallDt) > 0 && alarmClock.checkAlarmTrigger(prevTimeS, simulation.state.t, simulation.config.timeScale)) {
+      simulation.updateConfig({ timeScale: 1 })
+      config = simulation.config
+    }
+  }
+  const { state, derived, actuator, command, telemetry, outcome, stopReason, paused, config: activeConfig } = simulation
+  const renderedActuator = countdown.applyToActuator(actuator, state.t)
 
   if (renderer) {
     const predictedPath = simulation.predictedPathEnu()
@@ -187,14 +229,18 @@ function frame(nowMs: number): void {
       renderer.setPredictedPath(predictedPath)
       lastPredictedPath = predictedPath
     }
-    renderer.update(state, derived, actuator)
+    renderer.update(state, derived, renderedActuator, countdownRemainingS)
     const mechanism = simulation.catchMechanism
     if (mechanism) renderer.setCatchMechanism(mechanism)
     const impactError = command.debug.impactPointError
     renderer.setImpactError(Number.isFinite(impactError) ? impactError : null)
   }
 
-  ui.update({ state, derived, actuator, command, telemetry, outcome, stopReason, paused, config })
+  ui.update({
+    state, derived, command, telemetry, outcome, stopReason, paused, countdownRemainingS,
+    actuator: countdownRemainingS === undefined ? actuator : renderedActuator,
+    config: activeConfig,
+  })
 
   frameTimes.push(nowMs)
   lastFpsUpdateMs ??= nowMs

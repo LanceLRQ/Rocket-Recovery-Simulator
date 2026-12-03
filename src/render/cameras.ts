@@ -11,7 +11,7 @@ import { LAUNCH_PAD_CLUSTER_DIRECTION } from './world'
  * `TOWER`：星舰基地塔顶俯视机位（docs/13 §6.6），看夹臂合拢最直观；没有发射塔
  * 的场站（卡纳维拉尔角）退回 PAD 机位。
  */
-export type CameraMode = 'CHASE' | 'ONBOARD' | 'PAD' | 'ORBIT' | 'SPLIT' | 'TOWER' | 'ENTRY'
+export type CameraMode = 'CHASE' | 'ONBOARD' | 'PAD' | 'ORBIT' | 'SPLIT' | 'TOWER' | 'ENTRY' | 'SHOWCASE'
 
 const WORLD_UP = new THREE.Vector3(0, 1, 0)
 
@@ -442,8 +442,7 @@ const CHASE_POSITION_TAU = 0.35
  * 有意为之的运镜，而不是一下子甩过去。
  */
 const CHASE_HEADING_TAU = 0.8
-/** ORBIT 的 target 阻尼跟随箭体位置用的时间常数（原名 CHASE_LOOKAT_TAU，
- *  CHASE 已改为刚性瞄准不再需要它，现在只有 ORBIT 在用，见 update()）。 */
+/** ORBIT 目标跟随与拖拽的阻尼时间常数。 */
 const ORBIT_TARGET_TAU = 0.2
 
 const PAD_HEIGHT = 8
@@ -463,6 +462,13 @@ const ONBOARD_DEFAULT_FOV = 70
 const TOWER_DEFAULT_FOV = 40
 /** ORBIT 双击复位用的默认偏移（相对 orbitTarget），与构造函数里的初始相机位置一致。 */
 const DEFAULT_ORBIT_OFFSET = new THREE.Vector3(150, 100, 150)
+const DEFAULT_ORBIT_LOG_DISTANCE = Math.log(DEFAULT_ORBIT_OFFSET.length())
+const ORBIT_ZOOM_TAU = 0.14
+const CHASE_LOOK_AHEAD_TAU = 0.28
+const SHOWCASE_FOV = 42
+const SHOWCASE_YAW_RATE = 0.08
+const SHOWCASE_ELEVATION = -0.22
+const SHOWCASE_DAMPING_TAU = 0.18
 
 const NEAR_DEFAULT = 0.1
 const FAR_DEFAULT = 25_000_000
@@ -476,6 +482,13 @@ const NEAR_DISTANCE_RATIO = 0.001
 
 export function computeDynamicNear(distanceM: number): number {
   return Math.max(NEAR_DEFAULT, distanceM * NEAR_DISTANCE_RATIO)
+}
+
+function updateNear(camera: THREE.PerspectiveCamera, distanceM: number): void {
+  const near = computeDynamicNear(distanceM)
+  if (near === camera.near) return
+  camera.near = near
+  camera.updateProjectionMatrix()
 }
 
 export interface Viewport {
@@ -504,6 +517,11 @@ export interface CameraTarget {
   /** 机载相机瞄准点在箭体局部坐标系的坐标，与 onboardLocalOffset 一起决定
    *  默认观察方向。 */
   onboardLocalAim: THREE.Vector3
+  /** 整箭或叠放总成的展示中心、沿箭身方向的全长。 */
+  showcaseCenter?: THREE.Vector3
+  showcaseSpanM?: number
+  /** 发射台附近的归一化推力，其余工况为 0。 */
+  launchThrust?: number
 }
 
 export class CameraRig {
@@ -514,12 +532,21 @@ export class CameraRig {
   private readonly onboardCamera: THREE.PerspectiveCamera
   private readonly padCamera: THREE.PerspectiveCamera
   private readonly orbitCamera: THREE.PerspectiveCamera
+  private readonly showcaseCamera = new THREE.PerspectiveCamera(SHOWCASE_FOV, 1, NEAR_DEFAULT, FAR_DEFAULT)
+  private readonly transitionCamera = new THREE.PerspectiveCamera(SHOWCASE_FOV, 1, NEAR_DEFAULT, FAR_DEFAULT)
   private readonly controls: OrbitControls
   private readonly domElement: HTMLElement
+  private readonly fullViewport: Viewport = { x: 0, y: 0, width: 1, height: 1 }
+  private readonly leftViewport: Viewport = { x: 0, y: 0, width: 0.5, height: 1 }
+  private readonly rightViewport: Viewport = { x: 0.5, y: 0, width: 0.5, height: 1 }
+  private readonly views: Record<CameraMode, ActiveCamera[]>
+  private readonly transitionView: ActiveCamera[]
+  private readonly splitTransitionView: ActiveCamera[]
 
   // CHASE 偏移向量（箭体系挂点，见 CHASE_POSITION_TAU 注释）与其阻尼状态；
   // 首帧直接对齐，避免从 0 向真实偏移收敛导致相机第一帧出现在箭体内部。
   private readonly chaseOffset = new THREE.Vector3()
+  private readonly chaseLookAhead = new THREE.Vector3()
   private chaseOffsetInitialized = false
   // CHASE 航向（KSP Chase 定义：地表速度矢量的水平分量，见 computeChaseHeading）
   // 及其低速粘滞状态；首帧用机头指向兜底，此后由 computeChaseHeading 接管。
@@ -556,7 +583,6 @@ export class CameraRig {
   private readonly scratchOffset = new THREE.Vector3()
   private readonly scratchForward = new THREE.Vector3()
   private readonly scratchSide = new THREE.Vector3()
-  private isDragging = false
   private dragPointerId: number | null = null
   private lastPointerX = 0
   private lastPointerY = 0
@@ -565,9 +591,30 @@ export class CameraRig {
   // 首帧直接对齐，避免从场景原点向箭体位置猛跳一次。
   private readonly orbitTarget = new THREE.Vector3()
   private orbitTargetInitialized = false
+  private orbitLogDistance = DEFAULT_ORBIT_LOG_DISTANCE
+  private orbitLogDistanceTarget = DEFAULT_ORBIT_LOG_DISTANCE
 
-  private width = 1
-  private height = 1
+  private showcaseReady = false
+  private showcaseDefaultAzimuth = 0
+  private showcaseAzimuth = 0
+  private showcaseAzimuthTarget = 0
+  private showcaseElevation = SHOWCASE_ELEVATION
+  private showcaseElevationTarget = SHOWCASE_ELEVATION
+  private readonly parallax = new THREE.Vector2()
+  private readonly parallaxTarget = new THREE.Vector2()
+
+  private readonly transitionFromPosition = new THREE.Vector3()
+  private readonly transitionFromQuaternion = new THREE.Quaternion()
+  private readonly transitionToQuaternion = new THREE.Quaternion()
+  private transitionFromFov = SHOWCASE_FOV
+  private transitionFromNear = NEAR_DEFAULT
+  private transitionElapsedS = 0
+  private transitionDurationS = 0
+  private transitionYaw = 0
+
+  private shakeEnabled = true
+  private shakeTimeS = 0
+  private shakeStrength = 0
 
   constructor(
     domElement: HTMLElement,
@@ -581,7 +628,26 @@ export class CameraRig {
     this.padCamera = new THREE.PerspectiveCamera(this.padFov, 1, NEAR_DEFAULT, FAR_DEFAULT)
     this.towerCamera = new THREE.PerspectiveCamera(this.towerFov, 1, NEAR_DEFAULT, FAR_DEFAULT)
     this.orbitCamera = new THREE.PerspectiveCamera(55, 1, NEAR_DEFAULT, FAR_DEFAULT)
-    this.orbitCamera.position.set(150, 100, 150)
+    this.orbitCamera.position.copy(DEFAULT_ORBIT_OFFSET)
+
+    this.views = {
+      CHASE: [{ camera: this.chaseCamera, viewport: this.fullViewport }],
+      ENTRY: [{ camera: this.entryCamera, viewport: this.fullViewport }],
+      ONBOARD: [{ camera: this.onboardCamera, viewport: this.fullViewport }],
+      PAD: [{ camera: this.padCamera, viewport: this.fullViewport }],
+      ORBIT: [{ camera: this.orbitCamera, viewport: this.fullViewport }],
+      TOWER: [{ camera: this.towerCamera, viewport: this.fullViewport }],
+      SHOWCASE: [{ camera: this.showcaseCamera, viewport: this.fullViewport }],
+      SPLIT: [
+        { camera: this.chaseCamera, viewport: this.leftViewport },
+        { camera: this.padCamera, viewport: this.rightViewport },
+      ],
+    }
+    this.transitionView = [{ camera: this.transitionCamera, viewport: this.fullViewport }]
+    this.splitTransitionView = [
+      { camera: this.transitionCamera, viewport: this.leftViewport },
+      this.views.SPLIT[1],
+    ]
 
     // 两个机位都从站点中心沿同一条法向退开 PAD_STANDOFF，再抬高 PAD_HEIGHT，
     // 否则发射台机位会被塔架挡死、着陆区机位会在触地瞬间被箭体顶穿（见常量注释）。
@@ -605,18 +671,19 @@ export class CameraRig {
     domElement.addEventListener('pointermove', this.onPointerMove)
     domElement.addEventListener('pointerup', this.onPointerUp)
     domElement.addEventListener('pointercancel', this.onPointerUp)
+    domElement.addEventListener('lostpointercapture', this.onPointerUp)
+    domElement.addEventListener('pointerleave', this.onPointerLeave)
     domElement.addEventListener('wheel', this.onWheel, { passive: false })
     domElement.addEventListener('dblclick', this.onDoubleClick)
     domElement.addEventListener('contextmenu', this.onContextMenu)
   }
 
-  // 拖拽：CHASE/SPLIT/ENTRY 绕飞箭体，ONBOARD 转头（yaw/pitch）。
+  // 拖拽：CHASE/SPLIT/ENTRY/SHOWCASE 绕飞箭体，ONBOARD 转头（yaw/pitch）。
   // ORBIT 的拖拽交给 OrbitControls 自己的监听处理，PAD 不支持拖拽。
   // 左键（0）与右键（2）都接受——对齐 KSP（右键转视角），中键等其它按键忽略。
   private readonly onPointerDown = (event: PointerEvent): void => {
-    if (this.mode !== 'CHASE' && this.mode !== 'SPLIT' && this.mode !== 'ENTRY' && this.mode !== 'ONBOARD') return
-    if (event.button !== 0 && event.button !== 2) return
-    this.isDragging = true
+    if (this.mode === 'ORBIT' || this.mode === 'PAD' || this.mode === 'TOWER') return
+    if (this.dragPointerId !== null || (event.button !== 0 && event.button !== 2)) return
     this.dragPointerId = event.pointerId
     this.lastPointerX = event.clientX
     this.lastPointerY = event.clientY
@@ -629,7 +696,13 @@ export class CameraRig {
   }
 
   private readonly onPointerMove = (event: PointerEvent): void => {
-    if (!this.isDragging || event.pointerId !== this.dragPointerId) return
+    if (this.dragPointerId === null) {
+      if (this.mode === 'SHOWCASE' && event.pointerType !== 'touch') {
+        this.setShowcaseParallax(2 * event.offsetX / this.fullViewport.width - 1, 2 * event.offsetY / this.fullViewport.height - 1)
+      }
+      return
+    }
+    if (event.pointerId !== this.dragPointerId) return
     const dx = event.clientX - this.lastPointerX
     const dy = event.clientY - this.lastPointerY
     this.lastPointerX = event.clientX
@@ -637,6 +710,9 @@ export class CameraRig {
     if (this.mode === 'ONBOARD') {
       this.onboardYaw = clampOnboardYaw(this.onboardYaw - dx * DRAG_AZIMUTH_SENSITIVITY)
       this.onboardPitch = clampOnboardPitch(this.onboardPitch + dy * DRAG_ELEVATION_SENSITIVITY)
+    } else if (this.mode === 'SHOWCASE') {
+      this.showcaseAzimuthTarget -= dx * DRAG_AZIMUTH_SENSITIVITY
+      this.showcaseElevationTarget = THREE.MathUtils.clamp(this.showcaseElevationTarget + dy * DRAG_ELEVATION_SENSITIVITY, -0.6, 0.65)
     } else {
       const orbit = this.mode === 'ENTRY' ? this.entryOrbit : this.chaseOrbit
       orbit.azimuth -= dx * DRAG_AZIMUTH_SENSITIVITY
@@ -645,9 +721,11 @@ export class CameraRig {
   }
 
   private readonly onPointerUp = (event: PointerEvent): void => {
-    if (event.pointerId !== this.dragPointerId) return
-    this.isDragging = false
-    this.dragPointerId = null
+    if (event.pointerId === this.dragPointerId) this.dragPointerId = null
+  }
+
+  private readonly onPointerLeave = (): void => {
+    this.setShowcaseParallax(0, 0)
   }
 
   // 滚轮：CHASE/SPLIT/ENTRY 改跟随距离，ORBIT 改球半径，ONBOARD/PAD/TOWER 改 FOV。
@@ -665,15 +743,8 @@ export class CameraRig {
         break
       }
       case 'ORBIT': {
-        const offset = this.scratchOffset.subVectors(this.orbitCamera.position, this.orbitTarget)
-        const distance = offset.length()
-        if (distance > 0) {
-          const newDistance = clampOrbitDistance(
-            applyExponentialZoom(distance, pixelDelta, WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL),
-          )
-          offset.setLength(newDistance)
-          this.orbitCamera.position.copy(this.orbitTarget).add(offset)
-        }
+        const distance = applyExponentialZoom(Math.exp(this.orbitLogDistanceTarget), pixelDelta, WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL)
+        this.orbitLogDistanceTarget = Math.log(clampOrbitDistance(distance))
         break
       }
       case 'ONBOARD':
@@ -725,7 +796,13 @@ export class CameraRig {
         this.padCamera.updateProjectionMatrix()
         break
       case 'ORBIT':
+        this.orbitTargetInitialized = false
+        this.orbitLogDistance = this.orbitLogDistanceTarget = DEFAULT_ORBIT_LOG_DISTANCE
         this.orbitCamera.position.copy(this.orbitTarget).add(DEFAULT_ORBIT_OFFSET)
+        break
+      case 'SHOWCASE':
+        this.showcaseElevationTarget = SHOWCASE_ELEVATION
+        this.showcaseAzimuthTarget = this.showcaseDefaultAzimuth
         break
       case 'TOWER':
         this.towerFov = TOWER_DEFAULT_FOV
@@ -742,16 +819,61 @@ export class CameraRig {
   }
 
   setMode(mode: CameraMode): void {
-    if (mode !== this.mode) {
-      this.isDragging = false
-      this.dragPointerId = null
+    if (mode === this.mode) return
+    if (this.dragPointerId !== null && this.domElement.hasPointerCapture?.(this.dragPointerId)) {
+      this.domElement.releasePointerCapture(this.dragPointerId)
     }
+    this.dragPointerId = null
+    if (this.mode !== 'SHOWCASE') this.transitionDurationS = 0
+    if (mode === 'SHOWCASE') this.setShowcaseParallax(0, 0)
     this.mode = mode
     this.controls.enabled = mode === 'ORBIT'
+    this.resize(this.fullViewport.width, this.fullViewport.height)
   }
 
   getMode(): CameraMode {
     return this.mode
+  }
+
+  setShowcaseParallax(nx: number, ny: number): void {
+    this.parallaxTarget.set(THREE.MathUtils.clamp(nx, -1, 1), THREE.MathUtils.clamp(ny, -1, 1))
+  }
+
+  /** 先保存当前展示镜头，再用 setMode 选择过渡目标。 */
+  startLaunchTransition(durationS = 0.9): void {
+    if (this.mode !== 'SHOWCASE' || !this.showcaseReady || !(durationS > 0)) return
+    this.transitionFromPosition.copy(this.showcaseCamera.position)
+    this.transitionFromQuaternion.copy(this.showcaseCamera.quaternion)
+    this.transitionFromFov = this.showcaseCamera.fov
+    this.transitionFromNear = this.showcaseCamera.near
+    this.transitionCamera.position.copy(this.transitionFromPosition)
+    this.transitionCamera.quaternion.copy(this.transitionFromQuaternion)
+    this.transitionCamera.fov = this.transitionFromFov
+    this.transitionCamera.near = this.transitionFromNear
+    this.transitionElapsedS = 0
+    this.transitionDurationS = durationS
+    this.transitionYaw = 0
+  }
+
+  setShakeEnabled(enabled: boolean): void {
+    this.shakeEnabled = enabled
+    if (!enabled) this.shakeStrength = 0
+  }
+
+  /** 更换起点时从新目标初始化阻尼，避免相机扫过上一条弹道。 */
+  resetTracking(): void {
+    this.chaseHeadingInitialized = false
+    this.chaseOffsetInitialized = false
+    this.chaseLookAhead.set(0, 0, 0)
+    this.orbitTargetInitialized = false
+    this.padSite = null
+    this.shakeStrength = 0
+    this.showcaseReady = false
+    this.showcaseAzimuth = this.showcaseAzimuthTarget = this.showcaseDefaultAzimuth
+    this.showcaseElevation = this.showcaseElevationTarget = SHOWCASE_ELEVATION
+    this.parallax.set(0, 0)
+    this.parallaxTarget.set(0, 0)
+    this.transitionDurationS = 0
   }
 
   /**
@@ -775,11 +897,15 @@ export class CameraRig {
       .setY(PAD_HEIGHT)
     this.padPositionLaunch.copy(launchPadWorldPosition).add(standoff)
     this.padPositionTarget.copy(this.targetSiteWorldPosition).add(standoff)
+    this.showcaseDefaultAzimuth = Math.atan2(standoff.x, standoff.z)
+    this.showcaseAzimuth = this.showcaseAzimuthTarget = this.showcaseDefaultAzimuth
   }
 
   resize(width: number, height: number): void {
-    this.width = width
-    this.height = height
+    this.fullViewport.width = width
+    this.fullViewport.height = height
+    this.leftViewport.width = this.rightViewport.width = this.rightViewport.x = width / 2
+    this.leftViewport.height = this.rightViewport.height = height
     const fullAspect = width / height
     const halfAspect = width / 2 / height
 
@@ -794,6 +920,8 @@ export class CameraRig {
     this.entryCamera.updateProjectionMatrix()
     this.onboardCamera.aspect = fullAspect
     this.orbitCamera.aspect = fullAspect
+    this.showcaseCamera.aspect = fullAspect
+    this.transitionCamera.aspect = this.mode === 'SPLIT' ? halfAspect : fullAspect
     this.towerCamera.aspect = fullAspect
     this.towerCamera.updateProjectionMatrix()
 
@@ -801,6 +929,8 @@ export class CameraRig {
     this.onboardCamera.updateProjectionMatrix()
     this.padCamera.updateProjectionMatrix()
     this.orbitCamera.updateProjectionMatrix()
+    this.showcaseCamera.updateProjectionMatrix()
+    this.transitionCamera.updateProjectionMatrix()
   }
 
   private keepAboveSurface(position: THREE.Vector3): boolean {
@@ -810,12 +940,51 @@ export class CameraRig {
     return true
   }
 
+  private updateShowcase(dt: number, target: CameraTarget): void {
+    const drift = this.dragPointerId === null ? SHOWCASE_YAW_RATE * dt : 0
+    this.showcaseAzimuthTarget += drift
+    this.showcaseAzimuth = dampAngleShortestPath(this.showcaseAzimuth + drift, this.showcaseAzimuthTarget, dt, SHOWCASE_DAMPING_TAU)
+    this.showcaseElevation = expDamp(this.showcaseElevation, this.showcaseElevationTarget, dt, SHOWCASE_DAMPING_TAU)
+    this.parallax.lerp(this.parallaxTarget, dampedSlerpFactor(dt, SHOWCASE_DAMPING_TAU))
+
+    const camera = this.showcaseCamera
+    const center = target.showcaseCenter ?? target.position
+    const distance = (target.showcaseSpanM ?? 70) * 1.7 * Math.max(1, 0.85 / camera.aspect)
+    const azimuth = this.showcaseAzimuth + this.parallax.x * 0.05
+    const elevation = this.showcaseElevation - this.parallax.y * 0.035
+    const horizontal = distance * Math.cos(elevation)
+    const offset = this.scratchOffset.set(horizontal * Math.sin(azimuth), distance * Math.sin(elevation), horizontal * Math.cos(azimuth))
+    camera.position.copy(center).add(offset)
+    this.keepAboveSurface(camera.position)
+
+    // 向镜头右侧移瞄准点，给发射准备区留出画面空间。
+    const right = this.scratchSide.crossVectors(WORLD_UP, offset).normalize()
+    const shift = 0.28 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect
+    camera.lookAt(this.scratchForward.copy(center).addScaledVector(right, shift))
+    updateNear(camera, distance)
+    this.showcaseReady = true
+  }
+
+  private applyLaunchShake(camera: THREE.PerspectiveCamera, position: THREE.Vector3): void {
+    if (this.shakeStrength < 1e-4) return
+    const falloff = Math.max(0, 1 - camera.position.distanceTo(position) / 420)
+    const amplitude = 0.32 * this.shakeStrength * falloff * falloff
+    const phase = this.shakeTimeS * 2 * Math.PI
+    camera.position.x += amplitude * Math.sin(phase * 3.1)
+    camera.position.y += amplitude * 0.7 * Math.sin(phase * 4.3)
+    camera.position.z += amplitude * 0.4 * Math.sin(phase * 2.7)
+    this.keepAboveSurface(camera.position)
+  }
+
   /** 每帧更新所有相机的姿态跟随，dt 单位秒。 */
   update(dt: number, target: CameraTarget): void {
+    const launchThrust = this.shakeEnabled ? target.launchThrust ?? 0 : 0
+    this.shakeStrength = expDamp(this.shakeStrength, THREE.MathUtils.clamp((launchThrust - 0.45) / 0.55, 0, 1), dt, 0.12)
+    this.shakeTimeS += dt
+
     // CHASE：位置刚性挂在箭体上（不阻尼世界坐标，避免追高速目标出现稳态滞后
     // ——旧实现的缺陷，见 CHASE_POSITION_TAU 注释），阻尼加在“偏移向量”上，
-    // 只用来平滑航向变化与用户拖拽/滚轮这两类输入的跳变。瞄准点直接对准箭体
-    // 当前位置，不阻尼——位置已经刚性跟随，画面中心不需要再平滑一次。
+    // 用来平滑航向变化与拖拽/滚轮的跳变。瞄准点在箭体当前位置上叠加阻尼后的速度前瞻。
     if (!this.chaseHeadingInitialized) {
       const nose = this.scratchForward.copy(WORLD_UP).applyQuaternion(target.quaternion)
       this.chaseHeadingTarget = Math.atan2(nose.x, -nose.z)
@@ -838,10 +1007,12 @@ export class CameraRig {
     }
     this.chaseCamera.position.copy(target.position).add(this.chaseOffset)
     this.keepAboveSurface(this.chaseCamera.position)
-    this.chaseCamera.up.set(0, 1, 0)
-    this.chaseCamera.lookAt(target.position)
-    this.chaseCamera.near = computeDynamicNear(this.chaseOrbit.distance)
-    this.chaseCamera.updateProjectionMatrix()
+    const chaseDistance = this.chaseOffset.length()
+    this.scratchSide.copy(target.velocity).multiplyScalar(0.06).clampLength(0, Math.min(18, 0.12 * chaseDistance))
+    expDampVec3(this.chaseLookAhead, this.scratchSide, dt, CHASE_LOOK_AHEAD_TAU)
+    this.chaseCamera.lookAt(this.scratchForward.copy(target.position).add(this.chaseLookAhead))
+    this.applyLaunchShake(this.chaseCamera, target.position)
+    updateNear(this.chaseCamera, chaseDistance)
 
     // ENTRY：沿当地水平速度侧后方观察，up 随地球曲面转动。
     const entryUp = this.entryCamera.up.copy(target.localUp ?? WORLD_UP).normalize()
@@ -865,11 +1036,7 @@ export class CameraRig {
       .addScaledVector(entryUp, this.entryOffset.y)
     this.keepAboveSurface(this.entryCamera.position)
     this.entryCamera.lookAt(target.position)
-    const entryNear = computeDynamicNear(this.entryOffset.length())
-    if (entryNear !== this.entryCamera.near) {
-      this.entryCamera.near = entryNear
-      this.entryCamera.updateProjectionMatrix()
-    }
+    updateNear(this.entryCamera, this.entryOffset.length())
 
     // ONBOARD：箭顶外侧回望箭尾（见 rocket.ts getOnboardCameraOffset/Aim 注释），
     // 默认观察方向由“瞄准点 - 安装点”算出，onboardYaw/onboardPitch 叠加在其
@@ -877,6 +1044,7 @@ export class CameraRig {
     // 机头轴在 forward 与机头轴接近平行时会退化（见该函数注释）。
     const mountOffset = this.scratchOffset.copy(target.onboardLocalOffset).applyQuaternion(target.quaternion)
     this.onboardCamera.position.copy(target.position).add(mountOffset)
+    this.keepAboveSurface(this.onboardCamera.position)
     const onboardForward = this.scratchForward.subVectors(target.onboardLocalAim, target.onboardLocalOffset)
     const aimDistance = onboardForward.length()
     onboardLookDirection(
@@ -889,8 +1057,7 @@ export class CameraRig {
     )
     onboardUpVector(ONBOARD_UP_LOCAL, onboardForward, this.onboardCamera.up).applyQuaternion(target.quaternion)
     this.onboardCamera.lookAt(onboardForward.applyQuaternion(target.quaternion).add(this.onboardCamera.position))
-    this.onboardCamera.near = computeDynamicNear(aimDistance)
-    this.onboardCamera.updateProjectionMatrix()
+    updateNear(this.onboardCamera, aimDistance)
 
     // PAD：在发射台/着陆区两个候选机位间按距火箭远近硬切（导播式切镜头，见
     // selectPadSite）。首帧没有“上一次选择”，把滞回阈值传 0 就等价于“直接取更近的
@@ -903,9 +1070,13 @@ export class CameraRig {
       this.padSite === null ? 0 : undefined,
     )
     this.padCamera.position.copy(this.padSite === 'launchPad' ? this.padPositionLaunch : this.padPositionTarget)
-    this.padCamera.up.set(0, 1, 0)
+    this.keepAboveSurface(this.padCamera.position)
     this.padCamera.lookAt(target.position)
-    if (this.towerPosition) this.towerCamera.lookAt(target.position)
+    if (this.mode !== 'TOWER') this.applyLaunchShake(this.padCamera, target.position)
+    if (this.towerPosition) {
+      this.keepAboveSurface(this.towerCamera.position)
+      this.towerCamera.lookAt(target.position)
+    }
 
     // ORBIT：target 阻尼跟随箭体位置（不能硬设，否则高速飞行时画面会抖），
     // 用户则通过 OrbitControls 控制方位/俯仰/距离。
@@ -917,44 +1088,66 @@ export class CameraRig {
     // ORBIT 相机仍钉在起飞点上空（maxDistance 4e6 根本拦不到），"环绕视角"里看不见
     // 火箭。所以这里必须**先记下相对上一帧 target 的偏移，再在新 target 上原样加回**，
     // 让相机随箭体整体平移、方位/俯仰/距离保持不变——这正是 KSP 式跟随环绕的行为。
-    const orbitOffset = this.scratchOffset.subVectors(this.orbitCamera.position, this.controls.target)
+    // 在对数尺度上阻尼滚轮目标，近景和远景的距离变化保持相同的比例手感。
+    this.orbitLogDistance = expDamp(this.orbitLogDistance, this.orbitLogDistanceTarget, dt, ORBIT_ZOOM_TAU)
+    const orbitDistance = Math.exp(this.orbitLogDistance)
+    const orbitOffset = this.scratchOffset.subVectors(this.orbitCamera.position, this.controls.target).setLength(orbitDistance)
     if (!this.orbitTargetInitialized) {
       this.orbitTarget.copy(target.position)
       this.orbitTargetInitialized = true
     } else {
       expDampVec3(this.orbitTarget, target.position, dt, ORBIT_TARGET_TAU)
+      // 把阻尼滞后限制为观察距离的一小部分，高速段在近距环绕时箭体也留在画面内。
+      const lag = this.scratchForward.subVectors(this.orbitTarget, target.position)
+      const maxLag = orbitDistance * 0.15 * Math.min(1, this.orbitCamera.aspect)
+      if (lag.lengthSq() > maxLag * maxLag) this.orbitTarget.copy(target.position).add(lag.setLength(maxLag))
     }
     this.controls.target.copy(this.orbitTarget)
     this.orbitCamera.position.copy(this.controls.target).add(orbitOffset)
-    this.controls.update()
+    this.controls.dampingFactor = dampedSlerpFactor(dt, ORBIT_TARGET_TAU)
+    this.controls.update(dt)
     if (this.keepAboveSurface(this.orbitCamera.position)) this.orbitCamera.lookAt(this.controls.target)
-    this.orbitCamera.near = computeDynamicNear(this.orbitCamera.position.distanceTo(this.orbitTarget))
-    this.orbitCamera.updateProjectionMatrix()
+    updateNear(this.orbitCamera, this.orbitCamera.position.distanceTo(this.orbitTarget))
+
+    if (this.mode === 'SHOWCASE') {
+      this.updateShowcase(dt, target)
+    } else if (this.transitionDurationS > 0) {
+      const destination = this.viewsForMode()[0].camera
+      this.transitionElapsedS = Math.min(this.transitionDurationS, this.transitionElapsedS + dt)
+      const progress = this.transitionElapsedS / this.transitionDurationS
+      const t = progress * progress * (3 - 2 * progress)
+      const camera = this.transitionCamera
+      // 围绕箭体插值方位与距离。两机位位于对侧时，直线插值会让镜头冲向箭身。
+      const from = this.scratchOffset.subVectors(this.transitionFromPosition, target.position)
+      const to = this.scratchForward.subVectors(destination.position, target.position)
+      const fromAzimuth = Math.atan2(from.x, from.z)
+      const yawDelta = Math.atan2(to.x, to.z) - fromAzimuth - this.transitionYaw
+      this.transitionYaw += Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta))
+      const azimuth = fromAzimuth + this.transitionYaw * t
+      const radius = THREE.MathUtils.lerp(Math.hypot(from.x, from.z), Math.hypot(to.x, to.z), t)
+      camera.position.set(Math.sin(azimuth) * radius, THREE.MathUtils.lerp(from.y, to.y, t), Math.cos(azimuth) * radius)
+        .add(target.position)
+      this.keepAboveSurface(camera.position)
+      // 两端的瞄准朝向随绕飞角度同步旋转，再插值镜头自身的俯仰和构图。
+      this.transitionToQuaternion.setFromAxisAngle(WORLD_UP, this.transitionYaw * (t - 1)).multiply(destination.quaternion)
+      camera.quaternion.setFromAxisAngle(WORLD_UP, this.transitionYaw * t).multiply(this.transitionFromQuaternion)
+        .slerp(this.transitionToQuaternion, t)
+      camera.fov = THREE.MathUtils.lerp(this.transitionFromFov, destination.fov, t)
+      camera.near = THREE.MathUtils.lerp(this.transitionFromNear, destination.near, t)
+      camera.updateProjectionMatrix()
+      if (progress === 1) this.transitionDurationS = 0
+    }
+  }
+
+  private viewsForMode(): ActiveCamera[] {
+    return this.views[this.mode === 'TOWER' && !this.towerPosition ? 'PAD' : this.mode]
   }
 
   getActiveCameras(): ActiveCamera[] {
-    const full: Viewport = { x: 0, y: 0, width: this.width, height: this.height }
-    switch (this.mode) {
-      case 'ENTRY':
-        return [{ camera: this.entryCamera, viewport: full }]
-      case 'CHASE':
-        return [{ camera: this.chaseCamera, viewport: full }]
-      case 'ONBOARD':
-        return [{ camera: this.onboardCamera, viewport: full }]
-      case 'PAD':
-        return [{ camera: this.padCamera, viewport: full }]
-      case 'ORBIT':
-        return [{ camera: this.orbitCamera, viewport: full }]
-      case 'TOWER':
-        return [{ camera: this.towerPosition ? this.towerCamera : this.padCamera, viewport: full }]
-      case 'SPLIT': {
-        const half = this.width / 2
-        return [
-          { camera: this.chaseCamera, viewport: { x: 0, y: 0, width: half, height: this.height } },
-          { camera: this.padCamera, viewport: { x: half, y: 0, width: half, height: this.height } },
-        ]
-      }
+    if (this.mode !== 'SHOWCASE' && this.transitionDurationS > 0) {
+      return this.mode === 'SPLIT' ? this.splitTransitionView : this.transitionView
     }
+    return this.viewsForMode()
   }
 
   dispose(): void {
@@ -962,6 +1155,8 @@ export class CameraRig {
     this.domElement.removeEventListener('pointermove', this.onPointerMove)
     this.domElement.removeEventListener('pointerup', this.onPointerUp)
     this.domElement.removeEventListener('pointercancel', this.onPointerUp)
+    this.domElement.removeEventListener('lostpointercapture', this.onPointerUp)
+    this.domElement.removeEventListener('pointerleave', this.onPointerLeave)
     this.domElement.removeEventListener('wheel', this.onWheel)
     this.domElement.removeEventListener('dblclick', this.onDoubleClick)
     this.domElement.removeEventListener('contextmenu', this.onContextMenu)
