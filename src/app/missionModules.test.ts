@@ -4,13 +4,13 @@ import { MISSIONS, missionConfig } from '@/vehicle/missions'
 import { MISSION_MODULES, missionLobbyModel } from './missionModules'
 
 describe('任务模块', () => {
-  it('四种载具各自登记轮廓、标称规格、场站和可执行任务', () => {
+  it('四种载具各自登记缩略图、标称规格、场站和可执行任务', () => {
     const modules = Object.values(MISSION_MODULES)
     expect(modules.map(module => module.vehicle)).toEqual(['FALCON9', 'SUPER_HEAVY', 'STARSHIP', 'zhuque3'])
     expect(modules.flatMap(module => module.profiles.map(profile => profile.id))).toEqual(MISSIONS)
     expect(modules.map(module => module.defaultCamera)).toEqual(['CHASE', 'CHASE', 'CHASE', 'CHASE'])
     expect(modules.map(module => module.site.name)).toEqual(['卡纳维拉尔角 LC-39A', '博卡奇卡 Starbase', '博卡奇卡 Starbase', '酒泉 LC-96B'])
-    expect(new Set(modules.map(module => module.silhouette)).size).toBe(4)
+    expect(new Set(modules.map(module => module.thumbnail)).size).toBe(4)
     for (const module of modules) {
       expect(module.specs).toHaveLength(4)
       expect(module.specs.every(spec => spec.label && spec.value)).toBe(true)

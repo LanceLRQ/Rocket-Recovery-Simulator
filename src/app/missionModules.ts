@@ -38,7 +38,8 @@ interface MissionModule {
   profiles: readonly MissionProfile[]
   specs: readonly { label: string; value: string }[]
   badge: string
-  silhouette: string
+  thumbnail: string
+  manufacturer: { country: 'US' | 'CN'; name: BilingualText }
   parameterGroups: readonly { title: string; fields: readonly FieldId[]; advanced?: boolean }[]
   defaultCamera: Exclude<CameraMode, 'SHOWCASE'>
 }
@@ -89,8 +90,7 @@ const STARBASE = {
   description: ['博卡奇卡 · OLP-2 发射工位', 'Boca Chica · OLP-2 Launch Mount'],
 } as const
 const TOWER_CATCH = ['塔臂捕获', 'Tower Catch'] as const
-const FALCON9_SILHOUETTE = 'M24 2Q30 7 30 17V27L28 31V65L31 69V77L28 80V94H20V80L17 77V69L20 65V31L18 27V17Q18 7 24 2Z M20 83L14 92H20ZM28 83L34 92H28Z M20 94L19 98H29L28 94Z'
-const ZHUQUE3_SILHOUETTE = 'M24 2Q28 6 28 13V19L27.4 22V33H34L36 38H27.4V47Q31 52 31 58V82Q30 87 27.4 90V95L29 99H19L20.6 95V90Q18 87 17 82V58Q17 52 20.6 47V38H12L14 33H20.6V22L20 19V13Q20 6 24 2Z M15 34H19V36H14Z M29 34H33L34 36H29Z'
+const SPACEX = { country: 'US', name: ['SpaceX', 'SpaceX'] } as const
 
 export const MISSION_MODULES = {
   FALCON9: makeModule({
@@ -104,7 +104,8 @@ export const MISSION_MODULES = {
       { id: 'F9_RTLS', label: ['RTLS 返场着陆', 'RTLS'], cardLabel: ['RTLS 陆地', 'RTLS Land'], recovery: ['返场着陆', 'Return to Launch Site'], target: ['卡纳维拉尔角 LZ-1 着陆区', 'Landing Zone 1, Cape Canaveral'] },
       { id: 'F9_ASDS', label: ['ASDS 海上驳船', 'ASDS'], cardLabel: ['ASDS 海上', 'ASDS Sea'], recovery: ['驳船着陆', 'Drone Ship Landing'], target: ['大西洋下程 · 海上无人驳船', 'Atlantic downrange · Autonomous drone ship'], extraFields: ['solveDroneShipSite'] },
     ],
-    silhouette: FALCON9_SILHOUETTE,
+    manufacturer: SPACEX,
+    thumbnail: new URL('../assets/vehicles/falcon9.svg', import.meta.url).href,
     parameterGroups: [
       { title: MISSION_GROUP, fields: ['landingEngineCount', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
       { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
@@ -115,7 +116,8 @@ export const MISSION_MODULES = {
   SUPER_HEAVY: makeModule({
     vehicle: 'SUPER_HEAVY', title: '超重助推器', code: 'Super Heavy', site: STARBASE,
     profiles: [{ id: 'SH_CATCH', label: TOWER_CATCH, recovery: TOWER_CATCH, target: ['Starbase OLP-2 · 助推器捕获塔', 'Starbase OLP-2 · Booster Catch Tower'] }],
-    silhouette: 'M16 4H32V13H38V18H32V80L34 92L37 96V99H11V96L14 92L16 80V18H10V13H16Z M16 24H13V78H16Z M32 24H35V78H32Z',
+    manufacturer: SPACEX,
+    thumbnail: new URL('../assets/vehicles/super-heavy.svg', import.meta.url).href,
     parameterGroups: [
       { title: MISSION_GROUP, fields: ['launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
       { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
@@ -126,7 +128,8 @@ export const MISSION_MODULES = {
   STARSHIP: makeModule({
     vehicle: 'STARSHIP', title: '星舰上面级', code: 'Starship', site: STARBASE,
     profiles: [{ id: 'SHIP_CATCH', label: ['再入 · 塔臂捕获', 'Entry · Tower Catch'], recovery: TOWER_CATCH, target: ['从 EI 接入再入 · Starbase OLP-2 捕获', 'Entry Interface · Starbase OLP-2 Capture'] }],
-    silhouette: 'M24 2Q33 10 33 23L39 34L33 40V65L44 87L43 94L33 91V95L35 99H13L15 95V91L5 94L4 87L15 65V40L9 34L15 23Q15 10 24 2Z',
+    manufacturer: SPACEX,
+    thumbnail: new URL('../assets/vehicles/starship.svg', import.meta.url).href,
     parameterGroups: [
       { title: MISSION_GROUP, fields: ['dryMass', 'initialPropellantMass', 'throttleMin', 'entryAltitude', 'entrySpeed', 'entryFlightPathAngle', 'entryHeading', 'solveEntryInterface'] },
       { title: ENVIRONMENT_GROUP, fields: ['atmosphereDensityScale', ...ENVIRONMENT] },
@@ -151,7 +154,8 @@ export const MISSION_MODULES = {
         cardLabel: ['酒泉返场', 'Jiuquan RTLS'], target: ['酒泉 60 m × 60 m 方形返场坪', 'Jiuquan RTLS Square Pad · 60 m × 60 m'],
       },
     ],
-    silhouette: ZHUQUE3_SILHOUETTE,
+    manufacturer: { country: 'CN', name: ['蓝箭航天', 'LandSpace'] },
+    thumbnail: new URL('../assets/vehicles/zhuque3.svg', import.meta.url).href,
     parameterGroups: [
       { title: MISSION_GROUP, fields: ['landingEngineCount', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
       { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },

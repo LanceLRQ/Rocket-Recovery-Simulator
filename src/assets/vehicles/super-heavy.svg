@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 240">
+  <defs>
+    <linearGradient id="steel">
+      <stop stop-color="#435160"/>
+      <stop offset=".18" stop-color="#a0b0bd"/>
+      <stop offset=".37" stop-color="#e2edf2"/>
+      <stop offset=".6" stop-color="#9aa8b7"/>
+      <stop offset=".83" stop-color="#697581"/>
+      <stop offset=".93" stop-color="#a6b7c4"/>
+      <stop offset="1" stop-color="#4a5867"/>
+    </linearGradient>
+    <pattern id="brush" width="3" height="5" patternUnits="userSpaceOnUse">
+      <path stroke="#edf7ff" stroke-width=".28" opacity=".28" d="M0 .7H3M0 3.4H3"/>
+      <path stroke="#25323f" stroke-width=".22" opacity=".38" d="M0 2.5H3M0 4.5H3"/>
+    </pattern>
+    <path id="hull" d="M14 24H42V210L44 218L42 221H14L12 218L14 210Z"/>
+    <pattern id="nozzles" width="3.3" height="6" patternUnits="userSpaceOnUse">
+      <path d="M.8 0H2.5L3.1 4.1Q1.65 5.2.2 4.1Z" fill="#19242f" stroke="#708292" stroke-width=".35"/>
+      <ellipse cx="1.65" cy="4.1" rx="1.1" ry=".55" fill="#0a0d14"/>
+    </pattern>
+  </defs>
+  <use href="#hull" fill="url(#steel)" stroke="#a9b9c7" stroke-width=".5"/>
+  <use href="#hull" fill="url(#brush)"/>
+  <path fill="none" stroke="#566575" stroke-width=".55" opacity=".76" d="M14 51H42M14 73H42M14 95H42M14 117H42M14 139H42M14 161H42M14 183H42M14 205H42M18 26V213M39 26V213"/>
+  <!-- 热分离环的开孔、侧向栅格舵与密集的 Raptor 喷口。 -->
+  <path fill="#17212c" d="M14 9H42V26H14Z"/>
+  <path fill="url(#steel)" fill-rule="evenodd" d="M14 8H42V27H14ZM16 11H19V23H16ZM21 11H24V23H21ZM26 11H29V23H26ZM31 11H34V23H31ZM36 11H39V23H36Z"/>
+  <path fill="#303c47" stroke="#a2b0bc" stroke-width=".6" d="M14 30L5 27V35L14 40ZM42 30L51 27V35L42 40Z"/>
+  <path fill="none" stroke="#a7b5c2" stroke-width=".5" d="M7 28V35.9M9 28.6V37M11 29.3V38M5 31L14 34M49 28V35.9M47 28.6V37M45 29.3V38M42 34L51 31"/>
+  <path fill="#778b9c" d="M14 171L11.5 207L14 211ZM42 171L44.5 207L42 211Z"/>
+  <path fill="#17222e" stroke="#6b7b88" stroke-width=".55" d="M13 218H43L41 230H15Z"/>
+  <path fill="url(#nozzles)" d="M13.5 219H42.5L40.5 231H15.5Z"/>
+</svg>

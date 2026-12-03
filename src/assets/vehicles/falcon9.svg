@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 240">
+  <defs>
+    <linearGradient id="paint">
+      <stop stop-color="#8295a8"/>
+      <stop offset=".24" stop-color="#e6edf2"/>
+      <stop offset=".52" stop-color="#fff"/>
+      <stop offset=".8" stop-color="#dce4ec"/>
+      <stop offset="1" stop-color="#7e90a4"/>
+    </linearGradient>
+    <linearGradient id="carbon">
+      <stop stop-color="#131a24"/>
+      <stop offset=".48" stop-color="#424851"/>
+      <stop offset="1" stop-color="#11161e"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#paint)" stroke="#aebdcb" stroke-width=".45"
+    d="M28 8C24 12 19.7 22 19.7 34V54Q19.7 58 22.15 63V217L23 224H33L33.85 217V63Q36.3 58 36.3 54V34C36.3 22 32 12 28 8Z"/>
+  <path fill="url(#carbon)" d="M22.15 86H33.85V99H22.15Z"/>
+  <path fill="none" stroke="#718294" stroke-width=".45" d="M19.7 54H36.3M22.2 64H33.8M22.2 132H33.8M22.2 168H33.8M22.2 217H33.8M28 9V55"/>
+  <path fill="none" stroke="#fff" stroke-opacity=".38" stroke-width=".6" d="M25 24V53M25 103V180"/>
+  <!-- 一级栅格舵与收拢着陆腿。 -->
+  <path fill="#1c252f" stroke="#5d7182" stroke-width=".6" d="M22.2 93L17.8 91V97.6L22.2 99.1ZM33.8 93L38.2 91V97.6L33.8 99.1Z"/>
+  <path fill="none" stroke="#96a3b0" stroke-width=".45" d="M19.3 92V97.8M20.8 92.5V98.3M18 94.2L22 95.6M35.2 92.5V98.3M36.7 92V97.8M34 95.6L38 94.2"/>
+  <path fill="url(#carbon)" stroke="#596676" stroke-width=".45" d="M25 181L20.1 212L20.8 224L25.5 221ZM31 181L35.9 212L35.2 224L30.5 221Z"/>
+  <path fill="#202934" stroke="#6a7b8e" stroke-width=".4" d="M23 224H33L34.5 231H21.5Z"/>
+  <path stroke="#090f17" stroke-width=".75" d="M25 225L24.3 231M28 225V231M31 225L31.7 231"/>
+</svg>

@@ -4,7 +4,7 @@ import './helpModal.css'
 
 let nextDialogId = 0
 
-export function createInfoModal(className: string, titleCopy: BilingualText, contentLabel: BilingualText) {
+export function createInfoModal(className: string, titleCopy: BilingualText, contentLabel: BilingualText, onDismiss?: () => void) {
   const element = el('dialog', `ui-info-modal ${className}`)
   element.id = `${className}-${++nextDialogId}`
   element.setAttribute('role', 'dialog')
@@ -54,7 +54,17 @@ export function createInfoModal(className: string, titleCopy: BilingualText, con
     }
   }
 
-  closeButton.addEventListener('click', close)
+  function dismiss(): void {
+    if (!element.open) return
+    close()
+    onDismiss?.()
+  }
+
+  closeButton.addEventListener('click', dismiss)
+  if (onDismiss) element.addEventListener('cancel', event => {
+    event.preventDefault()
+    dismiss()
+  })
   if (!Reflect.has(element, 'closedBy')) {
     let pressedOutside = false
     function outside(event: PointerEvent): boolean {
@@ -64,7 +74,7 @@ export function createInfoModal(className: string, titleCopy: BilingualText, con
     }
     element.addEventListener('pointerdown', event => { pressedOutside = outside(event) })
     element.addEventListener('pointerup', event => {
-      if (pressedOutside && outside(event)) close()
+      if (pressedOutside && outside(event)) dismiss()
       pressedOutside = false
     })
   }
@@ -78,5 +88,5 @@ export function createInfoModal(className: string, titleCopy: BilingualText, con
     return trigger
   }
 
-  return { element, body, open, close, createTrigger }
+  return { element, body, open, close, dismiss, createTrigger }
 }

@@ -302,6 +302,7 @@ renderer.setCameraMode('SHOWCASE')
 renderer.setReducedMotion(reducedMotion?.matches ?? false)
 if (initialLocation.view === 'SIMULATION') enterSimulation(false, false)
 writeHash(true)
+ui.showFirstVisitDisclaimer()
 
 window.addEventListener('hashchange', () => {
   const route = readViewLocation(location.hash)

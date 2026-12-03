@@ -113,6 +113,7 @@ export interface UiRoot {
   update(snapshot: UiSnapshot): void
   applyConfig(config: SimConfig, model?: HomeLobbyModel): void
   setView(view: ViewMode): void
+  showFirstVisitDisclaimer(): void
   setCameraMode(mode: CameraMode): void
   setSolveStatus(status: SolveStatus | null): void
   openMonteCarlo(): void
@@ -318,7 +319,9 @@ export function createUi(
   const hud = createHudVisibility(window.innerWidth > 900, renderHud)
   const help = createHelpModal()
   const disclaimer = createDisclaimerModal()
-  actions.append(hud.menu, createLanguageToggle(), help.createTrigger('?', 'ui-button ui-top__help'), disclaimer.createTrigger('ui-button'))
+  const simulatorDisclaimer = disclaimer.createTrigger('ui-button')
+  const lobbyDisclaimer = homeOptions ? disclaimer.createTrigger('lobby-preview__button') : undefined
+  actions.append(hud.menu, createLanguageToggle(), help.createTrigger('?', 'ui-button ui-top__help'), simulatorDisclaimer)
   root.append(hud.hint, help.element, disclaimer.element)
 
   const countdown = el('div', 'ui-countdown')
@@ -328,15 +331,18 @@ export function createUi(
   const countdownStage = el('span', 'ui-countdown__stage')
   const skip = el('button', 'ui-button ui-countdown__skip')
   skip.type = 'button'
-  bindLocale(skip, ['跳过倒计时', 'Skip Countdown'])
+  bindLocale(skip, ['跳过', 'Skip'])
+  bindLocale(skip, ['跳过倒计时', 'Skip Countdown'], 'aria-label')
   skip.addEventListener('click', () => {
     callbacks.onSkipCountdown?.()
     countdown.toggleAttribute('inert', true)
-    back.focus({ preventScroll: true })
+    const focusTarget = back.hidden || top.hidden ? viewportElement : back
+    focusTarget.focus({ preventScroll: true })
   })
-  countdownStatus.append(countdownClock, countdownStage)
+  countdownStatus.append(countdownStage, countdownClock)
   countdown.append(countdownStatus, skip)
   countdown.setAttribute('inert', '')
+  root.append(countdown)
 
   // ---- 左浮层：制导四项 + 剖面 sparkline（C） ----
   const overlayLeft = el('div', 'ui-overlay-left')
@@ -357,10 +363,10 @@ export function createUi(
   setLeftCollapsed(true)
   overlayLeft.append(leftToggle, readouts.leftElement)
 
-  // ---- 底部广播区：倒计时、控制轨道、遥测带在同一列内自然排布 ----
+  // ---- 底部广播区：控制轨道和遥测带 ----
   const broadcast = el('div', 'ui-broadcast-footer')
   const overlayBottom = el('div', 'ui-overlay-bottom')
-  broadcast.append(countdown, overlayBottom)
+  broadcast.append(overlayBottom)
   root.append(broadcast)
 
   // 机位状态只在这里存一份：抽屉设置里的下拉与广播层的按键组都是这份状态的
@@ -485,7 +491,7 @@ export function createUi(
   const home = homeOptions && createHomeLobby({
     ...homeOptions,
     guideButton: help.createTrigger(['操作指南 ?', 'Guide ?'], 'lobby-preview__button'),
-    disclaimerButton: disclaimer.createTrigger('lobby-preview__button'),
+    disclaimerButton: lobbyDisclaimer,
     callbacks: {
       ...homeOptions.callbacks,
       onNightModeChange,
@@ -567,7 +573,7 @@ export function createUi(
     if (openModal && event.key === 'Escape') {
       event.preventDefault()
       event.stopImmediatePropagation()
-      openModal.close()
+      openModal.dismiss()
       return
     }
     const question = event.key === '?' || (event.shiftKey && (event.key === '/' || event.code === 'Slash'))
@@ -662,9 +668,9 @@ export function createUi(
     if (remaining !== undefined) {
       const time = `T-00:${String(Math.ceil(remaining)).padStart(2, '0')}`
       const stage = snapshot.config.vehicle === 'STARSHIP'
-        ? remaining === 0 ? bi('开始再入', 'Entry Start') : bi('再入界面接入', 'Entry Interface')
-        : remaining === 0 ? bi('释放起飞', 'Release for Liftoff') : remaining > 3
-          ? bi('压紧臂锁定', 'Hold-down Arms Locked') : bi('主发动机点火建压', 'Main Engine Ignition & Pressure Rise')
+        ? remaining === 0 ? bi('开始再入', 'ENTRY START') : bi('再入界面接入', 'ENTRY INTERFACE')
+        : remaining === 0 ? bi('释放起飞', 'LIFTOFF') : remaining > 3
+          ? bi('压紧臂锁定', 'HOLD-DOWN') : bi('点火建压', 'IGNITION')
       if (countdownClock.textContent !== time) countdownClock.textContent = time
       if (countdownStage.textContent !== stage) countdownStage.textContent = stage
     }
@@ -756,6 +762,7 @@ export function createUi(
     update,
     applyConfig,
     setView,
+    showFirstVisitDisclaimer() { disclaimer.openOnFirstVisit(view === 'HOME' ? lobbyDisclaimer : simulatorDisclaimer) },
     setCameraMode,
     setSolveStatus(status) { home?.setSolveStatus(status) },
     openMonteCarlo,

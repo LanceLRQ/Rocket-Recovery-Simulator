@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
-import { expect, it, onTestFinished, vi } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { resetLocaleForTests } from '@/i18n'
 import { missionConfig } from '@/vehicle/missions'
 import { createUi } from './index'
+
+const ACK_KEY = 'landing-sim-disclaimer-ack-v1'
+beforeEach(() => { localStorage.removeItem(ACK_KEY) })
 
 function mount() {
   const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
@@ -66,14 +69,54 @@ it('点击遮罩关闭弹层，内容区拖到遮罩时保持打开', () => {
   expect(dialog.open).toBe(false)
 })
 
-it('打开时可实时切换完整双语声明、五个模型名称和公开来源', () => {
+it.each(['确认按钮', '关闭按钮', '遮罩', 'Escape', '原生取消'])('首访通过%s关闭后记忆确认状态，重挂载只可手动打开', (method) => {
+  const { ui, dialog } = mount()
+  ui.showFirstVisitDisclaimer()
+  expect(dialog.open).toBe(true)
+  expect(localStorage.getItem(ACK_KEY)).toBeNull()
+  switch (method) {
+    case '确认按钮': dialog.querySelector<HTMLButtonElement>('.ui-disclaimer-modal__confirm')!.click(); break
+    case '关闭按钮': dialog.querySelector<HTMLButtonElement>('.ui-info-modal__header .ui-button')!.click(); break
+    case '遮罩':
+      for (const type of ['pointerdown', 'pointerup']) {
+        dialog.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: 20, clientY: 20 }))
+      }
+      break
+    case 'Escape': window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })); break
+    case '原生取消': dialog.dispatchEvent(new Event('cancel', { cancelable: true })); break
+  }
+  expect(dialog.open).toBe(false)
+  expect(localStorage.getItem(ACK_KEY)).toBe('1')
+
+  const next = mount()
+  next.ui.showFirstVisitDisclaimer()
+  expect(next.dialog.open).toBe(false)
+  next.trigger('.home-lobby').click()
+  expect(next.dialog.open).toBe(true)
+})
+
+it('存储被禁用时首访仍可阅读和关闭，当前页面不会再次自动弹出', () => {
+  const storage = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+    throw new DOMException('Storage is disabled', 'SecurityError')
+  })
+  onTestFinished(() => { storage.mockRestore() })
+  const { dialog, ui } = mount()
+  ui.showFirstVisitDisclaimer()
+  expect(dialog.open).toBe(true)
+  dialog.querySelector<HTMLButtonElement>('.ui-disclaimer-modal__confirm')!.click()
+  ui.showFirstVisitDisclaimer()
+  expect(dialog.open).toBe(false)
+})
+
+it('打开时可实时切换中英文 AI 仿真条款、五个模型名称和确认按钮', () => {
   const { trigger, dialog } = mount()
   const home = trigger('.home-lobby')
   expect(home).not.toBeNull()
   home.click()
   const models = ['Claude Opus 5.0', 'Claude Opus 5.5', 'GPT 6.2 Astra', 'GPT 6.2 Sol', 'Gemini 4 Neon']
-  for (const text of [...models, '全程由 AI 生成与构建', '真实航天飞行环境', '实际测控数据', '真实火箭工况',
-    'SpaceX Falcon 9', '蓝箭航天', '甘肃民勤', 'NASA Visible Earth', 'Blue Marble Next Generation', 'U.S. Standard Atmosphere 1976', 'ZEM/ZEV']) {
+  for (const text of [...models, '全程由 AI 辅助与生成', '动力学方程', '推力与比冲曲线', '气动升阻表', '制导控制律',
+    '大气与重力模型', '地理高程', '实际发射场测控遥测', '真实火箭内部设计参数', '商业或涉密数据',
+    '严禁', '真实航天工程设计、安全评估或决策', '非商业技术交流', '我已知晓并进入']) {
     expect(dialog.textContent).toContain(text)
   }
   const language = dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!
@@ -82,9 +125,10 @@ it('打开时可实时切换完整双语声明、五个模型名称和公开来�
   expect(dialog.open).toBe(true)
   expect(document.activeElement).toBe(language)
   expect(home.textContent).toBe('About')
-  for (const text of [...models, 'generated and built entirely by AI', 'actual tracking and telemetry data',
-    'real rocket operating conditions', 'SpaceX Falcon 9', 'LandSpace', 'Minqin, Gansu', 'NASA Visible Earth',
-    'Blue Marble Next Generation', 'U.S. Standard Atmosphere 1976', 'ZEM/ZEV']) {
+  for (const text of [...models, 'AI assistance and generation throughout', 'equations of motion', 'specific impulse curves',
+    'lift and drag tables', 'guidance and control laws', 'atmosphere and gravity models', 'terrain elevations',
+    'launch-site tracking and telemetry', 'internal rocket design parameters', 'commercial or classified data',
+    'engineering design, safety assessment, or decisions', 'non-commercial technical discussion', 'I Understand — Enter']) {
     expect(dialog.textContent).toContain(text)
   }
   language.click()
@@ -92,21 +136,72 @@ it('打开时可实时切换完整双语声明、五个模型名称和公开来�
   expect(dialog.querySelector('h2')?.textContent).toBe('声明')
 })
 
-it('外观样式、涂装与商标权属声明作为独立章节实时显示完整双语原文', () => {
+it('独立的权属章节实时显示中英文权利人、关系与联系条款', () => {
   const { trigger, dialog } = mount()
   trigger('.home-lobby').click()
   const title = '外观样式、涂装与商标权属声明'
   const section = [...dialog.querySelectorAll('section')].find(el => el.querySelector('h3')?.textContent === title)
-  expect(section?.querySelector('p')?.textContent).toBe(
-    '本项目中涉及的所有火箭外观样式、箭体涂装设计、着陆场坪标识、型号名称及企业徽标（包括但不限于 SpaceX、Falcon 9、Super Heavy、Starship、蓝箭航天 / LANDSPACE、朱雀三号 / ZQ-3 等）均归各自原公司及相关权利人所有。本项目为非商业性的航天科普与仿真技术演示作品，与上述机构不存在任何官方隶属、授权或背书关系；如权利方认为存在不当之处，请联系及时移除或调整。',
-  )
+  for (const text of ['着陆场坪标识', '各自原公司及相关权利人', '官方隶属、授权、赞助或背书', '联系项目维护者及时移除或调整']) {
+    expect(section?.textContent).toContain(text)
+  }
   const language = dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!
   language.click()
   expect(dialog.open).toBe(true)
   expect(section?.querySelector('h3')?.textContent).toBe('Trademarks, Liveries & Intellectual Property Notice')
-  expect(section?.querySelector('p')?.textContent).toBe(
-    'All rocket exterior designs, liveries, landing pad markings, vehicle names, and corporate logos depicted in this simulator (including but not limited to SpaceX, Falcon 9, Super Heavy, Starship, LandSpace, and Zhuque-3 / ZQ-3) are the property of their respective owners. This is a non-commercial educational and technical simulation project with no official affiliation, endorsement, or sponsorship from any of the aforementioned organizations.',
-  )
+  for (const text of ['landing pad markings', 'their respective owners', 'affiliation, authorization, sponsorship, or endorsement',
+    'contact the project maintainers', 'prompt removal or adjustment']) expect(section?.textContent).toContain(text)
   language.click()
   expect(section?.querySelector('h3')?.textContent).toBe(title)
+})
+
+it('四个参考标签页切换对应外链，并在切换语言后保留选中项', () => {
+  const { trigger, dialog } = mount()
+  trigger('.home-lobby').click()
+  const tabs = [...dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+  expect(tabs.map(tab => tab.textContent)).toEqual(['通用与算法', '猎鹰 9 号', '超重与星舰', '朱雀三号'])
+  expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
+  const urls = [
+    ['https://www.nae.edu/164207/Autonomous-Precision-Landing-of-Space-Rockets', 'https://doi.org/10.2514/6.1997-3709',
+      'https://visibleearth.nasa.gov/collection/1484/blue-marble', 'https://ntrs.nasa.gov/citations/19770009539'],
+    ['https://www.spacex.com/vehicles/falcon-9/', 'https://www.spacex.com/media/falcon-users-guide-2021-09.pdf', 'https://www.nasa.gov/kennedy/'],
+    ['https://www.spacex.com/vehicles/starship/', 'https://www.faa.gov/space/stakeholder_engagement/spacex_starship'],
+    ['https://www.landspace.com/', 'https://en.wikipedia.org/wiki/Zhuque-3', 'https://www.news.cn/'],
+  ]
+  for (const [index, tab] of tabs.entries()) {
+    tab.click()
+    expect(tabs.filter(item => item.getAttribute('aria-selected') === 'true')).toEqual([tab])
+    const panels = dialog.querySelectorAll('[role="tabpanel"]:not([hidden])')
+    expect(panels).toHaveLength(1)
+    const panel = panels[0]!
+    expect(panel.id).toBe(tab.getAttribute('aria-controls'))
+    expect(panel.getAttribute('aria-labelledby')).toBe(tab.id)
+    const links = [...panel.querySelectorAll('a')]
+    expect(links.map(link => link.getAttribute('href'))).toEqual(urls[index])
+    for (const link of links) {
+      expect(link.target).toBe('_blank')
+      expect(link.rel).toBe('noopener noreferrer')
+      expect(link.textContent).toContain('↗')
+    }
+  }
+  dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
+  expect(tabs.map(tab => tab.textContent)).toEqual(['General & GNC', 'Falcon 9', 'Super Heavy & Starship', 'Zhuque-3'])
+  expect(tabs[3]!.getAttribute('aria-selected')).toBe('true')
+  expect(dialog.querySelector('[role="tabpanel"]:not([hidden])')?.textContent).toContain('Minqin')
+  tabs[3]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+  expect(document.activeElement).toBe(tabs[0])
+  expect(tabs[0]!.tabIndex).toBe(0)
+  expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
+  expect(tabs[3]!.tabIndex).toBe(-1)
+})
+
+it('GitHub 预留态展示 Octocat、GPL-3.0 徽标及双语状态', () => {
+  const { trigger, dialog } = mount()
+  trigger('.home-lobby').click()
+  const card = dialog.querySelector('.ui-disclaimer-modal__github')!
+  expect(card.querySelector('svg path')).not.toBeNull()
+  expect(card.querySelector('.ui-disclaimer-modal__license')?.textContent).toBe('GPL-3.0')
+  expect(card.closest('a, button')).toBeNull()
+  expect(card.textContent).toContain('即将以 GNU GPL-3.0 协议开源 · GitHub 仓库入口预留')
+  dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
+  expect(card.textContent).toContain('Open Source under GNU GPL-3.0 · GitHub Repository Coming Soon')
 })

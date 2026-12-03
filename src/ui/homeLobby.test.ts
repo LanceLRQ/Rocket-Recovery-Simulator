@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { missionConfig } from '@/vehicle/missions'
@@ -21,6 +22,36 @@ function mount(mission: MissionId = 'F9_RTLS') {
   cleanups.push(() => { lobby.dispose(); lobby.element.remove() })
   return { lobby, callbacks, root: lobby.element }
 }
+
+it('载具轨道单行滚动，每张卡片都有独立 SVG 缩略图、国旗和任务胶囊', () => {
+  const { root } = mount()
+  const dock = root.querySelector('nav.lobby-dock')!
+  const cards = [...dock.querySelectorAll('.lobby-card')]
+  expect(cards).toHaveLength(4)
+  const thumbnails = cards.map(card => card.querySelector<HTMLImageElement>('img.lobby-vehicle__thumbnail')?.src)
+  expect(thumbnails).toEqual(Object.values(MISSION_MODULES).map(module => module.thumbnail))
+  expect(new Set(thumbnails).size).toBe(4)
+  expect(thumbnails.every(url => /^(data:image\/svg\+xml[,;])|\.svg$/.test(url ?? ''))).toBe(true)
+  for (const card of cards.slice(0, 3)) {
+    const flag = card.querySelector('svg[data-country="US"]')!
+    expect(flag.getAttribute('viewBox')).toBe('0 0 1900 1000')
+    expect(flag.querySelectorAll('rect')).toHaveLength(14)
+    expect(flag.querySelectorAll('polygon')).toHaveLength(50)
+    expect(card.querySelector('.lobby-vehicle__manufacturer')?.textContent).toBe('SpaceX')
+  }
+  const landSpace = cards[3]!
+  const china = landSpace.querySelector('svg[data-country="CN"]')!
+  expect(china.getAttribute('viewBox')).toBe('0 0 30 20')
+  expect(china.querySelector('rect')?.getAttribute('fill')).toBe('#de2910')
+  expect(china.querySelector('g')?.getAttribute('fill')).toBe('#ffde00')
+  expect(china.querySelectorAll('polygon')).toHaveLength(5)
+  expect(landSpace.querySelector('.lobby-vehicle__manufacturer')?.textContent).toBe('蓝箭航天')
+  expect(cards.map(card => card.querySelectorAll('button[data-profile]').length)).toEqual([2, 1, 1, 2])
+
+  const css = readFileSync('src/ui/homeLobby.css', 'utf8')
+  expect(css).toMatch(/\.lobby-dock\s*\{[^}]*display:\s*flex;[^}]*overflow-x:\s*auto;[^}]*scroll-snap-type:\s*x proximity;/s)
+  expect(css).toMatch(/\.lobby-card\s*\{[^}]*flex:\s*0 0 256px;/s)
+})
 
 it('切换火箭和剖面，只呈现当前任务的参数与解算操作', () => {
   const { root, callbacks } = mount()

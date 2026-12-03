@@ -192,32 +192,38 @@ body {
 .ui-top__return { flex: none; }
 
 .ui-countdown {
-  justify-self: center;
+  position: absolute;
+  top: 66px;
+  left: calc((100% - var(--hud-inset)) / 2);
+  z-index: 23;
+  transform: translateX(-50%);
   pointer-events: auto;
   width: max-content;
-  max-width: 100%;
+  max-width: calc(100% - var(--hud-inset) - 16px);
   display: none;
-  flex-wrap: wrap;
-  justify-content: center;
+  flex-direction: row;
   align-items: center;
-  gap: 5px 14px;
-  padding: 8px 12px;
-  border: 1px solid rgba(255, 138, 30, 0.55);
-  border-radius: 6px;
-  background: rgba(9, 13, 20, 0.88);
-  backdrop-filter: blur(9px);
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  gap: 16px;
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-top: 2px solid var(--hot);
+  background: rgba(9, 13, 20, 0.74);
+  backdrop-filter: blur(10px);
+  transition: left 260ms var(--ease);
 }
 
-.ui-root[data-view='SIMULATION'] .ui-countdown[data-active='true']:not([hidden]) { display: flex; }
-.ui-countdown__announce { display: flex; align-items: baseline; gap: 9px; }
+.ui-root[data-view='SIMULATION'] .ui-countdown[data-active='true']:not([hidden]) { display: inline-flex; }
+.ui-countdown__announce { display: inline-flex; align-items: center; gap: 16px; min-width: 0; }
 .ui-countdown__clock {
-  color: #ffb66f;
-  font: 700 clamp(23px, 3.8vw, 52px)/1 var(--font-display);
+  flex: none;
+  color: var(--ink);
+  font: 700 clamp(25px, 3.2vw, 46px)/1 var(--font-display);
   font-variant-numeric: tabular-nums;
 }
-.ui-countdown__stage { color: var(--ink); font-size: clamp(11px, 1.5vw, 16px); }
-.ui-countdown__stage::before { content: '·'; margin-right: 7px; color: var(--alert); }
-.ui-countdown__skip { min-height: 32px; }
+.ui-countdown__stage { overflow: hidden; text-overflow: ellipsis; color: #ffae7d; font: 700 11px/1.2 var(--font-mono); }
+.ui-root .ui-countdown__skip { flex: none; min-height: 30px; padding-inline: 8px; }
 
 .ui-param-summary {
   width: min(450px, calc(100% - 24px));
@@ -673,7 +679,7 @@ body {
 
 @media (width <= 740px) {
   .ui-root { --drawer-w: 100%; }
-  .ui-root[data-drawer='open'] > :is(.ui-topbar, .ui-overlay-left, .ui-broadcast-footer) {
+  .ui-root[data-drawer='open'] > :is(.ui-topbar, .ui-overlay-left, .ui-broadcast-footer, .ui-countdown) {
     visibility: hidden;
   }
   .ui-root .ui-drawer__close {

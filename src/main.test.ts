@@ -20,6 +20,7 @@ const preview = vi.hoisted(() => ({
   setCameraShakeEnabled: vi.fn(),
 }))
 const worker = vi.hoisted(() => ({ request: vi.fn(), cancel: vi.fn() }))
+const DISCLAIMER_ACK_KEY = 'landing-sim-disclaimer-ack-v1'
 vi.mock('@/render', () => ({ createRenderer: () => preview }))
 vi.mock('@/sim/workerClient', () => ({ WorkerClient: class {
   request = worker.request
@@ -47,6 +48,7 @@ beforeEach(() => {
     addDocumentListener(...args)
   })
   history.replaceState(null, '', '/')
+  localStorage.setItem(DISCLAIMER_ACK_KEY, '1')
   document.body.innerHTML = '<div id="app"></div>'
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   frames = []
@@ -59,6 +61,7 @@ afterEach(() => {
   for (const [type, listener, options] of documentListeners) document.removeEventListener(type, listener, options)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  localStorage.removeItem(DISCLAIMER_ACK_KEY)
 })
 
 function renderFrame(elapsedMs = 0): Parameters<Renderer['update']> {
@@ -69,6 +72,14 @@ function renderFrame(elapsedMs = 0): Parameters<Renderer['update']> {
 
 const get = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
 const selectedSpeed = () => get('[data-speed][aria-pressed="true"]')?.textContent
+
+it.each([['/', 'HOME'], ['#sim/F9_RTLS', 'SIMULATION']])('首访 %s 在初始视图 %s 就绪后自动显示声明', async (url, view) => {
+  localStorage.removeItem(DISCLAIMER_ACK_KEY)
+  history.replaceState(null, '', url)
+  await import('./main')
+  expect(get('.ui-root').dataset.view).toBe(view)
+  expect(get<HTMLDialogElement>('.ui-disclaimer-modal').open).toBe(true)
+})
 
 it('飞行中切换语言保留倒计时、飞行时间和已打开的决策日志', async () => {
   history.replaceState(null, '', '#sim/F9_RTLS')
@@ -82,10 +93,10 @@ it('飞行中切换语言保留倒计时、飞行时间和已打开的决策日�
   const [, , , remaining] = renderFrame(2400)
   expect(remaining).toBeCloseTo(2.6)
   const stage = get('.ui-countdown__stage')
-  expect(stage.textContent).toBe('主发动机点火建压')
+  expect(stage.textContent).toBe('点火建压')
 
   get<HTMLButtonElement>('.ui-top .ui-lang-toggle').click()
-  expect(stage.textContent).toBe('Main Engine Ignition & Pressure Rise')
+  expect(stage.textContent).toBe('IGNITION')
   expect(play.textContent).toBe('Cancel SPACE')
   expect(renderFrame(100)[3]).toBeCloseTo(2.5)
   get<HTMLButtonElement>('.ui-countdown__skip').click()
@@ -139,7 +150,7 @@ it('大厅待机，启动自动建压；地面倒计时按墙钟，节点闹钟�
   expect(building).toEqual(atPad)
   expect(buildingActuator.enginesFiring).toBe(9)
   expect(buildingActuator.throttleActual).toBeCloseTo(0.5, 9)
-  expect(countdown.textContent).toContain('主发动机点火建压')
+  expect(countdown.textContent).toContain('点火建压')
   expect(selectedSpeed()).toBe('16×')
 
   get<HTMLButtonElement>('.ui-controlbar__play').click()
@@ -176,7 +187,7 @@ it('自定义闹钟触发后可重跑，切换任务时装入对应预设', asyn
   history.replaceState(null, '', '#sim/F9_RTLS')
   await import('./main')
   renderFrame()
-  const tabs = document.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+  const tabs = document.querySelectorAll<HTMLButtonElement>('.ui-drawer [role="tab"]')
   tabs[tabs.length - 1].click()
   const time = get<HTMLInputElement>('.ui-alarm [name="time"]')
   const label = get<HTMLInputElement>('.ui-alarm [name="label"]')

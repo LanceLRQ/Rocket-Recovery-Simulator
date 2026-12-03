@@ -1,6 +1,7 @@
 import { bi, type BilingualText } from '@/i18n'
 import type { RenderQuality } from '@/render'
 import type { MissionId, SimConfig, VehicleId } from '@/types'
+import { createCountryFlag, type CountryCode } from './countryFlag'
 import { bindLocale, createLanguageToggle, el } from './localizedDom'
 import './homeLobby.css'
 
@@ -41,7 +42,8 @@ interface LobbyVehicle {
   title: string
   code: string
   badge: string
-  silhouette: string
+  thumbnail: string
+  manufacturer: { country: CountryCode; name: BilingualText }
   site: { name: string; latitude: number; longitude: number; description: string }
   profiles: readonly { id: MissionId; label: string; cardLabel: string; recovery: string; target: string }[]
   specs: readonly { label: string; value: string }[]
@@ -79,10 +81,11 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   const element = el('section', 'home-lobby')
   bindLocale(element, ['任务大厅', 'Mission Lobby'], 'aria-label')
 
-  const masthead = el('header', 'lobby-masthead')
-  const title = el('h1', 'lobby-title')
-  title.append(el('span', undefined, 'ORBITAL'), document.createTextNode(' '), el('span', undefined, 'RECOVERY'))
+  const masthead = el('header', 'lobby-masthead ui-topbar')
+  const identity = el('div', 'lobby-masthead__identity')
+  const title = el('h1', 'lobby-title', 'ORBITAL RECOVERY')
   const site = el('p', 'lobby-site')
+  identity.append(title, site)
   const preview = el('div', 'lobby-preview')
   preview.setAttribute('role', 'group')
   bindLocale(preview, ['场景预览设置', 'Scene Preview Settings'], 'aria-label')
@@ -99,12 +102,14 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   quality.addEventListener('change', () => callbacks.onRenderQualityChange(quality.value as RenderQuality))
   preview.append(light, quality, shake)
   const mastheadActions = el('div', 'lobby-masthead__actions')
-  mastheadActions.append(preview)
+  const expand = button('lobby-expand', ['展开整备', 'Expand Setup'], () => setCollapsed(false))
+  expand.setAttribute('aria-controls', `${id}-setup`)
+  mastheadActions.append(preview, expand)
   if (guideButton) mastheadActions.append(guideButton)
   const languageToggle = createLanguageToggle()
   mastheadActions.append(languageToggle)
   if (disclaimerButton) mastheadActions.append(disclaimerButton)
-  masthead.append(title, el('p', 'lobby-subtitle', ['火箭回收三维仿真系统', 'Rocket Recovery Simulator']), site, mastheadActions)
+  masthead.append(identity, mastheadActions)
 
   const dock = el('nav', 'lobby-dock')
   bindLocale(dock, ['选择载具', 'Select a Vehicle'], 'aria-label')
@@ -115,29 +120,29 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     const card = el('div', 'lobby-card')
     const item = button('lobby-vehicle', '', () => callbacks.onMissionChange(lastProfile.get(vehicle.vehicle) ?? vehicle.profiles[0]!.id))
     item.dataset.vehicle = vehicle.vehicle
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-    svg.setAttribute('viewBox', '0 0 48 100')
-    svg.setAttribute('aria-hidden', 'true')
-    const path = document.createElementNS(svg.namespaceURI, 'path')
-    path.setAttribute('d', vehicle.silhouette)
-    path.setAttribute('fill-rule', 'evenodd')
-    svg.append(path)
+    const artwork = el('span', 'lobby-vehicle__artwork')
+    const thumbnail = el('img', 'lobby-vehicle__thumbnail')
+    thumbnail.src = vehicle.thumbnail
+    thumbnail.alt = ''
+    artwork.append(thumbnail)
+    const info = el('span', 'lobby-vehicle__info')
+    const origin = el('span', 'lobby-vehicle__origin')
+    origin.id = `${id}-${vehicle.vehicle}-origin`
+    origin.append(createCountryFlag(vehicle.manufacturer.country), el('span', 'lobby-vehicle__manufacturer', vehicle.manufacturer.name))
     const name = el('span', 'lobby-vehicle__name', vehicle.title)
     const badge = el('span', 'lobby-vehicle__badge', vehicle.badge)
     item.setAttribute('aria-label', vehicle.title)
-    item.append(svg, name, badge)
-    card.append(item)
-    const profiles = vehicle.profiles
-    if (profiles.length > 1) {
-      const choices = el('div', 'lobby-card__profiles')
-      for (const profile of profiles) {
-        const choice = button('lobby-card__profile', profile.cardLabel, () => callbacks.onMissionChange(profile.id))
-        choice.dataset.profile = profile.id
-        choices.append(choice)
-        profileButtons.set(profile.id, choice)
-      }
-      card.append(choices)
+    item.setAttribute('aria-describedby', origin.id)
+    info.append(origin, name, badge)
+    item.append(artwork, info)
+    const choices = el('div', 'lobby-card__profiles')
+    for (const profile of vehicle.profiles) {
+      const choice = button('lobby-card__profile', profile.cardLabel, () => callbacks.onMissionChange(profile.id))
+      choice.dataset.profile = profile.id
+      choices.append(choice)
+      profileButtons.set(profile.id, choice)
     }
+    card.append(item, choices)
     dock.append(card)
     vehicleButtons.set(vehicle.vehicle, { item, name, badge })
   }
@@ -151,8 +156,6 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   const reset = button('lobby-text-button', ['恢复默认', 'Restore Defaults'], callbacks.onRestoreDefaults)
   const collapse = button('lobby-text-button lobby-collapse', ['收起整备', 'Collapse Setup'], () => setCollapsed(true))
   collapse.setAttribute('aria-controls', setup.id)
-  const expand = button('lobby-text-button lobby-expand', ['展开整备', 'Expand Setup'], () => setCollapsed(false))
-  expand.setAttribute('aria-controls', setup.id)
   const heading = el('div', 'lobby-setup__heading')
   const headingTools = el('div', 'lobby-setup__tools')
   headingTools.append(reset, collapse)
@@ -195,7 +198,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     return value
   })
   popup.append(popupHeader, popupSummary, popupDetails)
-  element.append(masthead, dock, setup, expand, popup)
+  element.append(masthead, dock, setup, popup)
 
   let helpTrigger: HTMLButtonElement | undefined
   let currentMission: MissionId | undefined
@@ -266,6 +269,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
 
   function setCollapsed(collapsed: boolean, focus = true): void {
     closeHelp()
+    element.dataset.setup = collapsed ? 'collapsed' : 'open'
     setup.dataset.collapsed = String(collapsed)
     setup.toggleAttribute('inert', collapsed)
     expand.hidden = !collapsed

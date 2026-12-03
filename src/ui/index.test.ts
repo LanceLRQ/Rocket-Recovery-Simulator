@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type {
   ActuatorState,
@@ -203,6 +204,8 @@ it('大厅与模拟器即时切换语言，保留整备输入、打开的指南�
   expect(document.documentElement.lang).toBe('en')
   expect(document.title).toContain('Rocket Recovery Simulator')
   expect(find('.lobby-setup__title').textContent).toBe('Falcon 9')
+  expect(find('[data-vehicle="zhuque3"] .lobby-vehicle__manufacturer').textContent).toBe('LandSpace')
+  expect(find('svg[data-country="CN"]').getAttribute('aria-label')).toBe('Chinese flag')
   expect(find('[data-mission="F9_RTLS"]').textContent).toBe('RTLS')
   expect(find('[data-param="dryMass"] label').textContent).toBe('Dry Mass')
   expect(find('[data-param="dryMass"] input')).toBe(mass)
@@ -224,7 +227,7 @@ it('大厅与模拟器即时切换语言，保留整备输入、打开的指南�
   expect([...container.querySelectorAll('.ui-camerabar__button')].map(node => node.textContent)).toEqual([
     '1 Chase', '2 Onboard', '3 Pad', '4 Orbit', '5 Split', '6 Tower', '7 Entry',
   ])
-  expect(find('[role="tab"]').textContent).toBe('Propulsion')
+  expect(find('.ui-drawer [role="tab"]').textContent).toBe('Propulsion')
   expect(find('.ui-enginediagram').textContent).toContain('Total Thrust')
   const helpButton = find<HTMLButtonElement>('.ui-top__help')
   helpButton.click()
@@ -247,7 +250,7 @@ it('大厅与模拟器即时切换语言，保留整备输入、打开的指南�
   expect([...container.querySelectorAll('.ui-camerabar__button')].map(node => node.textContent)).toEqual([
     '1 跟随', '2 箭载', '3 地面', '4 环绕', '5 分屏', '6 塔顶', '7 再入',
   ])
-  expect(find('[role="tab"]').textContent).toBe('动力燃料')
+  expect(find('.ui-drawer [role="tab"]').textContent).toBe('动力燃料')
   expect(callbacks.onCameraChange).not.toHaveBeenCalled()
   expect(callbacks.onTogglePause).not.toHaveBeenCalled()
   expect(callbacks.onReset).not.toHaveBeenCalled()
@@ -354,6 +357,27 @@ describe('HUD 显隐与快捷键', () => {
     check('backdrop').click()
     ui.setView('HOME')
     expect(backdrop.hidden).toBe(true)
+  })
+
+  it('倒计时在顶栏下方单行显示，依次排列状态、时间和跳过按钮', () => {
+    const { root, ui } = mountHud()
+    ui.update(makeSnapshot({ countdownRemainingS: 2.6 }))
+    const countdown = root.querySelector<HTMLElement>('.ui-countdown')!
+    expect(countdown.parentElement).toBe(root)
+    expect(countdown.closest('.ui-broadcast-footer')).toBeNull()
+    expect(countdown.dataset.active).toBe('true')
+    expect([...countdown.querySelectorAll('.ui-countdown__stage, strong, button')].map(node => node.textContent))
+      .toEqual(['点火建压', 'T-00:03', '跳过'])
+    expect(countdown.querySelector('button')?.getAttribute('aria-label')).toBe('跳过倒计时')
+
+    const css = readFileSync('src/ui/ui.css', 'utf8')
+    const layout = css.match(/\.ui-countdown\s*\{([^}]*)}/s)?.[1]
+    expect(layout).toContain('top: 66px')
+    expect(layout).toContain('left: calc((100% - var(--hud-inset)) / 2)')
+    expect(layout).toContain('flex-direction: row')
+    expect(layout).toContain('flex-wrap: nowrap')
+    expect(layout).toContain('white-space: nowrap')
+    expect(css).toMatch(/\.ui-countdown\[data-active='true'\]:not\(\[hidden\]\) \{ display: inline-flex; \}/)
   })
 
   it('H 即时隐藏所有叠层，淡出提示后再按 H 恢复先前各项显隐', () => {

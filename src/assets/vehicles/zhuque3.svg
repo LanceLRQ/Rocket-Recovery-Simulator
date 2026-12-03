@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 240">
+  <defs>
+    <linearGradient id="steel">
+      <stop stop-color="#586977"/>
+      <stop offset=".22" stop-color="#adbdc8"/>
+      <stop offset=".47" stop-color="#eef4f6"/>
+      <stop offset=".72" stop-color="#aebcc7"/>
+      <stop offset="1" stop-color="#596976"/>
+    </linearGradient>
+    <linearGradient id="white">
+      <stop stop-color="#bccad7"/>
+      <stop offset=".42" stop-color="#fff"/>
+      <stop offset=".75" stop-color="#f7f9fb"/>
+      <stop offset="1" stop-color="#afbecd"/>
+    </linearGradient>
+    <path id="star" d="M0-1 .2245-.309 .9511-.309 .3633 .118 .5878 .809 0 .382-.5878 .809-.3633 .118-.9511-.309-.2245-.309Z"/>
+  </defs>
+  <path fill="url(#steel)" stroke="#aebecd" stroke-width=".45" d="M20.4 48H35.6V210L36.3 222H19.7L20.4 210Z"/>
+  <path fill="url(#white)" stroke="#b9c7d4" stroke-width=".4" d="M28 8Q19.2 19 19.2 33V43L20.4 50H35.6L36.8 43V33Q36.8 19 28 8Z"/>
+  <path fill="none" stroke="#778795" stroke-width=".43" opacity=".8" d="M19.2 42H36.8M20.4 55H35.6M20.4 63H35.6M20.4 111H35.6M20.4 136H35.6M20.4 160H35.6M20.4 184H35.6M20.4 207H35.6"/>
+  <g transform="translate(23.5 30) scale(.3)">
+    <rect width="30" height="20" fill="#de2910"/>
+    <g fill="#ffde00">
+      <use href="#star" transform="translate(5 5) scale(3)"/>
+      <use href="#star" transform="translate(10 2) rotate(239.036)"/>
+      <use href="#star" transform="translate(12 4) rotate(261.87)"/>
+      <use href="#star" transform="translate(12 7) rotate(285.945)"/>
+      <use href="#star" transform="translate(10 9) rotate(308.66)"/>
+    </g>
+  </g>
+  <path fill="url(#white)" d="M20.4 70H35.6V84H20.4Z"/>
+  <text x="28" y="79.6" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="4.6" fill="#263341">ZQ-3</text>
+  <path fill="#3a4752" stroke="#8c9ba9" stroke-width=".45" d="M20.4 84L16.3 86V90L20.4 88.5ZM35.6 84L39.7 86V90L35.6 88.5Z"/>
+  <!-- 朱红展翅飞鸟、下段边条翼和收拢的炭黑着陆腿。 -->
+  <path fill="#c8261e" d="M27.8 103.6C25.2 102.4 23.1 101.5 20.8 98.4C21.6 101.3 22.5 102.8 24.2 104.1L21 102.4L25 106L22.8 105.2L26.8 108.1C27.7 112.8 25.2 117.8 23.6 122.5C26.7 119.3 28.1 115 28.8 112C29.5 116.2 29.1 120.8 28 125C30.4 121.3 31.1 116.2 30.3 109.6L34.7 104.5L31.5 106.3L35.2 101.6C33.8 102.9 32.1 103.9 30.5 104.4C30.8 103.4 30.6 102.7 30 102.1L31.7 101.6L29.8 101.1C28.8 101.1 28.2 102 27.8 103.6Z"/>
+  <path fill="#252e36" stroke="#6d7c88" stroke-width=".45" d="M20.4 156L16.6 181L17.9 194L20.4 191ZM35.6 156L39.4 181L38.1 194L35.6 191ZM24.3 181L18.3 214L19.3 224L25.1 221ZM31.7 181L37.7 214L36.7 224L30.9 221Z"/>
+  <path fill="url(#white)" d="M20 216H36L37.2 223H18.8Z"/>
+  <path fill="#242e39" stroke="#697987" stroke-width=".45" d="M20 223H36L37 231H19Z"/>
+  <path stroke="#0e151e" stroke-width=".8" d="M24 224L23.4 231M28 224V231M32 224L32.6 231"/>
+</svg>
