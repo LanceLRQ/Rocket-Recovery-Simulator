@@ -6,6 +6,7 @@ export const HUD_MODULES = [
   ['leftTelemetry', ['左侧制导浮层', 'Guidance Overlay'], 'G'],
   ['bottomControls', ['底部控制', 'Flight Controls'], 'B'],
   ['eventArc', ['底部转播带', 'Flight Instruments'], 'S'],
+  ['countdown', ['倒计时条', 'Countdown Bar'], null],
   ['drawer', ['右侧工程抽屉', 'Engineering Drawer'], 'E'],
   ['backdrop', ['网格与扫描线', 'Grid and Scanlines'], null],
 ] as const

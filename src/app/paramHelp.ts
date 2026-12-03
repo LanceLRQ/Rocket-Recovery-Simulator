@@ -17,6 +17,13 @@ export const PARAM_HELP = {
     effectDown: 'RTLS 通过返场燃烧飞回 LZ-1。软着陆判据同时检查落点、速度与倾角。',
     nominal: '猎鹰默认 RTLS；超重与星舰均在 Starbase 由塔臂捕获。',
   },
+  countdownDurationS: {
+    title: '发射倒计时提前时间',
+    summary: '可输入 HH:MM:SS、MM:SS 或纯秒数，最长 99:99:99。发射任务的点火建压仍在最后 3 秒内执行。',
+    effectUp: '延长仿真启动前的等待，进入点火窗口前发动机保持关闭。',
+    effectDown: '设为 0 可直接启动仿真。',
+    nominal: '星舰再入任务默认 3 秒，其余火箭默认 5 秒。',
+  },
   landingEngineCount: {
     title: '着陆发动机台数',
     summary: '设置猎鹰一级着陆点火使用的发动机组合。三台模式在末段降为中心单台。',
@@ -196,6 +203,13 @@ const PARAM_HELP_EN = {
     effectUp: 'ASDS lands downrange on a drone ship and avoids a long boostback burn. Place the ship along the predicted trajectory.',
     effectDown: 'RTLS uses a boostback burn to return to LZ-1. A soft landing depends on position, speed, and tilt at touchdown.',
     nominal: 'Falcon 9 defaults to RTLS. Super Heavy and Starship use the catch tower at Starbase.',
+  },
+  countdownDurationS: {
+    title: 'Launch Countdown',
+    summary: 'Enter HH:MM:SS, MM:SS, or seconds, up to 99:99:99. Ignition and pressure buildup still occur within the final 3 seconds of a launch.',
+    effectUp: 'Increases the wait before the simulation begins. The engines stay off until the ignition window.',
+    effectDown: 'Enter 0 to start the simulation immediately.',
+    nominal: 'The Starship entry mission defaults to 3 seconds. Other vehicles default to 5 seconds.',
   },
   landingEngineCount: {
     title: 'Landing Engine Count',

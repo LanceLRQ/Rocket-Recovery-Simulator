@@ -507,6 +507,8 @@ export interface SimConfig {
   }
   /** 箭型 */
   vehicle: VehicleId
+  /** 启动仿真前的墙钟倒计时 (s)，缺省沿用箭型默认值，0 直接启动。 */
+  countdownDurationS?: number
   /** 回收剖面 */
   recoveryMode: RecoveryMode
   /** 自定义发射工位，缺省沿用箭型默认站点。 */

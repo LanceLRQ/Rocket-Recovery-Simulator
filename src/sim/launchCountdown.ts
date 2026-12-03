@@ -5,6 +5,28 @@ import { vehicleSpec } from '@/vehicle/spec'
 const IGNITION_REMAINING_S = 3
 const LIFTOFF_BLEND_S = 0.8
 const TIME_EPSILON_S = 1e-9
+export const MAX_COUNTDOWN_SECONDS = 99 * 3600 + 99 * 60 + 99
+
+export function defaultCountdownDurationS(vehicle: VehicleId): number {
+  return vehicle === 'STARSHIP' ? 3 : 5
+}
+
+export function parseCountdownInput(text: string): number | null {
+  const input = text.trim()
+  if (!/^(?:\d+|\d{1,2}(?::\d{1,2}){1,2})$/.test(input)) return null
+  const seconds = input.split(':').reduce((total, part) => total * 60 + Number(part), 0)
+  return seconds <= MAX_COUNTDOWN_SECONDS ? seconds : null
+}
+
+export function formatCountdownClock(remainingS: number): string {
+  const total = clamp(Math.ceil(remainingS), 0, MAX_COUNTDOWN_SECONDS)
+  // 最高位满 99 后保留低位余量，保证时钟去掉 T- 后仍可作为合法输入。
+  const hours = Math.min(99, Math.floor(total / 3600))
+  const minutes = Math.min(99, Math.floor((total - hours * 3600) / 60))
+  const seconds = total - hours * 3600 - minutes * 60
+  const parts = hours === 0 ? [minutes, seconds] : [hours, minutes, seconds]
+  return `T-${parts.map(part => String(part).padStart(2, '0')).join(':')}`
+}
 
 type CountdownStatus = 'idle' | 'running' | 'complete' | 'skipped'
 
@@ -15,8 +37,8 @@ export class LaunchCountdown {
   private timeRemainingS: number
   private currentStatus: CountdownStatus = 'idle'
 
-  constructor(private readonly vehicle: VehicleId) {
-    this.durationS = vehicle === 'STARSHIP' ? 3 : 5
+  constructor(private readonly vehicle: VehicleId, durationS?: number) {
+    this.durationS = clamp(durationS ?? defaultCountdownDurationS(vehicle), 0, MAX_COUNTDOWN_SECONDS)
     this.timeRemainingS = this.durationS
     this.fullEngineCount = vehicleSpec(vehicle).engineUsage.ascent
   }
@@ -25,7 +47,7 @@ export class LaunchCountdown {
   get status(): CountdownStatus { return this.currentStatus }
 
   start(): void {
-    if (this.currentStatus === 'idle') this.currentStatus = 'running'
+    if (this.currentStatus === 'idle') this.currentStatus = this.durationS === 0 ? 'skipped' : 'running'
   }
 
   update(wallDt: number): void {

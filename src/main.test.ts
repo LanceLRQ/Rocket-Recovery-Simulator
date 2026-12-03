@@ -183,6 +183,38 @@ it('大厅待机，启动自动建压；地面倒计时按墙钟，节点闹钟�
   expect(get('.ui-alarm-toast').textContent).toBe('')
 })
 
+it('首页倒计时草稿用于启动和重跑，长倒计时按墙钟推进并支持跳过', async () => {
+  await import('./main')
+  const duration = get<HTMLInputElement>('[data-param="countdownDurationS"] input')
+  expect(duration?.value).toBe('00:00:05')
+  duration.value = '01:30:00'
+  duration.dispatchEvent(new Event('change'))
+  get<HTMLButtonElement>('.lobby-launch').click()
+  expect(renderFrame()[3]).toBe(5400)
+  const [waiting, , actuator, remaining] = renderFrame(1500)
+  expect(waiting.t).toBe(0)
+  expect(remaining).toBe(5398.5)
+  expect(actuator).toMatchObject({ enginesFiring: 0, throttleActual: 0 })
+  get<HTMLButtonElement>('.ui-countdown__skip').click()
+  renderFrame()
+  expect(renderFrame(100)[0].t).toBeCloseTo(0.1)
+
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r' }))
+  get<HTMLButtonElement>('.ui-controlbar__play').click()
+  expect(renderFrame()[3]).toBe(5400)
+})
+
+it('首页设为零时启动直接进入飞行', async () => {
+  await import('./main')
+  const duration = get<HTMLInputElement>('[data-param="countdownDurationS"] input')
+  expect(duration).not.toBeNull()
+  duration.value = '0'
+  duration.dispatchEvent(new Event('change'))
+  get<HTMLButtonElement>('.lobby-launch').click()
+  expect(renderFrame()[3]).toBeUndefined()
+  expect(renderFrame(100)[0].t).toBeCloseTo(0.1)
+})
+
 it('自定义闹钟触发后可重跑，切换任务时装入对应预设', async () => {
   history.replaceState(null, '', '#sim/F9_RTLS')
   await import('./main')

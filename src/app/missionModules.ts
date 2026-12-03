@@ -3,6 +3,7 @@ import { DEG } from '@/core/math'
 import { JIUQUAN_LC96B } from '@/core/sites'
 import { bi, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
 import type { CameraMode } from '@/render'
+import { defaultCountdownDurationS, formatCountdownClock, parseCountdownInput } from '@/sim/launchCountdown'
 import type { MissionId, SimConfig, VehicleId } from '@/types'
 import { missionOf } from '@/vehicle/missions'
 import { vehicleSpec } from '@/vehicle/spec'
@@ -107,7 +108,7 @@ export const MISSION_MODULES = {
     manufacturer: SPACEX,
     thumbnail: new URL('../assets/vehicles/falcon9.svg', import.meta.url).href,
     parameterGroups: [
-      { title: MISSION_GROUP, fields: ['landingEngineCount', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
+      { title: MISSION_GROUP, fields: ['countdownDurationS', 'landingEngineCount', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
       { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
       { title: GUIDANCE_GROUP, fields: [...ASCENT, ...ATTITUDE], advanced: true },
     ],
@@ -119,7 +120,7 @@ export const MISSION_MODULES = {
     manufacturer: SPACEX,
     thumbnail: new URL('../assets/vehicles/super-heavy.svg', import.meta.url).href,
     parameterGroups: [
-      { title: MISSION_GROUP, fields: ['launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
+      { title: MISSION_GROUP, fields: ['countdownDurationS', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
       { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
       { title: GUIDANCE_GROUP, fields: [...CATCH, ...ASCENT, ...ATTITUDE], advanced: true },
     ],
@@ -131,7 +132,7 @@ export const MISSION_MODULES = {
     manufacturer: SPACEX,
     thumbnail: new URL('../assets/vehicles/starship.svg', import.meta.url).href,
     parameterGroups: [
-      { title: MISSION_GROUP, fields: ['dryMass', 'initialPropellantMass', 'throttleMin', 'entryAltitude', 'entrySpeed', 'entryFlightPathAngle', 'entryHeading', 'solveEntryInterface'] },
+      { title: MISSION_GROUP, fields: ['countdownDurationS', 'dryMass', 'initialPropellantMass', 'throttleMin', 'entryAltitude', 'entrySpeed', 'entryFlightPathAngle', 'entryHeading', 'solveEntryInterface'] },
       { title: ENVIRONMENT_GROUP, fields: ['atmosphereDensityScale', ...ENVIRONMENT] },
       { title: GUIDANCE_GROUP, fields: [...CATCH, ...ATTITUDE], advanced: true },
     ],
@@ -157,7 +158,7 @@ export const MISSION_MODULES = {
     manufacturer: { country: 'CN', name: ['蓝箭航天', 'LandSpace'] },
     thumbnail: new URL('../assets/vehicles/zhuque3.svg', import.meta.url).href,
     parameterGroups: [
-      { title: MISSION_GROUP, fields: ['landingEngineCount', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
+      { title: MISSION_GROUP, fields: ['countdownDurationS', 'landingEngineCount', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
       { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
       { title: GUIDANCE_GROUP, fields: [...ASCENT, ...ATTITUDE], advanced: true },
     ],
@@ -225,6 +226,17 @@ function describeDroneSite(config: SimConfig): string {
 
 function fieldControl(id: FieldId, config: SimConfig, label: string) {
   switch (id) {
+    case 'countdownDurationS': {
+      const clock = formatCountdownClock(config.countdownDurationS ?? defaultCountdownDurationS(config.vehicle)).slice(2)
+      const value = clock.length === 5 ? `00:${clock}` : clock
+      return {
+        kind: 'text' as const, label, value, display: value,
+        patch(text: string): Partial<SimConfig> | null {
+          const duration = parseCountdownInput(text)
+          return duration === null ? null : { countdownDurationS: duration }
+        },
+      }
+    }
     case 'solveDroneShipSite':
     case 'solveEntryInterface':
       return {

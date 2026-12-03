@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { missionConfig } from '@/vehicle/missions'
-import type { MissionId } from '@/types'
+import type { MissionId, SimConfig } from '@/types'
 import { createHomeLobby } from './homeLobby'
 
 const cleanups: (() => void)[] = []
@@ -157,6 +157,35 @@ it('配置输入按显示量纲回传，风速与制导测风倍率受风场开�
   expect(input('atmosphereDensityScale').value).toBe('1')
   change('atmosphereDensityScale', '1.1')
   expect(callbacks.onConfigChange).toHaveBeenCalledWith({ atmosphereDensityScale: 1.1 })
+})
+
+it('整备区将倒计时同步到配置草稿，超限时保留上一次有效设置', () => {
+  const { root, callbacks, lobby } = mount()
+  let draft = missionConfig('F9_RTLS')
+  callbacks.onConfigChange.mockImplementation((patch: Partial<SimConfig>) => {
+    draft = { ...draft, ...patch }
+    lobby.update(missionLobbyModel(draft))
+  })
+  const row = root.querySelector('[data-param="countdownDurationS"]')!
+  const input = row.querySelector('input')!
+  const change = (value: string) => {
+    input.value = value
+    input.dispatchEvent(new Event('change'))
+  }
+  expect(row.querySelector('label')?.textContent).toBe('发射倒计时提前时间')
+  expect(input.value).toBe('00:00:05')
+  change('1:30:00')
+  expect(draft.countdownDurationS).toBe(5400)
+  expect(input.value).toBe('01:30:00')
+  change('99:99:99')
+  expect(draft.countdownDurationS).toBe(362_439)
+  expect(input.value).toBe('99:99:99')
+  change('100:00:00')
+  expect(callbacks.onConfigChange).toHaveBeenCalledTimes(2)
+  expect(input.value).toBe('99:99:99')
+
+  row.querySelector('button')!.click()
+  expect(root.querySelector('.lobby-help')?.textContent).toContain('最后 3 秒')
 })
 
 it('发射方位角显示方位并按弧度回传，载荷按千克回传', () => {

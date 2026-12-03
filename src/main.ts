@@ -39,7 +39,7 @@ const alarmClock = new AlarmClock()
 alarmClock.presetAlarmsForMission(missionOf(config))
 let initialFuel = { mProp: simulation.state.mProp, mRcs: simulation.state.mRcs }
 let alarmToast: { text: BilingualText; expiresMs: number } | undefined
-let countdown = new LaunchCountdown(config.vehicle)
+let countdown = new LaunchCountdown(config.vehicle, config.countdownDurationS)
 const workerClient = new WorkerClient()
 let solveRequestId: number | undefined
 let batchRequestId: number | undefined
@@ -83,7 +83,7 @@ function resetRun(next: SimConfig): void {
   const previousMission = missionOf(config)
   simulation.reset(next)
   config = simulation.config
-  countdown = new LaunchCountdown(config.vehicle)
+  countdown = new LaunchCountdown(config.vehicle, config.countdownDurationS)
   const mission = missionOf(config)
   if (mission !== previousMission) alarmClock.presetAlarmsForMission(mission)
   resetPlayback()
@@ -119,6 +119,7 @@ function enterSimulation(launch: boolean, cinematic: boolean): void {
 function startCountdown(): void {
   lastFrameMs = null
   countdown.start()
+  if (countdown.status === 'skipped') simulation.setPaused(false)
 }
 
 function placementDistance(m: number): string {

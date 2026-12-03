@@ -12,6 +12,7 @@
 import type { FlightEvent, Phase, RecoveryMode, VehicleId } from '@/types'
 import { bi } from '@/i18n'
 import { formatMissionClock } from '@/core/missionClock'
+import { formatCountdownClock } from '@/sim/launchCountdown'
 export { formatClock } from '@/core/missionClock'
 import { arcPhasesFor, mergeTimeline, type ArcNode } from './nominalTimeline'
 import './eventArc.css'
@@ -289,7 +290,7 @@ export function createEventArc(): EventArcPanel {
   function updateClock(t: number, arcNodes: readonly ArcNode[], vehicle?: VehicleId, countdownRemainingS?: number): void {
     clockTime.textContent = countdownRemainingS === undefined
       ? formatMissionClock(t, vehicle)
-      : `T-00:${String(Math.ceil(countdownRemainingS)).padStart(2, '0')}`
+      : formatCountdownClock(countdownRemainingS)
     clockTask.textContent = currentTaskLabel(arcNodes, t)
     catchStatus.textContent = vehicle === 'STARSHIP' && arcNodes.some(n => n.phase === 'CATCH' && n.t === null)
       ? bi('捕获时间待验证', 'Catch time pending') : ''

@@ -331,7 +331,7 @@ describe('HUD 显隐与快捷键', () => {
     check(module).click()
     expect(isHidden()).toBe(true)
     expect(check(module).checked).toBe(false)
-    expect(menu.querySelectorAll('input:checked')).toHaveLength(4)
+    expect(menu.querySelectorAll('input:checked')).toHaveLength(5)
     press(key)
     expect(isHidden()).toBe(false)
     expect(check(module).checked).toBe(true)
@@ -378,6 +378,29 @@ describe('HUD 显隐与快捷键', () => {
     expect(layout).toContain('flex-wrap: nowrap')
     expect(layout).toContain('white-space: nowrap')
     expect(css).toMatch(/\.ui-countdown\[data-active='true'\]:not\(\[hidden\]\) \{ display: inline-flex; \}/)
+  })
+
+  it('HUD 菜单可单独隐藏倒计时条，底部时间轴继续更新', () => {
+    const { root, menu, ui, check } = mountHud()
+    const countdown = root.querySelector<HTMLElement>('.ui-countdown')!
+    const timeline = root.querySelector<HTMLElement>('.ui-arcbar')!
+    const countdownCheck = check('countdown')
+    ui.update(makeSnapshot({ countdownRemainingS: 5401 }))
+    expect(countdownCheck?.checked).toBe(true)
+    expect(countdown.querySelector('strong')?.textContent).toBe('T-01:30:01')
+    expect(countdown.hidden).toBe(false)
+    menu.querySelector('summary')!.click()
+    countdownCheck.click()
+    ui.update(makeSnapshot({ countdownRemainingS: 5400 }))
+    expect(countdown.hidden).toBe(true)
+    expect(countdown.hasAttribute('inert')).toBe(true)
+    expect(timeline.hidden).toBe(false)
+    expect(timeline.querySelector('.ui-arc__clock-time')?.textContent).toBe('T-01:30:00')
+
+    countdownCheck.click()
+    expect(countdown.hidden).toBe(false)
+    expect(countdown.hasAttribute('inert')).toBe(false)
+    expect(countdown.querySelector('strong')?.textContent).toBe('T-01:30:00')
   })
 
   it('H 即时隐藏所有叠层，淡出提示后再按 H 恢复先前各项显隐', () => {
@@ -523,7 +546,7 @@ describe('HUD 显隐与快捷键', () => {
     field.focus()
     expect(document.activeElement).toBe(field)
     for (const key of ['h', 'G', 'b', 'S', 'e', 'T', 'r', 'L', 'c', '4']) press(key)
-    expect(menu.querySelectorAll('input:checked')).toHaveLength(5)
+    expect(menu.querySelectorAll('input:checked')).toHaveLength(6)
     expect(root.querySelector<HTMLElement>('.ui-top')?.hidden).toBe(false)
     expect(root.querySelector('.ui-decisionlog-modal--open')).toBeNull()
     expect(callbacks.onReset).not.toHaveBeenCalled()

@@ -20,6 +20,7 @@ import { PHASES } from '@/types'
 import { bi, onLocaleChange, type BilingualText } from '@/i18n'
 import type { CameraMode, RenderQuality } from '@/render'
 import type { TimelineAlarm } from '@/sim/alarmClock'
+import { formatCountdownClock } from '@/sim/launchCountdown'
 import type { TelemetryView } from '@/sim/telemetry'
 import type { StopReason } from '@/sim/simulation'
 import { createStatusBar } from './panels'
@@ -511,7 +512,7 @@ export function createUi(
   if (home) root.append(home.element)
   setPreferences({})
 
-  const hudLayers = { topBar: top, leftTelemetry: overlayLeft, bottomControls: overlayBottom, eventArc: arcbar, drawer, backdrop: backdropCanvas }
+  const hudLayers = { topBar: top, leftTelemetry: overlayLeft, bottomControls: overlayBottom, eventArc: arcbar, countdown, drawer, backdrop: backdropCanvas }
   for (const layer of [top, overlayLeft, overlayBottom, arcbar, drawer, countdown]) layer.classList.add('ui-simulation-layer')
 
   function renderHud(): void {
@@ -521,8 +522,9 @@ export function createUi(
     for (const [module] of HUD_MODULES) {
       const layer = hudLayers[module]
       const visible = hud.isVisible(module)
+      const inactiveCountdown = module === 'countdown' && (countdown.dataset.active !== 'true' || skip.hasAttribute('hidden'))
       layer.hidden = module === 'drawer' ? hud.clean : !visible
-      layer.toggleAttribute('inert', !visible || atHome && module !== 'backdrop')
+      layer.toggleAttribute('inert', !visible || inactiveCountdown || atHome && module !== 'backdrop')
     }
 
     const drawerOpen = hud.isVisible('drawer')
@@ -534,8 +536,6 @@ export function createUi(
     drawerPanel.setOpen(drawerOpen && !atHome)
     eventArc.setCollapsed(!arcOpen)
 
-    countdown.hidden = hud.clean
-    countdown.toggleAttribute('inert', atHome || hud.clean || countdown.dataset.active !== 'true' || skip.hasAttribute('hidden'))
     if (top.hidden || atHome) {
       hud.menu.open = false
       toolsMenu.open = false
@@ -672,10 +672,10 @@ export function createUi(
     const countingDown = (snapshot.countdownRemainingS ?? 0) > 0
     const remaining = snapshot.countdownRemainingS
     countdown.dataset.active = String(remaining !== undefined)
-    countdown.toggleAttribute('inert', !countingDown || hud.clean)
+    countdown.toggleAttribute('inert', !countingDown || !hud.isVisible('countdown'))
     skip.hidden = !countingDown
     if (remaining !== undefined) {
-      const time = `T-00:${String(Math.ceil(remaining)).padStart(2, '0')}`
+      const time = formatCountdownClock(remaining)
       const stage = snapshot.config.vehicle === 'STARSHIP'
         ? remaining === 0 ? bi('开始再入', 'ENTRY START') : bi('再入界面接入', 'ENTRY INTERFACE')
         : remaining === 0 ? bi('释放起飞', 'LIFTOFF') : remaining > 3

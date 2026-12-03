@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createActuatorState } from '@/vehicle/actuators'
 import { defaultSimConfig } from '@/vehicle/falcon9'
 import { createSimulation } from './simulation'
-import { LaunchCountdown } from './launchCountdown'
+import { formatCountdownClock, LaunchCountdown, MAX_COUNTDOWN_SECONDS, parseCountdownInput } from './launchCountdown'
 
 describe('LaunchCountdown', () => {
   it.each(['FALCON9', 'SUPER_HEAVY'] as const)('%s 先静置 2 秒，T-3 开始点火', vehicle => {
@@ -65,6 +65,45 @@ describe('LaunchCountdown', () => {
     expect(countdown.applyToActuator(base)).toBe(base)
   })
 
+  it.each(['FALCON9', 'SUPER_HEAVY', 'zhuque3'] as const)('%s 长倒计时只延长点火前的等待', vehicle => {
+    const countdown = new LaunchCountdown(vehicle, 5400)
+    const reference = new LaunchCountdown(vehicle)
+    const base = createActuatorState()
+    countdown.start()
+    reference.start()
+    expect(countdown.remainingS).toBe(5400)
+    countdown.update(5396)
+    expect(countdown.remainingS).toBe(4)
+    expect(countdown.applyToActuator(base)).toMatchObject({ enginesFiring: 0, throttleActual: 0 })
+
+    countdown.update(1)
+    reference.update(2)
+    for (const dt of [0, 0.4, 0.2, 0.2, 0.4, 1.2, 0.6]) {
+      countdown.update(dt)
+      reference.update(dt)
+      expect(countdown.applyToActuator(base)).toEqual(reference.applyToActuator(base))
+    }
+    expect(countdown.status).toBe('complete')
+  })
+
+  it('超限时长钳位至 99:99:99', () => {
+    expect(MAX_COUNTDOWN_SECONDS).toBe(362_439)
+    const countdown = new LaunchCountdown('SUPER_HEAVY', MAX_COUNTDOWN_SECONDS + 1)
+    countdown.start()
+    expect(countdown.remainingS).toBe(MAX_COUNTDOWN_SECONDS)
+    countdown.update(1)
+    expect(countdown.remainingS).toBe(MAX_COUNTDOWN_SECONDS - 1)
+  })
+
+  it('零时长一启动就跳过，直接使用仿真作动器', () => {
+    const countdown = new LaunchCountdown('FALCON9', 0)
+    const base = createActuatorState()
+    countdown.start()
+    expect(countdown.status).toBe('skipped')
+    expect(countdown.remainingS).toBe(0)
+    expect(countdown.applyToActuator(base)).toBe(base)
+  })
+
   it('支持取消、跳过和重置，重复开始不会把倒计时拨回去', () => {
     const countdown = new LaunchCountdown('FALCON9')
     const base = createActuatorState()
@@ -103,5 +142,22 @@ describe('LaunchCountdown', () => {
     expect(sim.state).toEqual(reference.state)
     expect(sim.actuator).toEqual(reference.actuator)
     expect(countdown.applyToActuator(sim.actuator, 1)).toBe(sim.actuator)
+  })
+})
+
+describe('倒计时输入和时钟', () => {
+  it('接受小时、分钟和纯秒数，冒号分段允许至 99', () => {
+    expect(['01:30:00', '99:99:99', '  02:30  ', '99:99', '362439', '0'].map(parseCountdownInput))
+      .toEqual([5400, 362_439, 150, 6039, 362_439, 0])
+  })
+
+  it('拒绝无效分段和超限秒数', () => {
+    expect(['', '-1', '1.5', '3e2', '1::2', '01:100:00', '00:00:100', '100:00:00', '1:2:3:4', '362440'].map(parseCountdownInput))
+      .toEqual(Array(10).fill(null))
+  })
+
+  it('按整秒向上取整，短时沿用两段格式，最长时间仍用两位分段', () => {
+    expect([0, 4.01, 150, 3599, 3599.5, 3900, 360_000, 362_439, 362_440].map(formatCountdownClock))
+      .toEqual(['T-00:00', 'T-00:05', 'T-02:30', 'T-59:59', 'T-01:00:00', 'T-01:05:00', 'T-99:60:00', 'T-99:99:99', 'T-99:99:99'])
   })
 })

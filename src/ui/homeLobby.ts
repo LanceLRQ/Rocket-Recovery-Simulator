@@ -25,6 +25,7 @@ export interface SolveStatus { busy: boolean; message: string | BilingualText }
 type LobbyField = { id: string; label: string; help: HelpText; display: string } & (
   | { kind: 'number' | 'range'; value: number; min?: number; max?: number; step: number; unit?: string;
     disabled: boolean; format(value: number): string; patch(value: number): Partial<SimConfig> }
+  | { kind: 'text'; value: string; patch(value: string): Partial<SimConfig> | null }
   | { kind: 'select'; value: number; options: readonly { value: number; label: string }[]; patch(value: number): Partial<SimConfig> }
   | { kind: 'toggle'; value: boolean; patch(value: boolean): Partial<SimConfig> }
   | { kind: 'solve'; action: LobbySolver; button: string }
@@ -342,6 +343,22 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     const input = el('input', 'lobby-field__control')
     input.id = controlId
     row.append(input)
+    if (field.kind === 'text') {
+      input.type = 'text'
+      input.spellcheck = false
+      let current = field
+      input.addEventListener('change', () => {
+        const patch = current.patch(input.value)
+        if (patch) callbacks.onConfigChange(patch)
+        else input.value = current.value
+      })
+      sync((next, localeOnly) => {
+        if (next.kind !== 'text') return
+        current = next
+        if (!localeOnly) input.value = next.value
+      })
+      return
+    }
     if (field.kind === 'toggle') {
       input.type = 'checkbox'
       let current = field
