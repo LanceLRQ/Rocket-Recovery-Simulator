@@ -505,24 +505,48 @@ body {
 
 .ui-overlay-bottom {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  padding-block: 8px;
+  gap: 8px 14px;
+  padding-block: 7px;
   border-block: 1px solid rgba(255, 255, 255, 0.14);
   border-bottom-color: rgba(255, 255, 255, 0.1);
+  overflow-x: auto;
+  scrollbar-width: none;
   pointer-events: auto;
 }
+
+.ui-overlay-bottom::-webkit-scrollbar { display: none; }
 
 .ui-controlbar { display: contents; }
 
 .ui-overlay-bottom :is(.ui-controlbar__playback, .ui-controlbar__scales, .ui-camerabar) {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 4px;
-  max-width: 100%;
+  flex: 0 0 auto;
+}
+
+/* 折叠态仅显示该组高频默认按钮及当前已激活项，点击后方箭头互斥展开整组 */
+.ui-overlay-bottom [data-deck-group][data-expanded='false'] [data-secondary='true']:not([aria-pressed='true']) {
+  display: none;
+}
+
+.ui-root .ui-overlay-bottom .ui-deck-toggle {
+  min-width: 24px;
+  padding: 4px 6px;
+  color: var(--ink-3);
+  border-color: rgba(255, 255, 255, 0.12);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.ui-root .ui-overlay-bottom .ui-deck-toggle[aria-expanded='true'] {
+  color: var(--ink);
+  border-color: rgba(255, 255, 255, 0.32);
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .ui-deck-label {

@@ -617,6 +617,41 @@ describe('createUi', () => {
     ui.dispose()
   })
 
+  it('底部操作栏三组默认折叠，点击任一组箭头互斥展开并合上其余两组', () => {
+    const container = document.createElement('div')
+    const ui = createUi(container, defaultSimConfig(), makeCallbacks())
+    const bottom = container.querySelector<HTMLElement>('.ui-overlay-bottom')!
+    const group = (name: string) => bottom.querySelector<HTMLElement>(`[data-deck-group="${name}"]`)!
+    const toggle = (name: string) => bottom.querySelector<HTMLButtonElement>(`[data-group-toggle="${name}"]`)!
+
+    expect(bottom.dataset.expandedGroup).toBe('none')
+    expect(group('playback').dataset.expanded).toBe('false')
+    expect(group('scales').dataset.expanded).toBe('false')
+    expect(group('camera').dataset.expanded).toBe('false')
+
+    toggle('scales').click()
+    expect(bottom.dataset.expandedGroup).toBe('scales')
+    expect(group('scales').dataset.expanded).toBe('true')
+    expect(group('playback').dataset.expanded).toBe('false')
+    expect(group('camera').dataset.expanded).toBe('false')
+
+    toggle('camera').click()
+    expect(bottom.dataset.expandedGroup).toBe('camera')
+    expect(group('camera').dataset.expanded).toBe('true')
+    expect(group('scales').dataset.expanded).toBe('false')
+    expect(group('playback').dataset.expanded).toBe('false')
+
+    toggle('playback').click()
+    expect(bottom.dataset.expandedGroup).toBe('playback')
+    expect(group('playback').dataset.expanded).toBe('true')
+    expect(group('camera').dataset.expanded).toBe('false')
+
+    toggle('playback').click()
+    expect(bottom.dataset.expandedGroup).toBe('none')
+    expect(group('playback').dataset.expanded).toBe('false')
+    ui.dispose()
+  })
+
   it('FPS 在收到帧率前隐藏，收到帧率后显示在顶栏', () => {
     const container = document.createElement('div')
     const ui = createUi(container, defaultSimConfig(), makeCallbacks())

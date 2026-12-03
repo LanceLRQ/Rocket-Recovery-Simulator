@@ -15,6 +15,9 @@ import { bindLocale, el } from './localizedDom'
 export const STEP_SECONDS = 0.5
 
 const TIME_SCALES: readonly number[] = [0.25, 0.5, 0.75, 1, 2, 4, 8, 16]
+const COMPACT_TIME_SCALES = new Set([1, 2, 4])
+
+export type ControlDeckGroup = 'playback' | 'scales' | 'camera'
 
 export interface ControlBarStatus {
   paused: boolean
@@ -34,6 +37,7 @@ export interface ControlBarStatus {
 export interface ControlBarPanel {
   element: HTMLElement
   update(status: ControlBarStatus): void
+  setExpandedGroup(group: ControlDeckGroup | null): void
 }
 
 function button(className: string, text: string | BilingualText): HTMLButtonElement {
@@ -42,10 +46,28 @@ function button(className: string, text: string | BilingualText): HTMLButtonElem
   return node
 }
 
-export function createControlBar(callbacks: UiCallbacks): ControlBarPanel {
+function createGroupToggle(
+  group: ControlDeckGroup,
+  label: BilingualText,
+  onToggle?: (group: ControlDeckGroup) => void,
+): HTMLButtonElement {
+  const toggle = button('ui-button ui-deck-toggle', '▸')
+  toggle.dataset.groupToggle = group
+  toggle.setAttribute('aria-expanded', 'false')
+  bindLocale(toggle, label, 'aria-label')
+  bindLocale(toggle, label, 'title')
+  toggle.addEventListener('click', () => onToggle?.(group))
+  return toggle
+}
+
+export function createControlBar(
+  callbacks: UiCallbacks,
+  onToggleGroup?: (group: ControlDeckGroup) => void,
+): ControlBarPanel {
   const element = el('div', 'ui-controlbar')
   const playback = el('div', 'ui-controlbar__playback')
   playback.setAttribute('role', 'group')
+  playback.dataset.deckGroup = 'playback'
   bindLocale(playback, ['播控', 'Playback'], 'aria-label')
 
   const playButton = button('ui-button ui-controlbar__play', ['开始 SPACE', 'Launch SPACE'])
@@ -53,29 +75,48 @@ export function createControlBar(callbacks: UiCallbacks): ControlBarPanel {
   playButton.addEventListener('click', () => callbacks.onTogglePause())
 
   const stepButton = button('ui-button', [`单步 +${STEP_SECONDS}s`, `Step +${STEP_SECONDS}s`])
+  stepButton.dataset.secondary = 'true'
   stepButton.setAttribute('aria-keyshortcuts', 'ArrowRight')
   stepButton.addEventListener('click', () => callbacks.onStep())
 
   const resetButton = button('ui-button', ['重跑 R', 'Reset R'])
+  resetButton.dataset.secondary = 'true'
   resetButton.setAttribute('aria-keyshortcuts', 'R')
   resetButton.addEventListener('click', () => callbacks.onReset())
 
-  playback.append(playButton, stepButton, resetButton)
+  const playbackToggle = createGroupToggle('playback', ['展开或收起更多播控', 'Expand or collapse playback controls'], onToggleGroup)
+  playback.append(playButton, stepButton, resetButton, playbackToggle)
 
   const scaleGroup = el('div', 'ui-controlbar__scales')
   scaleGroup.setAttribute('role', 'group')
+  scaleGroup.dataset.deckGroup = 'scales'
   bindLocale(scaleGroup, ['倍速', 'Playback Speed'], 'aria-label')
   const scaleLabel = el('span', 'ui-controlbar__scale-label ui-deck-label', ['倍速', 'SPEED'])
   scaleGroup.append(scaleLabel)
   const scaleButtons = TIME_SCALES.map((scale) => {
     const node = button('ui-button ui-button--scale', `${scale}×`)
     node.dataset.speed = String(scale)
+    if (!COMPACT_TIME_SCALES.has(scale)) node.dataset.secondary = 'true'
     node.setAttribute('aria-pressed', String(scale === 1))
     node.addEventListener('click', () => callbacks.onTimeScaleChange(scale))
     scaleGroup.append(node)
     return { scale, node }
   })
+  const scalesToggle = createGroupToggle('scales', ['展开或收起全部倍速', 'Expand or collapse all playback speeds'], onToggleGroup)
+  scaleGroup.append(scalesToggle)
   element.append(playback, scaleGroup)
+
+  function setExpandedGroup(group: ControlDeckGroup | null): void {
+    const playbackOpen = group === 'playback'
+    const scalesOpen = group === 'scales'
+    playback.dataset.expanded = String(playbackOpen)
+    playbackToggle.setAttribute('aria-expanded', String(playbackOpen))
+    playbackToggle.textContent = playbackOpen ? '◂' : '▸'
+    scaleGroup.dataset.expanded = String(scalesOpen)
+    scalesToggle.setAttribute('aria-expanded', String(scalesOpen))
+    scalesToggle.textContent = scalesOpen ? '◂' : '▸'
+  }
+  setExpandedGroup(null)
 
   function update(status: ControlBarStatus): void {
     const playLabel = status.stopped ? bi('已结束', 'Ended')
@@ -100,5 +141,5 @@ export function createControlBar(callbacks: UiCallbacks): ControlBarPanel {
     if (scaleLabel.textContent !== scaleText) scaleLabel.textContent = scaleText
   }
 
-  return { element, update }
+  return { element, update, setExpandedGroup }
 }

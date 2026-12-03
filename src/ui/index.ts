@@ -23,7 +23,7 @@ import type { TimelineAlarm } from '@/sim/alarmClock'
 import type { TelemetryView } from '@/sim/telemetry'
 import type { StopReason } from '@/sim/simulation'
 import { createStatusBar } from './panels'
-import { createControlBar } from './controlBar'
+import { createControlBar, type ControlDeckGroup } from './controlBar'
 import { createEventArc } from './eventArc'
 import { createFlightInstruments } from './flightInstruments'
 import { SHIP_ARC_PHASES } from './nominalTimeline'
@@ -374,8 +374,17 @@ export function createUi(
   // 不允许两处各自维护镜像（那样迟早会分叉）。
   let cameraMode: CameraMode = 'CHASE'
 
-  const controlBar = createControlBar(callbacks)
-  const cameraBar = createCameraBar(selectCameraModeFromBar)
+  let expandedDeckGroup: ControlDeckGroup | null = null
+  function setExpandedDeckGroup(next: ControlDeckGroup | null): void {
+    expandedDeckGroup = expandedDeckGroup === next ? null : next
+    overlayBottom.dataset.expandedGroup = expandedDeckGroup ?? 'none'
+    controlBar.setExpandedGroup(expandedDeckGroup)
+    cameraBar.setExpanded(expandedDeckGroup === 'camera')
+  }
+
+  const controlBar = createControlBar(callbacks, setExpandedDeckGroup)
+  const cameraBar = createCameraBar(selectCameraModeFromBar, () => setExpandedDeckGroup('camera'))
+  overlayBottom.dataset.expandedGroup = 'none'
   cameraBar.setMode(cameraMode)
   overlayBottom.append(controlBar.element, cameraBar.element)
 

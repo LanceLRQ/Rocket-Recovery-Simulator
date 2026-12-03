@@ -11,7 +11,10 @@ export interface CameraBarPanel {
   element: HTMLElement
   /** 高亮当前机位。不持有状态，由 createUi 每次调用告知。 */
   setMode(mode: CameraMode): void
+  setExpanded(expanded: boolean): void
 }
+
+const COMPACT_CAMERA_MODES = new Set<CameraMode>(['CHASE', 'ONBOARD'])
 
 /** 轨道按钮、数字直达与 C 键循环共用此顺序。 */
 export const CAMERA_BUTTONS: ReadonlyArray<{ mode: Exclude<CameraMode, 'SHOWCASE'>; label: BilingualText; hint: string }> = [
@@ -25,9 +28,13 @@ export const CAMERA_BUTTONS: ReadonlyArray<{ mode: Exclude<CameraMode, 'SHOWCASE
   { mode: 'ENTRY', label: ['再入', 'Entry'], hint: '7' },
 ]
 
-export function createCameraBar(onSelect: (mode: CameraMode) => void): CameraBarPanel {
+export function createCameraBar(
+  onSelect: (mode: CameraMode) => void,
+  onToggleExpand?: () => void,
+): CameraBarPanel {
   const element = el('div', 'ui-camerabar')
   element.setAttribute('role', 'group')
+  element.dataset.deckGroup = 'camera'
   bindLocale(element, ['机位', 'Camera'], 'aria-label')
   element.setAttribute('aria-keyshortcuts', 'C Shift+C')
   element.append(el('span', 'ui-deck-label', 'CAM(C)'))
@@ -39,16 +46,34 @@ export function createCameraBar(onSelect: (mode: CameraMode) => void): CameraBar
     button.type = 'button'
     button.setAttribute('aria-keyshortcuts', hint)
     button.dataset.mode = mode
+    if (!COMPACT_CAMERA_MODES.has(mode)) button.dataset.secondary = 'true'
     button.setAttribute('aria-pressed', 'false')
     button.addEventListener('click', () => onSelect(mode))
     element.appendChild(button)
     buttons.set(mode, button)
   }
+
+  const toggle = el('button', 'ui-button ui-deck-toggle', '▸')
+  toggle.type = 'button'
+  toggle.dataset.groupToggle = 'camera'
+  toggle.setAttribute('aria-expanded', 'false')
+  bindLocale(toggle, ['展开或收起全部机位', 'Expand or collapse all cameras'], 'aria-label')
+  bindLocale(toggle, ['展开或收起全部机位', 'Expand or collapse all cameras'], 'title')
+  toggle.addEventListener('click', () => onToggleExpand?.())
+  element.appendChild(toggle)
+
+  function setExpanded(expanded: boolean): void {
+    element.dataset.expanded = String(expanded)
+    toggle.setAttribute('aria-expanded', String(expanded))
+    toggle.textContent = expanded ? '◂' : '▸'
+  }
+  setExpanded(false)
+
   function setMode(mode: CameraMode): void {
     for (const [m, button] of buttons) {
       button.setAttribute('aria-pressed', String(m === mode))
     }
   }
 
-  return { element, setMode }
+  return { element, setMode, setExpanded }
 }

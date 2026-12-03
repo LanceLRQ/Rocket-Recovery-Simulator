@@ -1,7 +1,3 @@
-.ui-root[data-drawer='open'] .ui-camerabar {
-  flex-basis: 100%;
-}
-
 .ui-root .ui-overlay-bottom .ui-camerabar__button[aria-pressed='true'] {
   color: var(--ink);
   border-color: var(--brand);
