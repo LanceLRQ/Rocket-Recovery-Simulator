@@ -37,19 +37,20 @@ import {
   deriveState,
   enuToEci,
   enuVectorToEci,
+  localUp,
   makeDerivativeFn,
   siteEciPosition,
   siteEciVelocity,
 } from '@/physics'
 import { rk4Step, isStateFinite } from '@/core/integrator'
 import { EARTH, G0, TIMING } from '@/core/constants'
-import { launchSiteFor, targetSiteFor } from '@/core/sites'
+import { launchSiteFor, siteDatumEquals, surfaceElevationOf, targetSiteFor } from '@/core/sites'
 import { clamp, V, Q } from '@/core/math'
 import { catchSettleMotion } from '@/core/towerGeometry'
 import { createGuidance, type Guidance, type GuidanceContext } from '@/guidance'
 import { CATCH_LANDING_DELTA_V, computeMecoPropellantBudget } from '@/guidance/ascent'
 import { shouldTriggerEntryBurn as triggerEntryBurn } from '@/guidance/entry'
-import { rk2BallisticStep, type BallisticState } from '@/guidance/predictor'
+import { ballisticSurfaceHeight, rk2BallisticStep, type BallisticState } from '@/guidance/predictor'
 import { createController, type Controller } from '@/control'
 import { allocateFlaps } from '@/control/allocation'
 import { starshipAero } from '@/vehicle/aeroModel'
@@ -111,8 +112,7 @@ export interface Simulation {
   /**
    * 原地更新配置。增益、倍速、风场等可在飞行中即时生效。
    *
-   * ⚠️ recoveryMode 变更会改变目标站点，必须配合 reset 使用；
-   * 实现应在检测到 recoveryMode 变化时自动 reset，避免留下不一致状态。
+   * 箭型、回收剖面或起降站点基准变化时自动重开飞行。
    */
   updateConfig(patch: Partial<SimConfig>): void
   readonly config: SimConfig
@@ -230,6 +230,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
   // 紧接着就会调用 initFlight(config) 完成首次初始化，closures（step/advance/
   // 返回的方法）实际执行时这些变量必已就绪。
   let cfg: SimConfig = config
+  let launchSite = launchSiteFor(cfg)
   let targetSite: GeodeticSite = targetSiteFor(cfg)
   let ctx: GuidanceContext = { env, config: cfg, targetSite, frames: createGuidanceFrames() }
   let guidance: Guidance = createGuidance(ctx, options.openEntry)
@@ -439,6 +440,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     prediction = undefined
     const timeScale = clampTimeScale(nextConfig.timeScale)
     cfg = timeScale === nextConfig.timeScale ? nextConfig : { ...nextConfig, timeScale }
+    launchSite = launchSiteFor(cfg)
     targetSite = targetSiteFor(cfg)
     rebuildAlgorithms()
     stateMachine = createStateMachine(cfg, {
@@ -543,7 +545,6 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     // 发射台压紧装置：点火初期推重比 < 1，自由积分会让箭体从台面往下掉。
     // 只钉 r/v，姿态与质量继续正常积分。
     if (!padHoldReleased) {
-      const launchSite = launchSiteFor(cfg)
       if (altitudeOf(nextState.r) < launchSite.elevation) {
         nextState = {
           ...nextState,
@@ -569,6 +570,15 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     }
 
     const result = stateMachine.update(state, derived)
+    if (result.phase === 'TOUCHDOWN' && cfg.recoveryMode !== 'TOWER_CATCH') {
+      const surfaceElevation = surfaceElevationOf(state.phase === 'LIFTOFF' ? launchSite : targetSite)
+      const penetration = surfaceElevation - derived.altitude
+      // 异高程场坪贴合接触面。海平面剖面保留金标准的步末状态。
+      if (surfaceElevation !== 0 && penetration > 0) {
+        state = { ...state, r: V.add(state.r, V.scale(localUp(state.r), penetration)) }
+        derived = deriveState(state, actuator, cfg, targetSite)
+      }
+    }
     if (result.phase !== state.phase) {
       state = { ...state, phase: result.phase }
     }
@@ -675,13 +685,11 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
 
     updateConfig(patch: Partial<SimConfig>) {
       prediction = undefined
-      const recoveryModeChanged =
-        patch.recoveryMode !== undefined && patch.recoveryMode !== cfg.recoveryMode
       const merged: SimConfig = { ...cfg, ...patch }
 
-      if (recoveryModeChanged) {
-        // 目标站点变了，必须整体重开一次飞行，否则会留下"新站点 + 旧轨迹"的
-        // 不一致状态。
+      if (merged.vehicle !== cfg.vehicle || merged.recoveryMode !== cfg.recoveryMode
+        || !siteDatumEquals(launchSite, launchSiteFor(merged)) || !siteDatumEquals(targetSite, targetSiteFor(merged))) {
+        // 起降基准变动时，初始状态、制导和历史轨迹一起重建。
         initFlight(merged)
       } else {
         merged.timeScale = clampTimeScale(merged.timeScale)
@@ -718,8 +726,17 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       }
 
       const points: Vec3[] = [V.clone(s.position)]
-      for (let i = 0; i < PREDICT_POINTS && s.position.z > 0; i++) {
-        s = rk2BallisticStep(s, env, targetSite, dt)
+      const surfaceHeight = ballisticSurfaceHeight(targetSite)
+      const stopOnSurface = !targetSite.legacyPredictionDatum && surfaceElevationOf(targetSite) !== 0
+      for (let i = 0; i < PREDICT_POINTS && s.position.z > surfaceHeight; i++) {
+        const next = rk2BallisticStep(s, env, targetSite, dt)
+        if (stopOnSurface && next.position.z <= surfaceHeight) {
+          const fraction = (s.position.z - surfaceHeight) / (s.position.z - next.position.z)
+          const contact = V.lerp(s.position, next.position, fraction)
+          points.push({ ...contact, z: surfaceHeight })
+          break
+        }
+        s = next
         points.push(V.clone(s.position))
       }
       prediction = { tick, phase: state.phase, points }

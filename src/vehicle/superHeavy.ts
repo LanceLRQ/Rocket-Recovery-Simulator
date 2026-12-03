@@ -10,6 +10,8 @@ import type { VehicleSpec } from './spec'
 import { BOOSTER_CATCH_PIN_HEIGHT, PHASE_TRIGGERS } from '@/core/constants'
 import { DEG } from '@/core/math'
 
+const RAPTOR_NOZZLES = Array.from({ length: 33 }, (_, i) => i)
+
 export const SUPER_HEAVY_SPEC: VehicleSpec = {
   id: 'SUPER_HEAVY',
   /** 全长（含飞船）(m) [估算]，V3 */
@@ -60,6 +62,8 @@ export const SUPER_HEAVY_SPEC: VehicleSpec = {
   /** 上升 33 台；返场、着陆高速段 13 台（中心 3 + 中环 10）；翻转与着陆末段中心 3 台 */
   engineCounts: [33, 13, 3],
   engineUsage: { ascent: 33, flip: 3, boostback: 13, entry: 13, landingLow: 3, landingHigh: 13 },
+  firingNozzles: count => RAPTOR_NOZZLES.slice(0, Math.max(0, count)),
+  engineDisplay: { name: ['猛禽 · 三环', 'Raptor · Three Rings'], tvc: ['内、中环 TVC', 'Inner & Middle Ring TVC'] },
   /** 中心 3 / 中环 10 / 外环 20 [官方]，半径比取渲染层模型的 1.1 / 2.6 / 3.9 m */
   engineLayout: [
     { radius: 0.28, count: 3 },

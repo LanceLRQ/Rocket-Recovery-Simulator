@@ -14,6 +14,7 @@
 import type { EnvironmentModel, GeodeticSite, Quat, SimConfig, Vec3 } from '@/types'
 import { DEG, Q, V } from '@/core/math'
 import { EARTH } from '@/core/constants'
+import { surfaceElevationOf } from '@/core/sites'
 
 // ============================================================
 // 制导上下文（guidance/index.ts 与各子模块共用，定义在此避免循环 import）
@@ -52,12 +53,22 @@ export interface GuidanceContext {
 export interface BallisticState {
   /** 相对预报起点的时间 (s) */
   t: number
-  /** ENU 位置，相对目标着陆点，z 为海拔 (m) */
+  /** 相对目标站点的 ENU 位置 (m)，z 为站心切平面净空。 */
   position: Vec3
   /** ENU 速度 (m/s) */
   velocity: Vec3
   /** 质量 (kg)，无动力预报中恒定 */
   mass: number
+}
+
+/** 快速预报在站心切平面内计算，按零位海拔还原 MSL。既有剖面保留标定零位。 */
+export function ballisticReferenceElevation(site: GeodeticSite): number {
+  return site.legacyPredictionDatum ? 0 : site.elevation
+}
+
+/** 快速预报的终止面在目标 ENU 中的高度。 */
+export function ballisticSurfaceHeight(site: GeodeticSite): number {
+  return site.legacyPredictionDatum ? 0 : surfaceElevationOf(site) - site.elevation
 }
 
 /**
@@ -89,9 +100,11 @@ function ballisticAccelScalar(
   env: EnvironmentModel,
   omegaY: number,
   omegaZ: number,
+  referenceElevation: number,
   out: Float64Array,
 ): void {
-  const altitude = pz > 0 ? pz : 0
+  const altitudeMsl = pz + referenceElevation
+  const altitude = altitudeMsl > 0 ? altitudeMsl : 0
   const g = env.gravityMagnitude(altitude)
   const w = env.wind(altitude)
   const vax = vx - w.x
@@ -111,7 +124,7 @@ function ballisticAccelScalar(
 
   const tcx = -px
   const tcy = -py
-  const tcz = -(EARTH.equatorialRadius + pz)
+  const tcz = -(EARTH.equatorialRadius + altitudeMsl)
   const tcLen = Math.sqrt(tcx * tcx + tcy * tcy + tcz * tcz)
   const gax = tcLen >= 1e-12 ? (tcx / tcLen) * g : 0
   const gay = tcLen >= 1e-12 ? (tcy / tcLen) * g : 0
@@ -132,6 +145,7 @@ const SCRATCH_AM = new Float64Array(3)
 
 /** RK2（中点法）弹道预报单步，重力（地心方向）+ 科氏 + 阻力。 */
 export function rk2BallisticStep(state: BallisticState, env: EnvironmentModel, site: GeodeticSite, dt: number): BallisticState {
+  const referenceElevation = ballisticReferenceElevation(site)
   const phi = site.latitude * DEG
   const omegaY = EARTH.rotationRate * Math.cos(phi)
   const omegaZ = EARTH.rotationRate * Math.sin(phi)
@@ -144,7 +158,7 @@ export function rk2BallisticStep(state: BallisticState, env: EnvironmentModel, s
   const vz = state.velocity.z
   const mass = state.mass
 
-  ballisticAccelScalar(px, py, pz, vx, vy, vz, mass, env, omegaY, omegaZ, SCRATCH_A0)
+  ballisticAccelScalar(px, py, pz, vx, vy, vz, mass, env, omegaY, omegaZ, referenceElevation, SCRATCH_A0)
   const mpx = px + vx * halfDt
   const mpy = py + vy * halfDt
   const mpz = pz + vz * halfDt
@@ -152,7 +166,7 @@ export function rk2BallisticStep(state: BallisticState, env: EnvironmentModel, s
   const mvy = vy + SCRATCH_A0[1]! * halfDt
   const mvz = vz + SCRATCH_A0[2]! * halfDt
 
-  ballisticAccelScalar(mpx, mpy, mpz, mvx, mvy, mvz, mass, env, omegaY, omegaZ, SCRATCH_AM)
+  ballisticAccelScalar(mpx, mpy, mpz, mvx, mvy, mvz, mass, env, omegaY, omegaZ, referenceElevation, SCRATCH_AM)
   return {
     t: state.t + dt,
     position: { x: px + mvx * dt, y: py + mvy * dt, z: pz + mvz * dt },
@@ -166,7 +180,7 @@ export function rk2BallisticStep(state: BallisticState, env: EnvironmentModel, s
 // ============================================================
 
 export interface ImpactPrediction {
-  /** 预报落点，ENU，z 恒为 0 */
+  /** 预报落点 (ENU)，z 为终止面高度 */
   point: Vec3
   /** 落地时刻速度矢量 (m/s) */
   velocity: Vec3
@@ -188,10 +202,12 @@ export function predictImpactPoint(
 ): ImpactPrediction {
   const dt = opts.dt ?? 0.5
   const maxTime = opts.maxTime ?? 600
+  const referenceElevation = ballisticReferenceElevation(site)
+  const surfaceHeight = ballisticSurfaceHeight(site)
 
-  if (initial.position.z <= 0) {
+  if (initial.position.z <= surfaceHeight) {
     return {
-      point: V.create(initial.position.x, initial.position.y, 0),
+      point: V.create(initial.position.x, initial.position.y, surfaceHeight),
       velocity: initial.velocity,
       timeToImpact: 0,
       reachedGround: true,
@@ -214,7 +230,7 @@ export function predictImpactPoint(
   let vz = initial.velocity.z
 
   while (t - t0 < maxTime) {
-    ballisticAccelScalar(px, py, pz, vx, vy, vz, mass, env, omegaY, omegaZ, SCRATCH_A0)
+    ballisticAccelScalar(px, py, pz, vx, vy, vz, mass, env, omegaY, omegaZ, referenceElevation, SCRATCH_A0)
     const mpx = px + vx * halfDt
     const mpy = py + vy * halfDt
     const mpz = pz + vz * halfDt
@@ -222,7 +238,7 @@ export function predictImpactPoint(
     const mvy = vy + SCRATCH_A0[1]! * halfDt
     const mvz = vz + SCRATCH_A0[2]! * halfDt
 
-    ballisticAccelScalar(mpx, mpy, mpz, mvx, mvy, mvz, mass, env, omegaY, omegaZ, SCRATCH_AM)
+    ballisticAccelScalar(mpx, mpy, mpz, mvx, mvy, mvz, mass, env, omegaY, omegaZ, referenceElevation, SCRATCH_AM)
     const npx = px + mvx * dt
     const npy = py + mvy * dt
     const npz = pz + mvz * dt
@@ -230,11 +246,11 @@ export function predictImpactPoint(
     const nvy = vy + SCRATCH_AM[1]! * dt
     const nvz = vz + SCRATCH_AM[2]! * dt
 
-    if (npz <= 0) {
+    if (npz <= surfaceHeight) {
       const denom = pz - npz
-      const frac = denom > 1e-9 ? pz / denom : 1
+      const frac = denom > 1e-9 ? (pz - surfaceHeight) / denom : 1
       return {
-        point: { x: px + (npx - px) * frac, y: py + (npy - py) * frac, z: 0 },
+        point: { x: px + (npx - px) * frac, y: py + (npy - py) * frac, z: surfaceHeight },
         velocity: { x: vx + (nvx - vx) * frac, y: vy + (nvy - vy) * frac, z: vz + (nvz - vz) * frac },
         timeToImpact: t - t0 + frac * dt,
         reachedGround: true,
@@ -249,7 +265,7 @@ export function predictImpactPoint(
     vz = nvz
   }
   return {
-    point: { x: px, y: py, z: 0 },
+    point: { x: px, y: py, z: surfaceHeight },
     velocity: { x: vx, y: vy, z: vz },
     timeToImpact: t - t0,
     reachedGround: false,
@@ -263,19 +279,21 @@ export interface AltitudeCrossing {
 }
 
 /**
- * 前向积分弹道，直到穿过给定高度（而非固定穿到地面）。
+ * 前向积分弹道，直到穿过给定海拔。
  * entry.ts 用它预报"再入点火后到达 40km 时的速度"；语义上是
- * predictImpactPoint（目标高度固定为 0）的推广，两者共享同一套 RK2 步进。
+ * predictImpactPoint 的推广，两者共享同一套 RK2 步进。
  */
 export function predictStateAtAltitude(
   initial: BallisticState,
-  targetAltitude: number,
+  targetAltitudeMsl: number,
   env: EnvironmentModel,
   site: GeodeticSite,
   opts: { dt?: number; maxTime?: number } = {},
 ): AltitudeCrossing {
   const dt = opts.dt ?? 0.5
   const maxTime = opts.maxTime ?? 600
+  const referenceElevation = ballisticReferenceElevation(site)
+  const targetAltitude = targetAltitudeMsl - referenceElevation
 
   if (initial.position.z <= targetAltitude) return { state: initial, reached: true }
 
@@ -295,7 +313,7 @@ export function predictStateAtAltitude(
   let vz = initial.velocity.z
 
   while (t - t0 < maxTime) {
-    ballisticAccelScalar(px, py, pz, vx, vy, vz, mass, env, omegaY, omegaZ, SCRATCH_A0)
+    ballisticAccelScalar(px, py, pz, vx, vy, vz, mass, env, omegaY, omegaZ, referenceElevation, SCRATCH_A0)
     const mpx = px + vx * halfDt
     const mpy = py + vy * halfDt
     const mpz = pz + vz * halfDt
@@ -303,7 +321,7 @@ export function predictStateAtAltitude(
     const mvy = vy + SCRATCH_A0[1]! * halfDt
     const mvz = vz + SCRATCH_A0[2]! * halfDt
 
-    ballisticAccelScalar(mpx, mpy, mpz, mvx, mvy, mvz, mass, env, omegaY, omegaZ, SCRATCH_AM)
+    ballisticAccelScalar(mpx, mpy, mpz, mvx, mvy, mvz, mass, env, omegaY, omegaZ, referenceElevation, SCRATCH_AM)
     const npx = px + mvx * dt
     const npy = py + mvy * dt
     const npz = pz + mvz * dt
@@ -349,13 +367,16 @@ export function predictStateAtAltitude(
  */
 export function predictStateAfterApogeeAtAltitude(
   initial: BallisticState,
-  targetAltitude: number,
+  targetAltitudeMsl: number,
   env: EnvironmentModel,
   site: GeodeticSite,
   opts: { dt?: number; maxTime?: number } = {},
 ): BallisticState | null {
   const dt = opts.dt ?? 5
   const maxTime = opts.maxTime ?? 900
+  const referenceElevation = ballisticReferenceElevation(site)
+  const targetAltitude = targetAltitudeMsl - referenceElevation
+  const surfaceHeight = ballisticSurfaceHeight(site)
   const phi = site.latitude * DEG
   const omegaY = EARTH.rotationRate * Math.cos(phi)
   const omegaZ = EARTH.rotationRate * Math.sin(phi)
@@ -373,7 +394,7 @@ export function predictStateAfterApogeeAtAltitude(
 
   // 1. 滑过远地点
   while (t - t0 < maxTime && vz > 0) {
-    ballisticAccelScalar(px, py, pz, vx, vy, vz, mass, env, omegaY, omegaZ, SCRATCH_A0)
+    ballisticAccelScalar(px, py, pz, vx, vy, vz, mass, env, omegaY, omegaZ, referenceElevation, SCRATCH_A0)
     const mpx = px + vx * halfDt
     const mpy = py + vy * halfDt
     const mpz = pz + vz * halfDt
@@ -381,11 +402,11 @@ export function predictStateAfterApogeeAtAltitude(
     const mvy = vy + SCRATCH_A0[1]! * halfDt
     const mvz = vz + SCRATCH_A0[2]! * halfDt
 
-    ballisticAccelScalar(mpx, mpy, mpz, mvx, mvy, mvz, mass, env, omegaY, omegaZ, SCRATCH_AM)
+    ballisticAccelScalar(mpx, mpy, mpz, mvx, mvy, mvz, mass, env, omegaY, omegaZ, referenceElevation, SCRATCH_AM)
     const npx = px + mvx * dt
     const npy = py + mvy * dt
     const npz = pz + mvz * dt
-    if (npz <= 0) return null
+    if (npz <= surfaceHeight) return null
     t += dt
     px = npx
     py = npy
@@ -401,7 +422,7 @@ export function predictStateAfterApogeeAtAltitude(
   }
   const tApogee = t
   while (t - tApogee < maxTime) {
-    ballisticAccelScalar(px, py, pz, vx, vy, vz, mass, env, omegaY, omegaZ, SCRATCH_A0)
+    ballisticAccelScalar(px, py, pz, vx, vy, vz, mass, env, omegaY, omegaZ, referenceElevation, SCRATCH_A0)
     const mpx = px + vx * halfDt
     const mpy = py + vy * halfDt
     const mpz = pz + vz * halfDt
@@ -409,7 +430,7 @@ export function predictStateAfterApogeeAtAltitude(
     const mvy = vy + SCRATCH_A0[1]! * halfDt
     const mvz = vz + SCRATCH_A0[2]! * halfDt
 
-    ballisticAccelScalar(mpx, mpy, mpz, mvx, mvy, mvz, mass, env, omegaY, omegaZ, SCRATCH_AM)
+    ballisticAccelScalar(mpx, mpy, mpz, mvx, mvy, mvz, mass, env, omegaY, omegaZ, referenceElevation, SCRATCH_AM)
     const npx = px + mvx * dt
     const npy = py + mvy * dt
     const npz = pz + mvz * dt

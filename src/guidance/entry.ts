@@ -10,6 +10,8 @@ import { engineIsp, engineThrust, massFlowRate, vehicleSpec } from '@/vehicle/sp
 import {
   attitudeFromEnuThrustDirection,
   predictImpactPoint,
+  ballisticReferenceElevation,
+  ballisticSurfaceHeight,
   predictStateAfterApogeeAtAltitude,
   predictStateAtAltitude,
   rk2BallisticStep,
@@ -46,6 +48,7 @@ function simulateEntryBurn(
   const thrustScale = ctx.config.thrustScale
   const engineCount = spec.engineUsage.entry
   const env = ctx.env
+  const referenceElevation = ballisticReferenceElevation(ctx.targetSite)
   let px = position.x
   let py = position.y
   let pz = position.z
@@ -59,7 +62,7 @@ function simulateEntryBurn(
     if (m <= dryMass) break
 
     const dt = remaining < BURN_STEP_DT ? remaining : BURN_STEP_DT
-    const altitude = pz > 0 ? pz : 0
+    const altitude = Math.max(0, pz + referenceElevation)
     const pressure = env.atmosphere(altitude).pressure
     const thrust = engineCount * engineThrust(spec, pressure, thrustScale)
     const isp = engineIsp(spec, pressure)
@@ -124,19 +127,22 @@ export function speedAt40km(position: Vec3, velocity: Vec3, mass: number, burnDu
  * 剂也压不住那个本就不归它管的低空动压峰值，把后续着陆段的燃料预算吃光。
  */
 function predictPeakDynamicPressureAfterBurn(afterBurn: BallisticState, ctx: GuidanceContext): number {
+  const referenceElevation = ballisticReferenceElevation(ctx.targetSite)
+  const surfaceHeight = ballisticSurfaceHeight(ctx.targetSite)
   let s = afterBurn
-  const density0 = ctx.env.atmosphere(Math.max(s.position.z, 0)).density
+  const density0 = ctx.env.atmosphere(Math.max(s.position.z + referenceElevation, 0)).density
   let peak = 0.5 * density0 * V.lengthSq(s.velocity)
   const steps = PEAK_Q_SCAN_HORIZON / PEAK_Q_SCAN_DT
   for (let i = 0; i < steps; i++) {
     s = rk2BallisticStep(s, ctx.env, ctx.targetSite, PEAK_Q_SCAN_DT)
-    if (s.position.z <= 0) break
+    if (s.position.z <= surfaceHeight) break
     // 高度判定必须先于动压采样：粗步长（0.5s×数百 m/s）可能一步就跨过
     // TARGET_ALTITUDE，若先采样再判定，会把"已经越过交接高度之后"那个点
     // 的大气密度也算进峰值——越界样本天然更稠密，会把峰值污染成本不属于
     // 再入点火职责范围的数字。
-    if (s.position.z <= TARGET_ALTITUDE) break
-    const density = ctx.env.atmosphere(s.position.z).density
+    const altitude = s.position.z + referenceElevation
+    if (altitude <= TARGET_ALTITUDE) break
+    const density = ctx.env.atmosphere(altitude).density
     const q = 0.5 * density * V.lengthSq(s.velocity)
     if (q > peak) peak = q
   }

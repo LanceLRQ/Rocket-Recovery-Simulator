@@ -14,6 +14,7 @@
 import * as THREE from 'three'
 import type { ActuatorState, DerivedState, EngineCount, VehicleState } from '@/types'
 import { SHIP_CATCH_PIN_HEIGHT } from '@/core/constants'
+import { vehicleSpec } from '@/vehicle/spec'
 import { attitudeToThreeQuaternion, enuToThreeVector3 } from './adapters'
 import { bellNozzleGeometry, catchHardpointGeometry, heatShieldGeometry } from './rocketGeometry'
 import { mergeAll } from './structureGeometry'
@@ -336,7 +337,7 @@ export const STARSHIP_PLUME: PlumeProfile = {
   exitRadii: [SL_EXIT_RADIUS, SL_EXIT_RADIUS, SL_EXIT_RADIUS, RVAC_EXIT_RADIUS, RVAC_EXIT_RADIUS, RVAC_EXIT_RADIUS],
   minLength: 6,
   maxLength: 48,
-  firingIndices: (count: EngineCount) => Array.from({ length: Math.min(6, Math.max(0, count)) }, (_, i) => i),
+  firingIndices: vehicleSpec('STARSHIP').firingNozzles,
   perEngineIntensity: (count: EngineCount) => (count >= 6 ? 0.6 : count >= 3 ? 0.8 : 1),
 }
 

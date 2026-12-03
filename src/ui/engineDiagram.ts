@@ -218,14 +218,11 @@ export function createEngineDiagramPanel() {
         matrix.append(light)
         engineLights.push(light)
         const label = `M${index + 1}`
-        engineBars.push(throttleBar(list, spec.id !== 'STARSHIP' ? label
-          : movable ? [`${label} 海平面`, `${label} Sea Level`] : [`${label} 真空`, `${label} Vacuum`]))
+        engineBars.push(throttleBar(list, ring.label ? [`${label} ${ring.label[0]}`, `${label} ${ring.label[1]}`] : label))
       }
     }
-    bindLocale(engineType, spec.id === 'FALCON9' ? ['梅林 1D', 'Merlin 1D']
-      : spec.id === 'SUPER_HEAVY' ? ['猛禽 · 三环', 'Raptor · Three Rings'] : ['猛禽 · 海平面 / 真空', 'Raptor · Sea Level / Vacuum'])
-    bindLocale(gimbalLabel, spec.id === 'FALCON9' ? ['中心机 TVC', 'Center Engine TVC']
-      : spec.id === 'SUPER_HEAVY' ? ['内、中环 TVC', 'Inner & Middle Ring TVC'] : ['内环 TVC', 'Inner Ring TVC'])
+    bindLocale(engineType, spec.engineDisplay.name)
+    bindLocale(gimbalLabel, spec.engineDisplay.tvc)
     layoutFor = spec.id
   }
   rebuildLayout(FALCON9_SPEC)
@@ -246,10 +243,14 @@ export function createEngineDiagramPanel() {
 
   function update(actuator: ActuatorState, spec: VehicleSpec, readings?: EngineReadings): void {
     if (layoutFor !== spec.id) rebuildLayout(spec)
-    const firing = actuator.enginesFiring
-    countText.textContent = spec.id === 'STARSHIP'
-      ? bi(`点火 ${firing} / 6 台（可用海平面机 3 台）`, `Firing ${firing} / 6 engines (3 sea-level engines available)`)
-      : bi(`点火 ${firing} / ${spec.engine.count} 台`, `Firing ${firing} / ${spec.engine.count} engines`)
+    const firingNozzles = spec.firingNozzles(Math.min(actuator.enginesFiring, spec.engine.count))
+    const firing = firingNozzles.length
+    const displayed = engineLights.length
+    const activeGroup = spec.engineDisplay.activeGroup
+    countText.textContent = activeGroup
+      ? bi(`点火 ${firing} / ${displayed} 台（可用${activeGroup[0]} ${spec.engine.count} 台）`,
+        `Firing ${firing} / ${displayed} engines (${spec.engine.count} ${activeGroup[1]} available)`)
+      : bi(`点火 ${firing} / ${displayed} 台`, `Firing ${firing} / ${displayed} engines`)
     const throttlePct = actuator.throttleActual * 100
     setThrottleBar(totalBar, throttlePct)
     matrix.style.setProperty('--engine-throttle', String(Number.isFinite(throttlePct) ? clamp(actuator.throttleActual, 0, 1) : 0))
@@ -260,9 +261,7 @@ export function createEngineDiagramPanel() {
     gimbalValue.textContent = `${bi('俯仰', 'Pitch')} ${formatDegrees(gimbalPitch, 2)}° · ${bi('偏航', 'Yaw')} ${formatDegrees(gimbalYaw, 2)}°`
 
     engineLights.forEach((light, index) => {
-      // 猎鹰 3 机点火由中心机加一对正对称外机；其他工况均按环序。
-      const lit = spec.id === 'FALCON9' && firing === 3 ? index === 0 || index === 1 || index === 5
-        : index < Math.min(firing, spec.engine.count)
+      const lit = firingNozzles.includes(index)
       light.classList.toggle('ui-engine-light--on', lit)
       setThrottleBar(engineBars[index], lit ? throttlePct : 0)
     })

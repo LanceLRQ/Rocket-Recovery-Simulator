@@ -135,7 +135,7 @@ export class TrajectoryTrail {
   private readonly targetMarker: THREE.Group
   private readonly missCircle: THREE.Mesh
 
-  constructor() {
+  constructor(private readonly surfaceHeightAt?: (x: number, z: number) => number) {
     // linewidth 单位是像素（worldUnits: false），配合 resolution uniform 才能在
     // 任意窗口尺寸下保持真实像素宽度——resolution 由外部通过 setResolution() 注入
     // （构造函数阶段还不知道 canvas 尺寸），这里先给个非零占位避免除零。
@@ -193,6 +193,11 @@ export class TrajectoryTrail {
     this.missCircle.position.y = 0.05
     this.missCircle.visible = false
     this.object.add(this.missCircle)
+  }
+
+  setTargetSurfaceY(y: number): void {
+    this.targetMarker.position.y = y
+    this.missCircle.position.y = y + 0.05
   }
 
   /** 每个渲染帧调用；内部按最小间距节流，不会让缓冲区无限增长。 */
@@ -278,7 +283,9 @@ export class TrajectoryTrail {
     // 不受这个符号翻转影响：sqrt(east² + north²) = sqrt(threeX² + threeZ²)。
     const horizontalDistanceM = Math.sqrt(enuPosition.x * enuPosition.x + enuPosition.z * enuPosition.z)
     this.groundPositions[i] = enuPosition.x
-    this.groundPositions[i + 1] = groundEnuZ(horizontalDistanceM, 0, 0)
+    const surfaceY = this.surfaceHeightAt?.(enuPosition.x, enuPosition.z)
+    this.groundPositions[i + 1] = surfaceY !== undefined && Number.isFinite(surfaceY)
+      ? surfaceY : groundEnuZ(horizontalDistanceM, 0, 0)
     this.groundPositions[i + 2] = enuPosition.z
 
     const posAttr = this.groundGeometry.getAttribute('position') as THREE.BufferAttribute

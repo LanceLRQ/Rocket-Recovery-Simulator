@@ -38,6 +38,19 @@ function readEngineRowFillWidth(root: HTMLElement, label: string): string | unde
 }
 
 describe('发动机工作示意图', () => {
+  it('发动机型号和点火喷口由载具规格提供', () => {
+    const panel = createEngineDiagramPanel()
+    panel.update(makeActuatorState({ enginesFiring: 3 }), {
+      ...SUPER_HEAVY_SPEC,
+      engineDisplay: { name: ['试验发动机', 'Test Engine'], tvc: ['试验 TVC', 'Test TVC'] },
+      firingNozzles: () => [0, 3, 12],
+    })
+    expect(panel.element.querySelector('.ui-enginediagram__type')?.textContent).toBe('试验发动机')
+    const lights = [...panel.element.querySelectorAll('.ui-engine-light')]
+    expect(lights.flatMap((light, index) => light.classList.contains('ui-engine-light--on') ? [index] : []))
+      .toEqual([0, 3, 12])
+  })
+
   it('飞船显示六台：三台海平面可点亮，三台真空始终关闭', () => {
     const panel = createEngineDiagramPanel()
     for (const enginesFiring of [3, 1, 0] as const) {

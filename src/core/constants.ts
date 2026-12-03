@@ -3,6 +3,7 @@
  * 对应 docs/01-falcon9-parameters.md 第 4 节。
  */
 
+import type { Site } from '@/types'
 import { DEG } from './math'
 
 /** 标准重力加速度 (m/s²)。用于比冲换算，是定义值而非当地重力。 */
@@ -21,6 +22,9 @@ export const EARTH = {
   rotationRate: 7.292_115_9e-5,
 } as const
 
+/** 3D 布景与落点散点图共用的着陆坪和驳船甲板尺寸。 */
+export const RECOVERY_GEOMETRY = { padRadiusM: 43, deckLengthM: 90, deckWidthM: 50 } as const
+
 /** 发射场与着陆区。坐标为大地纬经度 (deg)。 */
 export const SITES = {
   /** 肯尼迪航天中心 LC-39A 发射工位 */
@@ -29,6 +33,9 @@ export const SITES = {
     latitude: 28.608_389,
     longitude: -80.604_333,
     elevation: 3,
+    // 台面压紧量到 3 m，离台后的坠地判据沿用卡角任务的海平面标定。
+    surfaceElevation: 0,
+    biome: 'coastal',
   },
   /** 着陆区 LZ-1（CCSFS SLC-13），RTLS 目标点，距 LC-39A 约 14.8 km */
   landingZone: {
@@ -36,6 +43,12 @@ export const SITES = {
     latitude: 28.485_833,
     longitude: -80.544_444,
     elevation: 3,
+    // 名义海拔用于 ENU，触地与简化预报沿用 E56 的既有标定。
+    surfaceElevation: 0,
+    legacyPredictionDatum: true,
+    biome: 'coastal',
+    padShape: 'circle',
+    padHalfSize: RECOVERY_GEOMETRY.padRadiusM,
   },
   /**
    * 海上无人驳船，ASDS 目标点。下游距离随任务变化，此处取典型值。
@@ -51,6 +64,9 @@ export const SITES = {
     latitude: 28.35,
     longitude: -76.5,
     elevation: 0,
+    biome: 'coastal',
+    padShape: 'ship',
+    padHalfSize: RECOVERY_GEOMETRY.deckWidthM / 2,
   },
   /**
    * `defaultSimConfig()`（默认质量、推力、增益，`windEnabled: false`）配合
@@ -90,6 +106,9 @@ export const SITES = {
     latitude: 28.360_389_725_745_385,
     longitude: -74.673_279_701_183_72,
     elevation: 0,
+    biome: 'coastal',
+    padShape: 'ship',
+    padHalfSize: RECOVERY_GEOMETRY.deckWidthM / 2,
   },
   /**
    * 星舰基地 2 号轨道发射台（OLP-2），超重 / 飞船任务的发射兼捕获工位（docs/13 §3.5）。
@@ -100,8 +119,11 @@ export const SITES = {
     latitude: 25.996_77,
     longitude: -97.157_99,
     elevation: 2,
+    biome: 'coastal',
+    padShape: 'tower',
+    padHalfSize: 6,
   },
-} as const
+} as const satisfies Record<string, Site>
 
 /** 捕获销平底承力面距箭底的高度 (m) [近似]，车辆规格与模型共用。 */
 export const BOOSTER_CATCH_PIN_HEIGHT = 66.8
@@ -154,9 +176,6 @@ export const TOWER = {
   catchPlaneHeight: STARBASE_CATCH_PLANE_HEIGHT,
 } as const
 
-/** 3D 布景与落点散点图共用的着陆坪和驳船甲板尺寸。 */
-export const RECOVERY_GEOMETRY = { padRadiusM: 43, deckLengthM: 90, deckWidthM: 50 } as const
-
 /**
  * 星舰基地的两个派生站点：同一处经纬度，高程分别取发射台台面与捕获面。
  *
@@ -167,8 +186,8 @@ export const RECOVERY_GEOMETRY = { padRadiusM: 43, deckLengthM: 90, deckWidthM: 
  */
 export const STARBASE_SITES = {
   mount: { ...SITES.starbase, name: 'OLP-2 台面', elevation: SITES.starbase.elevation + TOWER.mountTopHeight },
-  catch: { ...SITES.starbase, name: 'OLP-2 捕获面', elevation: SITES.starbase.elevation + TOWER.catchPlaneHeight },
-} as const
+  catch: { ...SITES.starbase, name: 'OLP-2 捕获面', elevation: SITES.starbase.elevation + TOWER.catchPlaneHeight, legacyPredictionDatum: true },
+} as const satisfies Record<string, Site>
 
 /** US Standard Atmosphere 1976 的基准值与分层参数。 */
 export const ATMOSPHERE = {

@@ -10,7 +10,7 @@
 import type { DerivedState, GuidanceCommand, GuidanceDebug, Vec3, VehicleState } from '@/types'
 import { DEG, V, clamp } from '@/core/math'
 import { engineIsp, engineThrust, massFlowRate, vehicleSpec } from '@/vehicle/spec'
-import { attitudeFromEnuThrustDirection, type BallisticState, type GuidanceContext } from './predictor'
+import { attitudeFromEnuThrustDirection, ballisticReferenceElevation, type BallisticState, type GuidanceContext } from './predictor'
 import { estimateBoostbackDeltaV } from './ascent'
 import { catchDivertPoint } from './catchLanding'
 import {
@@ -113,6 +113,7 @@ function simulateBoostbackBurn(
   const thrustScale = ctx.config.thrustScale
   const engineCount = spec.engineUsage.boostback
   const env = ctx.env
+  const referenceElevation = ballisticReferenceElevation(ctx.targetSite)
   let px = r.x
   let py = r.y
   let pz = r.z
@@ -130,7 +131,7 @@ function simulateBoostbackBurn(
     if (m <= dryMass) break // 燃料已耗尽：候选解本身不可行，交给残差把牛顿迭代拉回可行区间
 
     const dt = remaining < BURN_STEP_DT ? remaining : BURN_STEP_DT
-    const altitude = pz > 0 ? pz : 0
+    const altitude = Math.max(0, pz + referenceElevation)
     const pressure = env.atmosphere(altitude).pressure
     const thrust = engineCount * engineThrust(spec, pressure, thrustScale)
     const isp = engineIsp(spec, pressure)

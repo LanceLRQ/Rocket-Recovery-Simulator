@@ -179,16 +179,9 @@ export interface DerivedState {
   flapAngles?: [number, number, number, number]
   beta?: number
   windwardSign?: number
-  /** 海拔高度 (m) */
+  /** 海拔高度 (m MSL) */
   altitude: number
-  /**
-   * 终末高度 (m)：着陆链（点火高度反解、终末制导、点火锁存）用来判断"离终点
-   * 还有多高"的那个量（docs/13 §7.6.2）。
-   *
-   * 猎鹰 9 号就是 `altitude`（同一个数，金标准逐位不变）：现有着陆链一直落到
-   * 海拔 0，从没用过站点高程。塔臂捕获是 `altitude − 捕获面海拔`。不属于
-   * "离终点多高"语义的地方（按高度查风、撞地检测）仍用 `altitude`。
-   */
+  /** 相对目标接触面的净空 (m AGL)，用于点火预报和终末制导。捕获任务量到捕获面。 */
   terminalHeight: number
   /** 地面航程，距发射场的地表距离 (m) */
   downrange: number
@@ -295,7 +288,7 @@ export interface GuidanceDebug {
    */
   ignitionMargin: number
   /**
-   * ★ 解出的自杀燃烧点火高度 (m)：无动力下坠到此高度再全推力点火，恰好触地速度为零。
+   * ★ 着陆燃烧点火高度 (m AGL)，量到目标接触面。飞船翻转阶段使用翻转解的海拔 (m MSL)。
    *
    * **这是点火判据应当消费的量，`ignitionMargin` 不是。** 两者由同一次
    * `solveIgnitionAltitude` 给出，但作为阈值判据的数值条件天差地别：裕度对高度的
@@ -407,8 +400,19 @@ export interface GeodeticSite {
   readonly latitude: number
   /** 经度 (deg)，东为正 */
   readonly longitude: number
-  /** 海拔 (m) */
+  /** 站点 ENU 原点的海拔 (m MSL) */
   readonly elevation: number
+  /** 接触面海拔 (m MSL)，缺省与站点原点等高。 */
+  readonly surfaceElevation?: number
+  /** 已标定站点的简化制导预报沿用原有零位，见 `core/sites.ts`。 */
+  readonly legacyPredictionDatum?: true
+}
+
+export interface Site extends GeodeticSite {
+  readonly biome: 'coastal' | 'gobi_desert'
+  readonly padShape?: 'circle' | 'square' | 'ship' | 'tower'
+  /** 圆坪半径、方坪半边长、船舶半宽或塔台半宽 (m)。 */
+  readonly padHalfSize?: number
 }
 
 /**
@@ -505,6 +509,10 @@ export interface SimConfig {
   vehicle: VehicleId
   /** 回收剖面 */
   recoveryMode: RecoveryMode
+  /** 自定义发射工位，缺省沿用箭型默认站点。 */
+  launchSite?: Site
+  /** 自定义回收目标，优先于剖面默认站点和 `droneShipSite`。 */
+  targetSite?: Site
   /** 着陆点火使用的发动机台数（1 或 3-1 模式） */
   landingEngineCount: 1 | 3
   /** 节流下限，0.40 或 0.57，见 docs/01 第 2.1 节的两种说法 */

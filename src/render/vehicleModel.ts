@@ -20,7 +20,7 @@ export interface PlumeProfile {
   minLength: number
   maxLength: number
   /** 点火台数 → 出焰的排气挂点索引 */
-  firingIndices(count: EngineCount): number[]
+  firingIndices(count: EngineCount): readonly number[]
   /** 单台尾焰亮度系数：台数越多单台越暗，免得加色叠加成一片死白 */
   perEngineIntensity(count: EngineCount): number
 }

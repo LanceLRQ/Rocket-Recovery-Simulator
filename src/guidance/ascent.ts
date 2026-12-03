@@ -8,8 +8,9 @@
  */
 
 import type { DerivedState, GuidanceCommand, GuidanceDebug, RecoveryMode, Vec3, VehicleState } from '@/types'
-import { Q, V, clamp } from '@/core/math'
+import { DEG, Q, V, clamp } from '@/core/math'
 import { EARTH, ENTRY_TARGET_SPEED, G0, PHASE_TRIGGERS } from '@/core/constants'
+import { launchSiteFor } from '@/core/sites'
 import { engineThrust, vehicleSpec } from '@/vehicle/spec'
 import type { GuidanceContext } from './predictor'
 
@@ -170,11 +171,19 @@ export function estimateBoostbackDeltaV(derived: DerivedState, recoveryMode: Rec
  * 见该常量的注释。这就是为什么这个函数定义在 `estimateBoostbackReturnSpeed`
  * 之后——先有几何估算，再在这里把两项加总。
  */
-function budgetBoostbackDeltaV(derived: DerivedState, recoveryMode: RecoveryMode): number {
-  if (recoveryMode === 'ASDS') return 50
+function budgetBoostbackDeltaV(derived: DerivedState, ctx: GuidanceContext): number {
+  if (ctx.config.recoveryMode === 'ASDS') return 50
   const horizontalSpeed = Math.hypot(derived.enuVelocity.x, derived.enuVelocity.y)
-  // 塔臂捕获飞回发射台本身，没有 LZ-1 那段偏移
-  const targetOffset = recoveryMode === 'TOWER_CATCH' ? 0 : RTLS_TARGET_OFFSET_FROM_PAD
+  const launchSite = launchSiteFor(ctx.config)
+  const { targetSite } = ctx
+  const dLat = (targetSite.latitude - launchSite.latitude) * DEG
+  const dLon = (targetSite.longitude - launchSite.longitude) * DEG
+  const haversine = Math.sin(dLat / 2) ** 2
+    + Math.cos(launchSite.latitude * DEG) * Math.cos(targetSite.latitude * DEG) * Math.sin(dLon / 2) ** 2
+  const radius = (2 * EARTH.equatorialRadius + EARTH.polarRadius) / 3
+  const distance = 2 * radius * Math.asin(Math.min(1, Math.sqrt(haversine)))
+  // 预算沿用百米粒度。LC-39A → LZ-1 的大圆距离约 14.83 km，按此粒度仍是 14.8 km。
+  const targetOffset = Math.round(distance / 100) * 100
   const returnSpeed = estimateBoostbackReturnSpeed(derived, targetOffset)
   return horizontalSpeed + returnSpeed
 }
@@ -190,8 +199,7 @@ function budgetBoostbackDeltaV(derived: DerivedState, recoveryMode: RecoveryMode
  * √(2h_apex/g)）比"直接从当前高度自由落体"更贴近真实滑行时长。用当前
  * 高度直接算自由落体会把滑行时间算短、回程速度因而算得偏高。
  *
- * 剩余航程用 `derived.downrange` 扣掉 RTLS 目标点 LZ-1 距发射场的固定偏移
- * （docs/01：约 14.8 km，见 core/constants.ts SITES.landingZone 注释）来近似：
+ * 剩余航程用 `derived.downrange` 扣掉回收目标距发射场的地表距离来近似：
  * downrange 是"距发射场"的地表距离，回程真正要缩短的是"距目标点"的距离，
  * 两者只差这一个固定偏移。
  *
@@ -205,7 +213,6 @@ function budgetBoostbackDeltaV(derived: DerivedState, recoveryMode: RecoveryMode
  * 单独调整任一个都无法同时满足 MECO 速度∈[1900,2400]、高度∈[60,85km]、
  * 飞行路径角<45° 三项验收，需要两者配合，详见任务报告的调参记录。
  */
-const RTLS_TARGET_OFFSET_FROM_PAD = 14_800 // m，LZ-1 距 LC-39A 的地表距离，docs/01
 const COAST_TIME_SLACK = 3.5
 
 function estimateBoostbackReturnSpeed(derived: DerivedState, targetOffsetFromPad: number): number {
@@ -231,7 +238,7 @@ function estimateBoostbackReturnSpeed(derived: DerivedState, targetOffsetFromPad
  * budget = k·dryMass / (1-k)。
  */
 export function computeMecoPropellantBudget(derived: DerivedState, ctx: GuidanceContext): MecoBudgetResult {
-  const deltaVBoostback = budgetBoostbackDeltaV(derived, ctx.config.recoveryMode)
+  const deltaVBoostback = budgetBoostbackDeltaV(derived, ctx)
   const deltaVEntry = estimateEntryDeltaV(derived, ctx.config.recoveryMode)
   const landingDeltaV = ctx.config.recoveryMode === 'TOWER_CATCH' ? CATCH_LANDING_DELTA_V : LANDING_DELTA_V
   const deltaVTotal = deltaVBoostback + deltaVEntry + landingDeltaV

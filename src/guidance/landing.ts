@@ -10,8 +10,9 @@
 
 import type { DerivedState, EnvironmentModel, GuidanceCommand, GuidanceDebug, Vec3, VehicleState } from '@/types'
 import { DEG, V, bisect, clamp, newtonSolve, solveQuarticReal } from '@/core/math'
+import { surfaceElevationOf } from '@/core/sites'
 import { engineIsp, engineThrust, massFlowRate, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
-import { attitudeFromEnuThrustDirection, type GuidanceContext } from './predictor'
+import { attitudeFromEnuThrustDirection, ballisticSurfaceHeight, type GuidanceContext } from './predictor'
 import { CATCH_FINAL_DECEL, createCatchBurnGuidance } from './catchLanding'
 
 // ============================================================
@@ -275,8 +276,10 @@ export function applyThrustConstraints(input: ThrustConstraintInput): ThrustCons
 // ============================================================
 
 export interface VerticalKinematics {
-  /** 海拔 (m)，>= 0 */
+  /** 目标面净空 (m AGL)，>= 0 */
   altitude: number
+  /** 预报零面的海拔 (m MSL)，缺省为海平面。 */
+  surfaceElevation?: number
   /** 竖直速度，向下为正 (m/s) */
   verticalSpeed: number
   /** 当前总质量 (kg) */
@@ -332,6 +335,7 @@ export function predictTouchdownVelocity(
   const dt = opts.dt ?? 0.02
   const maxTime = opts.maxTime ?? 90
   const thrustScale = opts.thrustScale ?? 1.0
+  const surfaceElevation = initial.surfaceElevation ?? 0
 
   let h = initial.altitude
   let v = initial.verticalSpeed
@@ -365,7 +369,7 @@ export function predictTouchdownVelocity(
     if (m <= dryMass) return Number.POSITIVE_INFINITY
 
     // RK2（中点法）内联展开，消除每步临时对象分配与冗余环境查询，浮点顺序与原实现逐位一致
-    const h1 = h > 0 ? h : 0
+    const h1 = (h > 0 ? h : 0) + surfaceElevation
     const p1 = env.atmosphere(h1).pressure
     const low1 = stage !== undefined && v <= stage.switchSpeed ? stage : undefined
     const ec1 = low1 !== undefined ? low1.lowEngineCount : baseCount
@@ -380,7 +384,7 @@ export function predictTouchdownVelocity(
     const hMid = h - v * halfDt
     const mMid = m - massFlowRate(T1, isp1) * halfDt
 
-    const h2 = hMid > 0 ? hMid : 0
+    const h2 = (hMid > 0 ? hMid : 0) + surfaceElevation
     const p2 = env.atmosphere(h2).pressure
     const low2 = stage !== undefined && vMid <= stage.switchSpeed ? stage : undefined
     const ec2 = low2 !== undefined ? low2.lowEngineCount : baseCount
@@ -432,19 +436,20 @@ function createFreeFallLookup(
   let h = from.altitude
   let v = from.verticalSpeed
   const m = from.mass
+  const surfaceElevation = from.surfaceElevation ?? 0
   const halfDt = dt / 2
 
   return (targetAltitude: number): number => {
     if (hs[0]! <= targetAltitude) return vs[0]!
     while (h > targetAltitude) {
-      const alt1 = h > 0 ? h : 0
+      const alt1 = (h > 0 ? h : 0) + surfaceElevation
       const g1 = env.gravityMagnitude(alt1)
       const d1 = env.dragAcceleration(alt1, v >= 0 ? v : -v, m)
       const a1 = g1 + (v >= 0 ? -d1 : d1)
       const vMid = v + a1 * halfDt
       const hMid = h - v * halfDt
 
-      const alt2 = hMid > 0 ? hMid : 0
+      const alt2 = (hMid > 0 ? hMid : 0) + surfaceElevation
       const g2 = env.gravityMagnitude(alt2)
       const d2 = env.dragAcceleration(alt2, vMid >= 0 ? vMid : -vMid, m)
       const a2 = g2 + (vMid >= 0 ? -d2 : d2)
@@ -472,7 +477,7 @@ function createFreeFallLookup(
 }
 
 export interface IgnitionAltitudeResult {
-  /** 求解得到的点火高度 (m) */
+  /** 求解得到的点火高度 (m AGL) */
   altitude: number
   converged: boolean
   iterations: number
@@ -586,8 +591,7 @@ export function solveIgnitionAltitude(
   const atCurrentRaw =
     precomputedAtCurrent !== undefined
       ? precomputedAtCurrent
-      : predictTouchdownVelocity({ altitude: hi, verticalSpeed: current.verticalSpeed, mass: current.mass }, env, opts) -
-        targetTouchdownVelocity
+      : predictTouchdownVelocity(current, env, opts) - targetTouchdownVelocity
   if (!Number.isFinite(atCurrentRaw)) {
     return { altitude: Number.NaN, converged: false, iterations: 0 }
   }
@@ -608,7 +612,7 @@ export function solveIgnitionAltitude(
   const residual = (h: number): number => {
     const vAtH = lookupFreeFall(h)
     const raw =
-      predictTouchdownVelocity({ altitude: h, verticalSpeed: vAtH, mass: current.mass }, env, opts) -
+      predictTouchdownVelocity({ ...current, altitude: h, verticalSpeed: vAtH }, env, opts) -
       targetTouchdownVelocity
     return Number.isFinite(raw) ? mapVal(raw) : raw
   }
@@ -1039,6 +1043,8 @@ export interface LandingGuidance {
 
 export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
   const spec = vehicleSpec(ctx.config.vehicle)
+  const surfaceElevation = ctx.targetSite.legacyPredictionDatum ? 0 : surfaceElevationOf(ctx.targetSite)
+  const surfaceHeight = ballisticSurfaceHeight(ctx.targetSite)
   const lowCount = spec.engineUsage.landingLow
   const highCount = spec.engineUsage.landingHigh
   const catchMission = ctx.config.recoveryMode === 'TOWER_CATCH'
@@ -1064,6 +1070,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
   function verticalKinematics(derived: DerivedState): VerticalKinematics {
     return {
       altitude: Math.max(0, derived.terminalHeight),
+      surfaceElevation,
       verticalSpeed: -derived.verticalSpeed,
       mass: derived.mass,
     }
@@ -1132,9 +1139,9 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
    */
   function ignitionOptions(mass: number): TouchdownPredictionOptions {
     if (twoStepStage === undefined) return touchdownOptionsFor(lowCount)
-    const seaLevel = ctx.env.atmosphere(0).pressure
-    const lowThrust = lowCount * engineThrust(spec, seaLevel, ctx.config.thrustScale * IGNITION_DECISION_THRUST_DERATE)
-    const lowThrottle = clamp((mass * (ctx.env.gravityMagnitude(0) + CATCH_FINAL_DECEL)) / lowThrust, 0, 1)
+    const surfacePressure = ctx.env.atmosphere(surfaceElevation).pressure
+    const lowThrust = lowCount * engineThrust(spec, surfacePressure, ctx.config.thrustScale * IGNITION_DECISION_THRUST_DERATE)
+    const lowThrottle = clamp((mass * (ctx.env.gravityMagnitude(surfaceElevation) + CATCH_FINAL_DECEL)) / lowThrust, 0, 1)
     return touchdownOptionsFor(highCount, { ...twoStepStage, lowThrottle })
   }
 
@@ -1215,9 +1222,10 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
   function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
     if (catchBurn !== null) return catchBurn.compute(state, derived)
     const saturated: string[] = []
-    const r = derived.enuPosition
+    const r = surfaceHeight === 0 ? derived.enuPosition : { ...derived.enuPosition, z: derived.enuPosition.z - surfaceHeight }
     const v = derived.enuVelocity
     const altitude = Math.max(0, derived.terminalHeight)
+    const altitudeMsl = altitude + surfaceElevation
     const speed = V.length(v)
     const vertical = verticalKinematics(derived)
     const engineCount = selectEngineCount(
@@ -1235,9 +1243,9 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     prevEngineCount = engineCount
     const mass = derived.mass
 
-    const gravityMag = ctx.env.gravityMagnitude(altitude)
+    const gravityMag = ctx.env.gravityMagnitude(altitudeMsl)
     const g: Vec3 = { x: 0, y: 0, z: -gravityMag }
-    const pressure = ctx.env.atmosphere(altitude).pressure
+    const pressure = ctx.env.atmosphere(altitudeMsl).pressure
     const perEngineThrust = engineThrust(spec, pressure, ctx.config.thrustScale)
 
     const touchdownOptions = touchdownOptionsFor(engineCount)
@@ -1339,9 +1347,9 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     // 化简得 F_N = ρ·S_ref·|v_z|·(-v_h)；取含风相对气流与无风对地速度的差量作为纯风扰前馈。
     let windDistX = 0
     let windDistY = 0
-    const windEnu = ctx.env.wind(altitude)
+    const windEnu = ctx.env.wind(altitudeMsl)
     if (windEnu.x * windEnu.x + windEnu.y * windEnu.y > 1e-9) {
-      const atm = ctx.env.atmosphere(altitude)
+      const atm = ctx.env.atmosphere(altitudeMsl)
       const vax = v.x - windEnu.x
       const vay = v.y - windEnu.y
       const vaz = v.z - windEnu.z

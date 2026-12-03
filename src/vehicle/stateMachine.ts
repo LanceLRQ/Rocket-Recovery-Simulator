@@ -12,6 +12,7 @@
 import type { CatchVerdict, DerivedState, FlightEvent, Phase, SimConfig, TouchdownVerdict, VehicleState } from '@/types'
 import { DEG, V, Q } from '@/core/math'
 import { ENTRY_TARGET_SPEED, PHASE_TRIGGERS } from '@/core/constants'
+import { launchSiteFor, siteDatumEquals, surfaceElevationOf, targetSiteFor } from '@/core/sites'
 import { contactSurfaceHeight } from '@/core/towerGeometry'
 import { tipsOver, vehicleSpec, type VehicleSpec } from './spec'
 
@@ -156,7 +157,7 @@ function defaultIgnitionEstimate(state: VehicleState, derived: DerivedState, con
 
   const stoppingDistance = (derived.verticalSpeed * derived.verticalSpeed) / (2 * decel)
   const margin = 1.3 // 保守系数：提前于理论极限点火，把余量留给闭环制导吸收
-  return derived.altitude <= stoppingDistance * margin && state.mProp > 0
+  return derived.terminalHeight <= stoppingDistance * margin && state.mProp > 0
 }
 
 function defaultMecoBudget(config: SimConfig): number {
@@ -204,6 +205,15 @@ export function evaluateTouchdown(spec: VehicleSpec, state: VehicleState, derive
 }
 
 export function createStateMachine(config: SimConfig, options: StateMachineOptions = {}): StateMachine {
+  const launchSite = launchSiteFor(config)
+  const launchElevation = launchSite.elevation
+  const launchSurfaceElevation = surfaceElevationOf(launchSite)
+  const targetSite = targetSiteFor(config)
+  const targetElevation = surfaceElevationOf(targetSite)
+  // 既有上升剖面标定在 MSL 500 m，换算成当地 AGL 后保留同一转换点。
+  const pitchKickHeight = PHASE_TRIGGERS.pitchKickAltitude
+    - (siteDatumEquals(launchSite, launchSiteFor(config.vehicle)) ? launchElevation : 0)
+  const flipHeight = 1000 - (targetSite.legacyPredictionDatum ? targetElevation : 0)
   let trackedPhase: Phase | null = null
   let phaseEnteredAt = 0
 
@@ -243,15 +253,16 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
       // 4 m/s 的硬着陆，却被记成坠毁，把着陆段的整定完全带偏。
       // （同一个洞在 ZEM/ZEV 横向失控那轮也显形过：箭体横着蹭过地面不触发。）
       //
-      // 物理上 h ≤ 0 就是接地了，与此刻往哪个方向动无关。唯一的例外是箭体还在
+      // 净空 ≤ 0 即接地，与此刻往哪个方向动无关。唯一的例外是箭体还在
       // 发射台上没离地——那只发生在 PRELAUNCH 与 LIFTOFF（该阶段跨 0~500m）。
       // 这两个阶段仍保留速度符号判据，好让"点火后掉回发射台"这种真失效被抓到。
       const onPad = state.phase === 'PRELAUNCH' || state.phase === 'LIFTOFF'
+      const surfaceElevation = onPad ? launchSurfaceElevation : targetElevation
       // 塔臂捕获的接触面不在海拔 0：发射台台面或地面，都量到捕获面（core/towerGeometry.ts）
       const onGround =
         config.recoveryMode === 'TOWER_CATCH'
           ? derived.terminalHeight <= contactSurfaceHeight(derived.enuPosition.x, derived.enuPosition.y)
-          : derived.altitude <= 0
+          : derived.altitude <= surfaceElevation
       if (
         onGround &&
         (!onPad || derived.verticalSpeed < 0) &&
@@ -264,13 +275,14 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
         return goTo('TOUCHDOWN', `Touchdown - ${evaluateTouchdown(vehicleSpec(config.vehicle), state, derived)}`)
       }
 
+      const pitchKickReached = derived.altitude - launchElevation > pitchKickHeight
       if (config.vehicle === 'STARSHIP') {
         switch (state.phase) {
           case 'HYPERSONIC_ENTRY':
             if (derived.mach <= 3 || derived.altitude < 30_000) return goTo('BELLY_FLOP', 'Belly Flop')
             break
           case 'BELLY_FLOP':
-            if (options.shouldTriggerLandingFlip?.() ?? derived.altitude < 1_000) return goTo('LANDING_FLIP', 'Landing Flip')
+            if (options.shouldTriggerLandingFlip?.() ?? derived.terminalHeight < flipHeight) return goTo('LANDING_FLIP', 'Landing Flip')
             break
           case 'LANDING_BURN': {
             const verdict = options.catchResult?.() ?? null
@@ -286,7 +298,7 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
         return { phase: state.phase, events }
       }
       if (config.vehicle === 'SUPER_HEAVY') {
-        const next = superHeavyTransition(state, derived, elapsed, config, options, goTo)
+        const next = superHeavyTransition(state, derived, elapsed, config, options, goTo, pitchKickReached)
         return next ?? { phase: state.phase, events }
       }
 
@@ -295,7 +307,7 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
           return goTo('LIFTOFF', 'Liftoff')
 
         case 'LIFTOFF':
-          if (derived.altitude > PHASE_TRIGGERS.pitchKickAltitude) return goTo('PITCH_KICK', 'Pitch Kick')
+          if (pitchKickReached) return goTo('PITCH_KICK', 'Pitch Kick')
           break
 
         case 'PITCH_KICK': {
@@ -438,7 +450,7 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
         }
 
         case 'LANDING_BURN':
-          if (derived.altitude < LEG_DEPLOY_ALTITUDE) return goTo('LEG_DEPLOY', 'Leg Deploy')
+          if (derived.terminalHeight < LEG_DEPLOY_ALTITUDE) return goTo('LEG_DEPLOY', 'Leg Deploy')
           break
 
         case 'LEG_DEPLOY':
@@ -475,13 +487,14 @@ function superHeavyTransition(
   config: SimConfig,
   options: StateMachineOptions,
   goTo: GoTo,
+  pitchKickReached: boolean,
 ): { phase: Phase; events: FlightEvent[] } | null {
   switch (state.phase) {
     case 'PRELAUNCH':
       return goTo('LIFTOFF', 'Liftoff')
 
     case 'LIFTOFF':
-      return derived.altitude > PHASE_TRIGGERS.pitchKickAltitude ? goTo('PITCH_KICK', 'Pitch Kick') : null
+      return pitchKickReached ? goTo('PITCH_KICK', 'Pitch Kick') : null
 
     case 'PITCH_KICK': {
       const horizontalSpeed = Math.sqrt(Math.max(0, derived.groundSpeed ** 2 - derived.verticalSpeed ** 2))

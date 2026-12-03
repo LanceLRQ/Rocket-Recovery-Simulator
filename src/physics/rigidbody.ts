@@ -22,7 +22,7 @@ import { engineThrust, engineIsp, massFlowRate, vehicleSpec, type VehicleSpec } 
 import { rcsMassFlowRate } from '@/vehicle/rcs'
 import { stagnationHeatFlux } from './heating'
 import { G0 } from '@/core/constants'
-import { launchSiteFor } from '@/core/sites'
+import { launchSiteFor, surfaceElevationOf } from '@/core/sites'
 import {
   enuVectorToEci,
   altitudeOf,
@@ -338,9 +338,7 @@ export function deriveState(
       gLoad: V.length(nonGravityForce) / massProps.mass / G0,
     } : {}),
     altitude,
-    // 塔臂捕获的目标站点高程就是捕获面海拔（core/sites.ts），终末高度量到捕获面；
-    // 其余任务沿用海拔，见 DerivedState.terminalHeight 的注释
-    terminalHeight: config.recoveryMode === 'TOWER_CATCH' ? altitude - targetSite.elevation : altitude,
+    terminalHeight: altitude - surfaceElevationOf(targetSite),
     downrange,
     speed,
     groundSpeed,

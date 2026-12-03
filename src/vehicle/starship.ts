@@ -5,6 +5,8 @@ import { SHIP_CATCH_PIN_HEIGHT } from '@/core/constants'
 import { DEG } from '@/core/math'
 import { SUPER_HEAVY_SPEC, superHeavyCatchConfig } from './superHeavy'
 
+const SHIP_NOZZLES = [0, 1, 2, 3, 4, 5]
+
 export const STARSHIP_SPEC: VehicleSpec = {
   id: 'STARSHIP',
   totalLength: 52,
@@ -18,7 +20,14 @@ export const STARSHIP_SPEC: VehicleSpec = {
   engine: { ...SUPER_HEAVY_SPEC.engine, count: 3, gimballedCount: 3 },
   engineCounts: [3, 1],
   engineUsage: { ascent: 3, flip: 3, boostback: 3, entry: 3, landingLow: 1, landingHigh: 3 },
-  engineLayout: [{ radius: 0.35, count: 3 }, { radius: 1, count: 3 }],
+  // 飞行工况只用内环，热分离时的上面级尾焰使用全部六个挂点。
+  firingNozzles: count => SHIP_NOZZLES.slice(0, Math.max(0, count)),
+  engineDisplay: {
+    name: ['猛禽 · 海平面 / 真空', 'Raptor · Sea Level / Vacuum'],
+    tvc: ['内环 TVC', 'Inner Ring TVC'],
+    activeGroup: ['海平面机', 'sea-level engines'],
+  },
+  engineLayout: [{ radius: 0.35, count: 3, label: ['海平面', 'Sea Level'] }, { radius: 1, count: 3, label: ['真空', 'Vacuum'] }],
   gridFin: { ...SUPER_HEAVY_SPEC.gridFin, count: 0, area: 0, azimuths: [] },
   flaps: { rate: 20 * DEG, frontArea: 18, aftArea: 35 },
   // RCS 储量沿用超重的 2,000 kg [近似]，不计入现有质量模型。

@@ -9,7 +9,8 @@
  * 让猎鹰 9 号金标准（`sim/golden.test.ts`）逐位失配。
  */
 
-import type { VehicleId } from '@/types'
+import type { EngineCount, VehicleId } from '@/types'
+import type { BilingualText } from '@/i18n'
 import { G0, ATMOSPHERE } from '@/core/constants'
 import { interpolateTable } from '@/core/math'
 import { FALCON9_SPEC } from './falcon9'
@@ -159,11 +160,19 @@ export interface VehicleSpec {
   /** 合法的点火台数（不含 0），从多到少 */
   engineCounts: readonly number[]
   engineUsage: EngineUsage
+  /** 点火台数与喷口索引的对应关系，供尾焰和仪表消费。 */
+  firingNozzles(count: EngineCount): readonly number[]
+  engineDisplay: {
+    name: BilingualText
+    tvc: BilingualText
+    /** 可点火喷口只是布局的一部分时，显示该组的名称。 */
+    activeGroup?: BilingualText
+  }
   /**
    * 发动机排布，供界面示意图使用：由内到外各环的相对半径（0 = 中心，1 = 最外环）与台数。
-   * 台次按环序编号，与渲染层尾焰挂点的顺序一致——点火 N 台即前 N 台。
+   * 台次按环序编号，与 `firingNozzles` 和渲染层尾焰挂点使用同一套索引。
    */
-  engineLayout: readonly { radius: number; count: number }[]
+  engineLayout: readonly { radius: number; count: number; label?: BilingualText }[]
   gridFin: GridFinSpec
   /** 飞船四片襟翼的作动速率与单片面积，均为工程近似。 */
   flaps?: { rate: number; frontArea: number; aftArea: number }

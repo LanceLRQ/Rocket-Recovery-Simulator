@@ -82,21 +82,17 @@ export function createFlightInstruments() {
       layoutFor = vehicle
     }
 
-    const firing = actuator.enginesFiring
-    const litCount = Math.min(firing, spec.engine.count)
+    const firingNozzles = spec.firingNozzles(Math.min(actuator.enginesFiring, spec.engine.count))
+    const firing = firingNozzles.length
     const throttle = clamp(actuator.throttleActual, 0, 1)
     const tvcActive = Math.hypot(actuator.gimbalPitch, actuator.gimbalYaw) > 0.001
     engine.classList.toggle('ui-broadcast-engine--throttling', firing > 0 && (throttle < 1 || tvcActive))
     throttleArc.setAttribute('stroke-dashoffset', String(100 - 100 * throttle))
     for (const [index, dot] of dots.entries()) {
-      // 猎鹰 9 号三机点火由中心机和一对正对称外机组成，与工程抽屉一致。
-      const lit = vehicle === 'FALCON9' && firing === 3
-        ? index === 0 || index === 1 || index === 5
-        : index < litCount
-      dot.classList.toggle('ui-broadcast-engine__dot--lit', lit)
+      dot.classList.toggle('ui-broadcast-engine__dot--lit', firingNozzles.includes(index))
     }
     // 飞船布局含真空机，仿真只驱动海平面机，所以总数取仪表实际描出的喷口。
-    count.textContent = `${litCount}/${dots.length}`
+    count.textContent = `${firing}/${dots.length}`
 
     const pitchDeg = pitch * RAD
     rocket.style.transform = `rotate(${90 - pitchDeg}deg)`

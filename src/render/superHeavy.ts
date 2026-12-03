@@ -15,6 +15,7 @@
 import * as THREE from 'three'
 import type { ActuatorState, DerivedState, EngineCount, Phase, VehicleState } from '@/types'
 import { BOOSTER_CATCH_PIN_HEIGHT } from '@/core/constants'
+import { vehicleSpec } from '@/vehicle/spec'
 import { attitudeToThreeQuaternion, enuToThreeVector3 } from './adapters'
 import { bellNozzleGeometry, catchHardpointGeometry, gridFinGeometry, heatShieldGeometry, tankDomeGeometry } from './rocketGeometry'
 import { mergeAll } from './structureGeometry'
@@ -65,7 +66,7 @@ export const SUPER_HEAVY_PLUME: PlumeProfile = {
   exitRadii: Array.from({ length: 33 }, () => EXIT_RADIUS),
   minLength: 8,
   maxLength: 60,
-  firingIndices: (count: EngineCount) => Array.from({ length: Math.min(33, Math.max(0, count)) }, (_, i) => i),
+  firingIndices: vehicleSpec('SUPER_HEAVY').firingNozzles,
   perEngineIntensity: (count: EngineCount) => (count >= 33 ? 0.32 : count >= 13 ? 0.5 : count >= 3 ? 0.85 : 1),
 }
 

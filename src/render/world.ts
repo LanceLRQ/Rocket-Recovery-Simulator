@@ -9,9 +9,10 @@
  */
 
 import * as THREE from 'three'
-import type { CatchMechanismState, GeodeticSite, RecoveryMode } from '@/types'
-import { EARTH, RECOVERY_GEOMETRY, SITES, STARBASE_SITES } from '@/core/constants'
-import { preciseGeodeticOffsetEnu, enuToThreeVector3, type PreciseGeodeticOffsetEnu } from './adapters'
+import type { CatchMechanismState, GeodeticSite, RecoveryMode, Site, VehicleId } from '@/types'
+import { EARTH, RECOVERY_GEOMETRY, SITES, TOWER } from '@/core/constants'
+import { launchSiteFor, surfaceElevationOf, targetSiteFor } from '@/core/sites'
+import { preciseGeodeticOffsetEnu, enuToThreeVector3 } from './adapters'
 import { buildLaunchComplex } from './launchComplex'
 import { buildCoastMaskTexture, COAST_MASK_RANGE_M } from './coastline'
 import { buildStarbase, type Starbase } from './starbase'
@@ -129,22 +130,15 @@ export { LAUNCH_PAD_CLUSTER_DIRECTION } from './launchComplex'
 export const SEA_RIPPLE_FREQUENCY = 1 / 25
 export const SEA_SWELL_FREQUENCY = 1 / 300
 
-/**
- * `WorldScenery` 需要的最小配置——只取 `SimConfig` 里与布景相关的两个字段，
- * 不整体依赖 `SimConfig`（render/ 只依赖 core + types，见文件头注释），也不用
- * 裸的 `RecoveryMode` 参数（原实现的缺陷：驳船站点永远读常量 `SITES.droneShip`，
- * 与仿真实际使用的 `config.droneShipSite`（面板解算得出）相差约 178 km，见交付
- * 报告背景）。
- */
+/** 布景需要的箭型、任务站点和场站模型数据。 */
 export interface WorldSceneryConfig {
+  vehicle?: VehicleId
   recoveryMode: RecoveryMode
-  /** ASDS 驳船的实际站点；`null` 时回退到 `SITES.droneShip`（与
-   *  sim/simulation.ts::pickTargetSite 的回退语义保持一致，不能各写一套）。 */
+  /** ASDS 驳船当次布放点。 */
   droneShipSite: GeodeticSite | null
-  /**
-   * 场站，缺省为卡纳维拉尔角（猎鹰 9 号两个剖面）。星舰基地的发射台同时是捕获
-   * 工位：发射点 = 目标点 = ENU 原点，不另建着陆区（docs/13 §6.1）。
-   */
+  launchSite?: Site
+  targetSite?: Site
+  /** 场站模型，缺省为卡纳维拉尔角。 */
   site?: RenderSite
 }
 
@@ -153,6 +147,8 @@ interface LandPatchSurface {
   siteElevationM: number
   launchDistanceM: number
   tiltBlend: boolean
+  targetElevationM?: number
+  globeLevelY?: number
 }
 
 /** Three 的东、上、南三轴在 ECEF 中的单位向量，分别写入矩阵的三列。 */
@@ -173,7 +169,12 @@ export function enuToEcefMatrix(site: GeodeticSite): THREE.Matrix3 {
 export class WorldScenery {
   readonly object = new THREE.Group()
   readonly earthCenterY: number
+  readonly launchPadPosition: THREE.Vector3
+  readonly launchElevation: number
+  readonly targetSurfaceY: number
+  readonly touchdownGroundY: number
   private readonly landPatch: LandPatchSurface
+  private readonly landingPad: Required<Pick<Site, 'padShape' | 'padHalfSize'>> | null
   private seaLevelY: number | null = null
 
   private readonly disposables: Array<{
@@ -192,9 +193,21 @@ export class WorldScenery {
   private readonly starbase: Starbase | null = null
 
   constructor(config: WorldSceneryConfig) {
-    // 星舰基地的 ENU 原点在捕获面，地球与大气共用下移后的球心。
-    const originAboveSea = config.site === 'STARBASE' ? targetSiteElevation(config) : 0
+    const { launch, target } = scenerySites(config)
+    const starbase = config.site === 'STARBASE'
+    const launchGround = starbase ? { ...launch, elevation: launch.elevation - TOWER.mountTopHeight } : launch
+    const targetElevation = surfaceElevationOf(target)
+    // 发射场以实际海拔锚定，地球和大气的公共球心在目标 ENU 原点下方。
+    // 既有 LZ-1 与布放甲板沿用场景用过的零位。
+    const originAboveSea = target.legacyPredictionDatum ? targetElevation : target.elevation
     this.earthCenterY = -EARTH.equatorialRadius - originAboveSea
+    this.launchElevation = launch.elevation
+    this.launchPadPosition = siteWorldPosition(target, launchGround)
+    this.targetSurfaceY = targetElevation - target.elevation
+    this.touchdownGroundY = starbase ? this.launchPadPosition.y + TOWER.mountTopHeight : this.targetSurfaceY
+    this.landingPad = !starbase && config.recoveryMode === 'RTLS'
+      ? { padShape: config.targetSite?.padShape ?? 'circle', padHalfSize: config.targetSite?.padHalfSize ?? RECOVERY_GEOMETRY.padRadiusM }
+      : null
     this.surfaceAtmosphere = {
       uEarthNight: this.earthNight,
       uEarthCenterY: { value: this.earthCenterY },
@@ -202,27 +215,34 @@ export class WorldScenery {
       uEarthSpaceColor: { value: SKY_SPACE_COLOR },
       uWorldOffset: WORLD_OFFSET_UNIFORM,
     }
-    const center = launchPadWorldPosition(config.recoveryMode, config.droneShipSite, config.site)
+    const center = this.launchPadPosition
     const launchDistanceM = Math.hypot(center.x, center.z)
     this.landPatch = {
       center,
-      siteElevationM: launchSite(config).elevation,
+      siteElevationM: launchGround.elevation,
       launchDistanceM,
       tiltBlend: true,
+      targetElevationM: starbase ? launchGround.elevation : targetElevation,
+      globeLevelY: -originAboveSea,
     }
-    this.buildEarth(targetSite(config))
-    this.buildLandPatch(config)
-    if (config.site === 'STARBASE') {
-      this.starbase = this.buildStarbase(config)
+    this.buildEarth(target)
+    this.buildLandPatch(config, target)
+    if (starbase) {
+      this.starbase = this.buildStarbase()
       return
     }
-    this.buildLaunchPad(config)
+    this.buildLaunchPad()
     this.buildTargetSite(config)
   }
 
   /** 摄像机脚下的地表高度。近景色块沿用网格的曲率与场站高程。 */
   surfaceHeightAt(x: number, z: number): number {
     const distanceM = Math.hypot(x, z)
+    if (this.landingPad) {
+      const { padShape, padHalfSize } = this.landingPad
+      const extent = padShape === 'square' ? Math.max(Math.abs(x), Math.abs(z)) : distanceM
+      if (extent <= padHalfSize) return this.targetSurfaceY
+    }
     let asdsY = -Infinity
     if (this.seaLevelY !== null && distanceM <= LAND_PATCH_RADIUS) {
       const { deckLengthM, deckWidthM } = RECOVERY_GEOMETRY
@@ -374,11 +394,11 @@ export class WorldScenery {
   }
 
   /** 近景网格与设施高程对齐。岸线和地貌在片元按世界坐标采样，保留 PBR 光照和近景阴影。 */
-  private buildLandPatch(config: WorldSceneryConfig): void {
+  private buildLandPatch(config: WorldSceneryConfig, target: GeodeticSite): void {
     const { center } = this.landPatch
     const geometry = buildLandPatchGeometry(this.landPatch)
     const coastMask = buildCoastMaskTexture(
-      targetSite(config),
+      target,
       new THREE.Vector2(center.x, center.z),
       LAND_PATCH_RADIUS,
       config.site === 'STARBASE' ? 'BOCA_CHICA' : 'CAPE_CANAVERAL',
@@ -434,15 +454,12 @@ export class WorldScenery {
    * 的竖向错位。组内每个设施相对发射台中心的**局部**下沉（半径几百米）用
    * `groundEnuZ` 的二阶近似仍然成立：基准 + 只吃局部偏移的曲率差分。
    */
-  private buildLaunchPad(config: WorldSceneryConfig): void {
-    const padBaseY = launchPadWorldPosition(config.recoveryMode, config.droneShipSite).y
-    const siteElevationM = SITES.launchPad.elevation
-    // siteElevationM 传两次（等价于只取 −d²/(2R) 的纯曲率项）：组内设施都假定与
-    // 发射台中心同一名义海拔，彼此的差异只来自曲率。
+  private buildLaunchPad(): void {
+    const { x, y, z } = this.launchPadPosition
     const groundYAtLocal = (dxM: number, dzM: number): number =>
-      padBaseY + groundEnuZ(Math.hypot(dxM, dzM), siteElevationM, siteElevationM)
+      y + groundEnuZ(Math.hypot(dxM, dzM), 0, 0)
     const group = buildLaunchComplex({
-      offset: launchPadOffset(config),
+      offset: new THREE.Vector3(x, 0, z),
       groundYAtLocal,
       track: (geometry, material, textures) => this.track(geometry, material, textures),
     })
@@ -454,11 +471,10 @@ export class WorldScenery {
    * 同一个站点），地面在 `launchPadWorldPosition(...).y`，组内局部下沉用 `groundEnuZ`
    * 做小范围曲率差分（同 buildLaunchPad 的口径）。
    */
-  private buildStarbase(config: WorldSceneryConfig): Starbase {
-    const siteElevationM = SITES.starbase.elevation
-    const groundY = launchPadWorldPosition(config.recoveryMode, config.droneShipSite, config.site).y
+  private buildStarbase(): Starbase {
+    const groundY = this.launchPadPosition.y
     const starbase = buildStarbase({
-      groundYAtLocal: (dxM, dzM) => groundY + groundEnuZ(Math.hypot(dxM, dzM), siteElevationM, siteElevationM),
+      groundYAtLocal: (dxM, dzM) => groundY + groundEnuZ(Math.hypot(dxM, dzM), 0, 0),
       track: (geometry, material, textures) => this.track(geometry, material, textures),
     })
     this.object.add(starbase.group)
@@ -466,20 +482,7 @@ export class WorldScenery {
   }
 
   private buildTargetSite(config: WorldSceneryConfig): void {
-    // 着陆区（RTLS 的坪 / ASDS 的驳船甲板）在 ENU 原点，d=0，所以没有曲率项。
-    //
-    // ⚠️ 这里**不能**用 `groundEnuZ(0, e, e)`（恒为 0，即站点的名义海拔面）。
-    // 仿真的触地判据是 `derived.altitude <= 0`，即**海平面**，而 RTLS 着陆区
-    // 名义海拔 3 m——箭体实际停在名义地表以下 3 m（docs/06 E56）。布景若画在
-    // 名义海拔面上，落地瞬间箭体就有 3 m 陷进坪里。
-    //
-    // 渲染层的职责是画出物体**真实所在**，所以地面画在"仿真实际视为地面"的
-    // 高度：altitude = 0 对应 enuZ = −站点海拔。发射台那侧不同——箭体确实停在
-    // 发射场的名义地表上（altitude = 3），所以它仍按 groundEnuZ 走，两端各自
-    // 贴合真实接触面。两端不等高正是 E56 这个仿真层不自洽在画面上的样子，
-    // 不是渲染层的补偿。E56 的精确数字已在 06 文档留档。
-    const targetElevationM = targetSiteElevation(config)
-    const groundY = -targetElevationM
+    const groundY = this.targetSurfaceY
     const recoveryMode = config.recoveryMode
 
     if (recoveryMode === 'RTLS') {
@@ -493,7 +496,7 @@ export class WorldScenery {
     this.object.add(
       buildDroneShip(groundY, DRONE_SHIP_FREEBOARD_M, (geometry, material, textures) => this.track(geometry, material, textures)),
     )
-    this.buildSeaPatch(targetElevationM)
+    this.buildSeaPatch(groundY)
   }
 
   /**
@@ -501,7 +504,7 @@ export class WorldScenery {
    * ENU 原点，不像陆地色块那样需要偏移到发射场。复用 `buildLandPatchGeometry`
    * 的曲率下沉网格：圆心距 ENU 原点 d=0，`groundEnuZ` 在这里没有"到原点距离"
    * 的绝对值问题（缺陷 5 只发生在圆心远离原点的陆地色块上）——圆心的精确
-   * 世界 Y 直接传 `-targetElevationM`（即 buildTargetSite 里的触地平面
+   * 世界 Y 直接传 `deckY`（即 buildTargetSite 里的触地平面
    * `groundY`，也是甲板顶面所在高度），`siteElevationM` 传 0（驳船站点海拔
    * 本身就是 0），顶点高度逻辑本身不改。
    *
@@ -514,16 +517,16 @@ export class WorldScenery {
    *
    * 片元着色器按世界坐标叠加细碎涟漪和大尺度涌浪，共用陆地的空气透视与边缘渐隐。
    */
-  private buildSeaPatch(targetElevationM: number): void {
+  private buildSeaPatch(deckY: number): void {
     const geometry = buildLandPatchGeometry({
-      center: new THREE.Vector3(0, -targetElevationM, 0),
+      center: new THREE.Vector3(0, deckY, 0),
       siteElevationM: 0,
       launchDistanceM: 0,
       tiltBlend: false,
     })
     // 粗糙度由着色器按距离给（ocean.ts），这里的标量只是占位
     const material = new THREE.MeshStandardMaterial({ fog: false, transparent: true, depthWrite: true })
-    const seaLevelY = -targetElevationM - DRONE_SHIP_FREEBOARD_M
+    const seaLevelY = deckY - DRONE_SHIP_FREEBOARD_M
     this.seaLevelY = seaLevelY
 
     material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
@@ -627,21 +630,16 @@ export function groundEnuZ(distanceM: number, siteElevationM: number, targetElev
 
 /**
  * 回收目标站点（ENU 原点所在地）本身。RTLS 是固定设施 LZ-1；ASDS 是按当次
- * 弹道布放的驳船——`config.droneShipSite` 为 `null` 时才退回 `SITES.droneShip`
- * 这个典型值，与 `sim/simulation.ts::pickTargetSite` 的回退语义严格一致
- * （两处若不一致，布景画的驳船位置就会和仿真实际使用的对不上，正是这次要修
- * 的缺陷）。
+ * 布景与仿真共用站点解析。星舰基地的场站模型包含发射台与捕获塔。
  */
-function targetSite(config: WorldSceneryConfig): GeodeticSite {
-  // 超重 / 飞船的 ENU 原点在捕获面上，与仿真 core/sites.ts targetSiteFor 同一个站点
-  if (config.site === 'STARBASE') return STARBASE_SITES.catch
-  if (config.recoveryMode === 'RTLS') return SITES.landingZone
-  return config.droneShipSite ?? SITES.droneShip
-}
-
-/** 回收目标点（ENU 原点所在地）的海拔 (m)。 */
-function targetSiteElevation(config: WorldSceneryConfig): number {
-  return targetSite(config).elevation
+function scenerySites(config: WorldSceneryConfig): { launch: Site; target: GeodeticSite } {
+  const starbase = config.site === 'STARBASE'
+  const sites = {
+    ...config,
+    vehicle: config.vehicle ?? (starbase ? 'SUPER_HEAVY' : 'FALCON9'),
+    recoveryMode: starbase ? 'TOWER_CATCH' as const : config.recoveryMode,
+  }
+  return { launch: launchSiteFor(sites), target: targetSiteFor(sites) }
 }
 
 /**
@@ -650,23 +648,9 @@ function targetSiteElevation(config: WorldSceneryConfig): number {
  * RTLS 尺度凑合、在 ASDS 尺度（~600 km）会错出 14+ km 的等距圆柱近似
  * （详见 preciseGeodeticOffsetEnu 的注释与本次交付报告）。
  */
-function launchPadOffsetEnu(config: WorldSceneryConfig): PreciseGeodeticOffsetEnu {
-  return preciseGeodeticOffsetEnu(targetSite(config), launchSite(config), EARTH.equatorialRadius, EARTH.polarRadius)
-}
-
-/** 发射工位：猎鹰 9 号在 LC-39A，超重 / 飞船在星舰基地（与捕获工位同一处）。 */
-function launchSite(config: WorldSceneryConfig): GeodeticSite {
-  return config.site === 'STARBASE' ? SITES.starbase : SITES.launchPad
-}
-
-/**
- * 发射场相对当前回收目标点（ENU 原点）的水平场景坐标偏移（x/z 分量，y 分量
- * 由调用方另行处理——建筑群整体基准用 `launchPadWorldPosition` 的精确 `up`，
- * 组内每栋建筑的局部下沉用 `groundEnuZ` 做小范围曲率差分，这里恒为 0）。
- */
-function launchPadOffset(config: WorldSceneryConfig): THREE.Vector3 {
-  const { east, north } = launchPadOffsetEnu(config)
-  return enuToThreeVector3({ x: east, y: north, z: 0 })
+function siteWorldPosition(target: GeodeticSite, site: GeodeticSite): THREE.Vector3 {
+  const { east, north, up } = preciseGeodeticOffsetEnu(target, site, EARTH.equatorialRadius, EARTH.polarRadius)
+  return enuToThreeVector3({ x: east, y: north, z: up })
 }
 
 /**
@@ -686,10 +670,8 @@ export function launchPadWorldPosition(
   droneShipSite: GeodeticSite | null = null,
   site: RenderSite = 'CAPE',
 ): THREE.Vector3 {
-  const config: WorldSceneryConfig = { recoveryMode, droneShipSite, site }
-  const { east, north, up } = launchPadOffsetEnu(config)
-  const horizontal = enuToThreeVector3({ x: east, y: north, z: 0 })
-  return new THREE.Vector3(horizontal.x, up, horizontal.z)
+  const { launch, target } = scenerySites({ recoveryMode, droneShipSite, site })
+  return siteWorldPosition(target, site === 'STARBASE' ? { ...launch, elevation: launch.elevation - TOWER.mountTopHeight } : launch)
 }
 
 /**
@@ -699,27 +681,17 @@ export function launchPadWorldPosition(
  * 的跨度上边缘比圆心多沉约 70 m，一张平面圆会在边缘处穿出地球球体。
  */
 /**
- * 某一点的**地面海拔**，按仿真实际把哪儿当地面来取，而不是站点的名义海拔。
- *
- * 仿真在两端对"地面"的取法不一致（docs/06 E56）：着陆区的触地判据是
- * `altitude <= 0`（海平面），而箭体在发射场停在站点名义海拔 3 m 上。
- * **没有任何单一等高面能同时贴合这两个接触点**——所以这里在两端之间按水平
- * 距离线性过渡：原点（着陆区）取 0，发射场取其站点海拔。
- *
- * RTLS 下落差 3 m 摊在 14.85 km 上，坡度 0.02%，视觉上不可辨；ASDS 的目标点
- * 海拔本就是 0，两端一致，过渡项退化为无影响。
- *
- * 这不是补偿——它让布景在两个真实接触点上都精确，中间那点差值是仿真层不自洽
- * 在画面上的样子。E56 的精确数字已在 06 文档留档。
+ * 近景色块在起降接触面之间按水平距离过渡。
  */
 export function simGroundElevation(
   distanceM: number,
   launchDistanceM: number,
   launchElevationM: number,
+  targetElevationM = 0,
 ): number {
   if (launchDistanceM <= 0) return launchElevationM
   const ratio = Math.min(1, Math.max(0, distanceM / launchDistanceM))
-  return ratio * launchElevationM
+  return targetElevationM + ratio * (launchElevationM - targetElevationM)
 }
 
 /**
@@ -738,15 +710,15 @@ export function simGroundElevation(
  * ASDS 的长距离使用解析球面高度，让陆地补丁的透明边缘始终盖在地球底图上。
  */
 function landPatchHeightAt(patch: LandPatchSurface, x: number, z: number, localDistanceM: number): number {
-  const { center, siteElevationM, launchDistanceM, tiltBlend } = patch
+  const { center, siteElevationM, launchDistanceM, tiltBlend, targetElevationM = 0, globeLevelY = 0 } = patch
   const distanceM = Math.hypot(x, z)
-  const elevation = simGroundElevation(distanceM, launchDistanceM, siteElevationM)
+  const elevation = simGroundElevation(distanceM, launchDistanceM, siteElevationM, targetElevationM)
   let y = center.y + groundEnuZ(localDistanceM, elevation, siteElevationM)
   if (tiltBlend) {
     const radius = EARTH.equatorialRadius
     const weight = THREE.MathUtils.smoothstep(localDistanceM, TILT_BLEND_START_M, TILT_BLEND_END_M)
     if (launchDistanceM >= LAND_PATCH_RADIUS) {
-      const globeY = Math.sqrt(Math.max(0, (radius - distanceM) * (radius + distanceM))) - radius
+      const globeY = globeLevelY + Math.sqrt(Math.max(0, (radius - distanceM) * (radius + distanceM))) - radius
       y = THREE.MathUtils.lerp(y, globeY, weight)
     } else {
       y -= (weight * ((x - center.x) * center.x + (z - center.z) * center.z)) / radius

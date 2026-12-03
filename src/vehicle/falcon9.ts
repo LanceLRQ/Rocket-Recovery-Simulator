@@ -11,6 +11,9 @@ import type { VehicleSpec } from './spec'
 import { PHASE_TRIGGERS, SITES } from '@/core/constants'
 import { DEG } from '@/core/math'
 
+const MERLIN_NOZZLES = [0, 1, 2, 3, 4, 5, 6, 7, 8]
+const MERLIN_THREE_ENGINE_GROUP = [0, 1, 5] // 中心机与一对对称外圈机
+
 export const FALCON9_SPEC: VehicleSpec = {
   id: 'FALCON9',
   /** 全长（含整流罩）(m) [官方]。减去一级长度即上面级堆叠段的跨度 */
@@ -60,6 +63,8 @@ export const FALCON9_SPEC: VehicleSpec = {
   /** 上升 9 台；返场、再入 3 台；着陆 1 台或 3-1 模式 */
   engineCounts: [9, 3, 1],
   engineUsage: { ascent: 9, flip: 1, boostback: 3, entry: 3, landingLow: 1, landingHigh: 3 },
+  firingNozzles: count => count === 3 ? MERLIN_THREE_ENGINE_GROUP : MERLIN_NOZZLES.slice(0, Math.max(0, count)),
+  engineDisplay: { name: ['梅林 1D', 'Merlin 1D'], tvc: ['中心机 TVC', 'Center Engine TVC'] },
   /** Octaweb：中心 1 台 + 外圈 8 台 [官方] */
   engineLayout: [
     { radius: 0, count: 1 },

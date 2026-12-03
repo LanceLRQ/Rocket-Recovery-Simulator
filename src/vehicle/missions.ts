@@ -2,25 +2,23 @@
  * 任务 = 箭型 + 回收方式（docs/13 §4.1）。UI 的"任务"下拉只暴露这里列出的组合。
  */
 
-import type { MissionId, SimConfig } from '@/types'
+import type { MissionId, SimConfig, VehicleId } from '@/types'
+import { MISSION_PROFILES } from '@/core/sites'
 import { defaultSimConfig } from './falcon9'
 import { starshipCatchConfig } from './starship'
 import { superHeavyCatchConfig } from './superHeavy'
 
-export const MISSIONS: readonly MissionId[] = ['F9_RTLS', 'F9_ASDS', 'SH_CATCH', 'SHIP_CATCH']
+export const MISSIONS = Object.keys(MISSION_PROFILES) as readonly MissionId[]
+const vehicleConfig: Record<VehicleId, () => SimConfig> = {
+  FALCON9: defaultSimConfig,
+  SUPER_HEAVY: superHeavyCatchConfig,
+  STARSHIP: starshipCatchConfig,
+}
 
 /** 任务的整套默认配置。`F9_RTLS` 与 `defaultSimConfig()` 逐字段相同。 */
 export function missionConfig(mission: MissionId): SimConfig {
-  switch (mission) {
-    case 'F9_RTLS':
-      return defaultSimConfig()
-    case 'F9_ASDS':
-      return { ...defaultSimConfig(), recoveryMode: 'ASDS' }
-    case 'SHIP_CATCH':
-      return starshipCatchConfig()
-    case 'SH_CATCH':
-      return superHeavyCatchConfig()
-  }
+  const profile = MISSION_PROFILES[mission]
+  return { ...vehicleConfig[profile.vehicle](), ...profile }
 }
 
 /** 由配置反查任务。 */

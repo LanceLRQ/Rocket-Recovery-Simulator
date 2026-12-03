@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
+import { EARTH } from './core/constants'
+import { JIUQUAN_LC96B, MINQIN_LP } from './core/sites'
 import { RocketModel } from './render/rocket'
 import { WorldScenery } from './render/world'
 import { createSimulation } from './sim/simulation'
@@ -23,6 +25,19 @@ describe('发射支座与仿真初始位置', () => {
 
     expect(Math.abs(mountTopY - rocketLowestY)).toBeLessThan(0.1)
     rocket.dispose()
+    world.dispose()
+  })
+
+  it('目标 ENU 原点位于高程 1250 m 的接触面，1000 m 发射场与箭体共用同一个球心基准', () => {
+    const config = { ...defaultSimConfig(), launchSite: JIUQUAN_LC96B, targetSite: MINQIN_LP }
+    const world = new WorldScenery(config)
+    const sim = createSimulation(config)
+    const { x: east, y: north, z: up } = sim.derived.enuPosition
+
+    expect(world.earthCenterY + EARTH.equatorialRadius).toBe(-1250)
+    expect(world.surfaceHeightAt(east, -north)).toBeCloseTo(up, 6)
+    expect(world.surfaceHeightAt(0, 0)).toBe(0)
+    expect(world.object.getObjectByName('landing-pad')?.position.y).toBe(0)
     world.dispose()
   })
 })
