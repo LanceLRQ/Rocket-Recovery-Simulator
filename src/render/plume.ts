@@ -107,7 +107,7 @@ varying vec3 vViewDir;
 void main() {
   #include <logdepthbuf_fragment>
   // 视角软边：正对视线处最厚、轮廓处趋于 0——加色混合下近似一根发光的体积柱
-  float facing = abs(dot(normalize(vViewNormal), normalize(vViewDir)));
+  float facing = max(abs(dot(normalize(vViewNormal), normalize(vViewDir))), 1e-5);
   float body = pow(facing, 1.4);
 
   // 湍流：噪声沿轴向尾端流动（仿真时间驱动，暂停即冻结）
@@ -116,7 +116,11 @@ void main() {
 
   float tail = 1.0 - smoothstep(0.45, 1.0, vS);
   float core = exp(-vS * 8.0);
-  float diamonds = pow(max(0.0, cos(vS * 6.2831853 * uDiamondCount)), 16.0) * (1.0 - vS) * uDiamondStrength;
+  float diamondCos = max(0.0, cos(vS * 6.2831853 * uDiamondCount));
+  float d2 = diamondCos * diamondCos;
+  float d4 = d2 * d2;
+  float d8 = d4 * d4;
+  float diamonds = d8 * d8 * (1.0 - vS) * uDiamondStrength;
 
   vec3 color = uBodyColor * tail * (0.55 + 0.7 * turbulence)
              + uCoreColor * (core * 2.5 + diamonds * 2.0);

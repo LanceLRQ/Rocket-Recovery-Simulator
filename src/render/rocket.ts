@@ -212,7 +212,8 @@ uniform sampler2D uSootNoise;`,
 // 竖向流痕：u 方向高频、v 方向低频地查噪声
 float sootStreak = texture2D(uSootNoise, vec2(vMapUv.x * 5.0, vMapUv.y * 0.35)).b;
 float sootPatch = texture2D(uSootNoise, vMapUv * vec2(2.0, 0.6)).g;
-float sootHeight = pow(clamp(1.0 - vMapUv.y / ${sootReach.toFixed(3)}, 0.0, 1.0), 1.4);
+float sootT = clamp(1.0 - vMapUv.y / ${sootReach.toFixed(3)}, 0.0, 1.0);
+float sootHeight = sootT > 0.0 ? pow(sootT, 1.4) : 0.0;
 float sootMask = clamp((sootHeight * 1.25 + (sootStreak - 0.5) * 0.9 + (sootPatch - 0.5) * 0.4) * uSoot * 1.6, 0.0, 1.0);
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.04, 0.036), sootMask);`,
       )
@@ -231,7 +232,8 @@ material.clearcoat *= 1.0 - sootMask;
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-float heatMask = pow(clamp(1.0 - vMapUv.y / 0.16, 0.0, 1.0), 2.0) * (0.75 + sootStreak * 0.5);
+float heatT = clamp(1.0 - vMapUv.y / 0.16, 0.0, 1.0);
+float heatMask = heatT * heatT * (0.75 + sootStreak * 0.5);
 totalEmissiveRadiance += vec3(3.2, 0.9, 0.25) * uHeat * heatMask;`,
       )
   }
@@ -282,7 +284,7 @@ function buildMaterials() {
   const sootNoise = tileableNoiseTexture({ size: 256, seed: 107 })
 
   const sootUniforms = { uSoot: { value: SOOT_INITIAL }, uHeat: { value: 0 }, uSootNoise: { value: sootNoise as THREE.Texture } }
-  const whiteClearcoat = { clearcoat: 0.16, clearcoatRoughness: 0.52 }
+  const whiteClearcoat = { clearcoat: 0.16, clearcoatRoughness: 0.52, normalScale: new THREE.Vector2(0.45, 0.45) }
 
   const hull = new THREE.MeshPhysicalMaterial({
     map: hullTex.map,

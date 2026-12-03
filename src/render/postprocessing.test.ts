@@ -11,6 +11,7 @@ import {
   MSAA_SAMPLES,
   MultisampleRenderPass,
   PostProcessingPipeline,
+  SANITIZE_COPY_FRAGMENT_SHADER,
   ViewportComposer,
   viewportTargetSize,
 } from './postprocessing'
@@ -96,6 +97,11 @@ describe('ViewportComposer', () => {
     const bloom = vc.composer.passes[1] as UnrealBloomPass
     expect(bloom.renderTargetBright.width).toBe(500)
     expect(bloom.renderTargetsVertical[1].width).toBe(250)
+  })
+
+  it('MSAA 拷贝着色器对进入 Bloom 的 HDR 通道做 NaN / Inf 归零与峰值钳位', () => {
+    expect(SANITIZE_COPY_FRAGMENT_SHADER).toContain('sanitizeChannel')
+    expect(SANITIZE_COPY_FRAGMENT_SHADER).toContain('min(c, 16.0)')
   })
 
   it('dispose 释放全部渲染目标', () => {

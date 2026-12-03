@@ -126,8 +126,8 @@ vec3 scatterAtmosphere(
   float endT = closestT + halfChord;
   if (hitsEarth) {
     // 稳定形式的近根，避免贴地时两个近似相等的距离相减。
-    float groundHalfChord = sqrt((EARTH_RADIUS - impact) * (EARTH_RADIUS + impact));
-    float groundT = (radius - EARTH_RADIUS) * (radius + EARTH_RADIUS) / (closestT + groundHalfChord);
+    float groundHalfChord = sqrt(max(0.0, (EARTH_RADIUS - impact) * (EARTH_RADIUS + impact)));
+    float groundT = max(radius - EARTH_RADIUS, 0.0) * (radius + EARTH_RADIUS) / max(closestT + groundHalfChord, 1e-4);
     // 切点附近保留散射以覆盖解析球与下沉网格之间的细缝，地球随后遮挡背景。
     endT = mix(groundT, endT, smoothstep(EARTH_RADIUS - 1.0, EARTH_RADIUS, impact));
   }
@@ -139,8 +139,8 @@ vec3 scatterAtmosphere(
 
   // 在路径最低处加密采样，短标高的气溶胶和掠过地球的切线都能用同一组步数积分。
   float nearestT = clamp(closestT, startT, endT);
-  float cursor = -sqrt(nearestT - startT);
-  float stepSize = (sqrt(endT - nearestT) - cursor) / float(SAMPLE_COUNT);
+  float cursor = -sqrt(max(0.0, nearestT - startT));
+  float stepSize = (sqrt(max(0.0, endT - nearestT)) - cursor) / float(SAMPLE_COUNT);
   float sunAlongOrigin = dot(origin, sunDirection);
   vec3 radiance = vec3(0.0);
   for (int i = 0; i < SAMPLE_COUNT; ++i) {
@@ -150,13 +150,13 @@ vec3 scatterAtmosphere(
     float t = nearestT + (a + b) * 0.5;
     cursor = next;
 
-    float sampleRadius = length(vec2(impact, t - closestT));
+    float sampleRadius = max(length(vec2(impact, t - closestT)), 1e-4);
     float altitude = max(sampleRadius - EARTH_RADIUS, 0.0);
     vec2 density = exp(-altitude / SCALE_HEIGHTS);
 
     // 局部地平线受曲率压低。用平滑过渡表现暮光，气团质量近似太阳路径的消光。
     float sunAlongSample = sunAlongOrigin + t * sunCos;
-    float horizonDip = sqrt(altitude * (sampleRadius + EARTH_RADIUS));
+    float horizonDip = sqrt(max(0.0, altitude * (sampleRadius + EARTH_RADIUS)));
     float sunlight = smoothstep(-0.035, 0.065, (sunAlongSample + horizonDip) / sampleRadius);
     float airMass = 1.0 / (max(sunAlongSample / sampleRadius, 0.0) + 0.07);
     sunlight *= exp(-airMass * dot(density * SCALE_HEIGHTS, vec2(0.012, MIE_EXTINCTION)));
@@ -192,7 +192,7 @@ float hash(vec3 p) {
 void main() {
   vec3 viewDir = normalize(vViewDir);
   vec3 eye = uCameraRelativeToEarth * 0.001;
-  float cameraRadius = length(eye);
+  float cameraRadius = max(length(eye), 1e-4);
   vec3 localUp = eye / cameraRadius;
   float radius = max(cameraRadius, EARTH_RADIUS);
   vec3 origin = eye * (radius / cameraRadius);
@@ -212,7 +212,8 @@ void main() {
     vec3 center = vec3(hash(cell + 3.1), hash(cell + 7.7), hash(cell + 11.3)) * 0.6 + 0.2;
     float pixel = length(fwidth(starGrid));
     float point = 1.0 - smoothstep(0.4 * pixel, 1.2 * pixel, length(fract(starGrid) - center));
-    float magnitude = 0.25 + 0.75 * pow(hash(cell + 17.0), 3.0);
+    float starHash = hash(cell + 17.0);
+    float magnitude = 0.25 + 0.75 * starHash * starHash * starHash;
     if (!hitsEarth) linearColor += vec3(step(0.9975, hash(cell)) * point * starVisible * magnitude * magnitude);
   }
 

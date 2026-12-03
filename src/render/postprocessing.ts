@@ -47,6 +47,32 @@ export function viewportTargetSize(viewport: Viewport, pixelRatio: number): { wi
 }
 
 /**
+ * 从 MSAA 半浮点目标拷进单采样读缓冲时做一次有限值消毒与峰值钳位：
+ * 1. 非有限值（NaN / ±Inf）一律归 0，防止在 UnrealBloomPass 中扩散成全屏黑闪或白爆；
+ * 2. 合法 HDR 峰值钳在 16.0（覆盖太阳盘 10.0、尾焰核与再入辉光），抑制掠射角
+ *    法线贴图与 GGX 高光的亚像素 firefly 在 Bloom 中闪烁白光。
+ */
+export const SANITIZE_COPY_FRAGMENT_SHADER = /* glsl */ `
+uniform float opacity;
+uniform sampler2D tDiffuse;
+varying vec2 vUv;
+
+float sanitizeChannel(float c) {
+  return (c >= 0.0 && c <= 65000.0) ? min(c, 16.0) : 0.0;
+}
+
+void main() {
+  vec4 texel = texture2D(tDiffuse, vUv);
+  vec3 safeRgb = vec3(
+    sanitizeChannel(texel.r),
+    sanitizeChannel(texel.g),
+    sanitizeChannel(texel.b)
+  );
+  gl_FragColor = vec4(safeRgb, texel.a * opacity);
+}
+`
+
+/**
  * 带 MSAA 的场景渲染：RenderPass 画进自己的多重采样目标，再拷进 composer 的
  * 读缓冲（单采样）。
  *
@@ -72,7 +98,7 @@ export class MultisampleRenderPass extends Pass {
     this.copyMaterial = new THREE.ShaderMaterial({
       uniforms: THREE.UniformsUtils.clone(CopyShader.uniforms),
       vertexShader: CopyShader.vertexShader,
-      fragmentShader: CopyShader.fragmentShader,
+      fragmentShader: SANITIZE_COPY_FRAGMENT_SHADER,
       blending: THREE.NoBlending,
       depthTest: false,
       depthWrite: false,

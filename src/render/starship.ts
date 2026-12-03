@@ -118,7 +118,7 @@ varying float vAxial;
 void main() {
   #include <logdepthbuf_fragment>
   // 掠射边缘最亮（辉光壳是一层发光气体，边缘视线穿过的厚度最大）
-  float rim = 1.0 - abs(dot(normalize(vViewNormal), normalize(vViewDir)));
+  float rim = max(1.0 - abs(dot(normalize(vViewNormal), normalize(vViewDir))), 1e-5);
   float glow = pow(rim, 1.6) * uHeat;
   // 鼻锥一端略偏白热
   vec3 color = mix(vec3(2.4, 0.55, 0.32), vec3(3.2, 1.6, 1.1), smoothstep(0.75, 1.0, vAxial));

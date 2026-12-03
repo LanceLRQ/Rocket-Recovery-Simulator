@@ -252,30 +252,39 @@ export class WorldScenery {
           vec3 viewRay = normalize(vViewPosition);
           vec3 towardCamera = transformDirectionByInverseViewMatrix(viewRay, viewMatrix);
           vec3 eye = (cameraPosition + uWorldOffset - vec3(0.0, uEarthCenterY, 0.0)) * 0.001;
-          float eyeRadius = length(eye);
+          float eyeRadius = max(length(eye), 1e-4);
           const float surfaceRadius = EARTH_RADIUS - ${EARTH_MESH_SINK_M / 1000};
           float impact = length(cross(eye, towardCamera));
+          float dotEye = dot(eye, towardCamera);
+          bool hitSurface = dotEye > 0.0 && impact <= surfaceRadius;
           float halfChord = sqrt(max(0.0, (surfaceRadius - impact) * (surfaceRadius + impact)));
-          float distanceKm = (eyeRadius - surfaceRadius) * (eyeRadius + surfaceRadius)
-            / (dot(eye, towardCamera) + halfChord);
-          vec3 surfaceNormal = normalize(eye - distanceKm * towardCamera);
+          float eyeAbove = max(eyeRadius - surfaceRadius, 0.0);
+          float distanceKm = clamp(
+            eyeAbove * (eyeRadius + surfaceRadius) / max(dotEye + halfChord, 1e-4),
+            1e-4,
+            eyeRadius + surfaceRadius
+          );
+          vec3 surfacePoint = eye - distanceKm * towardCamera;
+          vec3 surfaceNormal = normalize(length(surfacePoint) > 1e-4 ? surfacePoint : vec3(0.0, 1.0, 0.0));
           vec3 surfaceViewPosition = viewRay * (1000.0 * distanceKm);
           #define vViewPosition surfaceViewPosition
 
           #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
-            gl_FragDepth = log2(1.0 + surfaceViewPosition.z) * logDepthBufFC * 0.5;
+            gl_FragDepth = log2(max(1.0 + surfaceViewPosition.z, 1.0)) * logDepthBufFC * 0.5;
           #else
             vec4 surfaceClip = projectionMatrix * vec4(-surfaceViewPosition, 1.0);
-            gl_FragDepth = 0.5 + 0.5 * surfaceClip.z / surfaceClip.w;
+            gl_FragDepth = clamp(0.5 + 0.5 * surfaceClip.z / max(surfaceClip.w, 1e-4), 0.0, 1.0);
           #endif
 
-          vec2 earthUv = vec2(atan(surfaceNormal.z, -surfaceNormal.x) * RECIPROCAL_PI2,
+          vec2 lonVec = length(surfaceNormal.xz) > 1e-6 ? vec2(surfaceNormal.z, -surfaceNormal.x) : vec2(0.0, 1.0);
+          vec2 earthUv = vec2(atan(lonVec.x, lonVec.y) * RECIPROCAL_PI2,
             0.5 + asin(clamp(surfaceNormal.y, -1.0, 1.0)) * RECIPROCAL_PI);
           vec2 earthUvDx = dFdx(earthUv);
           vec2 earthUvDy = dFdy(earthUv);
           // 经度跨接缝时取周期内的梯度，避免一列像素误选整球最低分辨率的 mip。
           earthUvDx.x -= round(earthUvDx.x);
           earthUvDy.x -= round(earthUvDy.x);
+          if (!hitSurface) discard;
         `)
         .replace('#include <map_fragment>', 'diffuseColor *= textureGrad(map, earthUv, earthUvDx, earthUvDy);')
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * textureGrad(roughnessMap, earthUv, earthUvDx, earthUvDy).g;')
@@ -317,6 +326,7 @@ export class WorldScenery {
     }
     const mesh = new THREE.Mesh(geometry, material)
     mesh.name = 'earth'
+    mesh.frustumCulled = false
     mesh.position.y = this.earthCenterY + EARTH.equatorialRadius
     this.object.add(mesh)
     this.track(geometry, material, [colorMap, roughnessMap])
