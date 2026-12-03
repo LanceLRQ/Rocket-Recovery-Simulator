@@ -1,8 +1,8 @@
 export const HUD_MODULES = [
   ['topBar', '顶栏', 'T'],
   ['leftTelemetry', '左侧制导浮层', 'G'],
-  ['bottomControls', '底部控制与读数', 'B'],
-  ['eventArc', '底部事件弧', 'S'],
+  ['bottomControls', '底部控制', 'B'],
+  ['eventArc', '底部转播带', 'S'],
   ['drawer', '右侧工程抽屉', 'E'],
   ['backdrop', '网格与扫描线', null],
 ] as const
@@ -21,7 +21,7 @@ export function createHudVisibility(drawerOpen: boolean, onChange: () => void) {
   const cleanButton = document.createElement('button')
   cleanButton.type = 'button'
   cleanButton.className = 'ui-button'
-  cleanButton.textContent = '一键纯净画面 (H)'
+  cleanButton.textContent = '一键纯净画面(H)'
   cleanButton.setAttribute('aria-keyshortcuts', 'H')
   cleanButton.addEventListener('click', toggleClean)
   options.append(cleanButton)
@@ -36,7 +36,7 @@ export function createHudVisibility(drawerOpen: boolean, onChange: () => void) {
     check.checked = module !== 'drawer' || drawerOpen
     if (key) check.setAttribute('aria-keyshortcuts', key)
     check.addEventListener('change', onChange)
-    row.append(check, key ? `${label} (${key})` : label)
+    row.append(check, key ? `${label}(${key})` : label)
     options.append(row)
     checks.set(module, check)
   }

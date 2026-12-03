@@ -43,8 +43,8 @@ export function createHelpModal() {
         <h4>HUD 显隐与纯净录屏</h4>
         <dl class="ui-help-modal__keys">
           <dt><kbd>H</kbd></dt><dd>进入纯净画面，再按恢复先前布局。顶栏单独关掉时可用 H 找回。</dd>
-          <dt><kbd>G</kbd> / <kbd>B</kbd></dt><dd>左侧制导浮层 / 底部控制与读数</dd>
-          <dt><kbd>S</kbd> / <kbd>E</kbd></dt><dd>底部事件弧 / 右侧工程抽屉</dd>
+          <dt><kbd>G</kbd> / <kbd>B</kbd></dt><dd>左侧制导浮层 / 底部控制</dd>
+          <dt><kbd>S</kbd> / <kbd>E</kbd></dt><dd>底部转播带 / 右侧工程抽屉</dd>
           <dt><kbd>T</kbd></dt><dd>顶栏显隐。网格与扫描线可在 HUD 菜单切换。</dd>
         </dl>
         <h4>帮助</h4>

@@ -287,6 +287,66 @@ describe('HUD 显隐与快捷键', () => {
     expect(document.activeElement).toBe(trigger)
   })
 
+  it.each(['.ui-controlbar__scale-menu', '.ui-camerabar__menu', '.ui-top__tools'])(
+    '%s 支持点击外部和 Esc 收起，Esc 将焦点还给入口', selector => {
+      const { root, press, ui } = mountHud()
+      const popover = root.querySelector<HTMLDetailsElement>(selector)!
+      const trigger = popover.querySelector('summary')!
+      trigger.click()
+      expect(popover.open).toBe(true)
+      ui.viewportElement.click()
+      expect(popover.open).toBe(false)
+
+      trigger.click()
+      popover.querySelector<HTMLButtonElement>('button:not([hidden])')!.focus()
+      press('Escape')
+      expect(popover.open).toBe(false)
+      expect(document.activeElement).toBe(trigger)
+    },
+  )
+
+  it('制导遥测默认折叠，展开与 G 键显隐分别保留状态', () => {
+    const { root, press, ui } = mountHud()
+    const left = root.querySelector<HTMLElement>('.ui-overlay-left')!
+    const toggle = left.querySelector<HTMLButtonElement>('.ui-overlay-left__toggle')!
+    const readouts = left.querySelector<HTMLElement>('.ui-readouts-left')!
+    expect(left.dataset.collapsed).toBe('true')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(readouts.hidden).toBe(true)
+    ui.update(makeSnapshot({ command: { ...makeCommand(), debug: { ...FAKE_DEBUG, tGo: 12 } } }))
+    expect(readouts.querySelector('.ui-guidance__value')?.textContent).toBe('12.0')
+
+    toggle.click()
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(readouts.hidden).toBe(false)
+    expect(readouts.querySelectorAll('canvas')).toHaveLength(3)
+    press('g')
+    expect(left.hidden).toBe(true)
+    press('g')
+    expect(left.hidden).toBe(false)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+
+    toggle.click()
+    expect(left.dataset.collapsed).toBe('true')
+    expect(readouts.hidden).toBe(true)
+  })
+
+  it('底部转播带包含两翼仪表与中间事件轴，由 S 键统一显隐', () => {
+    const { root, press, ui } = mountHud()
+    ui.update(makeSnapshot())
+    const arcbar = root.querySelector<HTMLElement>('.ui-arcbar')!
+    expect([...arcbar.children].map(child => child.className)).toEqual([
+      'ui-broadcast-instruments', 'ui-arc', 'ui-capsules',
+    ])
+    expect(arcbar.querySelector('.ui-broadcast-engine__count')?.textContent).toBe('9/9')
+    expect(root.querySelector('.ui-overlay-bottom .ui-capsules')).toBeNull()
+    press('s')
+    expect(arcbar.hidden).toBe(true)
+    expect(root.querySelector<HTMLElement>('.ui-overlay-bottom')?.hidden).toBe(false)
+    press('s')
+    expect(arcbar.hidden).toBe(false)
+  })
+
   it.each(['input', 'textarea', 'select'])('%s 聚焦时保留输入并忽略字母快捷键', tag => {
     const { root, menu, press, callbacks } = mountHud()
     const field = root.appendChild(document.createElement(tag))
@@ -406,13 +466,13 @@ describe('createUi', () => {
     document.body.appendChild(container)
     const callbacks = makeCallbacks()
     const ui = createUi(container, defaultSimConfig(), callbacks)
-    const exportMenu = container.querySelector<HTMLDetailsElement>('.ui-top details')!
+    const exportMenu = container.querySelector<HTMLDetailsElement>('.ui-top__tools')!
     const summary = exportMenu.querySelector('summary')!
     const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
     summary.dispatchEvent(space)
     expect(space.defaultPrevented).toBe(false)
     expect(callbacks.onTogglePause).not.toHaveBeenCalled()
-    for (const button of exportMenu.querySelectorAll('button')) {
+    for (const button of exportMenu.querySelectorAll<HTMLButtonElement>('.ui-top__export-options button')) {
       exportMenu.open = true
       button.click()
       expect(exportMenu.open).toBe(false)

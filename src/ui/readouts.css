@@ -1,5 +1,5 @@
 /*
- * 左浮层制导四项 + 剖面 sparkline + 底部胶囊读数 + gauges.ts 的标尺样式。
+ * 左浮层制导四项、剖面 sparkline、转播仪表与 gauges.ts 的标尺样式。
  * 消费 .ui-root 上由外壳定义的 CSS 变量，不在此定义新变量、不引入新强调色。
  *
  * panels.ts 那几个面板（.ui-panel / .ui-row / .ui-engine-* / .ui-progress-*）
@@ -15,6 +15,8 @@
   pointer-events: none; /* 浮层不挡取景与鼠标交互 */
   font-family: var(--font-mono, 'JetBrains Mono', monospace);
 }
+
+.ui-readouts-left[hidden] { display: none; }
 
 /* ---- 制导四项 ---- */
 
@@ -88,42 +90,70 @@
   display: block;
 }
 
-/* ---- 胶囊读数 ---- */
+/* ---- 转播带圆弧仪表 ---- */
 
 .ui-capsules {
+  grid-area: telemetry;
   display: flex;
-  gap: 12px;
+  align-items: center;
+  gap: var(--broadcast-gap);
   pointer-events: none;
-  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font: 600 11px / 1 var(--font-display);
 }
 
 .ui-capsule {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--broadcast-dial);
+  aspect-ratio: 1;
+  text-align: center;
+}
+
+.ui-capsule:nth-child(-n+2) { width: var(--broadcast-dial-primary); }
+
+.ui-capsule__arc {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke-width: 1.6;
+}
+
+.ui-capsule__track { stroke: rgb(255 255 255 / 0.26); }
+
+.ui-capsule__progress {
+  stroke: var(--ink);
+  transition: stroke-dashoffset 120ms linear;
+}
+
+.ui-capsule:nth-child(-n+2) .ui-capsule__arc { stroke-width: 2.4; }
+
+.ui-capsule__figures {
+  position: relative;
+  display: grid;
+  justify-items: center;
   gap: 2px;
-  padding: 6px 18px;
-  border: 1px solid var(--hair, rgba(255, 255, 255, 0.14));
-  background: rgba(8, 10, 14, 0.78);
 }
 
 .ui-capsule__label {
-  font-family: var(--font-display);
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  color: var(--ink-2, #d0d7df);
+  color: var(--ink-2);
 }
 
 .ui-capsule__value {
-  font-size: 26px;
+  font-size: clamp(13px, calc(var(--broadcast-dial) * 0.235), 21px);
   font-variant-numeric: tabular-nums;
-  color: var(--ink, #fff);
-  line-height: 1.1;
+  color: var(--ink);
+  line-height: 1;
+}
+
+.ui-capsule:nth-child(-n+2) .ui-capsule__value {
+  font-size: clamp(14px, calc(var(--broadcast-dial-primary) * 0.27), 28px);
 }
 
 .ui-capsule__unit {
-  font-size: 11px;
-  color: var(--ink-3, #9aa6b5);
+  color: var(--ink-3);
 }
 
 /* ============================================================
@@ -234,26 +264,4 @@
 
 .ui-gauge__needle--alert {
   background: var(--alert, #ff8a1e);
-}
-
-@media (max-width: 1180px) {
-  .ui-capsules {
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .ui-capsule {
-    flex: 1 0 78px;
-    padding: 4px 7px;
-  }
-
-  .ui-capsule__value {
-    font-size: 20px;
-  }
-}
-
-@media (max-width: 900px) {
-  .ui-sparklines {
-    display: none;
-  }
 }

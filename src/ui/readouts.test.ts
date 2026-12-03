@@ -104,6 +104,21 @@ describe('createReadouts', () => {
     expect(speedValue).not.toBe('409.1')
   })
 
+  it('四只仪表的圆弧按各自量程填充，下降率读数保留符号', () => {
+    const readouts = createReadouts()
+    readouts.update(
+      makeVehicleState(),
+      makeDerivedState({ groundSpeed: 1250, altitude: -100, verticalSpeed: -125, downrange: 150_000 }),
+      makeCommand(),
+      createTelemetryStore(),
+    )
+    const dials = [...readouts.capsuleElement.querySelectorAll('.ui-capsule')]
+    expect(dials.map(dial => dial.querySelector('.ui-capsule__progress')?.getAttribute('stroke-dashoffset')))
+      .toEqual(['50', '100', '75', '0'])
+    expect(dials.map(dial => dial.querySelector('.ui-capsule__value')?.textContent))
+      .toEqual(['1250.0', '-0.1', '-125.0', '150.0'])
+  })
+
   it('制导四项：NaN 走占位符而不是 "NaN"', () => {
     const readouts = createReadouts()
     const store = createTelemetryStore()

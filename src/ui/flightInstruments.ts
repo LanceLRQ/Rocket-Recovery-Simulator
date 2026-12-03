@@ -1,0 +1,107 @@
+import { clamp, RAD } from '@/core/math'
+import type { ActuatorState, DerivedState, VehicleId } from '@/types'
+import { vehicleSpec } from '@/vehicle/spec'
+import { formatNumber } from './panels'
+import './flightInstruments.css'
+
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
+const SILHOUETTES: Record<VehicleId, string> = {
+  FALCON9: 'M 46 21 H 54 V 29 L 60 26 V 34 L 54 38 V 66 L 56 71 H 44 L 46 66 V 38 L 40 34 V 26 L 46 29 Z',
+  SUPER_HEAVY: 'M 44 21 H 56 V 29 L 64 25 V 34 L 56 39 V 65 L 58 71 H 42 L 44 65 V 39 L 36 34 V 25 L 44 29 Z',
+  STARSHIP: 'M 50 20 Q 55 25 56 34 L 62 31 V 37 L 56 41 V 59 L 65 66 L 64 71 H 36 L 35 66 L 44 59 V 41 L 38 37 V 31 L 44 34 Q 45 25 50 20 Z',
+}
+
+export function createFlightInstruments() {
+  const element = document.createElement('div')
+  element.className = 'ui-broadcast-instruments'
+  element.innerHTML = `
+    <div class="ui-broadcast-engine" role="group" aria-label="发动机点火">
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <circle class="ui-broadcast-engine__bezel" cx="50" cy="50" r="46" />
+        <circle class="ui-broadcast-engine__throttle" cx="50" cy="50" r="46" pathLength="100"
+          stroke-dasharray="100 100" stroke-dashoffset="100" transform="rotate(-90 50 50)" />
+        <g class="ui-broadcast-engine__layout" />
+      </svg>
+      <span class="ui-broadcast-engine__count">—</span>
+    </div>
+    <div class="ui-broadcast-attitude" role="group" aria-label="箭体俯仰角">
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <circle class="ui-broadcast-attitude__bezel" cx="50" cy="50" r="46" />
+        <ellipse class="ui-broadcast-attitude__wire" cx="50" cy="50" rx="46" ry="13" />
+        <ellipse class="ui-broadcast-attitude__wire" cx="50" cy="50" rx="20" ry="46" />
+        <path class="ui-broadcast-attitude__ticks" d="M 50 4 v 7 M 50 89 v 7" />
+        <circle class="ui-broadcast-attitude__yaw" cx="50" cy="50" r="1.8" />
+        <g class="ui-broadcast-attitude__rocket">
+          <path class="ui-broadcast-attitude__plume" d="M 46 73 H 54 Q 53 79 50 84 Q 47 79 46 73 Z" visibility="hidden" />
+          <path class="ui-broadcast-attitude__body" />
+          <path class="ui-broadcast-attitude__roll" d="M 50 35 V 65" />
+        </g>
+      </svg>
+      <span class="ui-broadcast-attitude__pitch">—</span>
+    </div>`
+
+  const engine = element.querySelector('.ui-broadcast-engine')!
+  const layout = engine.querySelector('.ui-broadcast-engine__layout')!
+  const throttleArc = engine.querySelector('.ui-broadcast-engine__throttle')!
+  const count = engine.querySelector('.ui-broadcast-engine__count')!
+  const rocket = element.querySelector<SVGGElement>('.ui-broadcast-attitude__rocket')!
+  const body = rocket.querySelector('.ui-broadcast-attitude__body')!
+  const plume = rocket.querySelector('.ui-broadcast-attitude__plume')!
+  const rollCue = rocket.querySelector('.ui-broadcast-attitude__roll')!
+  const yawCue = element.querySelector('.ui-broadcast-attitude__yaw')!
+  const pitchReadout = element.querySelector('.ui-broadcast-attitude__pitch')!
+  let layoutFor: VehicleId | undefined
+  const dots: SVGCircleElement[] = []
+
+  function update(
+    vehicle: VehicleId,
+    { pitch, yaw, roll }: Pick<DerivedState, 'pitch' | 'yaw' | 'roll'>,
+    actuator: Pick<ActuatorState, 'enginesFiring' | 'throttleActual' | 'gimbalPitch' | 'gimbalYaw'>,
+  ): void {
+    const spec = vehicleSpec(vehicle)
+    if (layoutFor !== vehicle) {
+      layout.replaceChildren()
+      dots.length = 0
+      for (const { radius, count: ringCount } of spec.engineLayout) {
+        for (let i = 0; i < ringCount; i++) {
+          const angle = i / ringCount * 2 * Math.PI - Math.PI / 2
+          const dot = document.createElementNS(SVG_NS, 'circle')
+          dot.setAttribute('class', 'ui-broadcast-engine__dot')
+          dot.setAttribute('cx', String(50 + 30 * radius * Math.cos(angle)))
+          dot.setAttribute('cy', String(44 + 30 * radius * Math.sin(angle)))
+          dot.setAttribute('r', vehicle === 'SUPER_HEAVY' ? '2.1' : '3.4')
+          layout.append(dot)
+          dots.push(dot)
+        }
+      }
+      body.setAttribute('d', SILHOUETTES[vehicle])
+      layoutFor = vehicle
+    }
+
+    const firing = actuator.enginesFiring
+    const litCount = Math.min(firing, spec.engine.count)
+    const throttle = clamp(actuator.throttleActual, 0, 1)
+    const tvcActive = Math.hypot(actuator.gimbalPitch, actuator.gimbalYaw) > 0.001
+    engine.classList.toggle('ui-broadcast-engine--throttling', firing > 0 && (throttle < 1 || tvcActive))
+    throttleArc.setAttribute('stroke-dashoffset', String(100 - 100 * throttle))
+    for (const [index, dot] of dots.entries()) {
+      // 猎鹰 9 号三机点火由中心机和一对正对称外机组成，与工程抽屉一致。
+      const lit = vehicle === 'FALCON9' && firing === 3
+        ? index === 0 || index === 1 || index === 5
+        : index < litCount
+      dot.classList.toggle('ui-broadcast-engine__dot--lit', lit)
+    }
+    // 飞船布局含真空机，仿真只驱动海平面机，所以总数取仪表实际描出的喷口。
+    count.textContent = `${litCount}/${dots.length}`
+
+    const pitchDeg = pitch * RAD
+    rocket.style.transform = `rotate(${90 - pitchDeg}deg)`
+    yawCue.setAttribute('cx', String(50 + 38 * Math.sin(yaw)))
+    rollCue.setAttribute('transform', `translate(${3 * Math.sin(roll)} 0)`)
+    plume.setAttribute('visibility', firing > 0 ? 'visible' : 'hidden')
+    pitchReadout.textContent = `${formatNumber(pitchDeg, 0)}°`
+  }
+
+  return { element, update }
+}

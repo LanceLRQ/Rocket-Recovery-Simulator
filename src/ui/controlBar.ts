@@ -33,6 +33,7 @@ export interface ControlBarStatus {
 
 export interface ControlBarPanel {
   element: HTMLElement
+  menu: HTMLDetailsElement
   update(status: ControlBarStatus): void
 }
 
@@ -56,34 +57,41 @@ function button(className: string, text: string): HTMLButtonElement {
 export function createControlBar(callbacks: UiCallbacks): ControlBarPanel {
   const element = el('div', 'ui-controlbar')
 
-  // 角标（data-hint，CSS ::after 渲染）标出对应的键盘快捷键，对齐仪器面板
-  // "按键刻字"的语言（drawer.css）。放进 data 属性而非按钮文案，是因为
-  // controlBar.test.ts 对按钮文案有逐字断言，混进文案会踩碎那些断言。
+  // data-hint 供样式显示键位，aria-keyshortcuts 为辅助技术保留同一提示。
   const playButton = button('ui-button ui-button--primary ui-controlbar__play', '▶ 开始')
   playButton.dataset.hint = 'SPACE'
+  playButton.setAttribute('aria-keyshortcuts', 'Space')
   playButton.addEventListener('click', () => callbacks.onTogglePause())
 
   const stepButton = button('ui-button', `单步 +${STEP_SECONDS}s`)
   stepButton.dataset.hint = '→'
+  stepButton.setAttribute('aria-keyshortcuts', 'ArrowRight')
   stepButton.addEventListener('click', () => callbacks.onStep())
 
   const resetButton = button('ui-button', '重跑')
   resetButton.dataset.hint = 'R'
+  resetButton.setAttribute('aria-keyshortcuts', 'R')
   resetButton.addEventListener('click', () => callbacks.onReset())
 
   element.appendChild(playButton)
   element.appendChild(stepButton)
   element.appendChild(resetButton)
 
-  const scaleGroup = el('div', 'ui-controlbar__scales')
-  scaleGroup.appendChild(el('span', 'ui-controlbar__label', '倍速'))
+  const menu = el('details', 'ui-popover ui-controlbar__scale-menu')
+  const trigger = el('summary', 'ui-button ui-controlbar__scale-trigger', '倍速 1× ▾')
+  const scaleGroup = el('div', 'ui-popover__options ui-controlbar__scales')
   const scaleButtons = TIME_SCALES.map((scale) => {
     const node = button('ui-button ui-button--scale', `${scale}×`)
-    node.addEventListener('click', () => callbacks.onTimeScaleChange(scale))
+    node.addEventListener('click', () => {
+      menu.open = false
+      trigger.focus({ preventScroll: true })
+      callbacks.onTimeScaleChange(scale)
+    })
     scaleGroup.appendChild(node)
     return { scale, node }
   })
-  element.appendChild(scaleGroup)
+  menu.append(trigger, scaleGroup)
+  element.appendChild(menu)
 
   function update(status: ControlBarStatus): void {
     if (status.stopped) {
@@ -99,10 +107,14 @@ export function createControlBar(callbacks: UiCallbacks): ControlBarPanel {
     // 用户无从判断到底是自己点的还是仿真跑的。
     stepButton.disabled = !status.paused || !!status.countingDown || status.stopped
 
+    const scaleText = `倍速 ${status.timeScale}× ▾`
+    if (trigger.textContent !== scaleText) trigger.textContent = scaleText
     for (const { scale, node } of scaleButtons) {
-      node.classList.toggle('ui-button--active', Math.abs(status.timeScale - scale) < 1e-9)
+      const active = Math.abs(status.timeScale - scale) < 1e-9
+      node.classList.toggle('ui-button--active', active)
+      node.setAttribute('aria-pressed', String(active))
     }
   }
 
-  return { element, update }
+  return { element, menu, update }
 }

@@ -20,13 +20,18 @@ describe('createCameraBar', () => {
   it('点击按键把对应机位回传给 onSelect，且只调用一次', () => {
     const onSelect = vi.fn()
     const bar = createCameraBar(onSelect)
-    const button = bar.element.querySelector<HTMLButtonElement>('[data-mode="ORBIT"]')
+    const menu = bar.element.querySelector<HTMLDetailsElement>('.ui-camerabar__menu')!
+    const button = menu.querySelector<HTMLButtonElement>('[data-mode="ORBIT"]')
     expect(button).not.toBeNull()
 
+    expect(menu.open).toBe(false)
+    menu.querySelector('summary')!.click()
+    expect(menu.open).toBe(true)
     button!.click()
 
     expect(onSelect).toHaveBeenCalledTimes(1)
     expect(onSelect).toHaveBeenCalledWith('ORBIT')
+    expect(menu.open).toBe(false)
   })
 
   it('setMode 只高亮对应机位，不触发 onSelect', () => {
@@ -38,6 +43,7 @@ describe('createCameraBar', () => {
     const active = bar.element.querySelectorAll('.ui-button--active')
     expect(active.length).toBe(1)
     expect((active[0] as HTMLElement).dataset.mode).toBe('PAD')
+    expect(bar.element.querySelector('.ui-camerabar__trigger')?.textContent).toBe('机位 · 地面 ▾')
     expect(onSelect).not.toHaveBeenCalled()
   })
 

@@ -1,13 +1,5 @@
 /**
- * 广播层机位切换按键组。
- *
- * 原来的机位下拉埋在工程抽屉「03 设置」里，抽屉收起（广播态）后完全够不着。
- * 这里补一份挂在 `.ui-overlay-bottom` 的方形基座小键，与传输控制栏同一视觉
- * 语言（`.ui-button`，见 ui.css / controlBar.ts），保证收起抽屉也能切机位。
- *
- * 组件本身不持有"当前机位"这份状态——状态只在 createUi 里存一份，这里
- * 每次高亮都由外部调用 setMode() 告知。这样与抽屉里的下拉才能保证镜像同一
- * 状态源，不会出现"点了按键组，下拉还显示旧值"这种分叉。
+ * 广播层机位菜单。由 createUi 通过 setMode 同步当前机位与工程抽屉的下拉框。
  */
 
 import type { CameraMode } from '@/render'
@@ -15,6 +7,7 @@ import './cameraBar.css'
 
 export interface CameraBarPanel {
   element: HTMLElement
+  menu: HTMLDetailsElement
   /** 高亮当前机位。不持有状态，由 createUi 每次调用告知。 */
   setMode(mode: CameraMode): void
 }
@@ -44,27 +37,37 @@ function el<K extends keyof HTMLElementTagNameMap>(
 
 export function createCameraBar(onSelect: (mode: CameraMode) => void): CameraBarPanel {
   const element = el('div', 'ui-camerabar')
+  const menu = el('details', 'ui-popover ui-camerabar__menu')
+  const trigger = el('summary', 'ui-button ui-camerabar__trigger', '机位 ▾')
+  const options = el('div', 'ui-popover__options ui-camerabar__options')
 
   const buttons = new Map<CameraMode, HTMLButtonElement>()
 
   for (const { mode, label, hint } of CAMERA_BUTTONS) {
     const button = el('button', 'ui-button ui-camerabar__button', label)
     button.type = 'button'
-    // data-hint 复用 drawer.css 里 `.ui-button[data-hint]::after` 的角标样式
-    // （全局选择器，controlBar.ts 的三个按钮也是这么接的，不必在这里重新画一遍）。
     button.dataset.hint = hint
-    // data-mode 只给测试与外部按机位定位按钮用，不参与展示。
+    button.setAttribute('aria-keyshortcuts', hint)
     button.dataset.mode = mode
-    button.addEventListener('click', () => onSelect(mode))
-    element.appendChild(button)
+    button.addEventListener('click', () => {
+      menu.open = false
+      trigger.focus({ preventScroll: true })
+      onSelect(mode)
+    })
+    options.appendChild(button)
     buttons.set(mode, button)
   }
+  menu.append(trigger, options)
+  element.appendChild(menu)
 
   function setMode(mode: CameraMode): void {
     for (const [m, button] of buttons) {
       button.classList.toggle('ui-button--active', m === mode)
+      button.setAttribute('aria-pressed', String(m === mode))
     }
+    const selected = buttons.get(mode)
+    trigger.textContent = selected ? `机位 · ${selected.textContent} ▾` : '机位 ▾'
   }
 
-  return { element, setMode }
+  return { element, menu, setMode }
 }

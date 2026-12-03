@@ -1,0 +1,82 @@
+.ui-broadcast-instruments {
+  grid-area: instruments;
+  display: flex;
+  align-items: center;
+  gap: var(--broadcast-gap);
+}
+
+:is(.ui-broadcast-engine, .ui-broadcast-attitude) {
+  position: relative;
+  width: var(--broadcast-dial);
+  aspect-ratio: 1;
+  font: 600 12px / 1 var(--font-display);
+}
+
+.ui-broadcast-instruments svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.ui-broadcast-engine__bezel,
+.ui-broadcast-attitude__bezel {
+  fill: none;
+  stroke: rgb(255 255 255 / 0.28);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.ui-broadcast-engine__throttle {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  transition: stroke-dashoffset 100ms linear;
+}
+
+.ui-broadcast-engine--throttling .ui-broadcast-engine__throttle {
+  stroke: var(--alert);
+}
+
+.ui-broadcast-engine__dot {
+  fill: none;
+  stroke: rgb(255 255 255 / 0.42);
+  stroke-width: 1;
+}
+
+.ui-broadcast-engine__dot--lit {
+  fill: var(--ink);
+  stroke: var(--ink);
+}
+
+.ui-broadcast-attitude__wire,
+.ui-broadcast-attitude__ticks {
+  fill: none;
+  stroke: rgb(255 255 255 / 0.22);
+  stroke-width: 1;
+}
+
+.ui-broadcast-attitude__ticks,
+.ui-broadcast-attitude__yaw {
+  stroke: var(--ink-3);
+}
+
+.ui-broadcast-attitude__yaw { fill: var(--ink-3); }
+
+.ui-broadcast-attitude__rocket {
+  transform-box: view-box;
+  transform-origin: center;
+  transition: transform 90ms linear;
+}
+
+.ui-broadcast-attitude__body { fill: var(--ink); }
+.ui-broadcast-attitude__plume { fill: var(--alert); }
+.ui-broadcast-attitude__roll { stroke: #64686d; stroke-width: 1.5; }
+
+.ui-broadcast-engine__count,
+.ui-broadcast-attitude__pitch {
+  position: absolute;
+  inset: auto 0 8%;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}

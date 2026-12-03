@@ -4,29 +4,24 @@
  * 时刻游标——弧线、节点、标签一律用白色的不同透明度分层。
  */
 
-.ui-arcbar {
-  background: rgba(8, 10, 14, 0.78);
-  border-top: 1px solid var(--hair);
-}
-
 .ui-arc {
-  position: relative;
+  grid-area: timeline;
+  justify-self: center;
   width: 100%;
-  height: 100%;
+  min-width: 0;
+  max-width: min(880px, calc((var(--arc-h) - 54px) * 9.75));
   container-type: inline-size;
-  overflow: hidden;
 }
 
 .ui-arc__svg {
-  position: absolute;
-  top: 0;
-  left: 16px;
-  width: calc(100% - 32px);
-  height: 100%;
   display: block;
+  width: 100%;
+  height: auto;
   overflow: visible;
   pointer-events: none;
 }
+
+.ui-arc__svg path { vector-effect: non-scaling-stroke; }
 
 .ui-arc__base {
   fill: none;
@@ -42,7 +37,7 @@
 
 .ui-arc__cursor {
   stroke: var(--alert, #ff8a1e);
-  stroke-width: 2;
+  stroke-width: 1.5;
 }
 
 .ui-arc__cursor-dot {
@@ -70,7 +65,7 @@
   font-family: var(--font-display);
   font-size: 11px;
   /* 补偿固定 viewBox 的缩放，使节点文字在窄屏上仍保持 11px。 */
-  font-size: max(11px, calc(11px * 1560px / (100cqw - 32px)));
+  font-size: max(11px, calc(11px * 1560px / 100cqw));
   letter-spacing: 0.04em;
   fill: var(--ink-3, #9aa6b5);
   text-anchor: middle;
@@ -82,11 +77,6 @@
 }
 
 .ui-arc__clock {
-  position: absolute;
-  left: 50%;
-  bottom: 6px;
-  max-width: calc(100% - 32px);
-  transform: translateX(-50%);
   text-align: center;
   pointer-events: none;
 }
@@ -94,7 +84,7 @@
 .ui-arc__clock-time {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 26px;
+  font-size: 24px;
   color: var(--ink, #fff);
   line-height: 1;
 }
@@ -113,24 +103,19 @@
 }
 
 .ui-arc--collapsed .ui-arc__svg {
-  visibility: hidden;
-}
-
-.ui-arc--collapsed .ui-arc__clock {
-  bottom: 50%;
-  transform: translate(-50%, 50%);
+  display: none;
 }
 
 .ui-arc--collapsed .ui-arc__clock-time {
   font-size: 17px;
 }
 
-@media (max-width: 640px) {
-  .ui-arc__svg {
-    top: 8px;
+@media (width <= 760px), (900px < width <= 1060px) {
+  .ui-arc {
+    max-width: calc((var(--arc-h) - var(--broadcast-dial-primary) - 56px) * 9.75);
   }
 
-  .ui-arc .ui-arc__clock-time {
+  .ui-arc__clock-time {
     font-size: 20px;
   }
 }

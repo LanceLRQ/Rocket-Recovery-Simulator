@@ -1,8 +1,8 @@
 /* 猎鹰 9 号一级回收模拟器 —— 广播风格全屏叠层 UI
  *
  * 设计基线：docs/11-ui-c-deepening.md；参考实现：docs/ui-demo/index-v2.html。
- * 核心约束：零强调色（只有白 + 单一橙），零卡片（无圆角/阴影/渐变），
- * 全屏画面在最底层，其余控件都是浮层，不占据独立的页面空间。
+ * 以白和告警橙显示数据。底部转播带使用一块带弧形肩部的平面衬底，
+ * 其余控件以紧凑浮层叠在全屏画面上。
  */
 
 html,
@@ -43,7 +43,10 @@ body {
 
   /* ---- 尺寸 ---- */
   --drawer-w: 344px;
-  --arc-h: 190px; /* 弧条展开高度 */
+  --arc-h: 144px;
+  --broadcast-dial: 84px;
+  --broadcast-dial-primary: 102px;
+  --broadcast-gap: 8px;
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
 
   position: relative;
@@ -127,16 +130,18 @@ body {
   z-index: 31;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  padding: 8px 28px;
+  gap: 12px;
+  padding: 5px 24px;
+  white-space: nowrap;
   background: rgba(8, 10, 14, 0.82);
   border-bottom: 1px solid var(--hair);
   transition: margin-right 300ms var(--ease);
 }
 
 .ui-top__mission {
-  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font: 700 16px / 1.2 var(--font-display);
   letter-spacing: 0.04em;
 }
@@ -148,7 +153,7 @@ body {
   z-index: 29;
   width: max-content;
   max-width: calc(100% - 24px);
-  bottom: clamp(122px, calc(var(--arc-h) + 38px), 34%);
+  bottom: calc(var(--arc-h) + 58px);
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -164,6 +169,8 @@ body {
   opacity: 0;
   visibility: hidden;
 }
+
+.ui-root[data-arc='closed'] .ui-countdown { bottom: 64px; }
 
 .ui-root[data-view='SIMULATION'] .ui-countdown[data-active='true'] { opacity: 1; visibility: visible; }
 .ui-countdown__announce { display: flex; align-items: baseline; gap: 9px; }
@@ -202,39 +209,51 @@ body {
 .ui-top__actions {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
+  gap: 3px;
   margin-left: auto;
-}
-
-.ui-top__actions .ui-button {
-  min-height: 28px;
-  white-space: nowrap;
 }
 
 .ui-top__help { min-width: 28px; }
 
-.ui-top__actions select,
-.ui-top__actions summary {
+.ui-top summary,
+.ui-popover > summary {
+  display: grid;
+  place-items: center;
+  list-style: none;
   cursor: pointer;
 }
 
-.ui-top__export,
-.ui-top__hud {
+.ui-top summary::-webkit-details-marker,
+.ui-popover > summary::-webkit-details-marker { display: none; }
+
+.ui-top__tools,
+.ui-top__hud,
+.ui-popover {
   position: relative;
 }
 
-.ui-top__export-options,
-.ui-top__hud-options {
+.ui-top__tools-options,
+.ui-top__hud-options,
+.ui-popover__options {
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
   display: grid;
-  gap: 4px;
+  gap: 2px;
   padding: 4px;
   background: rgb(8, 10, 14);
   border: 1px solid var(--hair);
 }
+
+.ui-top__export-options {
+  display: grid;
+  gap: 2px;
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 1px solid var(--hair);
+}
+
+.ui-top__tools-options .ui-button { text-align: left; }
 
 .ui-top__hud-options {
   min-width: max-content;
@@ -275,21 +294,10 @@ body {
 .ui-statusbar {
   display: flex;
   align-items: center;
-  gap: 6px 12px;
-  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.ui-statusbar__phase {
-  font: 600 var(--fs-xs) / 1 var(--font-display);
-  letter-spacing: 0.04em;
-  color: var(--ink-2);
-}
-
-.ui-statusbar__recovery {
-  font: 400 var(--fs-xs) / 1 var(--font-mono);
-  letter-spacing: 0.04em;
-  color: var(--ink-3);
-}
+.ui-top :is(.ui-statusbar__phase, .ui-statusbar__recovery) { display: none; }
 
 .ui-statusbar__badge {
   display: inline-flex;
@@ -314,9 +322,18 @@ body {
 /* ---- 终局横幅：全页唯一允许"醒目"的地方，仍然只用橙/白，不引入第二色 ---- */
 
 .ui-verdict {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  transform: translateX(-50%);
   padding: 8px 12px;
   border: 1px solid var(--hair);
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(8, 10, 14, 0.88);
+  text-align: center;
+  white-space: normal;
+  pointer-events: none;
 }
 
 .ui-verdict--fail {
@@ -349,16 +366,25 @@ body {
   justify-self: start;
   position: relative;
   z-index: 15;
-  width: 250px;
-  margin: 12px 0 0 28px;
-  padding: 10px 12px;
-  background: rgba(8, 10, 14, 0.76);
-  border: 1px solid var(--hair);
+  margin: 10px 0 0 24px;
   pointer-events: none;
 }
 
+.ui-overlay-left__toggle {
+  min-height: 28px;
+  pointer-events: auto;
+}
+
+.ui-overlay-left .ui-readouts-left {
+  width: 210px;
+  margin-top: 4px;
+  padding: 10px 12px;
+  background: rgba(8, 10, 14, 0.76);
+  border: 1px solid var(--hair);
+}
+
 /* ============================================================
-   底部浮层（C：胶囊读数 / D：传输控制）
+   底部播放与机位控制
    ============================================================ */
 
 .ui-overlay-bottom {
@@ -366,61 +392,41 @@ body {
   left: 0;
   right: 0;
   z-index: 22;
-  bottom: calc(var(--arc-h) + 16px);
+  bottom: calc(var(--arc-h) + 10px);
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 28px;
-  transition: bottom 300ms var(--ease), right 300ms var(--ease);
-  pointer-events: none;
-}
-
-.ui-overlay-bottom > * {
-  min-width: 0;
-  max-width: 100%;
-  pointer-events: auto;
+  align-items: center;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  margin-inline: auto;
+  gap: 3px;
+  padding: 3px;
+  background: rgba(8, 10, 14, 0.84);
+  border: 1px solid var(--hair);
 }
 
 .ui-root[data-arc='closed'] .ui-overlay-bottom {
   bottom: 16px;
 }
 
-/* ---- 传输控制栏：方形基座按键，无卡片 ---- */
-
-/* 控制栏自带一块平底衬底 + 发丝线描边：单个按钮的半透明底只盖住按钮本体，
-   6px 的按钮间隙仍会露出 3D 场景；外层这块衬底把整条控制栏一起垫住，
-   未激活按钮在饱和地形色上才不会被吃掉。不用圆角、不用阴影。 */
 .ui-controlbar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  padding: 5px;
-  background: rgba(6, 7, 9, 0.55);
-  border: 1px solid var(--hair);
+  gap: 3px;
 }
 
-.ui-controlbar .ui-button {
-  flex: 0 0 auto;
+.ui-popover__options {
+  top: auto;
+  bottom: calc(100% + 8px);
+  max-height: max(60px, calc(100dvh - var(--arc-h) - 64px));
+  overflow-y: auto;
 }
 
 .ui-controlbar__scales {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-left: 10px;
-}
-
-.ui-controlbar__label {
-  font: 600 var(--fs-xxs) / 1 var(--font-display);
-  letter-spacing: 0.04em;
-  color: var(--ink-3);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 /*
- * .ui-root button 那条全局重置（第 66 行）选择器是"类+元素"，特异度 (0,1,1)；
+ * .ui-root button 那条全局重置选择器是"类+元素"，特异度 (0,1,1)；
  * 这里 .ui-button 系列只是单个类选择器，特异度 (0,1,0)——按 CSS 特异度规则，
  * 无论书写顺序如何，重置规则里的 background:none / border:0 / color:inherit
  * 永远赢，实底背景、描边、active 反白全部被吃掉，按钮在 3D 场景上等于透明。
@@ -465,9 +471,28 @@ body {
 }
 
 .ui-root .ui-top__actions .ui-button[aria-pressed='true'] {
-  background: #303841;
+  background: rgb(255 255 255 / 0.12);
   color: var(--ink);
 }
+
+.ui-root :is(.ui-top, .ui-overlay-bottom) .ui-button {
+  min-height: 28px;
+  padding-inline: 9px;
+  white-space: nowrap;
+}
+
+.ui-root :is(.ui-top, .ui-overlay-bottom) .ui-button:not(.ui-button--active, [aria-pressed='true']) {
+  background: transparent;
+  border-color: transparent;
+}
+
+.ui-root :is(.ui-top, .ui-overlay-bottom) .ui-button:hover:not(:disabled) {
+  border-color: var(--hair);
+}
+
+.ui-root .ui-overlay-bottom .ui-button--active:hover:not(:disabled) { color: #000; }
+
+.ui-root .ui-controlbar > .ui-button[data-hint]::after { content: none; }
 
 .ui-button--scale {
   min-width: 40px;
@@ -484,8 +509,17 @@ body {
   right: 0;
   bottom: 0;
   z-index: 21;
+  display: grid;
+  grid-template: 'instruments timeline telemetry' minmax(0, 1fr) / auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: clamp(8px, 1.6vw, 28px);
   height: var(--arc-h);
-  transition: height 320ms var(--ease), right 300ms var(--ease);
+  padding-inline: clamp(12px, 2.2vw, 36px);
+  background: rgba(8, 10, 14, 0.84);
+  border: 1px solid var(--hair);
+  border-bottom: 0;
+  border-radius: 64px 64px 0 0 / 30px 30px 0 0;
+  pointer-events: none;
 }
 
 /* ============================================================
@@ -512,6 +546,10 @@ body {
   transition: opacity 300ms var(--ease), visibility 300ms, transform 300ms var(--ease), margin-right 300ms var(--ease);
 }
 
+.ui-simulation-layer:is(.ui-arcbar, .ui-overlay-bottom) {
+  transition: opacity 300ms var(--ease), visibility 300ms, bottom 300ms var(--ease), right 300ms var(--ease);
+}
+
 /* ============================================================
    响应式
    ============================================================ */
@@ -519,11 +557,9 @@ body {
 @media (max-width: 1440px) {
   .ui-root {
     --drawer-w: 300px;
-    --arc-h: 150px;
-  }
-
-  .ui-overlay-left {
-    width: 210px;
+    --arc-h: 120px;
+    --broadcast-dial: 74px;
+    --broadcast-dial-primary: 88px;
   }
 }
 
@@ -540,24 +576,15 @@ body {
 }
 
 @media (max-width: 1180px) {
-  .ui-overlay-bottom {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-  }
-
-  .ui-overlay-bottom .ui-overlay-bottom__left {
-    gap: 6px;
-  }
-
-  .ui-controlbar__scales {
-    margin-left: 0;
+  .ui-root {
+    --broadcast-dial: 66px;
+    --broadcast-dial-primary: 76px;
+    --broadcast-gap: 5px;
   }
 }
 
 @media (max-width: 900px) {
-  .ui-top,
-  .ui-overlay-bottom {
+  .ui-top {
     padding-inline: 16px;
   }
 
@@ -574,33 +601,42 @@ body {
   }
 }
 
+@media (width <= 760px), (900px < width <= 1060px) {
+  .ui-root { --arc-h: 165px; }
+
+  .ui-arcbar {
+    grid-template: 'timeline timeline' minmax(0, 1fr) 'instruments telemetry' auto / auto auto;
+    justify-content: center;
+    gap: 0 10px;
+    padding: 0 10px 6px;
+    border-radius: 36px 36px 0 0 / 20px 20px 0 0;
+  }
+}
+
 @media (max-width: 640px) {
   .ui-root {
-    --arc-h: 104px;
+    --arc-h: 152px;
+    --broadcast-dial: clamp(44px, calc((100vw - 48px) / 6), 66px);
+    --broadcast-dial-primary: var(--broadcast-dial);
+    --broadcast-gap: 4px;
+  }
+
+  .ui-top {
+    gap: 5px;
+    padding-inline: 8px;
   }
 
   .ui-top__mission {
-    flex-basis: 100%;
+    font-size: 13px;
   }
 
-  .ui-top__actions {
-    position: relative;
-    margin-left: 0;
+  .ui-root :is(.ui-top, .ui-overlay-bottom) .ui-button {
+    padding-inline: 5px;
+    letter-spacing: 0;
   }
 
-  .ui-top__export-options {
-    left: 0;
-    right: auto;
-  }
-
-  .ui-top__hud { position: static; }
-
-  .ui-root :is(.ui-top__actions, .ui-overlay-bottom) .ui-button {
-    padding-inline: 7px;
-  }
-
-  .ui-button--scale {
-    min-width: 32px;
+  .ui-root .ui-controlbar__play {
+    min-width: 56px;
   }
 }
 

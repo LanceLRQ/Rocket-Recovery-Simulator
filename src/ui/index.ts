@@ -26,6 +26,7 @@ import type { StopReason } from '@/sim/simulation'
 import { createStatusBar } from './panels'
 import { createControlBar } from './controlBar'
 import { createEventArc } from './eventArc'
+import { createFlightInstruments } from './flightInstruments'
 import { SHIP_ARC_PHASES } from './nominalTimeline'
 import { createReadouts } from './readouts'
 import { createDrawer } from './drawer'
@@ -203,12 +204,23 @@ export function createUi(
   const actions = el('div', 'ui-top__actions')
   top.appendChild(actions)
 
+  const toolsMenu = el('details', 'ui-top__tools')
+  const toolsTrigger = el('summary', 'ui-button')
+  toolsTrigger.textContent = '工具 ▾'
+  const toolsOptions = el('div', 'ui-top__tools-options')
+  toolsMenu.append(toolsTrigger, toolsOptions)
+
+  function dismissTools(): void {
+    toolsMenu.open = false
+    toolsTrigger.focus({ preventScroll: true })
+  }
+
   const summaryButton = el('button', 'ui-button ui-top__summary')
   summaryButton.type = 'button'
   summaryButton.textContent = '参数摘要'
   summaryButton.setAttribute('aria-haspopup', 'dialog')
   summaryButton.hidden = !homeOptions
-  actions.append(summaryButton)
+  toolsOptions.append(summaryButton)
 
   const summaryDialog = el('dialog', 'ui-param-summary')
   summaryDialog.setAttribute('aria-label', '本次运行参数摘要')
@@ -229,7 +241,7 @@ export function createUi(
     if (!summaryDialog.open) return
     if (typeof summaryDialog.close === 'function') summaryDialog.close()
     else summaryDialog.removeAttribute('open')
-    summaryButton.focus({ preventScroll: true })
+    toolsTrigger.focus({ preventScroll: true })
   }
 
   closeSummary.addEventListener('click', dismissSummary)
@@ -239,6 +251,7 @@ export function createUi(
     const module = homeOptions?.vehicles.find(item => item.vehicle === vehicle)
     const profile = module?.profiles.find(profile => profile.id === mission)
     if (!module || !profile) return
+    dismissTools()
     const missionName = el('p', 'ui-param-summary__mission')
     missionName.textContent = `${module.code} · ${profile.label}`
     summaryBody.replaceChildren(missionName)
@@ -267,11 +280,15 @@ export function createUi(
     [drawerButton, '抽屉', 'E', 'drawer'],
   ] as const) {
     button.type = 'button'
-    button.textContent = `${label} ${key}`
+    button.textContent = `${label}(${key})`
     button.setAttribute('aria-keyshortcuts', key)
-    button.addEventListener('click', () => hud.setVisible(module, !hud.isVisible(module)))
-    actions.appendChild(button)
+    button.addEventListener('click', () => {
+      if (module === 'eventArc') dismissTools()
+      hud.setVisible(module, !hud.isVisible(module))
+    })
   }
+  toolsOptions.appendChild(arcButton)
+  actions.append(drawerButton, toolsMenu)
 
   const monteCarloButton = el('button', 'ui-button')
   monteCarloButton.type = 'button'
@@ -280,35 +297,29 @@ export function createUi(
     hud.setVisible('drawer', true)
     drawerPanel.openMonteCarlo()
   }
-  monteCarloButton.addEventListener('click', openMonteCarlo)
-  actions.appendChild(monteCarloButton)
+  monteCarloButton.addEventListener('click', () => {
+    toolsMenu.open = false
+    openMonteCarlo()
+  })
+  toolsOptions.appendChild(monteCarloButton)
 
-  const exportMenu = el('details', 'ui-top__export')
-  const exportToggle = el('summary', 'ui-button')
-  exportToggle.textContent = '导出'
   const exportOptions = el('div', 'ui-top__export-options')
   for (const { kind, label } of EXPORT_DEFS) {
     const button = el('button', 'ui-button')
     button.type = 'button'
     button.textContent = label
     button.addEventListener('click', () => {
-      exportMenu.open = false
-      exportToggle.focus()
+      dismissTools()
       callbacks.onExportRun(kind)
     })
     exportOptions.appendChild(button)
   }
-  exportMenu.append(exportToggle, exportOptions)
-  actions.appendChild(exportMenu)
+  toolsOptions.appendChild(exportOptions)
 
   const hud = createHudVisibility(window.innerWidth > 900, renderHud)
   const help = createHelpModal()
   actions.append(hud.menu, help.createTrigger('?', 'ui-button ui-top__help'))
   root.append(hud.hint, help.element)
-  hud.trigger.addEventListener('click', () => { exportMenu.open = false })
-  root.addEventListener('click', event => {
-    if (hud.menu.open && !hud.menu.contains(event.target as Node)) hud.menu.open = false
-  })
 
   const countdown = el('div', 'ui-countdown')
   const countdownStatus = el('div', 'ui-countdown__announce')
@@ -333,9 +344,21 @@ export function createUi(
   root.appendChild(overlayLeft)
 
   const readouts = createReadouts()
-  overlayLeft.appendChild(readouts.leftElement)
+  const leftToggle = el('button', 'ui-button ui-overlay-left__toggle')
+  leftToggle.type = 'button'
+  readouts.leftElement.id = 'ui-guidance-telemetry'
+  leftToggle.setAttribute('aria-controls', readouts.leftElement.id)
+  function setLeftCollapsed(collapsed: boolean): void {
+    overlayLeft.dataset.collapsed = String(collapsed)
+    leftToggle.setAttribute('aria-expanded', String(!collapsed))
+    leftToggle.textContent = collapsed ? '制导遥测 ▸' : '制导遥测 ▾'
+    readouts.leftElement.hidden = collapsed
+  }
+  leftToggle.addEventListener('click', () => setLeftCollapsed(!readouts.leftElement.hidden))
+  setLeftCollapsed(true)
+  overlayLeft.append(leftToggle, readouts.leftElement)
 
-  // ---- 底部浮层：传输控制 + 机位按键组 + 胶囊读数 ----
+  // ---- 底部浮层：传输控制与机位菜单 ----
   const overlayBottom = el('div', 'ui-overlay-bottom')
   root.appendChild(overlayBottom)
 
@@ -344,17 +367,19 @@ export function createUi(
   // 不允许两处各自维护镜像（那样迟早会分叉）。
   let cameraMode: CameraMode = 'CHASE'
 
-  const overlayBottomLeft = el('div', 'ui-overlay-bottom__left')
-  overlayBottom.appendChild(overlayBottomLeft)
-
   const controlBar = createControlBar(callbacks)
-  overlayBottomLeft.appendChild(controlBar.element)
-
   const cameraBar = createCameraBar(selectCameraModeFromBar)
   cameraBar.setMode(cameraMode)
-  overlayBottomLeft.appendChild(cameraBar.element)
+  overlayBottom.append(controlBar.element, cameraBar.element)
 
-  overlayBottom.appendChild(readouts.capsuleElement)
+  const menus = [hud.menu, toolsMenu, controlBar.menu, cameraBar.menu]
+  function closeOutsideMenus(event: MouseEvent): void {
+    if (!(event.target instanceof Node)) return
+    for (const menu of menus) {
+      if (menu.open && !menu.contains(event.target)) menu.open = false
+    }
+  }
+  document.addEventListener('click', closeOutsideMenus)
 
   /**
    * 广播层按键组点击 / 数字快捷键触发：更新按键组高亮、把抽屉里下拉的显示值
@@ -395,12 +420,13 @@ export function createUi(
     '7': 'ENTRY',
   }
 
-  // ---- 弧形事件轴（B） ----
+  // ---- 转播带：飞行仪表、事件轴、遥测表 ----
   const arcbar = el('div', 'ui-arcbar')
   root.appendChild(arcbar)
 
   const eventArc = createEventArc()
-  arcbar.appendChild(eventArc.element)
+  const flightInstruments = createFlightInstruments()
+  arcbar.append(flightInstruments.element, eventArc.element, readouts.capsuleElement)
 
   // ---- 工程观测抽屉 ----
   const drawer = el('aside', 'ui-drawer')
@@ -498,7 +524,11 @@ export function createUi(
     countdown.toggleAttribute('inert', atHome || hud.clean || countdown.dataset.active !== 'true' || skip.hasAttribute('hidden'))
     if (top.hidden || atHome) {
       hud.menu.open = false
-      exportMenu.open = false
+      toolsMenu.open = false
+    }
+    if (overlayBottom.hidden || atHome) {
+      controlBar.menu.open = false
+      cameraBar.menu.open = false
     }
     if (!atHome && focused instanceof HTMLElement && root.contains(focused) && focused.closest('[inert]')) {
       const fallback = top.hidden ? viewportElement : drawer.contains(focused) ? drawerButton : hud.trigger
@@ -578,15 +608,15 @@ export function createUi(
       case 'R':
         callbacks.onReset()
         break
-      case 'Escape':
-        if (hud.menu.open) {
-          hud.menu.open = false
-          hud.trigger.focus()
-        } else if (exportMenu.open) {
-          exportMenu.open = false
-          exportToggle.focus()
+      case 'Escape': {
+        const menu = menus.find(item => item.open)
+        if (menu) {
+          event.preventDefault()
+          menu.open = false
+          menu.querySelector('summary')?.focus({ preventScroll: true })
         }
         break
+      }
       case 'l':
       case 'L':
         if (!hud.clean) decisionLogModal.open()
@@ -653,6 +683,7 @@ export function createUi(
     })
 
     readouts.update(snapshot.state, snapshot.derived, snapshot.command, snapshot.telemetry)
+    flightInstruments.update(snapshot.config.vehicle, snapshot.derived, snapshot.actuator)
     eventArc.update(snapshot.state.t, snapshot.telemetry.events(), snapshot.config.recoveryMode, snapshot.config.vehicle, snapshot.countdownRemainingS)
     drawerPanel.update(snapshot)
     // 弹层吃全量决策（抽屉里那个小面板只拿 200 条滚动窗口）。关着的时候它会在
@@ -661,6 +692,7 @@ export function createUi(
   }
 
   function dispose(): void {
+    document.removeEventListener('click', closeOutsideMenus)
     window.removeEventListener('keydown', onHelpKeyDown, true)
     window.removeEventListener('keydown', onKeyDown)
     window.removeEventListener('resize', onResize)
@@ -679,6 +711,7 @@ export function createUi(
     const module = homeOptions?.vehicles.find(vehicle => vehicle.vehicle === config.vehicle)
     const profile = module?.profiles.find(profile => profile.id === model?.mission)
     taskName.textContent = module && profile ? `${module.code.toUpperCase()} · ${profile.label}` : TASK_NAMES[config.vehicle]
+    taskName.title = taskName.textContent
     drawerPanel.applyConfig(config)
     if (model) { summaryModel = model; home?.update(model) }
   }
