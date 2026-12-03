@@ -17,12 +17,12 @@ import { PlumeSystem } from './plume'
 import { WorldScenery, launchPadWorldPosition } from './world'
 import { TrajectoryTrail, toThreePoints } from './trajectory'
 import { CameraRig } from './cameras'
-import type { CameraMode } from './cameras'
+import type { CameraMode, CameraTarget } from './cameras'
 import { enuToThreeVector3 } from './adapters'
 import { SkyAtmosphere } from './sky'
 import { CloudLayer } from './clouds'
 import { ParticleSystem, type ParticleContext } from './particles'
-import { EARTH, SITES, TOWER } from '@/core/constants'
+import { SITES, TOWER } from '@/core/constants'
 import { PostProcessingPipeline } from './postprocessing'
 import { applyShadowFlags } from './shadowRig'
 import { FloatingOrigin } from './floatingOrigin'
@@ -121,8 +121,19 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   // selectPadSite）。着陆区就是 ENU 原点——场景以当前回收任务的目标着陆点
   // 为坐标原点（world.ts 顶部注释），不需要额外查表。
   const initialPad = launchPadWorldPosition(config.recoveryMode, config.droneShipSite, setup.site)
-  const cameraRig = new CameraRig(sceneContext.renderer.domElement, initialPad, new THREE.Vector3(0, 0, 0))
+  const cameraRig = new CameraRig(
+    sceneContext.renderer.domElement, initialPad, new THREE.Vector3(),
+    (x, z) => world.surfaceHeightAt(x, z),
+  )
   cameraRig.setTowerCameraPosition(towerCameraPosition(setup, initialPad))
+  const cameraLocalUp = new THREE.Vector3()
+  const cameraTarget: CameraTarget = {
+    position: rocket.getBodyPosition(),
+    quaternion: rocket.getBodyQuaternion(),
+    velocity: new THREE.Vector3(),
+    onboardLocalOffset: rocket.getOnboardCameraOffset(),
+    onboardLocalAim: rocket.getOnboardCameraAim(),
+  }
 
   let lastT: number | null = null
   /**
@@ -281,18 +292,20 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     const cameraDt = lastFrameMs === null ? 0 : Math.min(0.1, Math.max(0, (nowMs - lastFrameMs) / 1000))
     lastFrameMs = nowMs
 
-    cameraRig.update(cameraDt, {
-      position: rocket.getBodyPosition(),
-      quaternion: rocket.getBodyQuaternion(),
-      velocity: enuToThreeVector3(derived.enuVelocity),
-      localUp: derived.targetEnuFrame
-        ? enuToThreeVector3(derived.targetEnuFrame.up)
-        : setup.vehicle === 'STARSHIP'
-          ? rocket.getBodyPosition().clone().add(new THREE.Vector3(0, EARTH.equatorialRadius, 0)).normalize()
-          : undefined,
-      onboardLocalOffset: rocket.getOnboardCameraOffset(),
-      onboardLocalAim: rocket.getOnboardCameraAim(),
-    })
+    cameraTarget.position = rocket.getBodyPosition()
+    cameraTarget.quaternion = rocket.getBodyQuaternion()
+    enuToThreeVector3(derived.enuVelocity, cameraTarget.velocity)
+    if (derived.targetEnuFrame) {
+      cameraTarget.localUp = enuToThreeVector3(derived.targetEnuFrame.up, cameraLocalUp)
+    } else if (setup.vehicle === 'STARSHIP') {
+      const { x, y, z } = cameraTarget.position
+      cameraTarget.localUp = cameraLocalUp.set(x, y - world.earthCenterY, z)
+    } else {
+      cameraTarget.localUp = undefined
+    }
+    cameraTarget.onboardLocalOffset = rocket.getOnboardCameraOffset()
+    cameraTarget.onboardLocalAim = rocket.getOnboardCameraAim()
+    cameraRig.update(cameraDt, cameraTarget)
 
     render()
   }

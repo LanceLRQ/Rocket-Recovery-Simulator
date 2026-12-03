@@ -1,6 +1,12 @@
 import { expect, it } from 'vitest'
 import { DirectionalLight } from 'three'
-import { renderPixelRatio, setSunShadowForAltitude } from './scene'
+import { ENVIRONMENT_INTENSITY, SUN_INTENSITY, TONE_MAPPING_EXPOSURE, renderPixelRatio, setSunShadowForAltitude } from './scene'
+
+it('晴天降低直射与曝光，并用天光照亮阴影', () => {
+  expect(SUN_INTENSITY).toBe(3.3)
+  expect(TONE_MAPPING_EXPOSURE).toBe(1.12)
+  expect(ENVIRONMENT_INTENSITY).toBe(0.8)
+})
 
 it('太阳阴影在 600 m 以上关闭，回到边界及以下时恢复', () => {
   const sun = new DirectionalLight()

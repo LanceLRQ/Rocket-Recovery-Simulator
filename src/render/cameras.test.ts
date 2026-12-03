@@ -866,4 +866,62 @@ describe('ENTRY 再入追踪', () => {
     expect(camera.position.clone().sub(target.position).distanceTo(offset)).toBeLessThan(1e-8)
     rig.dispose()
   })
+
+  it('拖拽改变当地方位和俯仰，滚轮改变距离，双击恢复默认机位', () => {
+    const dom = document.createElement('canvas')
+    Object.assign(dom, { setPointerCapture: () => {}, releasePointerCapture: () => {} })
+    const rig = new CameraRig(dom, new THREE.Vector3(), new THREE.Vector3())
+    const localUp = new THREE.Vector3(0.6, 0.8, 0)
+    const target = makeCameraTarget({ position: new THREE.Vector3(0, 80_000, 0), velocity: new THREE.Vector3(0, 0, -7400), localUp })
+    rig.setMode('ENTRY')
+    rig.update(0, target)
+    const camera = rig.getActiveCameras()[0]!.camera
+    const offset = camera.position.clone().sub(target.position)
+
+    dom.dispatchEvent(new PointerEvent('pointerdown', { button: 2, pointerId: 1, clientX: 100, clientY: 100 }))
+    dom.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 160, clientY: 140 }))
+    dom.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1 }))
+    rig.update(4, target)
+    const dragged = camera.position.clone().sub(target.position)
+    expect(dragged.z).not.toBeCloseTo(offset.z)
+    expect(dragged.dot(localUp)).toBeGreaterThan(offset.dot(localUp) + 20)
+    expect(dragged.length()).toBeCloseTo(offset.length(), 2)
+
+    dom.dispatchEvent(new WheelEvent('wheel', { deltaY: -3, deltaMode: 1, cancelable: true }))
+    rig.update(4, target)
+    expect(camera.position.distanceTo(target.position)).toBeLessThan(offset.length() * 0.9)
+
+    dom.dispatchEvent(new MouseEvent('dblclick'))
+    rig.update(4, target)
+    expect(camera.position.clone().sub(target.position).distanceTo(offset)).toBeLessThan(0.01)
+    rig.setMode('CHASE')
+    expect(rig.getActiveCameras()[0]!.camera.position.distanceTo(target.position)).toBeCloseTo(Math.hypot(25, 40, 100), 3)
+    rig.dispose()
+  })
+})
+
+it.each(['CHASE', 'ORBIT'] as const)('%s 向地面拖拽时保持当地净空，并继续对准箭体', (mode) => {
+  const dom = document.createElement('canvas')
+  document.body.append(dom)
+  Object.defineProperty(dom, 'clientHeight', { value: 600 })
+  Object.assign(dom, { setPointerCapture: () => {}, releasePointerCapture: () => {} })
+  const ground = (x: number, z: number) => -4 - (x * x + z * z) / (2 * 6_378_137)
+  const rig = new CameraRig(dom, new THREE.Vector3(), new THREE.Vector3(), ground)
+  const target = makeCameraTarget({ position: new THREE.Vector3(20_000, ground(20_000, 0) + 20, 0) })
+  rig.setMode(mode)
+  rig.update(0, target)
+  const camera = rig.getActiveCameras()[0]!.camera
+  dom.dispatchEvent(new PointerEvent('pointerdown', { button: 0, pointerId: 1, clientY: 200 }))
+  dom.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientY: 40, bubbles: true }))
+  dom.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true }))
+
+  for (let i = 0; i < 120; i++) {
+    rig.update(1 / 60, target)
+    expect(camera.position.y).toBeGreaterThanOrEqual(ground(camera.position.x, camera.position.z) + 1.5 - 1e-8)
+  }
+  expect(camera.position.y).toBeCloseTo(ground(camera.position.x, camera.position.z) + 1.5, 5)
+  const toRocket = target.position.clone().sub(camera.position).normalize()
+  expect(camera.getWorldDirection(new THREE.Vector3()).dot(toRocket)).toBeCloseTo(1, 8)
+  rig.dispose()
+  dom.remove()
 })

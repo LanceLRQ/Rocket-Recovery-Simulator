@@ -282,6 +282,7 @@ function buildMaterials() {
   const sootNoise = tileableNoiseTexture({ size: 256, seed: 107 })
 
   const sootUniforms = { uSoot: { value: SOOT_INITIAL }, uHeat: { value: 0 }, uSootNoise: { value: sootNoise as THREE.Texture } }
+  const whiteClearcoat = { clearcoat: 0.16, clearcoatRoughness: 0.52 }
 
   const hull = new THREE.MeshPhysicalMaterial({
     map: hullTex.map,
@@ -289,8 +290,7 @@ function buildMaterials() {
     normalMap: hullTex.normalMap ?? null,
     roughness: 1,
     metalness: 0,
-    clearcoat: 0.35,
-    clearcoatRoughness: 0.35,
+    ...whiteClearcoat,
   })
   injectSootAndHeat(hull, sootUniforms, 1.0)
 
@@ -332,8 +332,7 @@ function buildMaterials() {
       roughnessMap: stage2Tex.roughnessMap,
       normalMap: stage2Tex.normalMap ?? null,
       roughness: 1,
-      clearcoat: 0.35,
-      clearcoatRoughness: 0.35,
+      ...whiteClearcoat,
     }),
     adapterRing: new THREE.MeshStandardMaterial({ color: 0x2a2b2d, metalness: 0.6, roughness: 0.45 }),
     fairing: new THREE.MeshPhysicalMaterial({
@@ -341,8 +340,7 @@ function buildMaterials() {
       roughnessMap: fairingTex.roughnessMap,
       normalMap: fairingTex.normalMap ?? null,
       roughness: 1,
-      clearcoat: 0.45,
-      clearcoatRoughness: 0.3,
+      ...whiteClearcoat,
     }),
     mvacRegen: new THREE.MeshStandardMaterial({ color: 0x5e3f2c, metalness: 0.85, roughness: 0.4, side: THREE.DoubleSide }),
     // 铌合金辐射冷却延伸段：深灰带一点青铜

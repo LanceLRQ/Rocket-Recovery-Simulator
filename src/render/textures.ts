@@ -427,7 +427,7 @@ export function stainlessSteelTextures(options: StainlessSteelOptions = {}): Sur
           const g = tone + heat * 0.014
           const b = tone + 0.012 - heat * 0.008 + heat * heat * 0.02
           setColor(field, i, r, g, b)
-          field.roughness[i] = Math.min(1, 0.34 + (brush - 0.5) * 0.08 + (blotch - 0.5) * 0.08 + (onBead ? 0.18 : 0) + heat * 0.06)
+          field.roughness[i] = Math.min(1, 0.5 + (brush - 0.5) * 0.08 + (blotch - 0.5) * 0.08 + (onBead ? 0.18 : 0) + heat * 0.06)
           field.heightField[i] = onBead ? 1 : (brush - 0.5) * 0.04
         }
       }

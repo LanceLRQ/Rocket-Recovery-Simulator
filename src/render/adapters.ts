@@ -47,8 +47,8 @@ export function threeToQuat(q: THREE.Quaternion): Quat {
  *   threeZ = -north
  * （East × Up = -North，保证是合法的正交旋转而非镜像变换。）
  */
-export function enuToThreeVector3(enu: Vec3): THREE.Vector3 {
-  return new THREE.Vector3(enu.x, enu.z, -enu.y)
+export function enuToThreeVector3(enu: Vec3, out = new THREE.Vector3()): THREE.Vector3 {
+  return out.set(enu.x, enu.z, -enu.y)
 }
 
 export function threeToEnuVector3(v: THREE.Vector3): Vec3 {

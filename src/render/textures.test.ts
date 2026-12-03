@@ -7,6 +7,7 @@ import {
   hazardStripeTextures,
   paintedMetalTextures,
   rustySteelTextures,
+  stainlessSteelTextures,
   steelDeckTextures,
   tileableFbm,
   tileableNoiseTexture,
@@ -127,6 +128,14 @@ describe('表面特征确实画进了像素', () => {
     expect(rowMean(t.map, seamRow)).toBeLessThan(rowMean(t.map, panelRow) - 10)
     // roughnessMap 读 G 通道
     expect(rowMean(t.roughnessMap, seamRow, 1)).toBeGreaterThan(rowMean(t.roughnessMap, panelRow, 1) + 10)
+  })
+
+  it('飞船和超重的不锈钢板粗糙度约为 0.5，焊缝仍比板面粗糙', () => {
+    const steel = stainlessSteelTextures({ width: 64, height: 128, rings: 4, seamColumns: 0 })
+    const panel = rowMean(steel.roughnessMap, 16, 1) / 255
+    expect(panel).toBeGreaterThan(0.45)
+    expect(panel).toBeLessThan(0.55)
+    expect(rowMean(steel.roughnessMap, 32, 1) / 255).toBeGreaterThan(panel + 0.15)
   })
 
   it('喷漆金属：焊缝两侧法线朝相反方向倾斜（凹槽），远离焊缝处近乎朝外', () => {

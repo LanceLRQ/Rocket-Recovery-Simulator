@@ -4,7 +4,7 @@
  * 色调映射与输出色彩空间都在 OutputPass 里做：它读取 `renderer.toneMapping` /
  * `renderer.outputColorSpace`（scene.ts 设定）。场景本身渲染进半浮点渲染目标，
  * three 对非屏幕目标自动跳过材质内的色调映射与编码，所以中间结果全程是线性
- * HDR——Bloom 阈值 1.0 才有物理含义（docs/12 §3 HDR 约定）。
+ * HDR，Bloom 按色调映射前的亮度筛选（docs/12 §3 HDR 约定）。
  *
  * 分屏（SPLIT）时每个视口独占一套 composer，尺寸按视口自己的宽高配，最后一步
  * 才写回屏幕，并用 viewport + scissor 把输出（以及 three 渲染前的自动清屏）
@@ -21,9 +21,9 @@ import { CopyShader } from 'three/examples/jsm/shaders/CopyShader.js'
 import type { Viewport } from './cameras'
 import type { RenderQuality } from './scene'
 
-/** Bloom 亮度阈值（线性 HDR）：只有尾焰、灯头、太阳盘等 > 1 的像素才发光。 */
-export const BLOOM_THRESHOLD = 1.0
-export const BLOOM_STRENGTH = 0.6
+/** Bloom 亮度阈值（线性 HDR），让辉光集中在尾焰、等离子体、太阳盘和夜间灯头。 */
+export const BLOOM_THRESHOLD = 1.25
+export const BLOOM_STRENGTH = 0.35
 /**
  * 0.5 时最粗几级 mip 的权重太大：海面耀斑这类大面积 HDR 区域会在半个画面上铺一层
  * 白纱（上升段追踪实机截图）。0.3 让辉光收在光源周围，尾焰、灯头的光晕仍在。

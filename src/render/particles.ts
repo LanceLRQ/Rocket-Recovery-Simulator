@@ -116,7 +116,7 @@ void main() {
   vec2 p = vUv - 0.5;
   // 团状外形：径向衰减被噪声揉出不规则的边缘
   float n = texture2D(uNoise, vUv * 0.6 + vSeed).g;
-  float puff = smoothstep(0.5, 0.12, length(p) + (n - 0.5) * 0.28);
+  float puff = 1.0 - smoothstep(0.12, 0.5, length(p) + (n - 0.5) * 0.28);
   // 伪光照：上半边亮、下半边暗，配合噪声给出体积感
   float shade = 0.72 + 0.35 * vUv.y + 0.25 * (n - 0.5);
   float alpha = puff * vColor.a;
@@ -151,6 +151,9 @@ export class ParticleSystem {
   private readonly buoyancy = new Float32Array(MAX_PARTICLES)
   private readonly drag = new Float32Array(MAX_PARTICLES)
   private readonly spinRate = new Float32Array(MAX_PARTICLES)
+  private readonly followsRocket = new Uint8Array(MAX_PARTICLES)
+  private readonly rcsRight = new THREE.Vector3()
+  private readonly rcsUp = new THREE.Vector3()
   private count = 0
 
   private random = createRandom(0x5eed)
@@ -220,7 +223,7 @@ export class ParticleSystem {
     const glow = this.material.uniforms.uGlowPosition!.value as THREE.Vector3
     glow.copy(context.rocketBase)
     this.material.uniforms.uGlowStrength!.value = context.enginesFiring > 0 ? 0.9 * context.throttle : 0
-    this.upload()
+    this.upload(context.rocketBase)
   }
 
   // ------------------------------------------------------------
@@ -334,35 +337,45 @@ export class ParticleSystem {
       })
     }
 
-    // RCS 冷气：喷口处短促白雾，沿喷口朝外方向喷出
+    // 短命冷气羽流以箭底为平移基准，高速飞行时仍从喷口连成锥形。
     if (c.rcsFiring) {
+      const thin = THREE.MathUtils.clamp(c.altitude / 45_000, 0, 1)
       c.rcsNozzles.forEach((nozzle, k) => {
-        this.emit(`rcs${k}`, 45, c.dt, () => {
-          const speed = 25 + this.random() * 15
+        const { direction, position } = nozzle
+        const right = this.rcsRight.set(0, 1, 0)
+        if (Math.abs(direction.y) > 0.9) right.set(1, 0, 0)
+        right.cross(direction).normalize()
+        const up = this.rcsUp.crossVectors(direction, right)
+        this.emit(`rcs${k}`, 150, c.dt, () => {
+          const speed = 26 + this.random() * 12
+          const angle = this.random() * Math.PI * 2
+          const spread = Math.sqrt(this.random()) * speed * (0.08 + thin * 0.1)
+          const lateral = Math.cos(angle) * spread
+          const vertical = Math.sin(angle) * spread
           return {
-            x: nozzle.position.x,
-            y: nozzle.position.y,
-            z: nozzle.position.z,
-            vx: nozzle.direction.x * speed + (this.random() - 0.5) * 4,
-            vy: nozzle.direction.y * speed + (this.random() - 0.5) * 4,
-            vz: nozzle.direction.z * speed + (this.random() - 0.5) * 4,
-            life: 0.6 + this.random() * 0.4,
-            startSize: 0.5,
-            endSize: 4,
+            x: position.x - c.rocketBase.x,
+            y: position.y - c.rocketBase.y,
+            z: position.z - c.rocketBase.z,
+            vx: direction.x * speed + right.x * lateral + up.x * vertical,
+            vy: direction.y * speed + right.y * lateral + up.y * vertical,
+            vz: direction.z * speed + right.z * lateral + up.z * vertical,
+            life: 0.52 + this.random() * 0.28,
+            startSize: 1.35,
+            endSize: 4.2 + thin * 4,
             r: 0.95,
             g: 0.97,
             b: 1,
-            alpha: 0.55,
+            alpha: 0.14 - thin * 0.035,
             buoyancy: 0,
-            drag: 2.5,
+            drag: 2.5 - thin * 0.9,
           }
-        })
+        }, true)
       })
     }
   }
 
   /** 按速率 × dt 生成；小数部分累加到下一帧。池满时丢弃新粒子（老粒子先走完）。 */
-  private emit(key: string, ratePerSecond: number, dt: number, make: () => Emission): void {
+  private emit(key: string, ratePerSecond: number, dt: number, make: () => Emission, followsRocket = false): void {
     const total = (this.carry.get(key) ?? 0) + ratePerSecond * dt
     const n = Math.floor(total)
     this.carry.set(key, total - n)
@@ -385,6 +398,7 @@ export class ParticleSystem {
       this.alpha0[i] = e.alpha
       this.buoyancy[i] = e.buoyancy
       this.drag[i] = e.drag
+      this.followsRocket[i] = Number(followsRocket)
       this.spinRate[i] = (this.random() - 0.5) * 0.6
       this.spin.setXY(i, this.random() * Math.PI * 2, this.random())
     }
@@ -430,18 +444,26 @@ export class ParticleSystem {
     this.alpha0[i] = this.alpha0[last]!
     this.buoyancy[i] = this.buoyancy[last]!
     this.drag[i] = this.drag[last]!
+    this.followsRocket[i] = this.followsRocket[last]!
     this.spinRate[i] = this.spinRate[last]!
     this.spin.setXY(i, this.spin.getX(last), this.spin.getY(last))
   }
 
-  private upload(): void {
+  private upload(rocketBase: THREE.Vector3): void {
     for (let i = 0; i < this.count; i++) {
       const t = this.age[i]! / this.life[i]!
       // 尺寸先快后慢地长大（膨胀的烟团），透明度淡入后线性淡出
       const grow = 1 - (1 - t) * (1 - t)
       const size = this.size0[i]! + (this.size1[i]! - this.size0[i]!) * grow
       const fade = Math.min(1, t * 8) * (1 - t)
-      this.positionSize.setXYZW(i, this.px[i]!, this.py[i]!, this.pz[i]!, size)
+      const followsRocket = this.followsRocket[i]!
+      this.positionSize.setXYZW(
+        i,
+        this.px[i]! + followsRocket * rocketBase.x,
+        this.py[i]! + followsRocket * rocketBase.y,
+        this.pz[i]! + followsRocket * rocketBase.z,
+        size,
+      )
       this.colorAlpha.setXYZW(i, this.color[i * 3]!, this.color[i * 3 + 1]!, this.color[i * 3 + 2]!, this.alpha0[i]! * fade)
     }
     this.geometry.instanceCount = this.count

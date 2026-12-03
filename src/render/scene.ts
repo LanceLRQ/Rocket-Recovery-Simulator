@@ -29,21 +29,10 @@ export function setSunShadowForAltitude(sun: THREE.DirectionalLight, altitude: n
 export const TONE_MAPPING: THREE.ToneMapping = THREE.AgXToneMapping
 
 
-/**
- * 太阳光强与曝光。实机像素采样整定：太阳 3.2 / 曝光 1.0 时 AgX 下受光混凝土只有
- * (127,133,145)，整体灰暗；太阳 4.5、曝光 1.3 后受光面回到中灰偏亮，白色储罐
- * 不过曝（~195），天空也不被推白。
- */
-const SUN_INTENSITY = 4.5
-const TONE_MAPPING_EXPOSURE = 1.3
-
-/**
- * 环境光照强度（scene.environmentIntensity）。太阳 4.5 照在 29° 高度角下，水平面
- * 直射分量约 4.5 × sin29° / π ≈ 0.7；环境天空平均辐亮度线性 ~0.25，取 0.7 后天光
- * 约占总照度两成——晴天天空散射光占地面总照度 15~30% 的中段，阴影里能看清结构，
- * 又保住阴影与受光面约 1:3 的反差。
- */
-const ENVIRONMENT_INTENSITY = 0.7
+/** 降低直射峰值与 AgX 曝光，略抬天光以保留阴影里的结构。 */
+export const SUN_INTENSITY = 3.3
+export const TONE_MAPPING_EXPOSURE = 1.12
+export const ENVIRONMENT_INTENSITY = 0.8
 
 /**
  * 环境天空的去饱和比例。天顶色转线性后是 (0.07, 0.21, 0.69)——几乎纯蓝，直接当

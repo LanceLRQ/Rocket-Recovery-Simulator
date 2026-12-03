@@ -383,6 +383,33 @@ describe('WorldScenery 场景几何', () => {
     expect(fakeShader.uniforms.uSeaSwellFrequency?.value).toBeCloseTo(SEA_SWELL_FREQUENCY, 12)
   })
 
+  it('沿岸水面和驳船海面压缩直射高光，干地沿用原有高光', () => {
+    const world = new WorldScenery(asdsConfig())
+    for (const name of ['land-patch', 'sea-surface']) {
+      const mesh = world.object.getObjectByName(name) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>
+      const shader = { ...THREE.ShaderLib.standard, uniforms: {} }
+      mesh.material.onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
+      const specularKnee = shader.fragmentShader.match(/#include <lights_fragment_end>\s+reflectedLight\.directSpecular = ([^;]+);/)?.[1] ?? ''
+      expect(specularKnee).toContain('reflectedLight.directSpecular / (1.0 + reflectedLight.directSpecular / 0.65)')
+      if (name === 'land-patch') expect(specularKnee).toContain(', reflectedLight.directSpecular, landPatchLandness)')
+    }
+    world.dispose()
+  })
+
+  it('镜头净空参考 ASDS 发射场、驳船甲板及周围海面的实际高度', () => {
+    const shipElevation = 2
+    const shipSite = { ...SITES.droneShip, elevation: shipElevation }
+    const world = new WorldScenery(asdsConfig(shipSite))
+    const pad = launchPadWorldPosition('ASDS', shipSite)
+    expect(world.surfaceHeightAt(pad.x, pad.z)).toBeCloseTo(pad.y, 5)
+    const outward = 1 + 1_250 / Math.hypot(pad.x, pad.z)
+    expect(world.surfaceHeightAt(pad.x * outward, pad.z * outward)).toBeCloseTo(pad.y + groundEnuZ(1_250, 0, 0), 5)
+    expect(world.surfaceHeightAt(0, 0)).toBe(-shipElevation)
+    expect(world.surfaceHeightAt(100, 0)).toBeCloseTo(-shipElevation - DRONE_SHIP_FREEBOARD_M + groundEnuZ(100, 0, 0), 5)
+    expect(world.surfaceHeightAt(20_000, 0)).toBeCloseTo(-shipElevation - DRONE_SHIP_FREEBOARD_M + groundEnuZ(20_000, 0, 0), 5)
+    world.dispose()
+  })
+
   // ============================================================
   // 驳船甲板顶面必须钉死在触地平面（返工：早前实现甲板顶面在 groundY+4，
   // 箭体脚底在 groundY，箭体落下来整个发动机段陷进甲板 4 m，见交付报告）。

@@ -8,7 +8,7 @@
 
 import * as THREE from 'three'
 import type { CatchMechanismState, GeodeticSite, RecoveryMode } from '@/types'
-import { EARTH, SITES, STARBASE_SITES } from '@/core/constants'
+import { EARTH, RECOVERY_GEOMETRY, SITES, STARBASE_SITES } from '@/core/constants'
 import { preciseGeodeticOffsetEnu, enuToThreeVector3, type PreciseGeodeticOffsetEnu } from './adapters'
 import { buildLaunchComplex } from './launchComplex'
 import { buildCoastMaskTexture, COAST_MASK_RANGE_M } from './coastline'
@@ -30,6 +30,10 @@ const EARTH_MESH_SINK_M = 20
 
 /** 地球球体直射高光的软上限（线性 HDR 渐近值），见 buildEarth。 */
 const EARTH_SPECULAR_KNEE = 0.8
+/** 近景浪尖的直射峰值，给漫反射和环境反射留出 Bloom 阈值以下的余量。 */
+const OCEAN_SPECULAR_KNEE = 0.65
+const OCEAN_DIRECT_SPECULAR_GLSL =
+  `reflectedLight.directSpecular / (1.0 + reflectedLight.directSpecular / ${OCEAN_SPECULAR_KNEE})`
 
 /** 陆地色块倾斜项的平滑开启区间（到色块圆心的距离），见 buildLandPatchGeometry。 */
 const TILT_BLEND_START_M = 2_000
@@ -140,9 +144,18 @@ export interface WorldSceneryConfig {
   site?: RenderSite
 }
 
+interface LandPatchSurface {
+  center: THREE.Vector3
+  siteElevationM: number
+  launchDistanceM: number
+  tiltBlend: boolean
+}
+
 export class WorldScenery {
   readonly object = new THREE.Group()
   readonly earthCenterY: number
+  private readonly landPatch: LandPatchSurface
+  private seaLevelY: number | null = null
 
   private readonly disposables: Array<{
     geometry: THREE.BufferGeometry
@@ -161,6 +174,14 @@ export class WorldScenery {
     // 星舰基地的 ENU 原点在捕获面，地球与大气共用下移后的球心。
     const originAboveSea = config.site === 'STARBASE' ? targetSiteElevation(config) : 0
     this.earthCenterY = -EARTH.equatorialRadius - originAboveSea
+    const center = launchPadWorldPosition(config.recoveryMode, config.droneShipSite, config.site)
+    const launchDistanceM = Math.hypot(center.x, center.z)
+    this.landPatch = {
+      center,
+      siteElevationM: launchSite(config).elevation,
+      launchDistanceM,
+      tiltBlend: launchDistanceM < LAND_PATCH_RADIUS,
+    }
     this.buildEarth()
     this.buildLandPatch(config)
     if (config.site === 'STARBASE') {
@@ -169,6 +190,25 @@ export class WorldScenery {
     }
     this.buildLaunchPad(config)
     this.buildTargetSite(config)
+  }
+
+  /** 摄像机脚下的地表高度。近景色块沿用网格的曲率与场站高程。 */
+  surfaceHeightAt(x: number, z: number): number {
+    const distanceM = Math.hypot(x, z)
+    let asdsY = -Infinity
+    if (this.seaLevelY !== null && distanceM <= LAND_PATCH_RADIUS) {
+      const { deckLengthM, deckWidthM } = RECOVERY_GEOMETRY
+      const aboveDeck = Math.abs(x) <= deckLengthM / 2 && Math.abs(z) <= deckWidthM / 2
+      asdsY = aboveDeck ? this.seaLevelY + DRONE_SHIP_FREEBOARD_M : groundEnuZ(distanceM, this.seaLevelY, 0)
+    }
+    const { center } = this.landPatch
+    const landDistanceM = Math.hypot(x - center.x, z - center.z)
+    if (landDistanceM <= LAND_PATCH_RADIUS) {
+      return Math.max(asdsY, landPatchHeightAt(this.landPatch, x, z, landDistanceM))
+    }
+    if (asdsY !== -Infinity) return asdsY
+    const radius = EARTH.equatorialRadius - EARTH_MESH_SINK_M
+    return distanceM <= radius ? this.earthCenterY + Math.sqrt((radius - distanceM) * (radius + distanceM)) : -Infinity
   }
 
   private track(geometry: THREE.BufferGeometry, material: THREE.Material, textures?: THREE.Texture[]): void {
@@ -191,8 +231,7 @@ export class WorldScenery {
     // 直射高光软上限 s/(1 + s/k)：朝太阳方向掠射看海时，GGX 耀斑是 Bloom 阈值的几十
     // 上百倍，这颗背景球上的耀斑一铺就是四分之一个画面，被 Bloom 晕成一整片白纱
     // （上升段追踪实机截图）。硬上限 min() 会把这一片削成一块平坦的灰白，软上限保住
-    // 由中心向外渐暗的耀斑形状、整体压在阈值以下。近景海面（陆地色块、驳船海面）
-    // 不受影响，浪尖碎光照旧。
+    // 由中心向外渐暗的耀斑形状、整体压在阈值以下。
     material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
       shader.uniforms.uEarthNight = this.earthNight
       shader.uniforms.uEarthCenterY = { value: this.earthCenterY }
@@ -272,7 +311,7 @@ export class WorldScenery {
             outgoingLight = mix(outgoingLight, uEarthSpaceColor + atmosphereLight(limb, ${SKY_MAX_LUMINANCE}, uEarthNight), limbWeight);
           }
           float surfaceLuminance = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
-          outgoingLight *= min(1.0, 0.95 / max(surfaceLuminance, 1e-4)); // 线性 HDR，低于 Bloom 阈值 1.0。
+          outgoingLight *= min(1.0, 0.95 / max(surfaceLuminance, 1e-4)); // 线性 HDR，低于 Bloom 阈值。
           #include <opaque_fragment>
         `)
     }
@@ -309,18 +348,11 @@ export class WorldScenery {
    * 这三个锚点，跨大版本升级时需要重新核对。
    */
   private buildLandPatch(config: WorldSceneryConfig): void {
-    const offset = launchPadOffset(config)
-    // 圆心的精确世界 Y——不能用 groundEnuZ(到原点距离,…) 反推（ASDS 下发射场
-    // 色块圆心离 ENU 原点 ~580 km，那条路径的二阶近似误差达 34.6 m，见
-    // buildLandPatchGeometry 与 groundEnuZ 的注释）。
-    const centerY = launchPadWorldPosition(config.recoveryMode, config.droneShipSite, config.site).y
-    // 回收目标点（ENU 原点）落在色块内（RTLS）时，色块远端必须贴合目标点切平面
-    // 下的真实球面，见 buildLandPatchGeometry 的 tiltBlend 说明。
-    const targetInsidePatch = Math.hypot(offset.x, offset.z) < LAND_PATCH_RADIUS
-    const geometry = buildLandPatchGeometry(offset, centerY, launchSite(config).elevation, targetInsidePatch)
+    const { center } = this.landPatch
+    const geometry = buildLandPatchGeometry(this.landPatch)
     const coastMask = buildCoastMaskTexture(
       targetSite(config),
-      new THREE.Vector2(offset.x, offset.z),
+      new THREE.Vector2(center.x, center.z),
       LAND_PATCH_RADIUS,
       config.site === 'STARBASE' ? 'BOCA_CHICA' : 'CAPE_CANAVERAL',
     )
@@ -328,7 +360,7 @@ export class WorldScenery {
 
     material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
       Object.assign(shader.uniforms, CLOUD_UNIFORMS)
-      shader.uniforms.uLandPatchCenter = { value: new THREE.Vector2(offset.x, offset.z) }
+      shader.uniforms.uLandPatchCenter = { value: new THREE.Vector2(center.x, center.z) }
       shader.uniforms.uLandPatchRadius = { value: LAND_PATCH_RADIUS }
       shader.uniforms.uCoastMask = { value: coastMask }
       shader.uniforms.uCoastMaskHalfSize = { value: LAND_PATCH_RADIUS }
@@ -340,7 +372,7 @@ export class WorldScenery {
       // 逐像素法线的曲率中心：色块圆心正下方一个地球半径（圆心附近地面"局部水平"
       // 的口径，与箭体在发射台上竖直绘制一致）。RTLS 远端真实球面与之相差 0.13°，
       // 法线上不可辨。
-      shader.uniforms.uCurvatureCenter = { value: new THREE.Vector3(offset.x, centerY - EARTH.equatorialRadius, offset.z) }
+      shader.uniforms.uCurvatureCenter = { value: new THREE.Vector3(center.x, center.y - EARTH.equatorialRadius, center.z) }
       shader.uniforms.uOceanTime = this.oceanTime
       shader.uniforms.uFineFrequency = { value: LAND_TEXTURE_FINE_FREQUENCY }
       shader.uniforms.uMidFrequency = { value: LAND_TEXTURE_MID_FREQUENCY }
@@ -449,10 +481,16 @@ export class WorldScenery {
    * 逐像素叠加两个尺度的噪声（细碎涟漪 + 大尺度涌浪），做出可辨的明暗变化。
    */
   private buildSeaPatch(targetElevationM: number): void {
-    const geometry = buildLandPatchGeometry(new THREE.Vector3(0, 0, 0), -targetElevationM, 0, false)
+    const geometry = buildLandPatchGeometry({
+      center: new THREE.Vector3(0, -targetElevationM, 0),
+      siteElevationM: 0,
+      launchDistanceM: 0,
+      tiltBlend: false,
+    })
     // 粗糙度由着色器按距离给（ocean.ts），这里的标量只是占位
     const material = new THREE.MeshStandardMaterial({ roughness: 0.1, metalness: 0 })
     const seaLevelY = -targetElevationM - DRONE_SHIP_FREEBOARD_M
+    this.seaLevelY = seaLevelY
 
     material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
       Object.assign(shader.uniforms, CLOUD_UNIFORMS)
@@ -645,18 +683,9 @@ export function simGroundElevation(
 }
 
 /**
- * @param center   色块圆心的场景水平坐标（x/z），到 ENU 原点可以任意远（ASDS
- *   下发射场色块的圆心离原点 ~580 km）。
- * @param centerY  圆心的**精确**世界 Y——必须来自 ECEF 精确解（如
- *   `launchPadWorldPosition(...).y` 或着陆区/驳船的 `-targetElevationM`），
- *   不能用 `groundEnuZ(到原点距离, …)` 反推，理由见 `groundEnuZ` 的函数注释
- *   与本次交付报告（缺陷 5：ASDS 下发射台圆盘被这条路径的 34.6 m 误差整个
- *   埋进地里）。
- * @param siteElevationM 圆心处的名义海拔，用于 `simGroundElevation` 的岸线
- *   海拔渐变（圆心→ENU 原点方向上，从 `siteElevationM` 线性过渡到 0）。
- * @param tiltBlend 色块远端是否过渡到"目标点切平面下的真实球面"。
+ * 圆心的世界 Y 取精确坐标。二阶曲率近似只用于圆心周围 30 km。
  *
- * `centerY + groundEnuZ(到圆心的局部距离, …)` 求的是**圆心处切平面**里的曲率下沉，
+ * `center.y + groundEnuZ(到圆心的局部距离, …)` 求的是**圆心处切平面**里的曲率下沉，
  * 而场景坐标系是**回收目标点（ENU 原点）处**的切平面，两者之间差一个线性倾斜项
  * `−(P−C)·C / R`（二阶展开 −|P|²/2R 与 −|C|²/2R − |P−C|²/2R 之差）。只用局部下沉
  * 时，RTLS 色块在着陆区一侧比真实地面低 34.6 m（着陆区周围根本没有陆地，露出的
@@ -669,40 +698,26 @@ export function simGroundElevation(
  * 只有目标点落在色块内（RTLS）时才开——ASDS 的目标点远在色块外，色块只服务
  * 发射场一带，保持局部水平即可。
  */
-function buildLandPatchGeometry(
-  center: THREE.Vector3,
-  centerY: number,
-  siteElevationM: number,
-  tiltBlend: boolean,
-): THREE.BufferGeometry {
+function landPatchHeightAt(patch: LandPatchSurface, x: number, z: number, localDistanceM: number): number {
+  const { center, siteElevationM, launchDistanceM, tiltBlend } = patch
+  const elevation = simGroundElevation(Math.hypot(x, z), launchDistanceM, siteElevationM)
+  let y = center.y + groundEnuZ(localDistanceM, elevation, siteElevationM)
+  if (tiltBlend) {
+    const t = THREE.MathUtils.clamp((localDistanceM - TILT_BLEND_START_M) / (TILT_BLEND_END_M - TILT_BLEND_START_M), 0, 1)
+    const weight = t * t * (3 - 2 * t)
+    y -= (weight * ((x - center.x) * center.x + (z - center.z) * center.z)) / EARTH.equatorialRadius
+  }
+  return y
+}
+
+function buildLandPatchGeometry(patch: LandPatchSurface): THREE.BufferGeometry {
+  const { center } = patch
   const positions: number[] = []
   const indices: number[] = []
 
-  const launchDistanceM = Math.hypot(center.x, center.z)
-
   const pushVertex = (worldX: number, worldZ: number): void => {
-    // distanceM：到 ENU 原点的距离，只用于 simGroundElevation 的线性海拔
-    // 渐变——线性插值不会被距离放大误差，在 ASDS 尺度上依然准确。
-    const distanceM = Math.hypot(worldX, worldZ)
-    const elevation = simGroundElevation(distanceM, launchDistanceM, siteElevationM)
-    // localDistanceM：到色块圆心（不是到 ENU 原点）的距离，色块半径
-    // LAND_PATCH_RADIUS=30 km 封顶，这才是 groundEnuZ 的 d²/(2R) 近似真正
-    // 成立的尺度。圆心本身（localDistanceM=0）精确落在 centerY；siteElevationM
-    // 在这里传两次（等价于只取曲率项），因为圆心本身的海拔差异已经通过
-    // centerY 精确给出，不需要 groundEnuZ 再算一遍。
-    // localDistanceM：到色块圆心（不是到 ENU 原点）的距离，色块半径
-    // LAND_PATCH_RADIUS=30 km 封顶，这才是 groundEnuZ 的 d²/(2R) 近似真正
-    // 成立的尺度。圆心本身（localDistanceM=0）精确落在 centerY；siteElevationM
-    // 在这里传两次（等价于只取曲率项），因为圆心本身的海拔差异已经通过
-    // centerY 精确给出，不需要 groundEnuZ 再算一遍。
     const localDistanceM = Math.hypot(worldX - center.x, worldZ - center.z)
-    let y = centerY + groundEnuZ(localDistanceM, elevation, siteElevationM)
-    if (tiltBlend) {
-      const t = Math.min(1, Math.max(0, (localDistanceM - TILT_BLEND_START_M) / (TILT_BLEND_END_M - TILT_BLEND_START_M)))
-      const weight = t * t * (3 - 2 * t)
-      y -= (weight * ((worldX - center.x) * center.x + (worldZ - center.z) * center.z)) / EARTH.equatorialRadius
-    }
-    positions.push(worldX, y, worldZ)
+    positions.push(worldX, landPatchHeightAt(patch, worldX, worldZ, localDistanceM), worldZ)
   }
 
   // index 0：圆心
@@ -1029,8 +1044,7 @@ vec3 landPatchSurfaceColor(vec2 worldXZ) {
 
 /**
  * 把上面两段 GLSL 注入 MeshStandardMaterial 的内置着色器模板，替换掉
- * `diffuseColor`，其余 PBR 光照（roughness/normal/direct+indirect lighting）
- * 仍走 three 内置管线不受影响。
+ * `diffuseColor`、粗糙度和法线，并按水域覆盖率压缩 three 算出的直射高光。
  *
  * 导出仅为让单测能独立验证「真的执行了注入」而不是重新实现一遍字符串替换
  * （与 sky.ts 导出 SKY_FRAGMENT_SHADER 供守卫测试同一个目的）。
@@ -1066,6 +1080,11 @@ export function injectLandPatchShaderCode(shader: { vertexShader: string; fragme
     .replace(
       '#include <normal_fragment_begin>',
       `#include <normal_fragment_begin>\n${oceanNormalChunk('vLandWorldPosition', 'uCurvatureCenter', '1.0 - landPatchLandness')}`,
+    )
+    .replace(
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>
+       reflectedLight.directSpecular = mix(${OCEAN_DIRECT_SPECULAR_GLSL}, reflectedLight.directSpecular, landPatchLandness);`,
     )
 }
 
@@ -1165,5 +1184,10 @@ export function injectSeaPatchShaderCode(shader: { vertexShader: string; fragmen
     .replace(
       '#include <normal_fragment_begin>',
       `#include <normal_fragment_begin>\n${oceanNormalChunk('vSeaWorldPosition', 'uSeaCurvatureCenter', '1.0 - seaFoam * 0.7')}`,
+    )
+    .replace(
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>
+       reflectedLight.directSpecular = ${OCEAN_DIRECT_SPECULAR_GLSL};`,
     )
 }

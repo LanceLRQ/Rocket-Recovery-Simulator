@@ -4,6 +4,16 @@ import type { ActuatorState, DerivedState, VehicleState } from '@/types'
 import { RocketModel, heatingLevel } from './rocket'
 import { enuToThreeVector3 } from './adapters'
 
+it('一级箭体、二级贮箱、整流罩共用低反光清漆参数', () => {
+  const rocket = new RocketModel()
+  for (const name of ['stage1-body', 'stage2-tank', 'fairing']) {
+    const mesh = rocket.object.getObjectByName(name) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>
+    expect(mesh.material.clearcoat).toBeCloseTo(0.16)
+    expect(mesh.material.clearcoatRoughness).toBeCloseTo(0.52)
+  }
+  rocket.dispose()
+})
+
 // STAGE1_LENGTH [docs/01]，与 rocket.ts 内部常量保持一致，测试独立复制一份避免
 // import 私有常量。
 const STAGE1_LENGTH = 42.6

@@ -71,6 +71,56 @@ describe('ParticleSystem', () => {
     expect(system.liveCount).toBe(0)
   })
 
+  it('RCS 每帧生成重叠的低透明度羽流，高空尾端更宽', () => {
+    const run = (altitude: number) => {
+      const system = new ParticleSystem()
+      const context = liftoffContext({
+        phase: 'COAST',
+        dt: 1 / 60,
+        enginesFiring: 0,
+        altitude,
+        rcsFiring: true,
+        rcsNozzles: [{ position: new THREE.Vector3(0, 10, 0), direction: new THREE.Vector3(1, 0, 0) }],
+      })
+      for (let i = 0; i < 24; i++) system.update(context)
+      return system
+    }
+    const low = run(0)
+    const high = run(80_000)
+    const near = positions(low)
+    const far = positions(high)
+    expect(low.liveCount).toBeGreaterThanOrEqual(56)
+    expect(high.liveCount).toBe(low.liveCount)
+    const alpha = high.object.geometry.getAttribute('iColorAlpha')
+    for (let i = 0; i < low.liveCount; i++) {
+      expect(near[4 * i]).toBeGreaterThan(0)
+      expect(near[4 * i + 3]).toBeGreaterThan(1.2)
+      expect(alpha.getW(i)).toBeLessThan(0.15)
+    }
+    expect(far[3]).toBeGreaterThan(near[3]! + 2)
+    expect(Math.hypot(far[1]! - 10, far[2]!)).toBeGreaterThan(Math.hypot(near[1]! - 10, near[2]!))
+    low.dispose()
+    high.dispose()
+  })
+
+  it('高速平移时 RCS 短羽流仍接在喷口附近，关阀后消散', () => {
+    const system = new ParticleSystem()
+    const nozzle = { position: new THREE.Vector3(0, 11, 0), direction: new THREE.Vector3(1, 0, 0) }
+    const context = liftoffContext({ phase: 'COAST', dt: 1 / 60, enginesFiring: 0, altitude: 80_000, rcsFiring: true, rcsNozzles: [nozzle] })
+    for (let i = 0; i < 30; i++) {
+      context.rocketBase.z -= 120
+      nozzle.position.z = context.rocketBase.z
+      system.update(context)
+    }
+    const p = positions(system)
+    expect(system.liveCount).toBeGreaterThan(0)
+    for (let i = 0; i < system.liveCount; i++) expect(Math.abs(p[4 * i + 2]! - nozzle.position.z)).toBeLessThan(4)
+    context.rcsFiring = false
+    for (let i = 0; i < 60; i++) system.update(context)
+    expect(system.liveCount).toBe(0)
+    system.dispose()
+  })
+
   it('着陆扬尘只在箭底离着陆面 60 m 内出现，且贴着着陆面生成', () => {
     const landing = (height: number): ParticleContext =>
       liftoffContext({
@@ -94,8 +144,16 @@ describe('ParticleSystem', () => {
 
   it('长时间连续发射也不超过池上限', () => {
     const system = new ParticleSystem()
-    for (let k = 0; k < 600; k++) system.update(liftoffContext({ dt: 0.25 }))
-    expect(system.liveCount).toBeLessThanOrEqual(MAX_PARTICLES)
+    const context = liftoffContext({
+      dt: 0.25,
+      rcsFiring: true,
+      rcsNozzles: Array.from({ length: 4 }, () => ({ position: new THREE.Vector3(0, 10, 0), direction: new THREE.Vector3(1, 0, 0) })),
+    })
+    for (let k = 0; k < 600; k++) {
+      system.update(context)
+      expect(system.object.geometry.instanceCount).toBe(system.liveCount)
+      expect(system.liveCount).toBeLessThanOrEqual(MAX_PARTICLES)
+    }
   })
 
   it('reset() 清空全部粒子并重新播种（重置后的输出与新建的系统相同）', () => {

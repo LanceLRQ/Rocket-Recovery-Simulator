@@ -6,6 +6,7 @@ import * as THREE from 'three'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import {
+  BLOOM_STRENGTH,
   BLOOM_THRESHOLD,
   MSAA_SAMPLES,
   MultisampleRenderPass,
@@ -55,7 +56,7 @@ function allTargets(vc: ViewportComposer): THREE.WebGLRenderTarget[] {
 }
 
 describe('ViewportComposer', () => {
-  it('pass 链：MSAA 场景 → Bloom（阈值 1.0）→ OutputPass；场景目标半浮点 + 4× MSAA', () => {
+  it('pass 链：MSAA 场景 → Bloom → OutputPass，Bloom 仅接收更亮的 HDR 像素', () => {
     const { renderer } = stubRenderer()
     const vc = new ViewportComposer(renderer, new THREE.Scene(), 640, 360)
     const passes = vc.composer.passes
@@ -64,7 +65,9 @@ describe('ViewportComposer', () => {
     expect(passes[1]).toBeInstanceOf(UnrealBloomPass)
     expect(passes[2]).toBeInstanceOf(OutputPass)
     expect((passes[1] as UnrealBloomPass).threshold).toBe(BLOOM_THRESHOLD)
-    expect(BLOOM_THRESHOLD).toBe(1.0)
+    expect(BLOOM_THRESHOLD).toBe(1.25)
+    expect((passes[1] as UnrealBloomPass).strength).toBe(BLOOM_STRENGTH)
+    expect(BLOOM_STRENGTH).toBe(0.35)
 
     expect(vc.scenePass.target.samples).toBe(MSAA_SAMPLES)
     expect(MSAA_SAMPLES).toBe(4)
