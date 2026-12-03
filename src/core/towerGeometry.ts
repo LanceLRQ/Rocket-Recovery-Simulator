@@ -10,10 +10,20 @@
  * - "沿臂方向"的偏差取 −y 为正，即背离塔面。
  */
 
-import { TOWER } from './constants'
+import { CATCH_SETTLE_STROKE_M, CATCH_SETTLE_TIME_S, TOWER } from './constants'
+import { clamp } from './math'
 
 /** ENU 高度（相对捕获面）换算成离地高度要加的量 (m)。 */
 export const CATCH_PLANE_HEIGHT = TOWER.catchPlaneHeight
+
+/** 捕获后的短行程缓冲：位移连续、下沉速度匀减至零。 */
+export function catchSettleMotion(elapsed: number): { drop: number; verticalSpeed: number } {
+  const remaining = 1 - clamp(elapsed / CATCH_SETTLE_TIME_S, 0, 1)
+  return {
+    drop: CATCH_SETTLE_STROKE_M * (1 - remaining ** 2),
+    verticalSpeed: (-2 * CATCH_SETTLE_STROKE_M / CATCH_SETTLE_TIME_S) * remaining,
+  }
+}
 
 /** 某一张开角下，夹臂内侧在箭体轴线处离轴线的距离 (m)，即半间隙。 */
 export function armInnerHalfGap(armOpenAngle: number): number {

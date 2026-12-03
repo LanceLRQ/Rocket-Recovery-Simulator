@@ -35,15 +35,17 @@ import {
   createGuidanceFrames,
   createInitialState,
   deriveState,
+  enuToEci,
   enuVectorToEci,
   makeDerivativeFn,
   siteEciPosition,
   siteEciVelocity,
 } from '@/physics'
 import { rk4Step, isStateFinite } from '@/core/integrator'
-import { G0, TIMING } from '@/core/constants'
+import { EARTH, G0, TIMING } from '@/core/constants'
 import { launchSiteFor, targetSiteFor } from '@/core/sites'
 import { V, Q } from '@/core/math'
+import { catchSettleMotion } from '@/core/towerGeometry'
 import { createGuidance, type Guidance, type GuidanceContext } from '@/guidance'
 import { CATCH_LANDING_DELTA_V, computeMecoPropellantBudget } from '@/guidance/ascent'
 import { shouldTriggerEntryBurn as triggerEntryBurn } from '@/guidance/entry'
@@ -63,7 +65,7 @@ import {
   type CatchState,
 } from './catch'
 
-/** 仿真停机原因。null 表示仍在运行。`CATCH` = 塔臂捕获后滑车已把箭体放到台面。 */
+/** 仿真停机原因。null 表示仍在运行。`CATCH` 表示滑车与箭体已在捕获位锁止停稳。 */
 export type StopReason = 'TOUCHDOWN' | 'CATCH' | 'FAILED' | 'NUMERICAL' | null
 
 export interface Simulation {
@@ -280,8 +282,6 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
 
   /** 塔臂捕获的机构与判决状态，其余任务为 null */
   let catchState: CatchState | null = null
-  /** 捕获那一刻的箭体姿态与水平偏差，钉位期间保持不变 */
-  let pinned: { q: VehicleState['q']; offsetEnu: Vec3 } | null = null
 
   const telemetry = createTelemetryStore()
 
@@ -386,6 +386,41 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     }
   }
 
+  function pinToCarriage(capture: CatchState): void {
+    const t = state.t
+    const height = pinnedBaseHeight(capture, vehicleSpec(cfg.vehicle))
+    // 两只承力垫须同时坐上导轨。夹臂约束闭合轴和姿态，沿臂方向保留接触位置。
+    const position = V.create(0, -capture.atCatch!.offsets.alongArm, height)
+    const r = enuToEci(position, targetSite, t)
+    const up = enuVectorToEci(V.create(0, 0, 1), targetSite, t)
+    const north = enuVectorToEci(V.create(0, 1, 0), targetSite, t)
+    const belly = Q.rotate(state.q, V.create(0, 0, 1))
+    const bellySign = V.dot(belly, north) >= 0 ? 1 : -1
+    const upright = Q.fromVectors(V.create(1, 0, 0), up)
+    const uprightBelly = Q.rotate(upright, V.create(0, 0, 1))
+    const lockedBelly = V.scale(north, bellySign)
+    const turn = Math.atan2(V.dot(up, V.cross(uprightBelly, lockedBelly)), V.dot(uprightBelly, lockedBelly))
+    const q = Q.multiply(Q.fromAxisAngle(up, turn), upright)
+    const spin = V.create(0, 0, EARTH.rotationRate)
+    const { verticalSpeed } = catchSettleMotion(capture.settleElapsed)
+    state = {
+      ...state,
+      r,
+      v: V.add(V.cross(spin, r), V.scale(up, verticalSpeed)),
+      q,
+      w: Q.rotateInverse(q, spin),
+    }
+    // 夹臂固连于塔架 ENU。直接用同一坐标给渲染，避免椭球当地垂线与塔轴的微小夹角。
+    derived = {
+      ...deriveState(state, actuator, cfg, targetSite),
+      terminalHeight: height,
+      enuPosition: position,
+      pitch: Math.PI / 2,
+      yaw: 0,
+      roll: bellySign === 1 ? 0 : Math.PI,
+    }
+  }
+
   /** 用当前 cfg 重建制导/控制算法实例，不触碰飞行状态——供在飞行中调参使用。 */
   function rebuildAlgorithms(): void {
     env = createEnvironmentModel(cfg)
@@ -432,7 +467,6 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     ignitionLatched = false
     padHoldReleased = cfg.vehicle === 'STARSHIP'
     catchState = cfg.recoveryMode === 'TOWER_CATCH' ? createCatchState(vehicleSpec(cfg.vehicle)) : null
-    pinned = null
 
     telemetry.reset()
 
@@ -515,30 +549,17 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       }
     }
 
-    // 塔臂捕获之后箭体钉在滑车上随之下放，同 padHold 只钉 r/v；姿态由夹臂约束，冻结
-    if (pinned !== null && catchState !== null) {
-      const spec = vehicleSpec(cfg.vehicle)
-      const level = { ...targetSite, elevation: targetSite.elevation + pinnedBaseHeight(catchState, spec) }
-      nextState = {
-        ...nextState,
-        r: V.add(siteEciPosition(level, nextState.t), enuVectorToEci(pinned.offsetEnu, level, nextState.t)),
-        v: siteEciVelocity(level, nextState.t),
-        q: pinned.q,
-        w: V.zero(),
-      }
-    }
-
     state = nextState
-
     const previousHeatFlux = derived.heatFlux ?? 0
     const previousHeatLoad = derived.heatLoad ?? 0
-    derived = deriveState(state, actuator, cfg, targetSite)
-    if (cfg.vehicle === 'STARSHIP') {
-      derived.heatLoad = previousHeatLoad + (previousHeatFlux + derived.heatFlux!) * 0.5 * TIMING.physicsDt
-    }
-
-    if (catchState !== null) {
+    const wasCaught = state.phase === 'CATCH'
+    if (wasCaught && catchState !== null) {
+      // 先推进滑车，再用同一时刻的高度约束箭体。
       updateCatch(catchState, vehicleSpec(cfg.vehicle), state, derived, TIMING.physicsDt)
+      pinToCarriage(catchState)
+    } else {
+      derived = deriveState(state, actuator, cfg, targetSite)
+      if (catchState !== null) updateCatch(catchState, vehicleSpec(cfg.vehicle), state, derived, TIMING.physicsDt)
     }
 
     const result = stateMachine.update(state, derived)
@@ -547,14 +568,21 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     }
     for (const event of result.events) telemetry.pushEvent(event)
 
+    if (!wasCaught && state.phase === 'CATCH' && catchState !== null) {
+      // 事件和判决已保存接触前状态，本步渲染立即与导轨贴合。
+      pinToCarriage(catchState)
+      command = guidance.compute(state, derived)
+      actuatorCmd = controller.compute(state, derived, command, actuator)
+    }
+    if (cfg.vehicle === 'STARSHIP') {
+      derived.heatLoad = previousHeatLoad + (previousHeatFlux + derived.heatFlux!) * 0.5 * TIMING.physicsDt
+    }
+
     if (tick % TELEMETRY_STEP_INTERVAL === 0) {
       telemetry.record({ t: state.t, state, derived, actuator, debug: command.debug })
     }
 
     if (state.phase === 'CATCH' && catchState !== null) {
-      if (pinned === null) {
-        pinned = { q: state.q, offsetEnu: V.create(derived.enuPosition.x, derived.enuPosition.y, 0) }
-      }
       if (loweringComplete(catchState, vehicleSpec(cfg.vehicle))) {
         outcome = buildOutcome()
         stopReason = 'CATCH'

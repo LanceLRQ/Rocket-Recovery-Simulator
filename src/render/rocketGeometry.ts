@@ -8,6 +8,37 @@
 
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { TOWER } from '@/core/constants'
+import { mergeAll } from './structureGeometry'
+
+/** 两侧捕获凸耳共用一张网格。局部 y=0 为平底承力面，由调用方放到销高。 */
+export function catchHardpointGeometry(baseRadius: number, topRadius: number, height: number): THREE.BufferGeometry {
+  const inner = TOWER.armClosedGap / 2
+  const outer = inner + TOWER.catchRailWidth
+  const extrude = (outline: [number, number][], depth: number) => {
+    const shape = new THREE.Shape(outline.map(([x, y]) => new THREE.Vector2(x, y)))
+    return new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false }).translate(0, 0, -depth / 2)
+  }
+
+  // 斜撑从凸耳背部上收至翼根下方，按上下端的箭体半径收形，内缘嵌入蒙皮。
+  const gusset = extrude([
+    [baseRadius - 0.18, 0.06],
+    [baseRadius + 0.28, 0.06],
+    [topRadius + 0.16, height],
+    [topRadius - 0.18, height],
+  ], 1.35)
+  // 外端倒角，底部台阶形成与导轨等宽的平面接触垫。
+  const lug = extrude([
+    [baseRadius - 0.14, 0.16],
+    [inner, 0.16],
+    [inner, 0],
+    [outer, 0],
+    [outer, 0.38],
+    [outer - 0.16, 0.54],
+    [baseRadius - 0.14, 0.54],
+  ], 1)
+  return mergeAll([gusset, lug, gusset.clone().rotateY(Math.PI), lug.clone().rotateY(Math.PI)])
+}
 
 // ============================================================
 // 回转体

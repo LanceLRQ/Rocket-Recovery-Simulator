@@ -451,7 +451,7 @@ function touchdownGroundY(
   droneShipSite: GeodeticSite | null,
   setup: RenderSetup,
 ): number {
-  // 星舰基地的回收面是发射台台面（捕获失败落下、捕获后下放都落在这里）
+  // 星舰基地的发射台台面是捕获失败后的接触面。
   if (setup.site === 'STARBASE') return launchPadWorldPosition(recoveryMode, droneShipSite, 'STARBASE').y + TOWER.mountTopHeight
   const site = recoveryMode === 'RTLS' ? SITES.landingZone : (droneShipSite ?? SITES.droneShip)
   return -site.elevation

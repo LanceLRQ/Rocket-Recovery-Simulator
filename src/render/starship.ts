@@ -13,8 +13,9 @@
 
 import * as THREE from 'three'
 import type { ActuatorState, DerivedState, EngineCount, VehicleState } from '@/types'
+import { SHIP_CATCH_PIN_HEIGHT } from '@/core/constants'
 import { attitudeToThreeQuaternion, enuToThreeVector3 } from './adapters'
-import { bellNozzleGeometry, heatShieldGeometry } from './rocketGeometry'
+import { bellNozzleGeometry, catchHardpointGeometry, heatShieldGeometry } from './rocketGeometry'
 import { mergeAll } from './structureGeometry'
 import { hexTileTextures, stainlessSteelTextures, type SurfaceTextures } from './textures'
 import type { PlumeProfile, VehicleModel } from './vehicleModel'
@@ -24,10 +25,7 @@ export const SHIP_RADIUS = 4.5 // [docs/13 §3.3] 直径 9 m
 /** 圆柱段顶端；其上是 12.5 m 的卵形鼻锥 */
 const BARREL_TOP = 39.5
 const NOSE_TIP_RADIUS = 0.45
-/** 捕获销：底面在箭底以上 42 m（docs/13 §3.4），沿 ±X 伸出 */
-export const SHIP_CATCH_PIN_HEIGHT = 42
-const CATCH_PIN_RADIUS = 0.35
-const CATCH_PIN_LENGTH = 1.1
+export { SHIP_CATCH_PIN_HEIGHT }
 
 /** 海平面机：中心三台；真空机：外圈三台，大喷管 */
 const SL_ENGINE_RADIUS = 1.3
@@ -250,14 +248,10 @@ totalEmissiveRadiance += vec3(3.0, 0.95, 0.32) * uHeat * (0.75 + 0.5 * diffuseCo
       for (const side of [-1, 1] as const) this.flaps.push(this.buildFlap(spec, side, tile))
     }
 
-    // ---- 捕获销：前襟翼根部下方，沿 ±X 伸出 ----
-    const pins = [-1, 1].map((side) => {
-      const pin = new THREE.CylinderGeometry(CATCH_PIN_RADIUS, CATCH_PIN_RADIUS, CATCH_PIN_LENGTH, 16)
-      pin.rotateZ(Math.PI / 2)
-      pin.translate(side * (shipRadiusAt(SHIP_CATCH_PIN_HEIGHT) + CATCH_PIN_LENGTH / 2 - 0.1), SHIP_CATCH_PIN_HEIGHT + CATCH_PIN_RADIUS, 0)
-      return pin
-    })
-    this.add(mergeAll(pins), pinSteel, 'ship-catch-pins')
+    // ---- 捕获凸耳与前襟翼下方的承重底座 ----
+    const fairingTop = FORWARD_FLAP.y0 - 0.1
+    const pins = catchHardpointGeometry(shipRadiusAt(SHIP_CATCH_PIN_HEIGHT), shipRadiusAt(fairingTop), fairingTop - SHIP_CATCH_PIN_HEIGHT)
+    this.add(pins, pinSteel, 'ship-catch-pins').position.y = SHIP_CATCH_PIN_HEIGHT
 
     // ---- RCS：鼻锥下部与尾裙上部各两组 ----
     for (const [y, angle] of [

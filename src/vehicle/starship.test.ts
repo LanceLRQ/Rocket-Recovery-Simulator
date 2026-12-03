@@ -5,12 +5,17 @@ import { missionConfig, missionOf } from './missions'
 import { createInitialState, massProperties } from '@/physics/rigidbody'
 import { airRelativeVelocity, altitudeOf, eciVectorToEnu, groundRange, localUp, siteEciPosition } from '@/physics/frames'
 import { DEG, Q, V } from '@/core/math'
-import { STARBASE_SITES } from '@/core/constants'
+import { STARBASE_SITES, TOWER } from '@/core/constants'
 import { createSimulation } from '@/sim/simulation'
 import { renderSetupFor } from '@/render/renderSetup'
 import { defaultSimConfig } from './falcon9'
 
 describe('飞船规格与 EI', () => {
+  it('飞船捕获销底面高 42.8 m，与 77.8 m 导轨顶面相差 35 m', () => {
+    expect(STARSHIP_SPEC.catchPinHeight).toBe(42.8)
+    expect(TOWER.catchPlaneHeight + STARSHIP_SPEC.catchPinHeight!).toBe(77.8)
+  })
+
   it('可选着陆推进剂仅在飞船初始化/重跑消费，旧箭型忽略该字段', () => {
     const sim = createSimulation({ ...starshipCatchConfig(), initialPropellantMass: 18000 })
     expect(sim.state.mProp).toBe(18000)

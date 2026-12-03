@@ -162,7 +162,7 @@ export function monteCarloRunConfig(baseConfig: SimConfig, run: Pick<MonteCarloR
   }
 }
 
-// 仿真时间上限与现有离线飞行剖面一致，包含星舰再入和捕获后的滑车下放。
+// 仿真时间上限与现有离线飞行剖面一致，包含星舰再入和捕获缓冲。
 const MAX_FLIGHT_SECONDS = 2000
 const SLICE_MS = 16
 
@@ -209,7 +209,7 @@ export async function runMonteCarloBatch(
     const { state, outcome, derived, telemetry } = simulation
     const stopReason = simulation.stopReason ?? 'TIMEOUT'
     // 捕获偏差沿闭合轴和离塔轴存储，对应 +E 和 -N。用捕获瞬间的坐标，
-    // 避免把随后下放滑车的停机位置当成落点。
+    // 夹臂锁止会对齐箭体，落点统计仍使用接触时的偏差。
     const eastErrorM = outcome?.catchOffset?.closing ?? derived.enuPosition.x
     const northErrorM = outcome?.catchOffset ? -outcome.catchOffset.alongArm : derived.enuPosition.y
     const latestRun: MonteCarloRunResult = {

@@ -103,6 +103,14 @@ export const SITES = {
   },
 } as const
 
+/** 捕获销平底承力面距箭底的高度 (m) [近似]，车辆规格与模型共用。 */
+export const BOOSTER_CATCH_PIN_HEIGHT = 66.8
+export const SHIP_CATCH_PIN_HEIGHT = 42.8
+/** 捕获后液压缓冲的下沉行程 (m) 和时长 (s) [近似]。 */
+export const CATCH_SETTLE_STROKE_M = 0.8
+export const CATCH_SETTLE_TIME_S = 1.2
+const STARBASE_CATCH_PLANE_HEIGHT = 35
+
 /**
  * 星舰基地发射塔与夹臂的几何（docs/13 §3.4，除塔高外全部 [近似]）。sim 层的夹臂
  * 运动学与 render 层的塔架建模共用这一份，所以放在 core 层。
@@ -121,9 +129,11 @@ export const TOWER = {
   mountTopHeight: 20,
   /** 夹臂长度 (m)：从铰点到臂端 */
   armLength: 30,
-  /** 夹臂截面：宽 × 高 (m) */
+  /** 夹臂截面：宽 × 含导轨的总高 (m) */
   armWidth: 1.6,
   armDepth: 2.4,
+  catchRailWidth: 0.5,
+  catchRailHeight: 0.3,
   /** 闭合时两臂内侧间隙 (m)：箭体直径 9 m + 两侧各 0.3 m 缓冲 */
   armClosedGap: 9.6,
   /** 单臂最大张开角 (rad)：臂端在箭体轴线处的内侧间隙由 9.6 m 张到约 26 m */
@@ -132,16 +142,16 @@ export const TOWER = {
   armCloseTime: 3.0,
   /** 滑车升降速度 (m/s) */
   carriageSpeed: 1.0,
-  /** 滑车可达高度范围（夹臂顶面离地，m） */
+  /** 滑车可达高度范围（导轨承力面离地，m） */
   carriageMinHeight: 25,
   carriageMaxHeight: 135,
-  /** 捕获超重时夹臂顶面离地高度 (m) [近似]，docs/13 §3.4 */
-  boosterCatchHeight: 100,
+  /** 捕获超重时导轨顶面离地高度 (m)，101.8 = 35 + 66.8 */
+  boosterCatchHeight: STARBASE_CATCH_PLANE_HEIGHT + BOOSTER_CATCH_PIN_HEIGHT,
   /**
-   * 捕获面离地高度 (m)：捕获瞬间箭底所在高度 = 夹臂顶面 − 捕获销距箭底高度。
-   * 超重 100 − 65 = 35，飞船 77 − 42 = 35，两者取同一个面（docs/13 §3.4）。
+   * 捕获面离地高度 (m)：捕获瞬间箭底所在高度 = 导轨顶面 − 捕获销距箭底高度。
+   * 超重 101.8 − 66.8 = 35，飞船 77.8 − 42.8 = 35。
    */
-  catchPlaneHeight: 35,
+  catchPlaneHeight: STARBASE_CATCH_PLANE_HEIGHT,
 } as const
 
 /** 3D 布景与落点散点图共用的着陆坪和驳船甲板尺寸。 */

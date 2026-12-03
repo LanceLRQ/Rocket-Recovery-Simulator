@@ -13,7 +13,7 @@ import { clamp } from '@/core/math'
 export interface TowerArmsCommand {
   /** true = 合臂，false = 张开到最大角 */
   closeArms: boolean
-  /** 滑车目标高度（夹臂顶面离地，m），超出行程时钳到端点 */
+  /** 滑车目标高度（导轨承力面离地，m），超出行程时钳到端点 */
   carriageTarget: number
   /** true = 加注臂收回贴塔，false = 伸向箭体 */
   retractQuickDisconnect: boolean

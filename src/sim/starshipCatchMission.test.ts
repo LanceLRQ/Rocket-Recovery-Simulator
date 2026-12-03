@@ -1,10 +1,11 @@
 import { expect, it } from 'vitest'
 import { writeFileSync } from 'node:fs'
+import { TOWER } from '@/core/constants'
 import { Q, DEG, V } from '@/core/math'
 import { createGuidanceFrames } from '@/physics'
 import { createSimulation } from './simulation'
 import { quinticFlip } from '@/guidance/landingFlip'
-import { starshipCatchConfig } from '@/vehicle/starship'
+import { STARSHIP_SPEC, starshipCatchConfig } from '@/vehicle/starship'
 
 for (const dryMass of [120000, 100000, 150000]) {
   it(`飞船默认EI真实翻转捕获，干重${dryMass / 1000}t`, () => {
@@ -12,6 +13,7 @@ for (const dryMass of [120000, 100000, 150000]) {
     const stages: unknown[] = [], switches: unknown[] = [], cycles: number[] = [], iterations: number[] = []
     let previousPhase = '', previousCount = 0, flipStart = NaN, ended = false, prediction: unknown
     let profileStart = NaN, duration = 5
+    let maxPinHeightError = 0
     let flipQ: typeof sim.state.q | undefined, flipUp: typeof sim.state.r | undefined, nextSample = Infinity
     const burn: unknown[] = []
     const snapshot = () => ({ t: sim.state.t, phase: sim.state.phase, h: sim.derived.altitude,
@@ -24,6 +26,10 @@ for (const dryMass of [120000, 100000, 150000]) {
     const start = performance.now()
     while (!sim.stopReason && sim.state.t < 2400) {
       sim.step()
+      if (sim.state.phase === 'CATCH') {
+        const pinHeight = sim.derived.enuPosition.z + TOWER.catchPlaneHeight + STARSHIP_SPEC.catchPinHeight!
+        maxPinHeightError = Math.max(maxPinHeightError, Math.abs(pinHeight - sim.catchMechanism!.carriageHeight))
+      }
       const p = sim.command.debug.flipPrediction
       if (p && p !== prediction && p.iterations > 0) { cycles.push(p.elapsedMs); iterations.push(p.iterations); prediction = p }
       if (sim.state.phase !== previousPhase) {
@@ -47,6 +53,12 @@ for (const dryMass of [120000, 100000, 150000]) {
         p95: cycles[Math.floor(cycles.length * .95)], max: cycles.at(-1), iterations } }
     if (process.env.FLIP_TUNE) writeFileSync(`.superpowers/sdd/13-starship-tower-catch/task-8-round${process.env.FLIP_TUNE}-${dryMass}.json`, JSON.stringify(report, null, 2))
     expect(sim.outcome?.verdict).toBe('CAUGHT')
+    expect(sim.stopReason).toBe('CATCH')
+    expect(maxPinHeightError).toBeLessThan(1e-8)
+    const catchEvent = sim.telemetry.events().find(event => event.phase === 'CATCH')!
+    expect(sim.state.t - catchEvent.t).toBeCloseTo(1.2, 3)
+    expect(sim.derived.enuPosition.z).toBeCloseTo(-0.8, 8)
+    expect(sim.derived.groundSpeed).toBeCloseTo(0, 8)
     expect(sim.state.mProp).toBeGreaterThan(0)
     expect(sim.telemetry.events().some(e => ['LIFTOFF', 'BOOSTBACK', 'ENTRY_BURN', 'LEG_DEPLOY'].includes(e.phase))).toBe(false)
   }, 60000)

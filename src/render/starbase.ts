@@ -111,7 +111,7 @@ function boxFrom(x: number, y0: number, z: number, sx: number, sy: number, sz: n
 
 export function buildStarbase(
   context: StarbaseContext,
-  initial: CatchMechanismState = { armOpenAngle: TOWER.armMaxOpenAngle, carriageHeight: 100, quickDisconnectAngle: 0 },
+  initial: CatchMechanismState = { armOpenAngle: TOWER.armMaxOpenAngle, carriageHeight: TOWER.boosterCatchHeight, quickDisconnectAngle: 0 },
 ): Starbase {
   const { groundYAtLocal, track } = context
   const group = new THREE.Group()
@@ -269,20 +269,21 @@ export function buildStarbase(
   for (const side of [-1, 1] as const) {
     const pivot = new THREE.Group()
     pivot.name = side < 0 ? 'catch-arm-left' : 'catch-arm-right'
-    pivot.position.set(side * ARM_PIVOT_X, -TOWER.armDepth / 2, -TOWER.faceToAxis)
+    pivot.position.set(side * ARM_PIVOT_X, 0, -TOWER.faceToAxis)
     carriage.add(pivot)
-    const beam = new THREE.BoxGeometry(TOWER.armWidth, TOWER.armDepth, TOWER.armLength)
-    beam.translate(0, 0, TOWER.armLength / 2)
+    const beam = new THREE.BoxGeometry(TOWER.armWidth, TOWER.armDepth - TOWER.catchRailHeight, TOWER.armLength)
+    beam.translate(0, -(TOWER.armDepth + TOWER.catchRailHeight) / 2, TOWER.armLength / 2)
     add(beam, armSteel, 'catch-arm-beam', pivot)
     // 捕获轨道沿内侧边铺在顶面，正对箭体轴线；缓冲块贴在内侧面、轴线前后各一块，
     // 凸出内侧面 0.25 m——闭合后正好卡住 9 m 箭体，间隙不变量按臂梁本身量
     const innerX = -side * (TOWER.armWidth / 2)
-    const rail = new THREE.BoxGeometry(0.5, 0.3, CATCH_RAIL_LENGTH)
-    rail.translate(innerX + side * 0.25, TOWER.armDepth / 2 + 0.15, TOWER.faceToAxis)
-    add(rail, railSteel, 'catch-rail', pivot)
+    // 以局部 y=0 为承力面，再向下缩放至轨高，顶面精确等于 carriageHeight。
+    const rail = new THREE.BoxGeometry(TOWER.catchRailWidth, 1, CATCH_RAIL_LENGTH)
+    rail.translate(innerX + side * (TOWER.catchRailWidth / 2), -0.5, TOWER.faceToAxis)
+    add(rail, railSteel, 'catch-rail', pivot).scale.y = TOWER.catchRailHeight
     const bumpers = [-3, 3].map((dz) => {
       const pad = new THREE.BoxGeometry(0.25, 1.6, 2.2)
-      pad.translate(innerX - side * 0.125, 0, TOWER.faceToAxis + dz)
+      pad.translate(innerX - side * 0.125, -TOWER.armDepth / 2, TOWER.faceToAxis + dz)
       return pad
     })
     add(mergeAll(bumpers), bumperYellow, 'catch-bumpers', pivot)

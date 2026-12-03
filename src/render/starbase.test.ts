@@ -21,7 +21,7 @@ function worldBox(object: THREE.Object3D): THREE.Box3 {
   return new THREE.Box3().setFromObject(object)
 }
 
-function mechanism(armOpenAngle: number, carriageHeight = 100): CatchMechanismState {
+function mechanism(armOpenAngle: number, carriageHeight: number = TOWER.boosterCatchHeight): CatchMechanismState {
   return { armOpenAngle, carriageHeight, quickDisconnectAngle: 0 }
 }
 
@@ -84,10 +84,15 @@ describe('星舰基地几何不变量', () => {
     expect(full).toBeGreaterThan(25)
   })
 
-  it('夹臂顶面高度 = 滑车高度（捕获面口径的基准）', () => {
+  it('0.5 m 宽导轨坐在臂梁上，承力面高度 = 滑车高度', () => {
     starbase.setMechanism(mechanism(0, 87))
-    const box = worldBox(meshNamed(starbase.group.getObjectByName('catch-arm-left')!, 'catch-arm-beam'))
-    expect(box.max.y).toBeCloseTo(87, 6)
+    const left = starbase.group.getObjectByName('catch-arm-left')!
+    const rail = worldBox(meshNamed(left, 'catch-rail'))
+    const beam = worldBox(meshNamed(left, 'catch-arm-beam'))
+    expect(rail.max.y).toBeCloseTo(87, 9)
+    expect(rail.min.y).toBeCloseTo(beam.max.y, 6)
+    expect(rail.max.x).toBeCloseTo(-TOWER.armClosedGap / 2, 6)
+    expect(rail.max.x - rail.min.x).toBeCloseTo(0.5, 6)
   })
 
   it('夹爪全部在箭体外壁（半径 4.5 m）之外，坐在台面上', () => {
@@ -127,16 +132,16 @@ describe('星舰基地接入 WorldScenery', () => {
     expect(pad.y).toBeCloseTo(-TOWER.catchPlaneHeight, 3)
   })
 
-  it('setCatchMechanism 透传到夹臂：夹臂顶面离地高度即滑车高度', () => {
+  it('setCatchMechanism 透传到夹臂：导轨顶面离地高度即滑车高度', () => {
     world.setCatchMechanism(mechanism(0, 60))
     const groundY = launchPadWorldPosition('RTLS', null, 'STARBASE').y
-    const armTop = worldBox(meshNamed(world.object.getObjectByName('catch-arm-right')!, 'catch-arm-beam')).max.y
+    const armTop = worldBox(meshNamed(world.object.getObjectByName('catch-arm-right')!, 'catch-rail')).max.y
     expect(armTop - groundY).toBeCloseTo(60, 3)
   })
 
   it('捕获面恰好是超重捕获时的箭底高度：夹臂在捕获高度时，臂顶比原点高出捕获销高度', () => {
     world.setCatchMechanism(mechanism(0, TOWER.boosterCatchHeight))
-    const armTop = worldBox(meshNamed(world.object.getObjectByName('catch-arm-right')!, 'catch-arm-beam')).max.y
+    const armTop = worldBox(meshNamed(world.object.getObjectByName('catch-arm-right')!, 'catch-rail')).max.y
     expect(armTop).toBeCloseTo(TOWER.boosterCatchHeight - TOWER.catchPlaneHeight, 3)
   })
 })

@@ -1,6 +1,7 @@
 /** 飞船 V3：docs/13 §3.3、§8.1、§8.9（2026-10）。未公开几何与作动参数均为近似。 */
 import type { SimConfig } from '@/types'
 import type { VehicleSpec } from './spec'
+import { SHIP_CATCH_PIN_HEIGHT } from '@/core/constants'
 import { DEG } from '@/core/math'
 import { SUPER_HEAVY_SPEC, superHeavyCatchConfig } from './superHeavy'
 
@@ -27,7 +28,7 @@ export const STARSHIP_SPEC: VehicleSpec = {
   payloadMass: 0,
   // 压心取 0.52L [近似、无实测]：头部 20 t 推进剂下保留腹部朝下的襟翼配平裕度。
   aero: { cdMach: [0, 30], cdValue: [0, 0], xcpMach: [0, 30], xcpRatio: [0.52, 0.52] },
-  catchPinHeight: 42,
+  catchPinHeight: SHIP_CATCH_PIN_HEIGHT,
 }
 
 export function starshipCatchConfig(): SimConfig {

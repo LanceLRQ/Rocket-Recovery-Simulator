@@ -1,6 +1,6 @@
 /**
  * 塔臂捕获的装配层逻辑（docs/13 §7.7、§7.8）：什么时候合臂、有没有撞塔撞臂、捕获销
- * 落上夹臂那一刻的判决、捕获后把箭体钉在滑车上下放到台面。
+ * 落上导轨那一刻的判决，以及捕获后的锁止和短行程液压缓冲。
  *
  * 判据只用可观测量（箭体位置、速度、姿态），不读制导内部量——真实系统靠塔上的测量
  * 决定合臂时机，制导和夹臂是两套各自独立的系统。
@@ -11,8 +11,8 @@
 
 import type { CatchMechanismState, CatchVerdict, DerivedState, VehicleState } from '@/types'
 import { DEG } from '@/core/math'
-import { TOWER } from '@/core/constants'
-import { CATCH_PLANE_HEIGHT, armInnerHalfGap, horizontalDistanceToTower } from '@/core/towerGeometry'
+import { CATCH_SETTLE_STROKE_M, CATCH_SETTLE_TIME_S, TOWER } from '@/core/constants'
+import { CATCH_PLANE_HEIGHT, armInnerHalfGap, catchSettleMotion, horizontalDistanceToTower } from '@/core/towerGeometry'
 import type { VehicleSpec } from '@/vehicle/spec'
 import { createTowerArmsState, updateTowerArms } from './towerArms'
 
@@ -77,6 +77,8 @@ export interface CatchState {
   atCatch: { offsets: CatchOffsets; verticalSpeed: number; horizontalSpeed: number; tilt: number } | null
   /** 上一步的终末高度，用于检测穿越捕获面 */
   prevHeight: number
+  /** 成功锁止后经过的缓冲时间 (s)。 */
+  settleElapsed: number
 }
 
 export function createCatchState(spec?: VehicleSpec): CatchState {
@@ -88,6 +90,7 @@ export function createCatchState(spec?: VehicleSpec): CatchState {
     pendingVerdict: null,
     atCatch: null,
     prevHeight: Number.POSITIVE_INFINITY,
+    settleElapsed: 0,
   }
 }
 
@@ -159,7 +162,7 @@ function judgeAtPlane(state: VehicleState, derived: DerivedState, catchState: Ca
 
 /**
  * 推进一个物理步：更新夹臂机构，检测撞塔撞臂，捕获销到达臂顶时给出判决。
- * 捕获之后只负责把滑车放下来，箭体的钉位由装配层按 `pinnedBaseHeight` 做。
+ * 捕获之后保持夹臂锁止，只推进滑车缓冲。箭体由装配层随滑车运动。
  */
 export function updateCatch(
   catchState: CatchState,
@@ -172,12 +175,10 @@ export function updateCatch(
   const pinHeight = spec.catchPinHeight ?? 0
 
   if (caught) {
-    // 下放：箭底落到台面时滑车高度 = 台面高度 + 捕获销高度
-    catchState.arms = updateTowerArms(
-      catchState.arms,
-      { closeArms: true, carriageTarget: TOWER.mountTopHeight + pinHeight, retractQuickDisconnect: true },
-      dt,
-    )
+    const elapsed = catchState.settleElapsed + dt
+    catchState.settleElapsed = elapsed >= CATCH_SETTLE_TIME_S - 1e-9 ? CATCH_SETTLE_TIME_S : elapsed
+    const { drop } = catchSettleMotion(catchState.settleElapsed)
+    catchState.arms = { ...catchState.arms, carriageHeight: CATCH_PLANE_HEIGHT + pinHeight - drop }
     return
   }
 
@@ -249,6 +250,9 @@ export function updateCatch(
     const verdict = judgeAtPlane(state, derived, catchState)
     catchState.verdict = verdict
     catchState.pendingVerdict = verdict
+    if (verdict === 'CAUGHT' || verdict === 'HARD_CATCH') {
+      catchState.arms = { ...catchState.arms, armOpenAngle: 0 }
+    }
   }
   catchState.prevHeight = h
 }
@@ -260,12 +264,12 @@ export function takePendingVerdict(catchState: CatchState): CatchVerdict | null 
   return verdict
 }
 
-/** 捕获后箭底相对捕获面的高度 (m)：随滑车下放。 */
+/** 捕获后箭底相对捕获面的高度 (m)：导轨顶面减去捕获销高度。 */
 export function pinnedBaseHeight(catchState: CatchState, spec: VehicleSpec): number {
   return catchState.arms.carriageHeight - (spec.catchPinHeight ?? 0) - CATCH_PLANE_HEIGHT
 }
 
-/** 下放是否完成：箭底已落到台面。 */
+/** 液压缓冲是否结束：滑车与箭体已在捕获位停稳。 */
 export function loweringComplete(catchState: CatchState, spec: VehicleSpec): boolean {
-  return catchState.arms.carriageHeight <= TOWER.mountTopHeight + (spec.catchPinHeight ?? 0) + 1e-9
+  return catchState.arms.carriageHeight <= CATCH_PLANE_HEIGHT + (spec.catchPinHeight ?? 0) - CATCH_SETTLE_STROKE_M
 }

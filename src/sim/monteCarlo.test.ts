@@ -58,6 +58,13 @@ describe('蒙特卡洛打靶', () => {
       const shot = result.runs[0]!
       expect(shot.stopReason).not.toBe('TIMEOUT')
       expect(shot.flightTimeS).toBeGreaterThan(0)
+      if (mission !== 'F9_ASDS') {
+        expect(shot.stopReason).toBe('CATCH')
+        expect(shot.verdict).toBe('CAUGHT')
+        // 终局闭合轴位置与对地速度均为零，打靶仍统计缓冲前的接触数据。
+        expect(Math.abs(shot.eastErrorM)).toBeGreaterThan(0.001)
+        expect(shot.verticalSpeed).toBeLessThan(-0.5)
+      }
       if (mission === 'SHIP_CATCH') {
         expect(shot.initialPropellantMassKg).not.toBe(16000)
         expect(shot.initialPropellantMassKg).toBeGreaterThan(0)

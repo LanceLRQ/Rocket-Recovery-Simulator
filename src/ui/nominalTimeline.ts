@@ -162,7 +162,7 @@ const ASDS_NOMINAL: Record<(typeof ASDS_ARC_PHASES)[number], number> = {
  *
  * 来源：`superHeavyCatchConfig()`（`src/vehicle/superHeavy.ts`，未加风扰）跑一次完整
  * 仿真。判决 CAUGHT：偏差 0.28 m、竖速 0.69 m/s、横速 0.06 m/s，捕获时余料 32.6 t；
- * 滑车下放 15 s 后于 T+511.19 停机。
+ * 捕获后滑车执行 1.2 s 的液压缓冲，再原位锁止。
  */
 const CATCH_NOMINAL: Record<(typeof CATCH_ARC_PHASES)[number], number> = {
   LIFTOFF: 0,
@@ -177,7 +177,7 @@ const CATCH_NOMINAL: Record<(typeof CATCH_ARC_PHASES)[number], number> = {
 /**
  * 默认 120 t 飞船真实 EI 全程快照（`starshipCatchConfig()`，未加风扰）。
  * 判决 CAUGHT：偏差 0.037 m、竖速 0.73 m/s、横速 0.06 m/s、余料 1.640 t；
- * 滑车下放 15 s 后于 EI+1101.82 s 停机。
+ * 捕获后的液压缓冲与超重共用同一时长。
  */
 const SHIP_NOMINAL: Record<(typeof SHIP_ARC_PHASES)[number], number | null> = {
   HYPERSONIC_ENTRY: 0,

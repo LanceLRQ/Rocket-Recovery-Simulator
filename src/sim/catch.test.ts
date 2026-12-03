@@ -3,6 +3,7 @@ import type { DerivedState, Phase, VehicleState } from '@/types'
 import { TOWER } from '@/core/constants'
 import { DEG } from '@/core/math'
 import { armInnerHalfGap, contactSurfaceHeight, horizontalDistanceToTower } from '@/core/towerGeometry'
+import { STARSHIP_SPEC } from '@/vehicle/starship'
 import { SUPER_HEAVY_SPEC } from '@/vehicle/superHeavy'
 import { CATCH_LIMITS, createCatchState, loweringComplete, pinnedBaseHeight, takePendingVerdict, updateCatch } from './catch'
 
@@ -51,13 +52,13 @@ function makeDerived(o: { h: number; x?: number; y?: number; vz?: number; vx?: n
  * 推进夹臂逻辑，到达捕获面时的下沉速度就是 `vEnd`。横向偏差与姿态保持不变——只考察
  * 夹臂与判决本身。
  */
-function descend(o: { from?: number; vEnd: number; x?: number; y?: number; vx?: number; tilt?: number; mProp?: number }) {
-  const s = createCatchState()
+function descend(o: { from?: number; vEnd: number; x?: number; y?: number; vx?: number; tilt?: number; mProp?: number }, spec = SUPER_HEAVY_SPEC) {
+  const s = createCatchState(spec)
   const state = makeState('LANDING_BURN', o.mProp)
   let h = o.from ?? 40
   while (h > -1 && s.verdict === null) {
     const vz = -Math.sqrt(o.vEnd ** 2 + 2 * 3 * Math.max(h, 0))
-    updateCatch(s, SUPER_HEAVY_SPEC, state, makeDerived({ h, x: o.x, y: o.y, vz, vx: o.vx, tilt: o.tilt }), DT)
+    updateCatch(s, spec, state, makeDerived({ h, x: o.x, y: o.y, vz, vx: o.vx, tilt: o.tilt }), DT)
     h += vz * DT
   }
   return s
@@ -134,26 +135,37 @@ describe('捕获判决（docs/13 §7.8）', () => {
   })
 })
 
-describe('捕获后下放', () => {
-  it('滑车以 1 m/s 下放，箭底落到台面即完成', () => {
-    const s = descend({ vEnd: 1 })
-    expect(pinnedBaseHeight(s, SUPER_HEAVY_SPEC)).toBeCloseTo(0, 1)
-    let t = 0
-    while (!loweringComplete(s, SUPER_HEAVY_SPEC) && t < 60) {
-      updateCatch(s, SUPER_HEAVY_SPEC, makeState('CATCH'), makeDerived({ h: 0 }), DT)
-      t += DT
-    }
-    // 夹臂顶面 100 m → 台面 20 m + 销高 65 m = 85 m，15 s
-    expect(t).toBeCloseTo((TOWER.boosterCatchHeight - TOWER.mountTopHeight - SUPER_HEAVY_SPEC.catchPinHeight!) / TOWER.carriageSpeed, 1)
-    expect(pinnedBaseHeight(s, SUPER_HEAVY_SPEC)).toBeCloseTo(TOWER.mountTopHeight - TOWER.catchPlaneHeight, 6)
+describe.each([SUPER_HEAVY_SPEC, STARSHIP_SPEC])('$id 捕获后锁止', (spec) => {
+  it.each([[1, 'CAUGHT'], [3, 'HARD_CATCH']] as const)('%s m/s 到达：%s 后短行程减速并停住', (vEnd, verdict) => {
+    const s = descend({ vEnd, x: 0.6 }, spec)
+    expect(s.verdict).toBe(verdict)
+    expect(s.arms.armOpenAngle).toBe(0)
+    expect(pinnedBaseHeight(s, spec)).toBeCloseTo(0, 9)
+    expect(loweringComplete(s, spec)).toBe(false)
+
+    const settle = (dt: number) => updateCatch(s, spec, makeState('CATCH'), makeDerived({ h: 0 }), dt)
+    const start = s.arms.carriageHeight
+    settle(0.4)
+    const first = s.arms.carriageHeight
+    settle(0.4)
+    const second = s.arms.carriageHeight
+    expect(start - first).toBeGreaterThan(first - second)
+    expect(first - second).toBeGreaterThan(0)
+
+    settle(0.4)
+    expect(loweringComplete(s, spec)).toBe(true)
+    expect(pinnedBaseHeight(s, spec)).toBeCloseTo(-0.8, 9)
+    expect(s.arms.armOpenAngle).toBe(0)
+    const locked = s.arms.carriageHeight
+    settle(5)
+    expect(s.arms.carriageHeight).toBe(locked)
   })
 })
 
-it('按箭型捕获销高度设置滑车：飞船77m，超重保持既有高度', async () => {
-  const { STARSHIP_SPEC } = await import('@/vehicle/starship')
+it('按箭型捕获销高度设置滑车：飞船 77.8 m，超重 101.8 m', () => {
   const ship = createCatchState(STARSHIP_SPEC)
-  expect(ship.arms.carriageHeight).toBe(77)
+  expect(ship.arms.carriageHeight).toBe(77.8)
   updateCatch(ship, STARSHIP_SPEC, makeState(), makeDerived({ h: 500 }), DT)
-  expect(ship.arms.carriageHeight).toBe(77)
-  expect(createCatchState().arms.carriageHeight).toBe(TOWER.boosterCatchHeight)
+  expect(ship.arms.carriageHeight).toBe(77.8)
+  expect(createCatchState().arms.carriageHeight).toBe(101.8)
 })

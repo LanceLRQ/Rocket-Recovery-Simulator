@@ -32,7 +32,9 @@ describe('超重参数表自洽性（docs/13 §3.2、§3.6）', () => {
     }
   })
 
-  it('捕获面 = 夹臂顶面 − 捕获销高度（§3.4：100 − 65 = 35 m）', () => {
+  it('捕获面 = 导轨顶面 − 捕获销高度（101.8 − 66.8 = 35 m）', () => {
+    expect(SUPER_HEAVY_SPEC.catchPinHeight).toBe(66.8)
+    expect(TOWER.boosterCatchHeight).toBe(101.8)
     expect(TOWER.boosterCatchHeight - SUPER_HEAVY_SPEC.catchPinHeight!).toBe(TOWER.catchPlaneHeight)
   })
 

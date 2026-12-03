@@ -8,7 +8,8 @@
  */
 
 import type { ActuatorState, CatchMechanismState, DerivedState, EngineCount, Phase, VehicleState } from '@/types'
-import { TOWER } from '@/core/constants'
+import { SHIP_CATCH_PIN_HEIGHT, TOWER } from '@/core/constants'
+import { catchSettleMotion } from '@/core/towerGeometry'
 import { fakeAirDensity, sampleCurve, type Keyframe } from './demoCurves'
 
 export interface DemoSample {
@@ -29,6 +30,10 @@ function phaseFrom(starts: ReadonlyArray<readonly [Phase, number]>, t: number): 
   let current = starts[0]![0]
   for (const [phase, start] of starts) if (start <= t) current = phase
   return current
+}
+
+function altitudeThroughCatch(approach: readonly Keyframe[], t: number, catchTime: number): number {
+  return t < catchTime ? sampleCurve(approach, t) : TOWER.catchPlaneHeight - catchSettleMotion(t - catchTime).drop
 }
 
 function assemble(input: {
@@ -103,13 +108,10 @@ function assemble(input: {
 }
 
 // ============================================================
-// 超重：发射 → 热分离 → 返场 → 夹臂捕获 → 滑车下放
+// 超重：发射 → 热分离 → 返场 → 夹臂捕获 → 锁止停稳
 // ============================================================
 
-/** 捕获时箭底高度：夹臂 100 m − 捕获销 65 m（docs/13 §3.4） */
-const BOOSTER_CATCH_BASE = 35
-const BOOSTER_ARM_HEIGHT = 100
-
+const SH_CATCH_T = 418
 const SH_PHASES: ReadonlyArray<readonly [Phase, number]> = [
   ['PRELAUNCH', -3],
   ['LIFTOFF', 0],
@@ -122,9 +124,8 @@ const SH_PHASES: ReadonlyArray<readonly [Phase, number]> = [
   ['COAST', 222],
   ['AERO_DESCENT', 340],
   ['LANDING_BURN', 396],
-  ['TOUCHDOWN', 418],
+  ['CATCH', SH_CATCH_T],
 ]
-const SH_CATCH_T = 418
 const SH_DURATION = 440
 
 const SH_ALTITUDE_M: Keyframe[] = [
@@ -137,9 +138,7 @@ const SH_ALTITUDE_M: Keyframe[] = [
   [340, 22_000],
   [396, 1_100],
   [410, 160],
-  [SH_CATCH_T, BOOSTER_CATCH_BASE],
-  [SH_CATCH_T + 15, TOWER.mountTopHeight],
-  [SH_DURATION, TOWER.mountTopHeight],
+  [SH_CATCH_T, TOWER.catchPlaneHeight],
 ]
 const SH_EAST_M: Keyframe[] = [
   [0, 0],
@@ -194,10 +193,10 @@ function boosterEngines(phase: Phase, t: number): { throttle: number; engineCoun
 function boosterMechanism(t: number): CatchMechanismState {
   const closeStart = SH_CATCH_T - 4
   const closing = Math.min(1, Math.max(0, (t - closeStart) / TOWER.armCloseTime))
-  const lowering = Math.max(0, t - SH_CATCH_T) * TOWER.carriageSpeed
+  const { drop } = catchSettleMotion(t - SH_CATCH_T)
   return {
     armOpenAngle: TOWER.armMaxOpenAngle * (1 - closing),
-    carriageHeight: Math.max(BOOSTER_ARM_HEIGHT - lowering, BOOSTER_ARM_HEIGHT - (BOOSTER_CATCH_BASE - TOWER.mountTopHeight)),
+    carriageHeight: TOWER.boosterCatchHeight - drop,
     // 起飞前 2 s 加注臂收回
     quickDisconnectAngle: (Math.PI / 2) * Math.min(1, Math.max(0, (t + 2) / 2)),
   }
@@ -217,9 +216,9 @@ export const superHeavyDemo: DemoScenario = {
       t,
       phase,
       east: sampleCurve(SH_EAST_M, t),
-      altitude: sampleCurve(SH_ALTITUDE_M, t),
+      altitude: altitudeThroughCatch(SH_ALTITUDE_M, t, SH_CATCH_T),
       eastNext: sampleCurve(SH_EAST_M, t + dt),
-      altitudeNext: sampleCurve(SH_ALTITUDE_M, t + dt),
+      altitudeNext: altitudeThroughCatch(SH_ALTITUDE_M, t + dt, SH_CATCH_T),
       dt,
       pitch: (elevation > 90 ? 180 - elevation : elevation) * DEG,
       yaw: (elevation > 90 ? 270 : 90) * DEG,
@@ -236,19 +235,15 @@ export const superHeavyDemo: DemoScenario = {
 // 飞船：再入界面 → 大攻角再入 → 腹部朝下 → 翻转点火 → 夹臂捕获
 // ============================================================
 
-/** 捕获时箭底高度：夹臂 77 m − 捕获销 42 m（docs/13 §3.4） */
-const SHIP_CATCH_BASE = 35
-const SHIP_ARM_HEIGHT = 77
-
+const SHIP_FLIP_T = 1010
+const SHIP_CATCH_T = 1030
 const SHIP_PHASES: ReadonlyArray<readonly [Phase, number]> = [
   ['COAST', 0],
   ['AERO_DESCENT', 760],
-  ['FLIP', 1010],
+  ['FLIP', SHIP_FLIP_T],
   ['LANDING_BURN', 1016],
-  ['TOUCHDOWN', 1030],
+  ['CATCH', SHIP_CATCH_T],
 ]
-const SHIP_FLIP_T = 1010
-const SHIP_CATCH_T = 1030
 const SHIP_DURATION = 1045
 
 const SHIP_ALTITUDE_M: Keyframe[] = [
@@ -260,8 +255,7 @@ const SHIP_ALTITUDE_M: Keyframe[] = [
   [SHIP_FLIP_T, 900],
   [1016, 520],
   [1024, 120],
-  [SHIP_CATCH_T, SHIP_CATCH_BASE],
-  [SHIP_DURATION, SHIP_CATCH_BASE],
+  [SHIP_CATCH_T, TOWER.catchPlaneHeight],
 ]
 /** 自西向东进场：x 从 −4,800 km 一路收到塔前 */
 const SHIP_EAST_M: Keyframe[] = [
@@ -319,15 +313,16 @@ export const starshipDemo: DemoScenario = {
     const forward = sampleCurve(SHIP_FORWARD_FLAP_DEG, t) * DEG
     const aft = sampleCurve(SHIP_AFT_FLAP_DEG, t) * DEG
     const closing = Math.min(1, Math.max(0, (t - (SHIP_CATCH_T - 4)) / TOWER.armCloseTime))
+    const { drop } = catchSettleMotion(t - SHIP_CATCH_T)
     return assemble({
       t,
       phase: phaseFrom(SHIP_PHASES, t),
       // 演示脚本曲线，仅表达辉光动作，不充当物理计算。
       heatFlux: sampleCurve([[0, 0], [200, 150_000], [500, 400_000], [760, 50_000], [900, 0]], t),
       east: sampleCurve(SHIP_EAST_M, t),
-      altitude: sampleCurve(SHIP_ALTITUDE_M, t),
+      altitude: altitudeThroughCatch(SHIP_ALTITUDE_M, t, SHIP_CATCH_T),
       eastNext: sampleCurve(SHIP_EAST_M, t + dt),
-      altitudeNext: sampleCurve(SHIP_ALTITUDE_M, t + dt),
+      altitudeNext: altitudeThroughCatch(SHIP_ALTITUDE_M, t + dt, SHIP_CATCH_T),
       dt,
       pitch: sampleCurve(SHIP_PITCH_DEG, t) * DEG,
       yaw: 90 * DEG,
@@ -337,7 +332,7 @@ export const starshipDemo: DemoScenario = {
       rcs: t > SHIP_FLIP_T - 2 && t < SHIP_FLIP_T + 5,
       mechanism: {
         armOpenAngle: TOWER.armMaxOpenAngle * (1 - closing),
-        carriageHeight: SHIP_ARM_HEIGHT,
+        carriageHeight: TOWER.catchPlaneHeight + SHIP_CATCH_PIN_HEIGHT - drop,
         quickDisconnectAngle: Math.PI / 2,
       },
     })

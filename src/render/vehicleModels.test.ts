@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import type { ActuatorState, DerivedState, Phase, VehicleState } from '@/types'
+import { TOWER } from '@/core/constants'
 import { BOOSTER_CATCH_PIN_HEIGHT, BOOSTER_LENGTH, BOOSTER_RADIUS, SuperHeavyModel } from './superHeavy'
 import { SHIP_CATCH_PIN_HEIGHT, SHIP_LENGTH, SHIP_RADIUS, StarshipModel, shipHeatingLevel } from './starship'
 import { RocketModel } from './rocket'
 import { firingEngineIndices } from './plume'
+import { buildStarbase } from './starbase'
+import { starshipDemo, superHeavyDemo } from './demoStarship'
 
 function sample(phase: Phase, t = 0, position = { x: 0, y: 0, z: 0 }): { state: VehicleState; derived: DerivedState; actuator: ActuatorState } {
   const state: VehicleState = {
@@ -79,11 +82,11 @@ describe('超重模型', () => {
     expect(nozzles.min.y).toBeLessThan(0)
   })
 
-  it('捕获销底面在箭底以上 65 m，沿 ±X 伸出；栅格翼不在 ±X 方位', () => {
+  it('捕获销底面在 66.8 m，加强底座伸至栅格翼下方；栅格翼不在 ±X 方位', () => {
     const pins = boxOf(model.object, 'booster-catch-pins')
-    expect(pins.min.y).toBeCloseTo(BOOSTER_CATCH_PIN_HEIGHT, 6)
-    expect(pins.max.x).toBeGreaterThan(BOOSTER_RADIUS + 0.9)
-    expect(pins.min.x).toBeLessThan(-BOOSTER_RADIUS - 0.9)
+    expect(pins.min.y).toBeCloseTo(66.8, 8)
+    expect(pins.max.y).toBeGreaterThan(67.5)
+    expect(pins.max.y).toBeLessThan(68)
     const fins: THREE.Box3[] = []
     model.object.traverse((o) => {
       if (o instanceof THREE.Mesh && o.name === 'booster-grid-fin') fins.push(new THREE.Box3().setFromObject(o))
@@ -133,10 +136,13 @@ describe('飞船模型', () => {
   const s = sample('PRELAUNCH')
   model.update(s.state, s.derived, s.actuator, 0)
 
-  it('全长 52 m，6 个排气挂点；捕获销底面在 42 m', () => {
+  it('全长 52 m，6 个排气挂点；捕获销底面在 42.8 m，加强底座伸至前襟翼下方', () => {
     expect(boxOf(model.object, 'ship-steel').max.y).toBeCloseTo(SHIP_LENGTH, 0)
     expect(model.getEngineExhaustMounts()).toHaveLength(6)
-    expect(boxOf(model.object, 'ship-catch-pins').min.y).toBeCloseTo(SHIP_CATCH_PIN_HEIGHT, 6)
+    const pins = boxOf(model.object, 'ship-catch-pins')
+    expect(pins.min.y).toBeCloseTo(42.8, 8)
+    expect(pins.max.y).toBeGreaterThan(43.35)
+    expect(pins.max.y).toBeLessThan(43.5)
   })
 
   it('隔热瓦只在 +Z（迎风 / 腹部）半周，不锈钢在 −Z 半周', () => {
@@ -170,6 +176,48 @@ describe('飞船模型', () => {
     const levels = [5e4, 1e5, 2e5, 4e5].map((flux) => shipHeatingLevel(flux))
     for (let i = 1; i < levels.length; i++) expect(levels[i]!).toBeGreaterThanOrEqual(levels[i - 1]!)
   })
+})
+
+it.each([
+  { Model: SuperHeavyModel, pinName: 'booster-catch-pins', pinHeight: BOOSTER_CATCH_PIN_HEIGHT },
+  { Model: StarshipModel, pinName: 'ship-catch-pins', pinHeight: SHIP_CATCH_PIN_HEIGHT },
+])('$pinName 两侧平底承力垫在缓冲全程贴合导轨', ({ Model, pinName, pinHeight }) => {
+  const starbase = buildStarbase({ groundYAtLocal: () => -TOWER.catchPlaneHeight, track: () => {} })
+  const model = new Model()
+  const pin = model.object.getObjectByName(pinName)!
+  const inner = TOWER.armClosedGap / 2
+  for (const [stroke, alongArm] of [[0, -4], [0.5, 0], [0.8, 4]] as const) {
+    starbase.setMechanism({ armOpenAngle: 0, carriageHeight: TOWER.catchPlaneHeight + pinHeight - stroke, quickDisconnectAngle: Math.PI / 2 })
+    const s = sample('CATCH', 0, { x: 0, y: -alongArm, z: -stroke })
+    model.update(s.state, s.derived, s.actuator, 0)
+    expect(boxOf(model.object, pinName).max.x).toBeCloseTo(inner + 0.5, 6)
+    expect(boxOf(model.object, pinName).min.x).toBeCloseTo(-inner - 0.5, 6)
+    for (const side of [-1, 1]) {
+      const arm = starbase.group.getObjectByName(side < 0 ? 'catch-arm-left' : 'catch-arm-right')!
+      const rail = boxOf(arm, 'catch-rail')
+      for (const [x, z] of [[inner + 0.05, alongArm - 0.25], [inner + 0.45, alongArm + 0.25]] as const) {
+        expect(side * x).toBeGreaterThan(rail.min.x)
+        expect(side * x).toBeLessThan(rail.max.x)
+        expect(z).toBeGreaterThan(rail.min.z)
+        expect(z).toBeLessThan(rail.max.z)
+        const ray = new THREE.Raycaster(new THREE.Vector3(side * x, rail.max.y - 1, z), new THREE.Vector3(0, 1, 0))
+        expect(ray.intersectObject(pin, false)[0]?.point.y).toBeCloseTo(rail.max.y, 8)
+      }
+    }
+  }
+  model.dispose()
+})
+
+it.each([
+  { demo: superHeavyDemo, pinHeight: BOOSTER_CATCH_PIN_HEIGHT, contactTime: 418 },
+  { demo: starshipDemo, pinHeight: SHIP_CATCH_PIN_HEIGHT, contactTime: 1030 },
+])('演示在 T+$contactTime 捕获并保持承力面贴合', ({ demo, pinHeight, contactTime }) => {
+  for (const elapsed of [0, 0.6, 1.2, 2]) {
+    const { state, derived, mechanism } = demo.sample(contactTime + elapsed)
+    expect(state.phase).toBe('CATCH')
+    expect(derived.enuPosition.z + pinHeight + TOWER.catchPlaneHeight).toBeCloseTo(mechanism.carriageHeight, 9)
+  }
+  expect(demo.sample(demo.duration).derived.enuPosition.z).toBeCloseTo(-0.8, 9)
 })
 
 describe('猎鹰 9 号尾焰参数不变', () => {

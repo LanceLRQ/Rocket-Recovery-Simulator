@@ -7,7 +7,7 @@
 
 import type { ControlGains, SimConfig } from '@/types'
 import type { VehicleSpec } from './spec'
-import { PHASE_TRIGGERS } from '@/core/constants'
+import { BOOSTER_CATCH_PIN_HEIGHT, PHASE_TRIGGERS } from '@/core/constants'
 import { DEG } from '@/core/math'
 
 export const SUPER_HEAVY_SPEC: VehicleSpec = {
@@ -144,8 +144,8 @@ export const SUPER_HEAVY_SPEC: VehicleSpec = {
     xcpRatio: [0.56, 0.56, 0.63, 0.62, 0.58, 0.56],
   },
 
-  /** 捕获销距箭底高度 (m) [近似]，位于级间段两片栅格翼之间 */
-  catchPinHeight: 65,
+  /** 栅格翼下方捕获销的承力面距箭底高度 (m) [近似] */
+  catchPinHeight: BOOSTER_CATCH_PIN_HEIGHT,
 }
 
 /**

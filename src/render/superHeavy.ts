@@ -14,8 +14,9 @@
 
 import * as THREE from 'three'
 import type { ActuatorState, DerivedState, EngineCount, Phase, VehicleState } from '@/types'
+import { BOOSTER_CATCH_PIN_HEIGHT } from '@/core/constants'
 import { attitudeToThreeQuaternion, enuToThreeVector3 } from './adapters'
-import { bellNozzleGeometry, gridFinGeometry, heatShieldGeometry, tankDomeGeometry } from './rocketGeometry'
+import { bellNozzleGeometry, catchHardpointGeometry, gridFinGeometry, heatShieldGeometry, tankDomeGeometry } from './rocketGeometry'
 import { mergeAll } from './structureGeometry'
 import { PlumeSystem } from './plume'
 import { StarshipBody, STARSHIP_PLUME, stainlessMaterial } from './starship'
@@ -26,10 +27,7 @@ export const BOOSTER_RADIUS = 4.5 // [docs/13 §3.2] 直径 9 m
 const AFT_SKIRT_TOP = 4.2
 /** 热分离环：箭体顶端 2 m 的开孔格栅环 */
 const HOT_STAGE_RING_HEIGHT = 2
-/** 捕获销：底面在箭底以上 65 m（docs/13 §3.2），沿 ±X 伸出 */
-export const BOOSTER_CATCH_PIN_HEIGHT = 65
-const CATCH_PIN_RADIUS = 0.4
-const CATCH_PIN_LENGTH = 1.2
+export { BOOSTER_CATCH_PIN_HEIGHT }
 /** 栅格翼：铰链高度、翼展（径向）、弦长（切向）、格栅深度 [近似]，单片约 20 m² */
 const GRIDFIN_MOUNT_Y = 68
 const GRIDFIN_SPAN = 4.6
@@ -252,14 +250,10 @@ export class SuperHeavyModel implements VehicleModel {
     }
     this.add(mergeAll(housings), housing, 'booster-gridfin-housings')
 
-    // ---- 捕获销 ----
-    const pins = [-1, 1].map((side) => {
-      const pin = new THREE.CylinderGeometry(CATCH_PIN_RADIUS, CATCH_PIN_RADIUS, CATCH_PIN_LENGTH, 16)
-      pin.rotateZ(Math.PI / 2)
-      pin.translate(side * (BOOSTER_RADIUS + CATCH_PIN_LENGTH / 2 - 0.1), BOOSTER_CATCH_PIN_HEIGHT + CATCH_PIN_RADIUS, 0)
-      return pin
-    })
-    this.add(mergeAll(pins), pinSteel, 'booster-catch-pins')
+    // ---- 捕获凸耳与栅格翼下方的承重底座 ----
+    const hardpointHeight = GRIDFIN_MOUNT_Y - 0.1 - BOOSTER_CATCH_PIN_HEIGHT
+    const pins = catchHardpointGeometry(BOOSTER_RADIUS, BOOSTER_RADIUS, hardpointHeight)
+    this.add(pins, pinSteel, 'booster-catch-pins').position.y = BOOSTER_CATCH_PIN_HEIGHT
 
     // ---- RCS：热分离环下方，方位与栅格翼错开 ----
     for (const deg of [30, 150, 270, 0]) {

@@ -58,7 +58,7 @@ export type Phase =
   | 'LANDING_BURN'
   | 'LEG_DEPLOY'
   | 'TOUCHDOWN'
-  /** 塔臂捕获终局：捕获销落上夹臂，箭体钉在滑车上随之下放（docs/13 §4.3） */
+  /** 塔臂捕获终局：捕获销落上导轨，箭体随滑车短行程缓冲后锁止。 */
   | 'CATCH'
   | 'FAILED'
 
@@ -473,7 +473,7 @@ export interface ControlGains {
 export interface CatchMechanismState {
   /** 单臂张开角 (rad)：0 = 闭合，`TOWER.armMaxOpenAngle` = 全开 */
   armOpenAngle: number
-  /** 滑车高度：夹臂顶面离地 (m) */
+  /** 滑车高度：夹臂导轨承力面离地 (m) */
   carriageHeight: number
   /** 加注臂摆角 (rad)：0 = 伸向箭体，π/2 = 收回贴塔 */
   quickDisconnectAngle: number

@@ -7,8 +7,9 @@
 
 import { describe, expect, it } from 'vitest'
 import type { FlightEvent, SimConfig } from '@/types'
+import { TIMING, TOWER } from '@/core/constants'
 import { CATCH_LIMITS } from './catch'
-import { superHeavyCatchConfig } from '@/vehicle/superHeavy'
+import { SUPER_HEAVY_SPEC, superHeavyCatchConfig } from '@/vehicle/superHeavy'
 import { createSimulation } from './simulation'
 
 function fly(patch: Partial<SimConfig> = {}) {
@@ -24,11 +25,18 @@ function eventTime(events: readonly FlightEvent[], label: string): number {
 }
 
 describe('超重塔臂捕获 · 标称', () => {
-  const sim = fly()
+  const sim = createSimulation(superHeavyCatchConfig())
+  while (sim.stopReason === null && sim.state.phase !== 'CATCH' && sim.state.t < 900) sim.step()
+  const atCatch = sim.derived
+  const carriageAtCatch = sim.catchMechanism!
+  sim.step()
+  const firstBufferStep = sim.derived
+  const carriageAtBufferStep = sim.catchMechanism!
+  sim.stepBy(2)
   const outcome = sim.outcome!
   const events = sim.telemetry.events()
 
-  it('判决 CAUGHT，滑车把箭体放到台面后停机', () => {
+  it('判决 CAUGHT，锁止当步与缓冲期间均贴合导轨，停稳后结束仿真', () => {
     expect(sim.stopReason).toBe('CATCH')
     expect(outcome.verdict).toBe('CAUGHT')
     expect(Math.abs(outcome.catchOffset!.closing)).toBeLessThan(CATCH_LIMITS.closingOffset)
@@ -37,6 +45,18 @@ describe('超重塔臂捕获 · 标称', () => {
     expect(outcome.horizontalSpeed).toBeLessThan(CATCH_LIMITS.softHorizontalSpeed)
     expect(outcome.tiltAngle).toBeLessThan(CATCH_LIMITS.softTilt)
     expect(outcome.propellantRemaining).toBeGreaterThan(0)
+
+    expect(carriageAtCatch.armOpenAngle).toBe(0)
+    expect(atCatch.enuPosition.x).toBeCloseTo(0, 9)
+    expect(atCatch.enuPosition.z).toBeCloseTo(0, 8)
+    expect(firstBufferStep.enuPosition.z).toBeLessThan(atCatch.enuPosition.z)
+    expect(firstBufferStep.enuPosition.z + SUPER_HEAVY_SPEC.catchPinHeight! + TOWER.catchPlaneHeight)
+      .toBeCloseTo(carriageAtBufferStep.carriageHeight, 8)
+    expect(sim.state.t - eventTime(events, 'Catch')).toBeCloseTo(1.2, 3)
+    expect(sim.derived.enuPosition.z).toBeCloseTo(-0.8, 8)
+    expect(sim.derived.groundSpeed).toBeCloseTo(0, 8)
+    expect(sim.derived.pitch).toBeCloseTo(Math.PI / 2, 9)
+    expect(sim.stepBy(TIMING.physicsDt)).toBe(0)
   })
 
   it('阶段依次经过超重的转移表', () => {

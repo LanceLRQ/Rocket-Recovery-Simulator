@@ -227,9 +227,12 @@ export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidanc
         return idleCommand(state.phase, state, '已触地')
 
       case 'CATCH':
-        // 箭体钉在滑车上，姿态由夹臂约束：指令就是当前姿态，不让姿控对着一个够不着的
-        // 目标喷气（逆速度方向在这里只剩地球自转的牵连速度，指向侧面）
-        return { ...idleCommand(state.phase, state, '已被夹臂捕获，关机，滑车下放'), qCmd: state.q }
+        // 箭体姿态由夹臂约束，在惯性系中随塔架一起自转。
+        return {
+          ...idleCommand(state.phase, state, '夹臂已锁止，关机并完成液压缓冲'),
+          qCmd: state.q,
+          omegaCmdEci: V.create(0, 0, EARTH.rotationRate),
+        }
 
       case 'FAILED':
         return idleCommand(state.phase, state, '飞行失败')
