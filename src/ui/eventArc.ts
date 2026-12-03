@@ -275,8 +275,9 @@ export function createEventArc(): EventArcPanel {
   const resizeObserver = typeof ResizeObserver !== 'undefined'
     ? new ResizeObserver(([entry]) => {
         const width = entry.contentRect.width
-        if (width === arcWidth) return
+        if (width <= 0 || width === arcWidth) return
         arcWidth = width
+        element.style.setProperty('--arc-svg-scale', String(ARC.WIDTH / width))
         measureLabels()
       })
     : null

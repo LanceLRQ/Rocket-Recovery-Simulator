@@ -15,23 +15,20 @@ describe('createCameraBar', () => {
     expect(bar.element.querySelectorAll('.ui-camerabar__button').length).toBe(7)
     expect(bar.element.querySelector('[data-mode="TOWER"]')).not.toBeNull()
     expect(bar.element.querySelector('[data-mode="ENTRY"]')?.getAttribute('aria-keyshortcuts')).toBe('7')
+    expect(bar.element.querySelector('details')).toBeNull()
+    expect(bar.element.getAttribute('aria-keyshortcuts')).toBe('C Shift+C')
   })
 
   it('点击按键把对应机位回传给 onSelect，且只调用一次', () => {
     const onSelect = vi.fn()
     const bar = createCameraBar(onSelect)
-    const menu = bar.element.querySelector<HTMLDetailsElement>('.ui-camerabar__menu')!
-    const button = menu.querySelector<HTMLButtonElement>('[data-mode="ORBIT"]')
+    const button = bar.element.querySelector<HTMLButtonElement>('[data-mode="ORBIT"]')
     expect(button).not.toBeNull()
 
-    expect(menu.open).toBe(false)
-    menu.querySelector('summary')!.click()
-    expect(menu.open).toBe(true)
     button!.click()
 
     expect(onSelect).toHaveBeenCalledTimes(1)
     expect(onSelect).toHaveBeenCalledWith('ORBIT')
-    expect(menu.open).toBe(false)
   })
 
   it('setMode 只高亮对应机位，不触发 onSelect', () => {
@@ -40,11 +37,10 @@ describe('createCameraBar', () => {
 
     bar.setMode('PAD')
 
-    const active = bar.element.querySelectorAll('.ui-button--active')
+    const active = bar.element.querySelectorAll('[aria-pressed="true"]')
     expect(active.length).toBe(1)
     expect((active[0] as HTMLElement).dataset.mode).toBe('PAD')
-    expect(bar.element.querySelector('.ui-camerabar__trigger')?.textContent).toBe('机位(C) · 地面(3) ▾')
-    expect(bar.element.querySelector('.ui-camerabar__trigger')?.getAttribute('aria-keyshortcuts')).toBe('C Shift+C')
+    expect(active[0]?.textContent).toBe('3 地面')
     expect(onSelect).not.toHaveBeenCalled()
   })
 
@@ -54,7 +50,7 @@ describe('createCameraBar', () => {
     bar.setMode('CHASE')
     bar.setMode('SPLIT')
 
-    const active = bar.element.querySelectorAll('.ui-button--active')
+    const active = bar.element.querySelectorAll('[aria-pressed="true"]')
     expect(active.length).toBe(1)
     expect((active[0] as HTMLElement).dataset.mode).toBe('SPLIT')
   })

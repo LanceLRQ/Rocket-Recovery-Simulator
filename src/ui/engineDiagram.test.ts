@@ -172,7 +172,7 @@ describe('发动机工作示意图', () => {
     const css = readFileSync('src/ui/engineDiagram.css', 'utf8')
     const rule = css.match(/\.ui-engine-matrix\s*\{([^}]+)\}/)?.[1]
     expect(rule).toMatch(/aspect-ratio:\s*1\s*\/\s*1/)
-    expect(rule).toMatch(/width:\s*min\(100%,\s*(?:18\d|19\d|20\d|210)px\)/)
+    expect(rule).toMatch(/width:\s*min\(100%,\s*128px\)/)
     expect(rule).toMatch(/margin-inline:\s*auto/)
 
     const panel = createEngineDiagramPanel()

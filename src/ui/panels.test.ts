@@ -171,20 +171,27 @@ describe('状态条', () => {
     expect(banner.style.display).toBe('none')
   })
 
-  it('outcome 非 null 时高亮显示 verdict', () => {
+  it.each([
+    ['SUCCESS', 'success', '成功着陆'],
+    ['HARD_LANDING', 'hard', '硬着陆'],
+    ['CRASH', 'fail', '坠毁'],
+    ['CAUGHT', 'success', '塔臂捕获成功'],
+    ['HARD_CATCH', 'hard', '硬捕获'],
+  ] as const)('按 %s 的严重程度显示着陆或捕获播报', (verdict, severity, title) => {
     const bar = createStatusBar()
     bar.update({
       phase: 'TOUCHDOWN',
       recoveryMode: 'ASDS',
       paused: false,
       atStart: false,
-      outcome: makeOutcome({ verdict: 'SUCCESS' }),
+      outcome: makeOutcome({ verdict }),
       stopReason: 'TOUCHDOWN',
     })
     const banner = bar.element.querySelector('.ui-verdict') as HTMLElement
     expect(banner.style.display).not.toBe('none')
-    expect(banner.classList.contains('ui-verdict--success')).toBe(true)
-    expect(banner.textContent).toContain('成功着陆')
+    expect(banner.className).toBe(`ui-verdict ui-verdict--${severity}`)
+    expect(banner.querySelector('.ui-verdict__title')?.textContent).toContain(title)
+    expect(banner.querySelectorAll('.ui-verdict__detail strong').length).toBeGreaterThan(0)
   })
 
   it('暂停状态显示徽标', () => {

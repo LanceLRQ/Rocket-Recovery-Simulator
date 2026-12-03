@@ -4,14 +4,12 @@
  * 页面加载后仿真处于暂停态（装配层的策略，见 main.ts），所有推进动作都要用户
  * 主动触发，这里是唯一入口：开始/暂停、单步、重跑、倍速。
  *
- * **每个控件在整个界面里只出现一处**——这些控件原先散在参数编辑器底部，与编辑器
- * 里的倍速滑块并存，两处各持一份状态很容易分叉。控制栏不持有任何状态，三态按钮
- * 的文案完全由每帧传入的 status 决定。
+ * 播控和倍速共用一份快照，按钮文案与选中档位由每帧传入的 status 决定。
  */
 
 import { bi, type BilingualText } from '@/i18n'
 import type { UiCallbacks } from './index'
-import { el } from './localizedDom'
+import { bindLocale, el } from './localizedDom'
 
 /** 单步一次推进的仿真时间。取 0.5 s：看得见姿态变化，又不会一步跨过一个阶段切换。 */
 export const STEP_SECONDS = 0.5
@@ -35,7 +33,6 @@ export interface ControlBarStatus {
 
 export interface ControlBarPanel {
   element: HTMLElement
-  menu: HTMLDetailsElement
   update(status: ControlBarStatus): void
 }
 
@@ -47,66 +44,61 @@ function button(className: string, text: string | BilingualText): HTMLButtonElem
 
 export function createControlBar(callbacks: UiCallbacks): ControlBarPanel {
   const element = el('div', 'ui-controlbar')
+  const playback = el('div', 'ui-controlbar__playback')
+  playback.setAttribute('role', 'group')
+  bindLocale(playback, ['播控', 'Playback'], 'aria-label')
 
-  // data-hint 供样式显示键位，aria-keyshortcuts 为辅助技术保留同一提示。
-  const playButton = button('ui-button ui-button--primary ui-controlbar__play', ['▶ 开始', '▶ Launch'])
-  playButton.dataset.hint = 'SPACE'
+  const playButton = button('ui-button ui-controlbar__play', ['开始 SPACE', 'Launch SPACE'])
   playButton.setAttribute('aria-keyshortcuts', 'Space')
   playButton.addEventListener('click', () => callbacks.onTogglePause())
 
   const stepButton = button('ui-button', [`单步 +${STEP_SECONDS}s`, `Step +${STEP_SECONDS}s`])
-  stepButton.dataset.hint = '→'
   stepButton.setAttribute('aria-keyshortcuts', 'ArrowRight')
   stepButton.addEventListener('click', () => callbacks.onStep())
 
-  const resetButton = button('ui-button', ['重跑', 'Reset'])
-  resetButton.dataset.hint = 'R'
+  const resetButton = button('ui-button', ['重跑 R', 'Reset R'])
   resetButton.setAttribute('aria-keyshortcuts', 'R')
   resetButton.addEventListener('click', () => callbacks.onReset())
 
-  element.appendChild(playButton)
-  element.appendChild(stepButton)
-  element.appendChild(resetButton)
+  playback.append(playButton, stepButton, resetButton)
 
-  const menu = el('details', 'ui-popover ui-controlbar__scale-menu')
-  const trigger = el('summary', 'ui-button ui-controlbar__scale-trigger', ['倍速 1× ▾', 'Speed 1× ▾'])
-  const scaleGroup = el('div', 'ui-popover__options ui-controlbar__scales')
+  const scaleGroup = el('div', 'ui-controlbar__scales')
+  scaleGroup.setAttribute('role', 'group')
+  bindLocale(scaleGroup, ['倍速', 'Playback Speed'], 'aria-label')
+  const scaleLabel = el('span', 'ui-controlbar__scale-label ui-deck-label', ['倍速', 'SPEED'])
+  scaleGroup.append(scaleLabel)
   const scaleButtons = TIME_SCALES.map((scale) => {
     const node = button('ui-button ui-button--scale', `${scale}×`)
-    node.addEventListener('click', () => {
-      menu.open = false
-      trigger.focus({ preventScroll: true })
-      callbacks.onTimeScaleChange(scale)
-    })
-    scaleGroup.appendChild(node)
+    node.dataset.speed = String(scale)
+    node.setAttribute('aria-pressed', String(scale === 1))
+    node.addEventListener('click', () => callbacks.onTimeScaleChange(scale))
+    scaleGroup.append(node)
     return { scale, node }
   })
-  menu.append(trigger, scaleGroup)
-  element.appendChild(menu)
+  element.append(playback, scaleGroup)
 
   function update(status: ControlBarStatus): void {
-    if (status.stopped) {
-      playButton.textContent = bi('已结束', 'Ended')
-      playButton.disabled = true
-    } else {
-      playButton.disabled = false
-      playButton.textContent = status.countingDown ? bi('取消倒计时', 'Cancel') : !status.paused ? bi('⏸ 暂停', '⏸ Pause')
-        : status.atStart ? bi('▶ 开始', '▶ Launch') : bi('▶ 继续', '▶ Resume')
-    }
-    playButton.classList.toggle('ui-button--active', status.paused && !status.countingDown && !status.stopped)
+    const playLabel = status.stopped ? bi('已结束', 'Ended')
+      : status.countingDown ? bi('取消倒计时 SPACE', 'Cancel SPACE')
+      : !status.paused ? bi('暂停 SPACE', 'Pause SPACE')
+      : status.atStart ? bi('开始 SPACE', 'Launch SPACE') : bi('继续 SPACE', 'Resume SPACE')
+    if (playButton.textContent !== playLabel) playButton.textContent = playLabel
+    playButton.disabled = status.stopped
+    playButton.classList.toggle('ui-button--active', !status.paused && !status.countingDown && !status.stopped)
 
     // 单步只在暂停时开放：运行中每帧都在推进，再叠一个 0.5 s 只会让画面跳一下，
     // 用户无从判断到底是自己点的还是仿真跑的。
     stepButton.disabled = !status.paused || !!status.countingDown || status.stopped
 
-    const scaleText = `${bi('倍速', 'Speed')} ${status.timeScale}× ▾`
-    if (trigger.textContent !== scaleText) trigger.textContent = scaleText
+    let onPreset = false
     for (const { scale, node } of scaleButtons) {
       const active = Math.abs(status.timeScale - scale) < 1e-9
-      node.classList.toggle('ui-button--active', active)
-      node.setAttribute('aria-pressed', String(active))
+      onPreset ||= active
+      if (node.getAttribute('aria-pressed') !== String(active)) node.setAttribute('aria-pressed', String(active))
     }
+    const scaleText = bi('倍速', 'SPEED') + (onPreset ? '' : ` ${status.timeScale}×`)
+    if (scaleLabel.textContent !== scaleText) scaleLabel.textContent = scaleText
   }
 
-  return { element, menu, update }
+  return { element, update }
 }

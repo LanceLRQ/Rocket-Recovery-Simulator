@@ -31,7 +31,7 @@ function mount(callbacks: UiCallbacks) {
   const play = panel.element.querySelector('.ui-controlbar__play') as HTMLButtonElement
   const buttons = Array.from(panel.element.querySelectorAll('button')) as HTMLButtonElement[]
   const step = buttons.find((b) => b.textContent?.startsWith('单步')) as HTMLButtonElement
-  const reset = buttons.find((b) => b.textContent === '重跑') as HTMLButtonElement
+  const reset = buttons.find((b) => b.textContent === '重跑 R') as HTMLButtonElement
   return { panel, play, step, reset }
 }
 
@@ -40,7 +40,7 @@ describe('控制栏 · 主按钮三态', () => {
     const callbacks = makeCallbacks()
     const { panel, play, step } = mount(callbacks)
     panel.update(status({ countingDown: true }))
-    expect(play.textContent).toBe('取消倒计时')
+    expect(play.textContent).toBe('取消倒计时 SPACE')
     expect(step.disabled).toBe(true)
     play.click()
     expect(callbacks.onTogglePause).toHaveBeenCalledOnce()
@@ -55,13 +55,13 @@ describe('控制栏 · 主按钮三态', () => {
   it('起跑后暂停写「继续」', () => {
     const { panel, play } = mount(makeCallbacks())
     panel.update(status({ paused: true, atStart: false }))
-    expect(play.textContent).toContain('继续')
+    expect(play.textContent).toBe('继续 SPACE')
   })
 
   it('运行中写「暂停」', () => {
     const { panel, play } = mount(makeCallbacks())
     panel.update(status({ paused: false, atStart: false }))
-    expect(play.textContent).toContain('暂停')
+    expect(play.textContent).toBe('暂停 SPACE')
   })
 
   it('已停机时主按钮禁用——触地之后再点「继续」什么也不会发生，不给这个误导', () => {
@@ -111,42 +111,35 @@ describe('控制栏 · 单步', () => {
 describe('控制栏 · 倍速与重跑', () => {
   it('提供 0.25× 到 16× 的八档倍速', () => {
     const { panel } = mount(makeCallbacks())
-    const buttons = Array.from(panel.element.querySelectorAll('.ui-button--scale'))
+    const buttons = Array.from(panel.element.querySelectorAll<HTMLButtonElement>('button[data-speed]'))
     expect(buttons.map(button => button.textContent)).toEqual(['0.25×', '0.5×', '0.75×', '1×', '2×', '4×', '8×', '16×'])
+    expect(buttons.map(button => Number(button.dataset.speed))).toEqual([0.25, 0.5, 0.75, 1, 2, 4, 8, 16])
+    expect(panel.element.querySelector('details')).toBeNull()
   })
 
-  it('倍速按钮把选中值写回配置', () => {
+  it('直接点击倍速按钮把选中值写回配置', () => {
     const callbacks = makeCallbacks()
     const { panel } = mount(callbacks)
-    const menu = panel.element.querySelector<HTMLDetailsElement>('.ui-controlbar__scale-menu')!
-    const trigger = menu.querySelector('summary')!
-    const scale4 = Array.from(menu.querySelectorAll('.ui-button--scale')).find(
-      (b) => b.textContent === '4×',
-    ) as HTMLButtonElement
-
-    expect(menu.open).toBe(false)
-    trigger.click()
-    expect(menu.open).toBe(true)
+    const scale4 = panel.element.querySelector<HTMLButtonElement>('[data-speed="4"]')!
     scale4.click()
 
-    expect(callbacks.onTimeScaleChange).toHaveBeenCalledWith(4)
-    expect(menu.open).toBe(false)
+    expect(callbacks.onTimeScaleChange).toHaveBeenCalledExactlyOnceWith(4)
   })
 
   it('当前倍速高亮，且只高亮一个', () => {
     const { panel } = mount(makeCallbacks())
     panel.update(status({ timeScale: 2 }))
 
-    const active = Array.from(panel.element.querySelectorAll('.ui-button--scale.ui-button--active'))
+    const active = Array.from(panel.element.querySelectorAll('[data-speed][aria-pressed="true"]'))
     expect(active.map((b) => b.textContent)).toEqual(['2×'])
-    expect(panel.element.querySelector('.ui-controlbar__scale-trigger')?.textContent).toBe('倍速 2× ▾')
+    expect(panel.element.querySelector('[data-speed="1"]')?.getAttribute('aria-pressed')).toBe('false')
   })
 
   it('配置里的倍速不在按钮档位上时（滑块曾能设 1.75），一个都不高亮而非乱高亮', () => {
     const { panel } = mount(makeCallbacks())
     panel.update(status({ timeScale: 1.75 }))
-    expect(panel.element.querySelectorAll('.ui-button--scale.ui-button--active').length).toBe(0)
-    expect(panel.element.querySelector('.ui-controlbar__scale-trigger')?.textContent).toBe('倍速 1.75× ▾')
+    expect(panel.element.querySelectorAll('[data-speed][aria-pressed="true"]').length).toBe(0)
+    expect(panel.element.querySelector('.ui-controlbar__scale-label')?.textContent).toBe('倍速 1.75×')
   })
 
   it('重跑按钮始终可用——停机之后唯一还有意义的动作就是它', () => {

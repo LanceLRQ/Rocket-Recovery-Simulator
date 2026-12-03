@@ -71,7 +71,7 @@ function makeCommand(overrides: Partial<GuidanceCommand> = {}): GuidanceCommand 
 }
 
 describe('createReadouts', () => {
-  it('胶囊读数：SPEED / ALTITUDE / DESCENT / DOWNRANGE 四项', () => {
+  it('无框转播读数显示 SPEED / ALTITUDE / DESCENT / DOWNRANGE 四项', () => {
     const readouts = createReadouts()
     const store = createTelemetryStore()
     readouts.update(
@@ -80,13 +80,14 @@ describe('createReadouts', () => {
       makeCommand(),
       store,
     )
-    const capsules = Array.from(readouts.capsuleElement.querySelectorAll('.ui-capsule'))
-    expect(capsules.length).toBe(4)
+    const readings = Array.from(readouts.telemetryElement.querySelectorAll('.ui-telemetry-reading'))
+    expect(readings.length).toBe(4)
+    expect(readouts.telemetryElement.querySelector('svg')).toBeNull()
 
-    const labels = capsules.map((c) => c.querySelector('.ui-capsule__label')?.textContent)
+    const labels = readings.map((c) => c.querySelector('.ui-telemetry-reading__label')?.textContent)
     expect(labels).toEqual(['SPEED', 'ALTITUDE', 'DESCENT', 'DOWNRANGE'])
 
-    const values = capsules.map((c) => c.querySelector('.ui-capsule__value')?.textContent)
+    const values = readings.map((c) => c.querySelector('.ui-telemetry-reading__value')?.textContent)
     expect(values[0]).toBe('650.0')
     expect(values[1]).toBe('15.0') // km
     expect(values[2]).toBe('-300.0')
@@ -99,12 +100,12 @@ describe('createReadouts', () => {
     // 模拟箭体已停稳：groundSpeed = 0，但 speed（ECI）仍残留卡纳维拉尔角自转牵连 ~409 m/s。
     // 若胶囊错用 derived.speed，会显示一个物理上不可能的非零"停稳速度"。
     readouts.update(makeVehicleState(), makeDerivedState({ speed: 409.1, groundSpeed: 0 }), makeCommand(), store)
-    const speedValue = readouts.capsuleElement.querySelector('.ui-capsule__value')?.textContent
+    const speedValue = readouts.telemetryElement.querySelector('.ui-telemetry-reading__value')?.textContent
     expect(speedValue).toBe('0.0')
     expect(speedValue).not.toBe('409.1')
   })
 
-  it('四只仪表的圆弧按各自量程填充，下降率读数保留符号', () => {
+  it('无框读数保留下降率与高度的符号，也能显示超出旧量程的航程', () => {
     const readouts = createReadouts()
     readouts.update(
       makeVehicleState(),
@@ -112,10 +113,8 @@ describe('createReadouts', () => {
       makeCommand(),
       createTelemetryStore(),
     )
-    const dials = [...readouts.capsuleElement.querySelectorAll('.ui-capsule')]
-    expect(dials.map(dial => dial.querySelector('.ui-capsule__progress')?.getAttribute('stroke-dashoffset')))
-      .toEqual(['50', '100', '75', '0'])
-    expect(dials.map(dial => dial.querySelector('.ui-capsule__value')?.textContent))
+    const values = [...readouts.telemetryElement.querySelectorAll('.ui-telemetry-reading__value')]
+    expect(values.map(value => value.textContent))
       .toEqual(['1250.0', '-0.1', '-125.0', '150.0'])
   })
 
@@ -198,10 +197,10 @@ describe('createReadouts', () => {
     const command = makeCommand()
     readouts.update(state, derived, command, store)
     const firstLeft = readouts.leftElement.innerHTML
-    const firstCapsule = readouts.capsuleElement.innerHTML
+    const firstTelemetry = readouts.telemetryElement.innerHTML
     readouts.update(state, derived, command, store)
     expect(readouts.leftElement.innerHTML).toBe(firstLeft)
-    expect(readouts.capsuleElement.innerHTML).toBe(firstCapsule)
+    expect(readouts.telemetryElement.innerHTML).toBe(firstTelemetry)
   })
 
   it('dispose 不抛异常', () => {

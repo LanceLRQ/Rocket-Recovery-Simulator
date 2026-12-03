@@ -68,7 +68,7 @@ function renderFrame(elapsedMs = 0): Parameters<Renderer['update']> {
 }
 
 const get = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
-const selectedSpeed = () => get('.ui-button--scale.ui-button--active')?.textContent
+const selectedSpeed = () => get('[data-speed][aria-pressed="true"]')?.textContent
 
 it('飞行中切换语言保留倒计时、飞行时间和已打开的决策日志', async () => {
   history.replaceState(null, '', '#sim/F9_RTLS')
@@ -86,7 +86,7 @@ it('飞行中切换语言保留倒计时、飞行时间和已打开的决策日�
 
   get<HTMLButtonElement>('.ui-top .ui-lang-toggle').click()
   expect(stage.textContent).toBe('Main Engine Ignition & Pressure Rise')
-  expect(play.textContent).toBe('Cancel')
+  expect(play.textContent).toBe('Cancel SPACE')
   expect(renderFrame(100)[3]).toBeCloseTo(2.5)
   get<HTMLButtonElement>('.ui-countdown__skip').click()
   renderFrame()
@@ -104,7 +104,7 @@ it('飞行中切换语言保留倒计时、飞行时间和已打开的决策日�
   expect(log.classList.contains('ui-decisionlog-modal--open')).toBe(true)
   expect(get('.ui-decisionlog-modal__entry')).toBe(entry)
   expect(entry.textContent).toContain('回收预算')
-  expect(play.textContent).toBe('⏸ 暂停')
+  expect(play.textContent).toBe('暂停 SPACE')
   expect(renderFrame(100)[0].t).toBeCloseTo(before.t + 0.1)
   expect(location.hash).toBe('#sim/F9_RTLS')
   expect(preview.resetTrajectory).toHaveBeenCalledTimes(trajectoryResets)
@@ -263,7 +263,7 @@ it('Hash 直达与前后导航恢复剖面，打开打靶时保持待机', async
   get<HTMLButtonElement>('.lobby-monte-carlo').click()
   expect(location.hash).toBe('#sim/F9_ASDS')
   expect(get('.ui-root').dataset.view).toBe('SIMULATION')
-  expect(get('.ui-drawer__tab--active').textContent).toContain('打靶')
+  expect(get('.ui-drawer__pane--active .ui-monte-carlo')).not.toBeNull()
   expect(renderFrame(5000)[3]).toBeUndefined()
   expect(renderFrame(5000)[0].t).toBe(0)
 
@@ -458,7 +458,7 @@ it('大厅按 C 不切机位，进入倒计时后 C 与 Shift+C 在纯净画面�
   expect(renderFrame()[3]).toBe(5)
   press('c')
   expect(preview.setCameraMode).toHaveBeenLastCalledWith('ONBOARD')
-  expect(get('.ui-camerabar__trigger').textContent).toBe('机位(C) · 箭载(2) ▾')
+  expect(get('.ui-camerabar [aria-pressed="true"]').textContent).toBe('2 箭载')
 
   press('h')
   expect(get('.ui-root').dataset.cleanHud).toBe('true')

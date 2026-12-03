@@ -90,70 +90,53 @@
   display: block;
 }
 
-/* ---- 转播带圆弧仪表 ---- */
+/* ---- 无框转播遥测 ---- */
 
-.ui-capsules {
+.ui-telemetry-readouts {
   grid-area: telemetry;
-  display: flex;
-  align-items: center;
-  gap: var(--broadcast-gap);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, auto));
+  align-items: end;
+  gap: clamp(8px, 2.4cqi, 26px);
   pointer-events: none;
-  font: 600 11px / 1 var(--font-display);
 }
 
-.ui-capsule {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: var(--broadcast-dial);
-  aspect-ratio: 1;
-  text-align: center;
+.ui-telemetry-reading {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 78px;
+  white-space: nowrap;
 }
 
-.ui-capsule:nth-child(-n+2) { width: var(--broadcast-dial-primary); }
-
-.ui-capsule__arc {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  fill: none;
-  stroke-width: 1.6;
-}
-
-.ui-capsule__track { stroke: rgb(255 255 255 / 0.26); }
-
-.ui-capsule__progress {
-  stroke: var(--ink);
-  transition: stroke-dashoffset 120ms linear;
-}
-
-.ui-capsule:nth-child(-n+2) .ui-capsule__arc { stroke-width: 2.4; }
-
-.ui-capsule__figures {
-  position: relative;
-  display: grid;
-  justify-items: center;
-  gap: 2px;
-}
-
-.ui-capsule__label {
-  color: var(--ink-2);
-}
-
-.ui-capsule__value {
-  font-size: clamp(13px, calc(var(--broadcast-dial) * 0.235), 21px);
-  font-variant-numeric: tabular-nums;
-  color: var(--ink);
-  line-height: 1;
-}
-
-.ui-capsule:nth-child(-n+2) .ui-capsule__value {
-  font-size: clamp(14px, calc(var(--broadcast-dial-primary) * 0.27), 28px);
-}
-
-.ui-capsule__unit {
+.ui-telemetry-reading__label {
   color: var(--ink-3);
+  font: 600 11px/1.3 var(--font-display);
+  letter-spacing: 0.12em;
+}
+
+.ui-telemetry-reading__value {
+  color: var(--ink);
+  font: 700 30px/1.05 var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-telemetry-reading__unit {
+  color: var(--ink-3);
+  font: 400 11px/1.5 var(--font-mono);
+  text-transform: uppercase;
+}
+
+@container broadcast (width < 830px) {
+  .ui-telemetry-reading { min-width: 0; }
+  .ui-telemetry-reading__label { letter-spacing: 0.08em; }
+  .ui-telemetry-reading__value { font-size: clamp(19px, 3.8cqi, 28px); }
+}
+
+@container broadcast (width < 620px) {
+  .ui-telemetry-readouts { gap: clamp(4px, 1.4cqi, 8px); }
+  .ui-telemetry-reading__label { font-size: 9px; }
+  .ui-telemetry-reading__unit { font-size: 9px; }
 }
 
 /* ============================================================

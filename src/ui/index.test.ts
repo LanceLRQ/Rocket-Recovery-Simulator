@@ -22,7 +22,7 @@ it('飞船从 EI 起跑，顶部阶段仅计五段并且遥测采用 EI 时钟',
   ui.update(makeSnapshot({ config, paused: true,
     state: { ...makeVehicleState(), t: 0, phase: 'HYPERSONIC_ENTRY' } }))
   expect(root.textContent).toContain('PHASE 1/5')
-  expect(root.querySelector('.ui-controlbar__play')!.textContent).toBe('▶ 开始')
+  expect(root.querySelector('.ui-controlbar__play')!.textContent).toBe('开始 SPACE')
   expect(root.querySelector('.ui-statusbar__badge--paused')!.textContent).toBe('待再入')
   expect(root.textContent).toContain('EI+00:00')
   expect(root.querySelector('.ui-arc__clock-time')!.textContent).toBe('EI+00:00')
@@ -218,12 +218,13 @@ it('大厅与模拟器即时切换语言，保留整备输入、打开的指南�
   const play = find<HTMLButtonElement>('.ui-controlbar__play')
   expect(find('.ui-top__return').textContent).toBe('← Lobby')
   expect(find('.ui-statusbar__phase').textContent).toContain('Gravity Turn')
-  expect(play.textContent).toBe('▶ Resume')
-  expect(find('.ui-camerabar__trigger').textContent).toBe('Cam(C) · Orbit(4) ▾')
+  expect(play.textContent).toBe('Resume SPACE')
+  expect(find('.ui-controlbar__scale-label').textContent).toBe('SPEED')
+  expect(find('.ui-camerabar').getAttribute('aria-label')).toBe('Camera')
   expect([...container.querySelectorAll('.ui-camerabar__button')].map(node => node.textContent)).toEqual([
-    'Chase(1)', 'Onboard(2)', 'Pad(3)', 'Orbit(4)', 'Split(5)', 'Tower(6)', 'Entry(7)',
+    '1 Chase', '2 Onboard', '3 Pad', '4 Orbit', '5 Split', '6 Tower', '7 Entry',
   ])
-  expect(find('[role="tab"]').textContent).toBe('01 Propulsion')
+  expect(find('[role="tab"]').textContent).toBe('Propulsion')
   expect(find('.ui-enginediagram').textContent).toContain('Total Thrust')
   const helpButton = find<HTMLButtonElement>('.ui-top__help')
   helpButton.click()
@@ -236,15 +237,17 @@ it('大厅与模拟器即时切换语言，保留整备输入、打开的指南�
   guide.querySelector('button')!.click()
 
   topToggle.click()
-  expect(play.textContent).toBe('▶ Resume')
+  expect(play.textContent).toBe('Resume SPACE')
   topToggle.click()
   expect(find('.ui-statusbar__phase').textContent).toContain('重力转弯')
-  expect(play.textContent).toBe('▶ 继续')
-  expect(find('.ui-camerabar__trigger').textContent).toBe('机位(C) · 环绕(4) ▾')
+  expect(play.textContent).toBe('继续 SPACE')
+  expect(find('.ui-controlbar__scale-label').textContent).toBe('倍速')
+  expect(find('.ui-camerabar').getAttribute('aria-label')).toBe('机位')
+  expect(find('.ui-camerabar [aria-pressed="true"]').textContent).toBe('4 环绕')
   expect([...container.querySelectorAll('.ui-camerabar__button')].map(node => node.textContent)).toEqual([
-    '跟随(1)', '箭载(2)', '地面(3)', '环绕(4)', '分屏(5)', '塔顶(6)', '再入(7)',
+    '1 跟随', '2 箭载', '3 地面', '4 环绕', '5 分屏', '6 塔顶', '7 再入',
   ])
-  expect(find('[role="tab"]').textContent).toBe('01 动力与燃料')
+  expect(find('[role="tab"]').textContent).toBe('动力燃料')
   expect(callbacks.onCameraChange).not.toHaveBeenCalled()
   expect(callbacks.onTogglePause).not.toHaveBeenCalled()
   expect(callbacks.onReset).not.toHaveBeenCalled()
@@ -427,27 +430,25 @@ describe('HUD 显隐与快捷键', () => {
     expect(document.activeElement).toBe(trigger)
   })
 
-  it.each(['.ui-controlbar__scale-menu', '.ui-camerabar__menu', '.ui-top__tools'])(
-    '%s 支持点击外部和 Esc 收起，Esc 将焦点还给入口', selector => {
-      const { root, press, ui, callbacks } = mountHud()
-      const popover = root.querySelector<HTMLDetailsElement>(selector)!
-      const trigger = popover.querySelector('summary')!
-      trigger.click()
-      expect(popover.open).toBe(true)
-      ui.viewportElement.click()
-      expect(popover.open).toBe(false)
+  it('工具菜单支持点击外部和 Esc 收起，Esc 将焦点还给入口', () => {
+    const { root, press, ui, callbacks } = mountHud()
+    const popover = root.querySelector<HTMLDetailsElement>('.ui-top__tools')!
+    const trigger = popover.querySelector('summary')!
+    trigger.click()
+    expect(popover.open).toBe(true)
+    ui.viewportElement.click()
+    expect(popover.open).toBe(false)
 
-      trigger.click()
-      popover.querySelector<HTMLButtonElement>('button:not([hidden])')!.focus()
-      press('c')
-      press('C', { shiftKey: true })
-      press('3')
-      expect(callbacks.onCameraChange).not.toHaveBeenCalled()
-      press('Escape')
-      expect(popover.open).toBe(false)
-      expect(document.activeElement).toBe(trigger)
-    },
-  )
+    trigger.click()
+    popover.querySelector<HTMLButtonElement>('button:not([hidden])')!.focus()
+    press('c')
+    press('C', { shiftKey: true })
+    press('3')
+    expect(callbacks.onCameraChange).not.toHaveBeenCalled()
+    press('Escape')
+    expect(popover.open).toBe(false)
+    expect(document.activeElement).toBe(trigger)
+  })
 
   it('制导遥测默认折叠，展开与 G 键显隐分别保留状态', () => {
     const { root, press, ui } = mountHud()
@@ -480,10 +481,11 @@ describe('HUD 显隐与快捷键', () => {
     ui.update(makeSnapshot())
     const arcbar = root.querySelector<HTMLElement>('.ui-arcbar')!
     expect([...arcbar.children].map(child => child.className)).toEqual([
-      'ui-broadcast-instruments', 'ui-arc', 'ui-capsules',
+      'ui-broadcast-instruments', 'ui-arc', 'ui-telemetry-readouts',
     ])
     expect(arcbar.querySelector('.ui-broadcast-engine__count')?.textContent).toBe('9/9')
-    expect(root.querySelector('.ui-overlay-bottom .ui-capsules')).toBeNull()
+    expect(root.querySelector('.ui-overlay-bottom + .ui-arcbar')).toBe(arcbar)
+    expect(root.querySelector('.ui-overlay-bottom details')).toBeNull()
     press('s')
     expect(arcbar.hidden).toBe(true)
     expect(root.querySelector<HTMLElement>('.ui-overlay-bottom')?.hidden).toBe(false)
@@ -533,7 +535,7 @@ describe('HUD 显隐与快捷键', () => {
     press('c')
     expect(callbacks.onCameraChange).toHaveBeenCalledExactlyOnceWith('ORBIT')
     expect(root.querySelector<HTMLSelectElement>('.ui-paramEditor__cameraSelect')?.value).toBe('ORBIT')
-    expect(root.querySelector('.ui-camerabar__trigger')?.textContent).toBe('机位(C) · 环绕(4) ▾')
+    expect(root.querySelector('.ui-camerabar [aria-pressed="true"]')?.textContent).toBe('4 环绕')
   })
 })
 
@@ -543,9 +545,7 @@ describe('createUi', () => {
     const ui = createUi(container, defaultSimConfig(), makeCallbacks())
 
     expect(container.contains(ui.viewportElement)).toBe(true)
-    // 顶栏容器改名为 .ui-top（原 .ui-statusbar 现在是挂在顶栏里的子元素，
-    // 承接原有的终局横幅/徽标逻辑，见 index.ts 的 createStatusBar 调用处）。
-    expect(container.querySelector('.ui-top')).not.toBeNull()
+    expect(container.querySelector('.ui-topbar .ui-statusbar')).not.toBeNull()
     expect(container.querySelector('.ui-top__mission')?.textContent).toBe('FALCON 9 · BOOSTER RECOVERY')
     expect(container.querySelector<HTMLElement>('.ui-root')?.dataset.drawer).toBe('open')
     // 四张图表现在挂在工程抽屉的"图表"Tab 里（drawer.ts，D 负责），
@@ -616,8 +616,8 @@ describe('createUi', () => {
       .find(button => button.textContent === '打靶')!
     action.click()
     expect(drawer.hasAttribute('inert')).toBe(false)
-    expect(document.activeElement?.textContent).toBe('04 时间线与打靶')
-    expect(drawer.querySelector('.ui-drawer__tab--active')?.textContent).toBe('04 时间线与打靶')
+    expect(document.activeElement?.textContent).toBe('时间线')
+    expect(drawer.querySelector('.ui-drawer__tab--active')?.textContent).toBe('时间线')
     expect(drawer.querySelector('.ui-drawer__pane--active .ui-monte-carlo')).not.toBeNull()
     ui.dispose()
     container.remove()
@@ -656,7 +656,7 @@ describe('createUi', () => {
     ui.update(makeSnapshot({ config }))
     expect(container.querySelector('.ui-top select')).toBeNull()
     expect(container.querySelector('.ui-top__mission')?.textContent).toContain('STARSHIP')
-    expect(container.querySelector('.ui-button--scale.ui-button--active')?.textContent).toBe('4×')
+    expect(container.querySelector('[data-speed][aria-pressed="true"]')?.textContent).toBe('4×')
     ui.dispose()
   })
 
@@ -711,7 +711,7 @@ describe('createUi', () => {
 
     expect(callbacks.onCameraChange).toHaveBeenCalledTimes(1)
     expect(callbacks.onCameraChange).toHaveBeenCalledWith('ORBIT')
-    expect(button!.classList.contains('ui-button--active')).toBe(true)
+    expect(button!.getAttribute('aria-pressed')).toBe('true')
 
     const select = container.querySelector<HTMLSelectElement>('.ui-paramEditor__cameraSelect')
     expect(select?.value).toBe('ORBIT')
@@ -748,7 +748,7 @@ describe('createUi', () => {
     expect(callbacks.onCameraChange).toHaveBeenCalledWith('PAD')
 
     const button = container.querySelector<HTMLButtonElement>('.ui-camerabar__button[data-mode="PAD"]')
-    expect(button?.classList.contains('ui-button--active')).toBe(true)
+    expect(button?.getAttribute('aria-pressed')).toBe('true')
   })
 })
 

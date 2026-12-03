@@ -4,9 +4,7 @@
  * UI 是纯展示 + 事件回调，**不持有仿真状态**：每帧接收一个快照渲染，
  * 用户操作通过 UiCallbacks 回传给装配层。这样 UI 可以脱离 Simulation 单测。
  *
- * 布局与字段清单见 docs/04 第 7 节；广播层视觉基线见 docs/11-ui-c-deepening.md，
- * 挂载点与类名契约见（会话内）ui-contract.md。全屏视口在最底层，其余控件都是
- * 浮在上面的透明叠层，没有一个是不透明卡片。
+ * 广播层与工程抽屉的视觉基线见 design-demos/dir-ba-fusion.html。
  */
 
 import type {
@@ -41,13 +39,7 @@ import { createDisclaimerModal } from './disclaimerModal'
 import { createHudVisibility, HUD_MODULES } from './hudVisibility'
 import { createHomeLobby, type HomeLobbyModel, type HomeLobbyOptions, type SolveStatus, type ViewPreferences } from './homeLobby'
 import { bindLocale, createLanguageToggle, el, refreshLocalized } from './localizedDom'
-// 字体走本地包而非 Google Fonts CDN——离线可用，也不给页面加一次跨域请求。
-// 只导入用到的字重：Barlow Semi Condensed 400/500/600/700（正文/中标/粗标/顶栏），
-// JetBrains Mono 400/500（数值/单位）。
-import '@fontsource/barlow-semi-condensed/400.css'
-import '@fontsource/barlow-semi-condensed/500.css'
-import '@fontsource/barlow-semi-condensed/600.css'
-import '@fontsource/barlow-semi-condensed/700.css'
+// 为离线时的工程数值保留本地等宽字体。
 import '@fontsource/jetbrains-mono/400.css'
 import '@fontsource/jetbrains-mono/500.css'
 import './ui.css'
@@ -169,40 +161,42 @@ export function createUi(
   root.appendChild(backdropCanvas)
   const backdrop = createBackdrop(backdropCanvas)
 
-  // ---- 顶栏：任务名 + 阶段计数 + 原状态条（含终局横幅 .ui-verdict） ----
-  const top = el('header', 'ui-top')
+  // ---- 电影广播顶栏与终局播报 ----
+  const top = el('header', 'ui-top ui-topbar')
   root.appendChild(top)
   const alarmToast = el('div', 'ui-alarm-toast')
   alarmToast.setAttribute('role', 'status')
   alarmToast.setAttribute('aria-atomic', 'true')
   top.append(alarmToast)
 
+  const topLeft = el('div', 'ui-top__left')
   const back = el('button', 'ui-button ui-top__return')
   back.type = 'button'
-  bindLocale(back, ['← 返回大厅', '← Lobby'])
+  bindLocale(back, ['返回大厅', 'Return to Lobby'], 'aria-label')
+  back.append('←', el('span', 'ui-top__return-label', [' 返回大厅', ' Lobby']))
   back.addEventListener('click', () => callbacks.onReturnHome?.())
   back.hidden = !homeOptions
-  top.append(back)
 
+  const mission = el('div', 'ui-top__mission-group')
+  const live = el('span', 'ui-top__live', 'LIVE')
+  live.hidden = true
   const taskName = el('span', 'ui-top__mission')
-  top.appendChild(taskName)
+  mission.append(live, taskName)
 
+  const counters = el('div', 'ui-top__counters')
   const phaseCounter = el('span', 'ui-top__count')
-  top.appendChild(phaseCounter)
-
-  // 复用 panels.ts 的 createStatusBar：终局横幅（.ui-verdict）与三态徽标的逻辑
-  // 已经过测试覆盖，重写一遍只会重新引入同一批边界情况（待发射/已暂停的区分、
-  // stopReason 的三态映射）。这里只是把它的挂载位置从旧的独立 .ui-statusbar
-  // 行搬进新顶栏，视觉由 ui.css 重新接管。
-  const statusBar = createStatusBar()
-  top.appendChild(statusBar.element)
-
+  const phaseNumber = el('span')
+  phaseCounter.append(el('span', 'ui-top__phase-label', 'PHASE '), phaseNumber)
   const fpsLabel = el('span', 'ui-top__fps')
+  const fpsNumber = document.createTextNode('')
+  fpsLabel.append(fpsNumber, el('span', 'ui-top__fps-unit', ' FPS'))
   fpsLabel.hidden = true
-  top.appendChild(fpsLabel)
+  counters.append(phaseCounter, fpsLabel)
 
+  const statusBar = createStatusBar()
+  topLeft.append(back, mission, counters, statusBar.element)
   const actions = el('div', 'ui-top__actions')
-  top.appendChild(actions)
+  top.append(topLeft, actions)
 
   const toolsMenu = el('details', 'ui-top__tools')
   const toolsTrigger = el('summary', 'ui-button')
@@ -343,7 +337,6 @@ export function createUi(
   countdownStatus.append(countdownClock, countdownStage)
   countdown.append(countdownStatus, skip)
   countdown.setAttribute('inert', '')
-  root.append(countdown)
 
   // ---- 左浮层：制导四项 + 剖面 sparkline（C） ----
   const overlayLeft = el('div', 'ui-overlay-left')
@@ -364,9 +357,11 @@ export function createUi(
   setLeftCollapsed(true)
   overlayLeft.append(leftToggle, readouts.leftElement)
 
-  // ---- 底部浮层：传输控制与机位菜单 ----
+  // ---- 底部广播区：倒计时、控制轨道、遥测带在同一列内自然排布 ----
+  const broadcast = el('div', 'ui-broadcast-footer')
   const overlayBottom = el('div', 'ui-overlay-bottom')
-  root.appendChild(overlayBottom)
+  broadcast.append(countdown, overlayBottom)
+  root.append(broadcast)
 
   // 机位状态只在这里存一份：抽屉设置里的下拉与广播层的按键组都是这份状态的
   // 展示面，谁改了都要经过下面两个函数之一，把另一处的显示值也带过去，
@@ -378,7 +373,7 @@ export function createUi(
   cameraBar.setMode(cameraMode)
   overlayBottom.append(controlBar.element, cameraBar.element)
 
-  const menus = [hud.menu, toolsMenu, controlBar.menu, cameraBar.menu]
+  const menus = [hud.menu, toolsMenu]
   function closeOutsideMenus(event: MouseEvent): void {
     if (!(event.target instanceof Node)) return
     if (event.target instanceof Element && event.target.closest('.ui-lang-toggle')) return
@@ -419,14 +414,20 @@ export function createUi(
 
   // ---- 转播带：飞行仪表、事件轴、遥测表 ----
   const arcbar = el('div', 'ui-arcbar')
-  root.appendChild(arcbar)
+  broadcast.append(arcbar)
 
   const eventArc = createEventArc()
   const flightInstruments = createFlightInstruments()
-  arcbar.append(flightInstruments.element, eventArc.element, readouts.capsuleElement)
+  arcbar.append(flightInstruments.element, eventArc.element, readouts.telemetryElement)
 
   // ---- 工程观测抽屉 ----
   const drawer = el('aside', 'ui-drawer')
+  bindLocale(drawer, ['工程抽屉', 'Engineering Drawer'], 'aria-label')
+  const drawerClose = el('button', 'ui-button ui-drawer__close', ['关闭抽屉', 'Close Drawer'])
+  drawerClose.type = 'button'
+  drawerClose.setAttribute('aria-keyshortcuts', 'E')
+  drawerClose.addEventListener('click', () => hud.setVisible('drawer', false))
+  drawer.append(drawerClose)
   root.appendChild(drawer)
 
   // ---- 决策日志弹层：挂在 .ui-root 下，**不能**挂进抽屉子树 ----
@@ -524,13 +525,12 @@ export function createUi(
       hud.menu.open = false
       toolsMenu.open = false
     }
-    if (overlayBottom.hidden || atHome) {
-      controlBar.menu.open = false
-      cameraBar.menu.open = false
-    }
     if (!atHome && focused instanceof HTMLElement && root.contains(focused) && focused.closest('[inert]')) {
       const fallback = top.hidden ? viewportElement : drawer.contains(focused) ? drawerButton : hud.trigger
       fallback.focus({ preventScroll: true })
+    }
+    if (drawerOpen && !atHome && !drawer.contains(focused) && drawerClose.getClientRects().length) {
+      drawerClose.focus({ preventScroll: true })
     }
   }
 
@@ -673,6 +673,7 @@ export function createUi(
     const atStart = snapshot.state.t === 0 && (snapshot.state.phase === 'PRELAUNCH' ||
       snapshot.config.vehicle === 'STARSHIP' && snapshot.state.phase === 'HYPERSONIC_ENTRY')
 
+    live.hidden = snapshot.paused || countingDown || snapshot.stopReason !== null
     statusBar.update({
       vehicle: snapshot.config.vehicle,
       phase: snapshot.state.phase,
@@ -686,7 +687,7 @@ export function createUi(
     const sequence: readonly Phase[] = snapshot.config.vehicle === 'STARSHIP' ? SHIP_ARC_PHASES : SEQUENCE_PHASES
     const idx = sequence.indexOf(snapshot.state.phase)
     const total = snapshot.config.vehicle === 'STARSHIP' ? sequence.length : SEQUENCE_TOTAL
-    phaseCounter.textContent = `PHASE ${idx >= 0 ? idx + 1 : snapshot.config.vehicle === 'STARSHIP' ? '—' : total}/${total}`
+    phaseNumber.textContent = `${idx >= 0 ? idx + 1 : snapshot.config.vehicle === 'STARSHIP' ? '—' : total}/${total}`
 
     controlBar.update({
       paused: snapshot.paused,
@@ -744,7 +745,6 @@ export function createUi(
     home?.refreshLocale()
     help.refreshLocale()
     hud.refreshLocale()
-    cameraBar.setMode(cameraMode)
     renderTaskName()
     if (summaryDialog.open) renderSummary()
     drawerPanel.refreshLocale()
@@ -760,9 +760,9 @@ export function createUi(
     setSolveStatus(status) { home?.setSolveStatus(status) },
     openMonteCarlo,
     setFps(fps) {
-      const text = `${fps} FPS`
-      if (fpsLabel.textContent === text) return
-      fpsLabel.textContent = text
+      const text = String(fps)
+      if (fpsNumber.data === text) return
+      fpsNumber.data = text
       fpsLabel.hidden = false
     },
     dispose,

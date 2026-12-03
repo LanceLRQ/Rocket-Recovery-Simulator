@@ -65,18 +65,18 @@ export function createHelpModal() {
       <section>
         <h3>${bi('进阶功能', 'Advanced Features')}</h3>
         <h4>${bi('倍速与时间线闹钟', 'Playback Speed & Timeline Alarms')}</h4>
-        <p>${bi('底部可选 0.25×、0.5×、0.75×、1×、2×、4×、8×、16×。在「时间线与打靶」管理预设或自定义闹钟。以高于 1× 的速度接近已启用的节点时，会自动降回 1×。', 'Choose 0.25×, 0.5×, 0.75×, 1×, 2×, 4×, 8×, or 16× in the flight controls. Manage preset and custom alarms in Timeline & MC. Playback automatically returns to 1× when approaching an active alarm.')}</p>
+        <p>${bi('底部可选 0.25×、0.5×、0.75×、1×、2×、4×、8×、16×。在「时间线」管理预设或自定义闹钟。以高于 1× 的速度接近已启用的节点时，会自动降回 1×。', 'Choose 0.25×, 0.5×, 0.75×, 1×, 2×, 4×, 8×, or 16× in the flight controls. Manage preset and custom alarms in Timeline. Playback automatically returns to 1× when approaching an active alarm.')}</p>
         <h4>${bi('工程观测抽屉', 'Engineering Drawer')}</h4>
         <dl class="ui-help-modal__details">
-          <dt>${bi('动力与燃料', 'Propulsion')}</dt><dd>${bi('各发动机点火、总推力及推进剂和 RCS 余量。', 'Individual engine firing, total thrust, remaining propellant, and RCS reserves.')}</dd>
-          <dt>${bi('遥测与算法', 'Telemetry')}</dt><dd>${bi('飞行遥测、姿态、算法读数和决策日志。可按 <kbd>L</kbd> 展开决策日志。', 'Flight telemetry, attitude, guidance readouts, and decisions. Press <kbd>L</kbd> to expand the decision log.')}</dd>
+          <dt>${bi('动力燃料', 'Propulsion')}</dt><dd>${bi('各发动机点火、总推力及推进剂和 RCS 余量。', 'Individual engine firing, total thrust, remaining propellant, and RCS reserves.')}</dd>
+          <dt>${bi('制导算法', 'Guidance')}</dt><dd>${bi('飞行遥测、姿态、算法读数和决策日志。可按 <kbd>L</kbd> 展开决策日志。', 'Flight telemetry, attitude, guidance readouts, and decisions. Press <kbd>L</kbd> to expand the decision log.')}</dd>
           <dt>${bi('飞行图表', 'Charts')}</dt><dd>${bi('高度剖面、速度–高度、节流、动压等曲线与飞行导出。', 'Altitude, speed versus altitude, throttle, dynamic pressure, and other plots, plus flight data exports.')}</dd>
-          <dt>${bi('时间线与打靶', 'Timeline & MC')}</dt><dd>${bi('闹钟、画面设置和蒙特卡洛批次分析。', 'Alarms, view settings, and Monte Carlo batch analysis.')}</dd>
+          <dt>${bi('时间线', 'Timeline')}</dt><dd>${bi('闹钟、画面设置和蒙特卡洛批次分析。', 'Alarms, view settings, and Monte Carlo batch analysis.')}</dd>
         </dl>
-        <p>${bi('运行时任务参数只读，可点顶栏「参数摘要」回看。', 'Use Parameters in the top bar to review the read-only configuration for the current run.')}</p>
+        <p>${bi('运行时任务参数可在顶栏「工具」中的「参数摘要」查看。', 'Open Tools, then Parameters, to review the configuration for the current run.')}</p>
         <h4>${bi('蒙特卡洛打靶与数据导出', 'Monte Carlo & Data Export')}</h4>
-        <p>${bi('从大厅「蒙特卡洛打靶」或顶栏「打靶」进入。选择样本数、随机种子和扰动幅度后点「开始打靶」。结合落点散点、成功率和误差统计比较结果，也可选中单发后点「载入该发复现」。', 'Open Monte Carlo from the lobby or top bar. Choose a sample count, random seed, and disturbance levels, then select Run Batch. Compare the landing scatter, success rate, and error statistics. Select a run and choose Replay Selected Run to reproduce it.')}</p>
-        <p>${bi('打靶结果可导出 CSV 或 JSON。单次飞行通过顶栏「导出」保存全量 JSON、采样 CSV 或决策 CSV。', 'Export batch results as CSV or JSON. The top bar provides full JSON, sampled telemetry CSV, and decision log CSV for individual flights.')}</p>
+        <p>${bi('从大厅「蒙特卡洛打靶」或顶栏「工具」中的「打靶」进入。选择样本数、随机种子和扰动幅度后点「开始打靶」。结合落点散点、成功率和误差统计比较结果，也可选中单发后点「载入该发复现」。', 'Open Monte Carlo from the lobby or the Tools menu. Choose a sample count, random seed, and disturbance levels, then select Run Batch. Compare the landing scatter, success rate, and error statistics. Select a run and choose Replay Selected Run to reproduce it.')}</p>
+        <p>${bi('打靶结果可导出 CSV 或 JSON。单次飞行可通过「工具」保存全量 JSON、采样 CSV 或决策 CSV。', 'Export batch results as CSV or JSON. The Tools menu provides full JSON, sampled telemetry CSV, and decision log CSV for individual flights.')}</p>
       </section>`
     body.scrollTop = scrollTop
   }

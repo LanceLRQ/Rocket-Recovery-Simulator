@@ -34,10 +34,10 @@ export interface DrawerPanel {
 }
 
 const TABS = [
-  { id: 'power', number: '01', label: ['动力与燃料', 'Propulsion'] },
-  { id: 'guidance', number: '02', label: ['遥测与算法', 'Telemetry'] },
-  { id: 'charts', number: '03', label: ['飞行图表', 'Charts'] },
-  { id: 'timeline', number: '04', label: ['时间线与打靶', 'Timeline & MC'] },
+  { id: 'power', label: ['动力燃料', 'Propulsion'] },
+  { id: 'guidance', label: ['制导算法', 'Guidance'] },
+  { id: 'charts', label: ['飞行图表', 'Charts'] },
+  { id: 'timeline', label: ['时间线', 'Timeline'] },
 ] as const
 
 type TabId = typeof TABS[number]['id']
@@ -79,8 +79,8 @@ export function createDrawer(
     refresh(true)
   }
 
-  TABS.forEach(({ id, number, label }, index) => {
-    const button = el('button', 'ui-drawer__tab')
+  TABS.forEach(({ id, label }, index) => {
+    const button = el('button', 'ui-drawer__tab', label)
     const pane = el('div', 'ui-drawer__pane')
     button.type = 'button'
     button.id = `${idPrefix}-${id}-tab`
@@ -90,7 +90,6 @@ export function createDrawer(
     pane.setAttribute('role', 'tabpanel')
     pane.setAttribute('aria-labelledby', button.id)
     pane.tabIndex = 0
-    button.append(el('span', 'ui-drawer__tab-number', `${number} `), el('span', undefined, label))
     button.addEventListener('click', () => setActive(id))
     button.addEventListener('keydown', (event) => {
       let next = index

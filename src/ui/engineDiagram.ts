@@ -125,9 +125,14 @@ function fuelLevel(parent: HTMLElement, kind: 'main' | 'rcs', label: BilingualTe
 }
 
 export function createEngineDiagramPanel() {
-  const { element: engine, body } = section(['发动机工况', 'Propulsion'])
+  const { element: engine, heading, body } = section(['发动机工况', 'Propulsion'])
   const element = el('div', 'ui-enginediagram')
   element.append(engine)
+
+  const header = el('div', 'ui-enginediagram__header')
+  const countText = el('div', 'ui-enginediagram__count', PLACEHOLDER)
+  header.append(heading, countText)
+  engine.prepend(header)
 
   const matrix = el('div', 'ui-engine-matrix')
   matrix.setAttribute('aria-hidden', 'true')
@@ -138,10 +143,11 @@ export function createEngineDiagramPanel() {
   legend.append(engineType, el('span', undefined, ['● 点火', '● Firing']), el('span', undefined, ['○ 关闭', '○ Off']))
   body.append(legend)
 
-  const countText = el('div', 'ui-enginediagram__count', PLACEHOLDER)
-  body.append(countText)
   const stats = el('div', 'ui-enginediagram__stats')
-  const thrust = el('strong', 'ui-enginediagram__stat-value', PLACEHOLDER)
+  const thrust = el('strong', 'ui-enginediagram__stat-value')
+  const thrustValue = el('span', undefined, PLACEHOLDER)
+  const thrustUnit = el('span', 'ui-enginediagram__stat-unit')
+  thrust.append(thrustValue, thrustUnit)
   const twr = el('strong', 'ui-enginediagram__stat-value', PLACEHOLDER)
   for (const [label, value] of [[['总推力', 'Total Thrust'], thrust], [['推重比 TWR', 'TWR'], twr]] as const) {
     const stat = el('div', 'ui-enginediagram__stat')
@@ -270,7 +276,8 @@ export function createEngineDiagramPanel() {
 
     if (readings) {
       const { thrustN, massKg, fuel: current, initialFuel } = readings
-      thrust.textContent = Number.isFinite(thrustN) ? `${formatNumber(thrustN / 1000, 1)} kN` : PLACEHOLDER
+      thrustValue.textContent = formatNumber(thrustN / 1000, 1)
+      thrustUnit.textContent = Number.isFinite(thrustN) ? ' kN' : ''
       twr.textContent = formatNumber(thrustN / (massKg * G0), 2)
       mainFuel(current.mProp, initialFuel.mProp)
       rcsFuel(current.mRcs, initialFuel.mRcs)

@@ -1,9 +1,10 @@
-/* 猎鹰 9 号一级回收模拟器 —— 广播风格全屏叠层 UI
- *
- * 设计基线：docs/11-ui-c-deepening.md；参考实现：docs/ui-demo/index-v2.html。
- * 以白和告警橙显示数据。底部转播带使用一块带弧形肩部的平面衬底，
- * 其余控件以紧凑浮层叠在全屏画面上。
- */
+/* 电影广播 HUD 与液态空间磨砂工程抽屉，见 design-demos/dir-ba-fusion.html。 */
+
+:root {
+  --font-display: "Chakra Petch", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Space Mono", "JetBrains Mono", "Noto Sans SC", monospace;
+  --font-body: "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+}
 
 html,
 body {
@@ -14,23 +15,25 @@ body {
 body {
   background: #000;
   overflow: hidden;
+  font-family: var(--font-body);
+  font-variant-numeric: tabular-nums;
 }
 
 .ui-root {
-  /* ---- 色：只有这些，不许新增 ---- */
-  --ink: #ffffff; /* 主文字 */
-  --ink-2: #d0d7df; /* 次级文字 */
-  --ink-3: #9aa6b5; /* 三级文字 */
-  --alert: #ff8a1e; /* 全页唯一暖色 */
+  --ink: #ffffff;
+  --ink-2: rgba(255, 255, 255, 0.76);
+  --ink-3: rgba(255, 255, 255, 0.46);
+  --brand: #38a0ff;
+  --hot: #ff6a1a;
+  --ok: #38e59d;
+  --warn: #ffb020;
+  --danger: #f43f5e;
+  --alert: #ff8a1e;
   --bg: #000000;
   --hair: rgba(255, 255, 255, 0.14); /* 主发丝线 */
   --hair-2: rgba(255, 255, 255, 0.08); /* 次级发丝线，线要有层级 */
   --hair-3: rgba(255, 255, 255, 0.04); /* 网格底衬 */
-  --scrim: rgba(8, 10, 14, 0.88); /* 抽屉遮罩 */
-
-  /* ---- 字体 ---- */
-  --font-display: 'Barlow Semi Condensed', 'Archivo Narrow', 'Roboto Condensed', system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+  --scrim: rgba(8, 10, 14, 0.88);
 
   /* ---- 字号：5 档以上，中间不断层 ---- */
   --fs-xxs: 11px;
@@ -42,12 +45,10 @@ body {
   --fs-xxl: 46px;
 
   /* ---- 尺寸 ---- */
-  --drawer-w: 344px;
-  --arc-h: 144px;
-  --broadcast-dial: 84px;
-  --broadcast-dial-primary: 102px;
-  --broadcast-gap: 8px;
-  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --drawer-w: 328px;
+  --hud-inset: 0px;
+  --broadcast-dial: 72px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 
   position: relative;
   display: grid;
@@ -58,10 +59,12 @@ body {
   overflow: hidden;
   background: var(--bg);
   color: var(--ink);
-  font: 400 12px/1.45 var(--font-mono);
+  font: 400 12px/1.45 var(--font-body);
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
+
+.ui-root[data-drawer='open'] { --hud-inset: var(--drawer-w); }
 
 .ui-root * {
   box-sizing: border-box;
@@ -101,7 +104,7 @@ body {
   pointer-events: none;
 }
 
-.ui-root > :is(.ui-simulation-layer, .ui-backdrop)[hidden],
+.ui-root :is(.ui-simulation-layer, .ui-backdrop)[hidden],
 .ui-root[data-clean-hud='true'] > .home-lobby {
   display: none;
 }
@@ -124,39 +127,76 @@ body {
    顶栏
    ============================================================ */
 
-.ui-top {
+.ui-topbar {
   grid-area: 1 / 1;
   position: relative;
-  z-index: 31;
+  z-index: 24;
+  container: topbar / inline-size;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 5px 24px;
+  justify-content: space-between;
+  gap: clamp(4px, 1.25vw, 18px);
+  height: 54px;
+  padding-inline: clamp(8px, 1.7vw, 24px);
+  margin-right: var(--hud-inset);
   white-space: nowrap;
-  background: rgba(8, 10, 14, 0.82);
-  border-bottom: 1px solid var(--hair);
-  transition: margin-right 300ms var(--ease);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  transition: margin-right 260ms var(--ease);
+}
+
+.ui-topbar::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
+  height: clamp(92px, 19vh, 180px);
+  background: linear-gradient(180deg, rgb(4 6 10 / 0.72), rgb(4 6 10 / 0.22) 46%, transparent);
+  pointer-events: none;
+}
+
+.ui-top__left,
+.ui-top__actions {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.ui-top__left { min-width: 0; }
+.ui-top__actions { flex-shrink: 0; }
+
+.ui-top__mission-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ui-top__live {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: var(--hot);
+  color: var(--ink);
+  font: 700 10.5px/1.4 var(--font-mono);
+  letter-spacing: 0.06em;
 }
 
 .ui-top__mission {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font: 700 16px / 1.2 var(--font-display);
-  letter-spacing: 0.04em;
+  font: 700 16.5px/1.2 var(--font-display);
+  letter-spacing: 0.08em;
 }
 
-.ui-top__return { min-height: 28px; white-space: nowrap; }
+.ui-top__return { flex: none; }
 
 .ui-countdown {
-  position: absolute;
-  z-index: 29;
+  justify-self: center;
+  pointer-events: auto;
   width: max-content;
-  max-width: calc(100% - 24px);
-  bottom: calc(var(--arc-h) + 58px);
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
+  max-width: 100%;
+  display: none;
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
@@ -166,15 +206,15 @@ body {
   border-radius: 6px;
   background: rgba(9, 13, 20, 0.88);
   backdrop-filter: blur(9px);
-  opacity: 0;
-  visibility: hidden;
 }
 
-.ui-root[data-arc='closed'] .ui-countdown { bottom: 64px; }
-
-.ui-root[data-view='SIMULATION'] .ui-countdown[data-active='true'] { opacity: 1; visibility: visible; }
+.ui-root[data-view='SIMULATION'] .ui-countdown[data-active='true']:not([hidden]) { display: flex; }
 .ui-countdown__announce { display: flex; align-items: baseline; gap: 9px; }
-.ui-countdown__clock { color: #ffb66f; font: 700 clamp(23px, 3.8vw, 52px) / 1 var(--font-display); }
+.ui-countdown__clock {
+  color: #ffb66f;
+  font: 700 clamp(23px, 3.8vw, 52px)/1 var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
 .ui-countdown__stage { color: var(--ink); font-size: clamp(11px, 1.5vw, 16px); }
 .ui-countdown__stage::before { content: '·'; margin-right: 7px; color: var(--alert); }
 .ui-countdown__skip { min-height: 32px; }
@@ -199,19 +239,14 @@ body {
 .ui-param-summary dt { color: var(--ink-2); }
 .ui-param-summary dd { margin: 0; font-family: var(--font-mono); text-align: right; }
 
-.ui-top__count,
-.ui-top__fps {
-  font: 600 var(--fs-xs) / 1 var(--font-display);
-  letter-spacing: 0.04em;
-  color: var(--ink-3);
+.ui-top__counters {
+  flex: none;
+  font: 400 12px/1.35 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
 }
 
-.ui-top__actions {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  margin-left: auto;
-}
+.ui-top__fps::before { content: ' · '; }
 
 .ui-top__help { min-width: 28px; }
 
@@ -229,26 +264,22 @@ body {
   margin-inline-start: auto;
 }
 
-.ui-top summary,
-.ui-popover > summary {
+.ui-topbar summary {
   display: grid;
   place-items: center;
   list-style: none;
   cursor: pointer;
 }
 
-.ui-top summary::-webkit-details-marker,
-.ui-popover > summary::-webkit-details-marker { display: none; }
+.ui-topbar summary::-webkit-details-marker { display: none; }
 
 .ui-top__tools,
-.ui-top__hud,
-.ui-popover {
+.ui-top__hud {
   position: relative;
 }
 
 .ui-top__tools-options,
-.ui-top__hud-options,
-.ui-popover__options {
+.ui-top__hud-options {
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
@@ -285,15 +316,18 @@ body {
   cursor: pointer;
 }
 
-.ui-top__hud-options input { margin: 0; accent-color: var(--alert); }
+.ui-top__hud-options input { margin: 0; accent-color: var(--brand); }
 
 .ui-clean-hint {
   position: absolute;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: max(14px, env(safe-area-inset-bottom));
+  top: max(18px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 33;
-  padding: 3px 8px;
-  background: rgb(8 10 14 / 0.38);
+  padding: 6px 14px;
+  background: rgb(0 0 0 / 0.72);
+  border: 1px solid rgb(255 255 255 / 0.16);
+  white-space: nowrap;
   color: var(--ink-2);
   font: 500 12px/1.4 var(--font-display);
   pointer-events: none;
@@ -303,15 +337,8 @@ body {
 
 .ui-clean-hint[data-visible='true'] { opacity: 0.8; transition-duration: 0s; }
 
-/* ---- 原状态条：现在挂在顶栏里，视觉重做，逻辑（含终局横幅）不动 ---- */
-
-.ui-statusbar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.ui-top :is(.ui-statusbar__phase, .ui-statusbar__recovery) { display: none; }
+.ui-topbar .ui-statusbar { display: contents; }
+.ui-topbar :is(.ui-statusbar__phase, .ui-statusbar__recovery) { display: none; }
 
 .ui-statusbar__badge {
   display: inline-flex;
@@ -324,51 +351,55 @@ body {
   color: var(--ink-2);
 }
 
-.ui-statusbar__badge--paused {
-  color: var(--ink);
-}
-
 .ui-statusbar__badge--stop {
-  color: var(--alert);
-  border-color: var(--alert);
+  color: var(--warn);
+  border-color: var(--warn);
 }
-
-/* ---- 终局横幅：全页唯一允许"醒目"的地方，仍然只用橙/白，不引入第二色 ---- */
 
 .ui-verdict {
+  --verdict-color: var(--ok);
   position: absolute;
-  top: calc(100% + 8px);
+  top: calc(100% + 14px);
   left: 50%;
   width: max-content;
   max-width: calc(100% - 24px);
   transform: translateX(-50%);
-  padding: 8px 12px;
-  border: 1px solid var(--hair);
-  background: rgba(8, 10, 14, 0.88);
-  text-align: center;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px 20px;
+  padding: 8px 20px;
+  border-top: 2px solid var(--verdict-color);
+  background: linear-gradient(180deg, rgb(6 12 18 / 0.72), rgb(6 12 18 / 0.32));
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   white-space: normal;
   pointer-events: none;
 }
 
-.ui-verdict--fail {
-  border-color: var(--alert);
-}
+.ui-verdict--hard { --verdict-color: var(--warn); }
+.ui-verdict--fail { --verdict-color: var(--danger); }
 
 .ui-verdict__title {
-  font: 700 var(--fs-md) / 1 var(--font-display);
-  letter-spacing: 0.04em;
-  color: var(--ink);
-}
-
-.ui-verdict--fail .ui-verdict__title {
-  color: var(--alert);
+  font: 700 14.5px/1.35 var(--font-display);
+  letter-spacing: 0.08em;
+  color: var(--verdict-color);
+  text-align: center;
 }
 
 .ui-verdict__detail {
-  margin-top: 4px;
-  font: 400 var(--fs-xs) / 1.5 var(--font-mono);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 16px;
+  font: 400 12px/1.5 var(--font-mono);
+  font-variant-numeric: tabular-nums;
   color: var(--ink-2);
 }
+
+.ui-verdict__detail span { white-space: nowrap; }
+.ui-verdict__detail strong { color: var(--ink); }
 
 /* ============================================================
    左浮层（C：制导四项 + 剖面 sparkline）
@@ -397,68 +428,18 @@ body {
   border: 1px solid var(--hair);
 }
 
-/* ============================================================
-   底部播放与机位控制
-   ============================================================ */
+/* ---- 广播按钮 ---- */
 
-.ui-overlay-bottom {
-  position: absolute;
-  left: 0;
-  right: 0;
-  z-index: 22;
-  bottom: calc(var(--arc-h) + 10px);
-  display: flex;
-  align-items: center;
-  width: max-content;
-  max-width: calc(100% - 16px);
-  margin-inline: auto;
-  gap: 3px;
-  padding: 3px;
-  background: rgba(8, 10, 14, 0.84);
-  border: 1px solid var(--hair);
-}
-
-.ui-root[data-arc='closed'] .ui-overlay-bottom {
-  bottom: 16px;
-}
-
-.ui-controlbar {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.ui-popover__options {
-  top: auto;
-  bottom: calc(100% + 8px);
-  max-height: max(60px, calc(100dvh - var(--arc-h) - 64px));
-  overflow-y: auto;
-}
-
-.ui-controlbar__scales {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-/*
- * .ui-root button 那条全局重置选择器是"类+元素"，特异度 (0,1,1)；
- * 这里 .ui-button 系列只是单个类选择器，特异度 (0,1,0)——按 CSS 特异度规则，
- * 无论书写顺序如何，重置规则里的 background:none / border:0 / color:inherit
- * 永远赢，实底背景、描边、active 反白全部被吃掉，按钮在 3D 场景上等于透明。
- * 这正是"点了看不出生效"的根因，不是配色不够醒目。
- *
- * 修法：把选择器写成 .ui-root .ui-button，用双类名把特异度提到 (0,2,0)，
- * 稳定压过重置规则的 (0,1,1)，不改动、不依赖那条全局重置本身。
- */
 .ui-root .ui-button {
   padding: 5px 12px;
   border: 1px solid var(--hair);
   background: rgba(6, 7, 9, 0.82);
-  font: 600 var(--fs-xs) / 1 var(--font-display);
+  font: 600 var(--fs-xs)/1 var(--font-display);
   letter-spacing: 0.04em;
   color: var(--ink-2);
 }
 
-.ui-root .ui-button:hover:not(:disabled) {
+.ui-root .ui-button:where(:hover:not(:disabled)) {
   color: var(--ink);
   border-color: var(--ink-3);
 }
@@ -468,195 +449,240 @@ body {
   cursor: not-allowed;
 }
 
-.ui-root .ui-button--primary {
-  color: var(--ink);
-  min-width: 88px;
-}
-
-/*
- * active 态用实心反白：白底黑字是不透明色块，不管背景是绿地、天空还是箭体，
- * 前景/背景对比恒为 21:1（#000 对 #fff），不存在"融进场景"的可能——
- * 这是本缺陷要求的"在任意背景上都清晰可辨"的唯一稳妥做法。
- */
-.ui-root .ui-button--active {
-  background: var(--ink);
-  color: #000;
-  border-color: var(--hair);
-}
-
-.ui-root .ui-top__actions .ui-button[aria-pressed='true'] {
-  background: rgb(255 255 255 / 0.12);
-  color: var(--ink);
-}
-
-.ui-root :is(.ui-top, .ui-overlay-bottom) .ui-button {
+.ui-topbar :is(.ui-top__return, .ui-top__actions > .ui-button, .ui-top__actions > details > summary) {
+  position: relative;
+  appearance: none;
   min-height: 28px;
-  padding-inline: 9px;
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: 600 13px/1.2 var(--font-display);
+  letter-spacing: 0.04em;
+  transition: color 140ms ease;
+}
+
+.ui-topbar :is(.ui-top__return, .ui-top__actions > .ui-button, .ui-top__actions > details > summary):hover,
+.ui-topbar :is(.ui-top__actions > [aria-pressed='true'], .ui-top__actions > details[open] > summary) {
+  color: var(--ink);
+}
+
+.ui-topbar :is(.ui-top__actions > [aria-pressed='true'], .ui-top__actions > details[open] > summary)::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -2px;
+  height: 2px;
+  background: var(--brand);
+}
+
+/* ---- 全宽控制轨道与无框底部遥测 ---- */
+
+.ui-broadcast-footer {
+  position: absolute;
+  inset: auto var(--hud-inset) 0 0;
+  z-index: 20;
+  container: broadcast / inline-size;
+  display: grid;
+  gap: 14px;
+  padding: 0 clamp(8px, 2vw, 28px) max(18px, env(safe-area-inset-bottom));
+  pointer-events: none;
+  transition: right 260ms var(--ease);
+}
+
+.ui-root[data-view='SIMULATION'] .ui-broadcast-footer:has(:is(.ui-overlay-bottom, .ui-arcbar):not([hidden]))::before {
+  content: '';
+  position: absolute;
+  inset: -72px 0 0;
+  z-index: -1;
+  background: linear-gradient(180deg, transparent, rgb(4 6 10 / 0.86) 72%, rgb(4 6 10 / 0.96));
+}
+
+.ui-overlay-bottom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-block: 8px;
+  border-block: 1px solid rgba(255, 255, 255, 0.14);
+  border-bottom-color: rgba(255, 255, 255, 0.1);
+  pointer-events: auto;
+}
+
+.ui-controlbar { display: contents; }
+
+.ui-overlay-bottom :is(.ui-controlbar__playback, .ui-controlbar__scales, .ui-camerabar) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.ui-deck-label {
+  margin-right: 6px;
+  color: var(--ink-3);
+  font: 700 11px/1.2 var(--font-display);
+  letter-spacing: 0.1em;
   white-space: nowrap;
+  user-select: none;
 }
 
-.ui-root :is(.ui-top, .ui-overlay-bottom) .ui-button:not(.ui-button--active, [aria-pressed='true']) {
+.ui-root .ui-overlay-bottom .ui-button {
+  appearance: none;
+  min-height: 28px;
+  min-width: 24px;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 4px;
   background: transparent;
-  border-color: transparent;
+  color: var(--ink-2);
+  font: 600 13px/1.2 var(--font-display);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-.ui-root :is(.ui-top, .ui-overlay-bottom) .ui-button:hover:not(:disabled) {
-  border-color: var(--hair);
+.ui-root .ui-overlay-bottom .ui-button:where(:hover:not(:disabled)) {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.08);
 }
 
-.ui-root .ui-overlay-bottom .ui-button--active:hover:not(:disabled) { color: #000; }
-
-.ui-root .ui-controlbar > .ui-button[data-hint]::after { content: none; }
-
-.ui-button--scale {
-  min-width: 40px;
-  text-align: center;
+.ui-root .ui-overlay-bottom .ui-controlbar__play.ui-button--active {
+  color: var(--ink);
+  border-color: rgba(255, 255, 255, 0.44);
+  background: rgba(255, 255, 255, 0.14);
 }
 
-/* ============================================================
-   弧形事件轴（B）
-   ============================================================ */
+.ui-root .ui-overlay-bottom .ui-button--scale {
+  padding-inline: 9px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.ui-root .ui-overlay-bottom .ui-button--scale[aria-pressed='true'] {
+  color: var(--ink);
+  border-color: var(--hot);
+  background: rgba(255, 106, 26, 0.24);
+}
 
 .ui-arcbar {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 21;
   display: grid;
-  grid-template: 'instruments timeline telemetry' minmax(0, 1fr) / auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: clamp(8px, 1.6vw, 28px);
-  height: var(--arc-h);
-  padding-inline: clamp(12px, 2.2vw, 36px);
-  background: rgba(8, 10, 14, 0.84);
-  border: 1px solid var(--hair);
-  border-bottom: 0;
-  border-radius: 64px 64px 0 0 / 30px 30px 0 0;
+  grid-template: 'instruments timeline telemetry' / auto minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 24px;
   pointer-events: none;
 }
 
-/* ============================================================
-   工程抽屉（D）
-   ============================================================ */
+/* ---- 全高工程抽屉 ---- */
 
 .ui-drawer {
   position: absolute;
   top: 0;
   right: 0;
   bottom: 0;
-  z-index: 30;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   width: var(--drawer-w);
-  background: var(--scrim);
-  border-left: 1px solid var(--hair);
-  transition: transform 300ms var(--ease);
+  padding: 16px;
+  border-radius: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(12, 17, 26, 0.58);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(24px) saturate(165%);
+  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.36);
+  transition: transform 260ms var(--ease), visibility 260ms;
 }
 
 .ui-root[data-drawer='closed'] .ui-drawer {
   transform: translateX(100%);
+  visibility: hidden;
 }
 
-.ui-simulation-layer {
-  transition: opacity 300ms var(--ease), visibility 300ms, transform 300ms var(--ease), margin-right 300ms var(--ease);
+.ui-root .ui-drawer__close {
+  display: none;
+  align-self: flex-end;
 }
 
-.ui-simulation-layer:is(.ui-arcbar, .ui-overlay-bottom) {
-  transition: opacity 300ms var(--ease), visibility 300ms, bottom 300ms var(--ease), right 300ms var(--ease);
+/* ---- 按 HUD 可用宽度调整排布 ---- */
+
+@container topbar (width < 780px) {
+  .ui-top__left, .ui-top__actions { gap: 8px; }
+  .ui-top__mission { font-size: 14px; }
+  .ui-top__counters { font-size: 11px; }
 }
 
-/* ============================================================
-   响应式
-   ============================================================ */
-
-@media (max-width: 1440px) {
-  .ui-root {
-    --drawer-w: 300px;
-    --arc-h: 120px;
-    --broadcast-dial: 74px;
-    --broadcast-dial-primary: 88px;
-  }
-}
-
-@media (width > 900px) {
-  .ui-root[data-drawer='open'] .ui-top {
-    margin-right: var(--drawer-w);
-  }
-
-  .ui-root[data-drawer='open'] :is(.ui-overlay-bottom, .ui-arcbar) {
-    right: var(--drawer-w);
-  }
-
-  .ui-root[data-drawer='open'] .ui-countdown { left: calc((100% - var(--drawer-w)) / 2); }
-}
-
-@media (max-width: 1180px) {
-  .ui-root {
-    --broadcast-dial: 66px;
-    --broadcast-dial-primary: 76px;
-    --broadcast-gap: 5px;
-  }
-}
-
-@media (max-width: 900px) {
-  .ui-top {
-    padding-inline: 16px;
-  }
-
-  .ui-overlay-left {
-    margin-left: 16px;
-  }
-
-  .ui-drawer {
-    position: relative;
-    grid-area: 2 / 1;
-    justify-self: end;
-    width: min(340px, 92vw);
-    min-height: 0;
-  }
-}
-
-@media (width <= 760px), (900px < width <= 1060px) {
-  .ui-root { --arc-h: 165px; }
-
-  .ui-arcbar {
-    grid-template: 'timeline timeline' minmax(0, 1fr) 'instruments telemetry' auto / auto auto;
-    justify-content: center;
-    gap: 0 10px;
-    padding: 0 10px 6px;
-    border-radius: 36px 36px 0 0 / 20px 20px 0 0;
-  }
-}
-
-@media (max-width: 640px) {
-  .ui-root {
-    --arc-h: 152px;
-    --broadcast-dial: clamp(44px, calc((100vw - 48px) / 6), 66px);
-    --broadcast-dial-primary: var(--broadcast-dial);
-    --broadcast-gap: 4px;
-  }
-
-  .ui-top {
-    gap: 5px;
-    padding-inline: 8px;
-  }
-
-  .ui-top__mission {
-    font-size: 13px;
-  }
-
-  .ui-root :is(.ui-top, .ui-overlay-bottom) .ui-button {
-    padding-inline: 5px;
+@container topbar (width < 520px) {
+  .ui-top__left, .ui-top__actions { gap: 3px; }
+  .ui-top__mission { font-size: 12px; }
+  .ui-top__live, .ui-top__phase-label, .ui-top__return-label { display: none; }
+  .ui-top__counters { font-size: 9px; }
+  .ui-topbar :is(.ui-top__return, .ui-top__actions > .ui-button, .ui-top__actions > details > summary) {
+    padding-inline: 3px;
+    font-size: 11px;
     letter-spacing: 0;
   }
-
-  .ui-root .ui-controlbar__play {
-    min-width: 56px;
+  .ui-topbar :is(.ui-top__help, .ui-lang-toggle) { min-inline-size: 22px; }
+  .ui-topbar .ui-statusbar__badge {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: 8px;
+    background: rgb(4 6 10 / 0.72);
+  }
+  .ui-verdict {
+    top: calc(100% + 35px);
+    padding-inline: 10px;
   }
 }
 
-@media (max-width: 420px) {
-  .ui-top { flex-wrap: wrap; }
-  .ui-top__mission { flex: 1 1 0; }
+@container topbar (width < 380px) {
+  .ui-top__fps-unit { display: none; }
+}
+
+@container broadcast (width < 830px) {
+  .ui-overlay-bottom { gap: 6px 10px; }
+  .ui-root .ui-overlay-bottom .ui-button { padding-inline: 6px; }
+  .ui-arcbar { gap: 14px; --broadcast-dial: 62px; }
+}
+
+@container broadcast (width < 620px) {
+  .ui-overlay-bottom { gap: 4px 8px; }
+  .ui-root .ui-overlay-bottom .ui-button { padding-inline: 4px; font-size: 11px; }
+  .ui-deck-label { margin-right: 2px; letter-spacing: 0.06em; }
+  .ui-arcbar {
+    grid-template: 'timeline timeline' auto 'instruments telemetry' auto / auto minmax(0, 1fr);
+    gap: 4px 12px;
+  }
+}
+
+@container broadcast (width < 470px) {
+  .ui-overlay-bottom :is(.ui-controlbar__playback, .ui-controlbar__scales, .ui-camerabar) { gap: 2px; }
+  .ui-root .ui-overlay-bottom .ui-button {
+    padding-inline: 3px;
+    font-size: 10px;
+  }
+  .ui-deck-label { font-size: 10px; }
+  .ui-arcbar {
+    grid-template: 'instruments timeline' auto 'telemetry telemetry' auto / auto minmax(0, 1fr);
+    --broadcast-dial: 54px;
+  }
+}
+
+@media (width <= 740px) {
+  .ui-root { --drawer-w: 100%; }
+  .ui-root[data-drawer='open'] > :is(.ui-topbar, .ui-overlay-left, .ui-broadcast-footer) {
+    visibility: hidden;
+  }
+  .ui-root .ui-drawer__close {
+    display: block;
+    min-height: 32px;
+    border-radius: 8px;
+  }
+  .ui-overlay-left { margin-left: 8px; }
+  .ui-broadcast-footer { gap: 8px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

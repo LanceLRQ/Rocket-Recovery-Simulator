@@ -162,12 +162,12 @@ function valueRow(parent: HTMLElement, label: BilingualText, unit = ''): HTMLEle
   return value
 }
 
-export function section(title: string | BilingualText): { element: HTMLElement; body: HTMLElement } {
+export function section(title: string | BilingualText): { element: HTMLElement; heading: HTMLElement; body: HTMLElement } {
   const element = el('section', 'ui-panel')
-  element.appendChild(el('h2', 'ui-panel__title', title))
+  const heading = el('h2', 'ui-panel__title', title)
   const body = el('div', 'ui-panel__body')
-  element.appendChild(body)
-  return { element, body }
+  element.append(heading, body)
+  return { element, heading, body }
 }
 
 // ============================================================
@@ -268,9 +268,9 @@ export function createStatusBar(): StatusBarPanel {
   verdictBanner.style.display = 'none'
   const verdictTitle = el('div', 'ui-verdict__title')
   const verdictDetail = el('div', 'ui-verdict__detail')
-  verdictBanner.appendChild(verdictTitle)
-  verdictBanner.appendChild(verdictDetail)
+  verdictBanner.append(verdictTitle, verdictDetail)
   element.appendChild(verdictBanner)
+  let previousDetail = ''
 
   function update(data: StatusBarUpdate): void {
     phase.textContent = `${bi('阶段：', 'Phase: ')}${phaseLabel(data.phase)}`
@@ -283,7 +283,7 @@ export function createStatusBar(): StatusBarPanel {
     pausedBadge.textContent = data.atStart
       ? data.vehicle === 'STARSHIP' ? bi('待再入', 'Entry Standby') : bi('待发射', 'Standby')
       : bi('已暂停', 'Paused')
-    pausedBadge.style.display = data.paused ? '' : 'none'
+    pausedBadge.style.display = data.paused && !data.stopReason ? '' : 'none'
 
     if (data.stopReason && data.stopReason !== 'TOUCHDOWN' && data.stopReason !== 'CATCH') {
       stopBadge.textContent = bi(...STOP_REASON_LABELS[data.stopReason])
@@ -292,26 +292,39 @@ export function createStatusBar(): StatusBarPanel {
       stopBadge.style.display = 'none'
     }
 
-    if (data.outcome) {
-      const isSuccess = data.outcome.verdict === 'SUCCESS' || data.outcome.verdict === 'CAUGHT'
+    const outcome = data.outcome
+    if (outcome) {
+      const { verdict, catchOffset: offset } = outcome
+      const severity = verdict === 'SUCCESS' || verdict === 'CAUGHT' ? 'success'
+        : verdict === 'HARD_LANDING' || verdict === 'HARD_CATCH' ? 'hard' : 'fail'
       verdictBanner.style.display = ''
-      verdictBanner.classList.toggle('ui-verdict--success', isSuccess)
-      verdictBanner.classList.toggle('ui-verdict--fail', !isSuccess)
-      verdictTitle.textContent = bi(...VERDICT_LABELS[data.outcome.verdict])
-      const offset = data.outcome.catchOffset
-      // 塔臂捕获的偏差按夹臂的两个方向分开报：闭合轴 ±1.5 m、沿臂 ±4 m 两条判据宽窄
-      // 不同，合成一个"落点偏差"看不出卡在哪一边（docs/13 §7.8）
-      const detail =
-        offset !== undefined
-          ? `${bi('到达竖速', 'Vertical Arrival Speed')} ${formatNumber(data.outcome.verticalSpeed, 1)} m/s · ` +
-            `${bi('横速', 'Horizontal Speed')} ${formatNumber(data.outcome.horizontalSpeed, 1)} m/s · ` +
-            `${bi('闭合轴偏差', 'Closing-axis Error')} ${formatNumber(offset.closing, 2)} m · ` +
-            `${bi('沿臂偏差', 'Along-arm Error')} ${formatNumber(offset.alongArm, 2)} m`
-          : `${bi('触地垂速', 'Vertical Touchdown Speed')} ${formatNumber(data.outcome.verticalSpeed, 1)} m/s · ` +
-            `${bi('触地水平速度', 'Horizontal Touchdown Speed')} ${formatNumber(data.outcome.horizontalSpeed, 1)} m/s · ` +
-            `${bi('落点偏差', 'Landing Error')} ${formatNumber(data.outcome.targetMiss, 1)} m`
-      verdictDetail.textContent = detail + ` · ${bi('倾角', 'Tilt')} ${formatDegrees(data.outcome.tiltAngle, 1)}° · ` +
-        `${bi('剩余推进剂', 'Propellant Remaining')} ${formatNumber(data.outcome.propellantRemaining, 0)} kg`
+      verdictBanner.className = `ui-verdict ui-verdict--${severity}`
+      verdictTitle.textContent = verdict === 'SUCCESS'
+        ? bi('TOUCHDOWN CONFIRMED · 成功着陆', 'TOUCHDOWN CONFIRMED')
+        : bi(...VERDICT_LABELS[verdict])
+
+      // 捕获保留沿臂和闭合轴两个方向的偏差。
+      const metrics = [
+        [bi('垂速', 'Vertical Speed'), `${formatNumber(outcome.verticalSpeed, 1)} m/s`],
+        [bi('横速', 'Horizontal Speed'), `${formatNumber(outcome.horizontalSpeed, 1)} m/s`],
+        ...(offset ? [
+          [bi('闭合轴偏差', 'Closing-axis Error'), `${formatNumber(offset.closing, 2)} m`],
+          [bi('沿臂偏差', 'Along-arm Error'), `${formatNumber(offset.alongArm, 2)} m`],
+        ] : [[bi('偏差', 'Landing Error'), `${formatNumber(outcome.targetMiss, 1)} m`]]),
+        [bi('倾角', 'Tilt'), `${formatDegrees(outcome.tiltAngle, 1)}°`],
+        [bi('余料', 'Propellant'), outcome.propellantRemaining >= 1000
+          ? `${formatNumber(outcome.propellantRemaining / 1000, 2)} t`
+          : `${formatNumber(outcome.propellantRemaining, 0)} kg`],
+      ] as const
+      const detail = metrics.map(([label, value]) => `${label} ${value}`).join('\n')
+      if (detail !== previousDetail) {
+        verdictDetail.replaceChildren(...metrics.map(([label, value]) => {
+          const field = el('span')
+          field.append(`${label} `, el('strong', undefined, value))
+          return field
+        }))
+        previousDetail = detail
+      }
     } else {
       verdictBanner.style.display = 'none'
     }

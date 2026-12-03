@@ -163,7 +163,7 @@ describe('工程抽屉 · 结构', () => {
   it('四个 Tab 分别承载动力、遥测算法、图表和时间线打靶', () => {
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
     const tabs = [...drawer.element.querySelectorAll('[role="tab"]')]
-    expect(tabs.map(tab => tab.textContent)).toEqual(['01 动力与燃料', '02 遥测与算法', '03 飞行图表', '04 时间线与打靶'])
+    expect(tabs.map(tab => tab.textContent)).toEqual(['动力燃料', '制导算法', '飞行图表', '时间线'])
 
     const [power, guidance, charts, timeline] = [...drawer.element.querySelectorAll<HTMLElement>('[role="tabpanel"]')]
     expect(power.hidden).toBe(false)

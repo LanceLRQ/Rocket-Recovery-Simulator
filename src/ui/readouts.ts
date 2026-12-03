@@ -1,5 +1,5 @@
 /**
- * 左浮层制导四项与剖面 sparkline，转播带的四只圆弧仪表。
+ * 左侧制导与剖面、底部转播遥测。
  *
  * 仪表标签在上、大数居中、单位在下。Sparkline 只画趋势线和末端橙点。
  *
@@ -7,7 +7,6 @@
  * 唯一例外是 canvas 的像素尺寸随容器宽度变化时才会被动改写（与 charts.ts 同策略）。
  */
 
-import { clamp } from '@/core/math'
 import type { BilingualText } from '@/i18n'
 import type { DerivedState, GuidanceCommand, VehicleState } from '@/types'
 import type { TelemetryView } from '@/sim/telemetry'
@@ -17,7 +16,7 @@ import './readouts.css'
 
 export interface ReadoutsPanel {
   leftElement: HTMLElement
-  capsuleElement: HTMLElement
+  telemetryElement: HTMLElement
   update(
     state: VehicleState,
     derived: DerivedState,
@@ -27,37 +26,12 @@ export interface ReadoutsPanel {
   dispose(): void
 }
 
-// ============================================================
-// 圆弧仪表
-// ============================================================
-
-interface Capsule {
-  element: HTMLElement
-  update(value: number, arcValue?: number): void
-}
-
-function createCapsule(label: string, unit: string, fullScale: number): Capsule {
-  const element = el('div', 'ui-capsule')
-  const arc = 'M 22 82 A 42 42 0 1 1 78 82'
-  element.innerHTML = `
-    <svg class="ui-capsule__arc" viewBox="0 0 100 100" aria-hidden="true">
-      <path class="ui-capsule__track" d="${arc}" />
-      <path class="ui-capsule__progress" d="${arc}" pathLength="100" stroke-dasharray="100 100" stroke-dashoffset="100" />
-    </svg>`
-  const progress = element.querySelector('.ui-capsule__progress')!
-  const figures = el('div', 'ui-capsule__figures')
-  const value = el('span', 'ui-capsule__value', '—')
-  figures.append(el('span', 'ui-capsule__label', label), value, el('span', 'ui-capsule__unit', unit))
-  element.appendChild(figures)
-
-  return {
-    element,
-    update(reading, arcValue = reading) {
-      value.textContent = formatNumber(reading, 1)
-      const fraction = Number.isFinite(arcValue) ? clamp(arcValue / fullScale, 0, 1) : 0
-      progress.setAttribute('stroke-dashoffset', String(100 - 100 * fraction))
-    },
-  }
+function createReading(parent: HTMLElement, label: string, unit: string): HTMLElement {
+  const reading = el('div', 'ui-telemetry-reading')
+  const value = el('span', 'ui-telemetry-reading__value', '—')
+  reading.append(el('span', 'ui-telemetry-reading__label', label), value, el('span', 'ui-telemetry-reading__unit', unit))
+  parent.append(reading)
+  return value
 }
 
 // ============================================================
@@ -183,15 +157,11 @@ export function createReadouts(): ReadoutsPanel {
   leftElement.appendChild(sparklines)
 
   // ---- 转播带右侧：速度、高度、下降率、航程 ----
-  const capsuleElement = el('div', 'ui-capsules')
-  const speedCapsule = createCapsule('SPEED', 'm/s', 2500)
-  const altitudeCapsule = createCapsule('ALTITUDE', 'km', 150)
-  const descentCapsule = createCapsule('DESCENT', 'm/s', 500)
-  const downrangeCapsule = createCapsule('DOWNRANGE', 'km', 100)
-  capsuleElement.appendChild(speedCapsule.element)
-  capsuleElement.appendChild(altitudeCapsule.element)
-  capsuleElement.appendChild(descentCapsule.element)
-  capsuleElement.appendChild(downrangeCapsule.element)
+  const telemetryElement = el('div', 'ui-telemetry-readouts')
+  const speed = createReading(telemetryElement, 'SPEED', 'm/s')
+  const altitude = createReading(telemetryElement, 'ALTITUDE', 'km')
+  const descent = createReading(telemetryElement, 'DESCENT', 'm/s')
+  const downrange = createReading(telemetryElement, 'DOWNRANGE', 'km')
 
   function update(
     _state: VehicleState,
@@ -199,14 +169,11 @@ export function createReadouts(): ReadoutsPanel {
     command: GuidanceCommand,
     telemetry: TelemetryView,
   ): void {
-    // SPEED 胶囊显示的是广播层的"对地速度"，不是 ECI 惯性速度——
-    // 后者含地球自转牵连（卡纳维拉尔角约 409 m/s），箭体停在地面上时
-    // derived.speed 仍是这个非零常数，而 derived.groundSpeed 才会归零。
-    // 同一类参考系错误已在 docs/06 的 D12 / E54 栽过一次（速度-高度图）。
-    speedCapsule.update(derived.groundSpeed)
-    altitudeCapsule.update(derived.altitude / 1000)
-    descentCapsule.update(derived.verticalSpeed, Math.abs(derived.verticalSpeed))
-    downrangeCapsule.update(derived.downrange / 1000)
+    // 广播用对地速度，箭体停稳时读数归零。
+    speed.textContent = formatNumber(derived.groundSpeed, 1)
+    altitude.textContent = formatNumber(derived.altitude / 1000, 1)
+    descent.textContent = formatNumber(derived.verticalSpeed, 1)
+    downrange.textContent = formatNumber(derived.downrange / 1000, 1)
 
     const debug = command.debug
     tGo.value.textContent = formatNumber(debug.tGo, 1)
@@ -233,5 +200,5 @@ export function createReadouts(): ReadoutsPanel {
     // 无事件监听、无计时器，留空以满足接口；canvas 由 DOM 移除时一并回收。
   }
 
-  return { leftElement, capsuleElement, update, dispose }
+  return { leftElement, telemetryElement, update, dispose }
 }

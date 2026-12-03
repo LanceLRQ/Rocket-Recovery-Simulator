@@ -58,7 +58,7 @@ describe('广播发动机仪表', () => {
 })
 
 describe('广播姿态仪表', () => {
-  it.each([[Math.PI / 2, 0, '90°'], [0, 90, '0°'], [-Math.PI / 2, 180, '-90°']] as const)(
+  it.each([[Math.PI / 2, 0, '90.0°'], [0, 90, '0.0°'], [-Math.PI / 2, 180, '-90.0°']] as const)(
     '仰角 %f rad 时箭体旋转 %i°', (pitch, rotation, readout) => {
       const instruments = createFlightInstruments()
       instruments.update('STARSHIP', { ...attitude, pitch }, enginesOff)

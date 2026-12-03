@@ -1,3 +1,9 @@
-.ui-camerabar__options {
-  min-width: 110px;
+.ui-root[data-drawer='open'] .ui-camerabar {
+  flex-basis: 100%;
+}
+
+.ui-root .ui-overlay-bottom .ui-camerabar__button[aria-pressed='true'] {
+  color: var(--ink);
+  border-color: var(--brand);
+  background: rgba(56, 160, 255, 0.24);
 }

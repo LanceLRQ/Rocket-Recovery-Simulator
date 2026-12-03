@@ -4,43 +4,38 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  height: 100%;
-  overflow: hidden;
+  flex: 1;
+  min-height: 0;
+  gap: 14px;
   font-variant-numeric: tabular-nums;
 }
-
-/* ---- Tab 头：两位数字编号，扫读顺序天然 ---- */
 
 .ui-drawer__tabs {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   flex: 0 0 auto;
-  padding-inline: 6px;
-  border-bottom: 1px solid var(--hair);
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .ui-root .ui-drawer__tab {
-  display: grid;
-  place-content: center;
-  gap: 4px;
-  min-height: 48px;
-  padding: 5px 0;
-  font: 600 var(--fs-xs) / 1.15 var(--font-display);
+  min-height: 32px;
+  padding: 7px 4px;
+  border-radius: 10px;
+  font: 600 12.5px/1.2 var(--font-display);
   text-align: center;
   color: var(--ink-2);
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-}
-
-.ui-drawer__tab-number {
-  color: var(--ink-3);
-  font: 500 var(--fs-xxs) var(--font-mono);
+  transition: color 140ms ease, background-color 140ms ease;
 }
 
 .ui-root .ui-drawer__tab:is(:hover, [aria-selected='true']) { color: var(--ink); }
 
 .ui-root .ui-drawer__tab[aria-selected='true'] {
-  border-bottom-color: var(--alert);
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 
 .ui-root .ui-drawer__tab:focus-visible { outline-offset: -3px; }
@@ -50,7 +45,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 16px 14px 20px;
+  padding: 0 0 4px;
 }
 
 .ui-drawer__export-counts { color: var(--ink-3); margin-bottom: 6px; }
@@ -73,7 +68,11 @@
    ============================================================ */
 
 .ui-panel {
-  margin-bottom: 18px;
+  margin-bottom: 14px;
+  padding: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.045);
 }
 
 .ui-panel:last-child {
@@ -81,11 +80,10 @@
 }
 
 .ui-panel__title {
-  font: 600 var(--fs-md) / 1.25 var(--font-display);
-  color: var(--ink-2);
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--hair);
-  margin: 0 0 8px;
+  font: 700 13.5px/1.25 var(--font-display);
+  letter-spacing: 0.03em;
+  color: var(--ink);
+  margin: 0 0 12px;
 }
 
 .ui-panel__body {
@@ -117,6 +115,7 @@
 
 .ui-row__value {
   font: 500 var(--fs-sm) / 1.3 var(--font-mono);
+  font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
 
@@ -285,27 +284,4 @@
   width: 100%;
   accent-color: var(--alert);
   background: transparent;
-}
-
-/* ============================================================
-   传输控制副标注：SPACE / +0.5s / R，对齐仪器面板"按键刻字"的语言。
-   .ui-button 基础样式（方形基座）已由装配层 ui.css 提供，这里只叠加
-   角标，不改任何既有类名。
-   ============================================================ */
-
-.ui-button[data-hint] {
-  position: relative;
-}
-
-.ui-button[data-hint]::after {
-  content: attr(data-hint);
-  position: absolute;
-  top: -7px;
-  right: 3px;
-  padding: 0 3px;
-  background: var(--bg);
-  font: 500 11px / 1 var(--font-mono);
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--ink-3);
 }
