@@ -3,6 +3,13 @@ import type { MissionId } from '@/types'
 import { AlarmClock } from './alarmClock'
 
 describe('AlarmClock', () => {
+  it('零秒节点在第一次快进时触发；负数时间无法添加', () => {
+    const clock = new AlarmClock()
+    expect(() => clock.addAlarm(-1, '无效')).toThrow(RangeError)
+    const alarm = clock.addAlarm(0, '起飞')
+    expect(clock.checkAlarmTrigger(0, 0.5, 16)?.id).toBe(alarm.id)
+  })
+
   it('在默认提前窗口内仅于倍速播放时触发一次', () => {
     const clock = new AlarmClock()
     const alarm = clock.addAlarm(10, '着陆点火')

@@ -273,11 +273,17 @@ export interface GuidanceCommand {
  * 这是"算法决策可视化"的数据源，字段含义见 docs/03 第 9 节。
  */
 export interface GuidanceDebug {
+  /** 预报终点相对着陆点/塔臂的 ENU 水平偏移 (m)，仅用于观测。 */
+  projection?: {
+    kind: 'impact' | 'zem' | 'flip' | 'capture'
+    offset: Pick<Vec3, 'x' | 'y'>
+    converged?: boolean
+  }
   /** 翻转预报；aimOffset 为相对下落瞄准点的 ENU 偏置 (m)，altitude 为 NaN 表示无有效点火解。 */
   flipPrediction?: { altitude: number; duration: number; residual: number; aimOffset?: Vec3; iterations: number; elapsedMs: number }
   /** 飞船再入预测校正诊断；倾侧单位 rad，误差单位 m。 */
   entryPrediction?: { bank: number; targetBank: number; along: number; cross: number; steps: number; reachable: boolean }
-  /** 剩余飞行时间估计 (s)，仅动力下降段有效，其余阶段为 NaN */
+  /** 当前制导段的剩余时间估计 (s)，无预报时为 NaN。 */
   tGo: number
   /** 零控脱靶量幅值 (m) */
   zem: number
@@ -285,7 +291,7 @@ export interface GuidanceDebug {
   zev: number
   /**
    * ★ 当前若立即全推力点火，预测的触地残余速度 (m/s)。
-   * 由正穿零的时刻即 suicide burn 点火时机。
+   * 负值表示有减速余量，向正值穿越零点给出 suicide burn 的点火参考。
    */
   ignitionMargin: number
   /**

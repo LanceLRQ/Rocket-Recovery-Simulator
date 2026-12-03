@@ -1,5 +1,5 @@
 /** 腹部下落：90°基准加±10°有符号俯仰偏置；正偏置跨过90°，瓦面仍为+Z。 */
-import type { DerivedState, GuidanceCommand, Vec3, VehicleState } from '@/types'
+import type { DerivedState, GuidanceCommand, GuidanceDebug, Vec3, VehicleState } from '@/types'
 import { DEG, Q, V, clamp } from '@/core/math'
 import type { GuidanceContext } from './predictor'
 import { createEntryPredictor, PREDICTION_TIME_EPSILON, type EntryAeroCache } from './entryPredictor'
@@ -30,6 +30,7 @@ export function createBellyFlop(ctx: GuidanceContext, flipAltitude: () => number
   let reference: Vec3 | undefined, previous = NaN, next = -Infinity
   let alpha = Math.PI / 2, targetAlpha = alpha, bank = 0, targetBank = 0, steerSign = 0, bankLocked = false
   let qCmd: VehicleState['q'] | undefined, error = NaN, along = NaN, cross = NaN, steps = 0, iterations = 0, reachable = false
+  let projection: GuidanceDebug['projection']
   function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
     const air = V.normalize(Q.rotate(state.q, derived.bodyAirflow!))
     // 保存入口鼻向，不用竖直下落时退化的up投影来决定鼻向，避免180°跳变；仅在非退化投影时更新。
@@ -104,6 +105,8 @@ export function createBellyFlop(ctx: GuidanceContext, flipAltitude: () => number
         }
       }
       const p = predict(alpha, bank)
+      const site = ctx.frames.siteEciPosition!(ctx.targetSite, p.t)
+      projection = { kind: 'flip', offset: ctx.frames.eciVectorToEnu(V.sub(p.r, site), ctx.targetSite, p.t) }
       along = V.dot(p.errorVector, forward); cross = V.dot(p.errorVector, side)
       error = p.error; steps += p.steps; iterations += 1
     }
@@ -115,7 +118,7 @@ export function createBellyFlop(ctx: GuidanceContext, flipAltitude: () => number
     // 仅限速控制参数；来流坐标系的转动不能被总姿态slew吃掉，否则攻角会失真。
     qCmd = desired
     return { phase: state.phase, qCmd, aCmd: V.zero(), engineCount: 0, throttle: 0,
-      debug: { tGo: NaN, zem: NaN, zev: NaN, ignitionMargin: NaN, ignitionAltitude: NaN,
+      debug: { projection, tGo: NaN, zem: NaN, zev: NaN, ignitionMargin: NaN, ignitionAltitude: NaN,
         impactPointError: error, saturated: reachable ? [] : ['belly_range_unreachable'], iterations,
         entryPrediction: { bank, targetBank, along, cross, steps, reachable },
         reason: `腹部下落：攻角${(alpha / DEG).toFixed(1)}°，倾侧${(bank / DEG).toFixed(1)}°` } }

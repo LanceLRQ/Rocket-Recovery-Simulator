@@ -157,6 +157,7 @@ let panelCount = 0
 
 export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?: MonteCarloCallbacks) {
   const element = el('section', 'ui-monte-carlo')
+  element.append(el('h2', 'ui-panel__title', '蒙特卡洛打靶'))
   const id = `monte-carlo-${++panelCount}`
   const form = el('form')
   const fields = el('fieldset', 'ui-monte-carlo__fields')

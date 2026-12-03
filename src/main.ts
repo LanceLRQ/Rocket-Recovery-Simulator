@@ -15,6 +15,8 @@ import {
   type RunExportInput,
 } from '@/sim/exportRun'
 import { triggerDownload } from '@/ui/download'
+import { atmosphereAt } from '@/physics/atmosphere'
+import { computeThrust } from '@/physics/rigidbody'
 import { createRenderer, type CameraMode, type Renderer, type RenderQuality } from '@/render'
 import { createUi } from '@/ui'
 import { STEP_SECONDS } from '@/ui/controlBar'
@@ -33,6 +35,8 @@ const simulation = createSimulation(config)
 simulation.setPaused(true)
 const alarmClock = new AlarmClock()
 alarmClock.presetAlarmsForMission(missionOf(config))
+let initialFuel = { mProp: simulation.state.mProp, mRcs: simulation.state.mRcs }
+let alarmToast: { text: string; expiresMs: number } | undefined
 let countdown = new LaunchCountdown(config.vehicle)
 const workerClient = new WorkerClient()
 let solveRequestId: number | undefined
@@ -66,16 +70,20 @@ function resetPlayback(): void {
   simulation.setPaused(true)
   countdown.reset()
   alarmClock.resetTriggered()
+  alarmToast = undefined
+  initialFuel = { mProp: simulation.state.mProp, mRcs: simulation.state.mRcs }
   lastFrameMs = null
   lastPredictedPath = undefined
   renderer.resetTrajectory()
 }
 
 function resetRun(next: SimConfig): void {
+  const previousMission = missionOf(config)
   simulation.reset(next)
   config = simulation.config
   countdown = new LaunchCountdown(config.vehicle)
-  alarmClock.presetAlarmsForMission(missionOf(config))
+  const mission = missionOf(config)
+  if (mission !== previousMission) alarmClock.presetAlarmsForMission(mission)
   resetPlayback()
   renderer.applyConfig(config)
   ui.applyConfig(config, missionLobbyModel(config))
@@ -157,8 +165,15 @@ function solvePlacement(action: LobbySolver): void {
 const ui = createUi(app, config, {
   onNightModeChange(night: boolean) { renderer.setNightMode(night) },
   onRenderQualityChange(quality: RenderQuality) { renderer.setQuality(quality) },
-  onConfigChange({ timeScale }) {
-    if (view === 'SIMULATION' && timeScale !== undefined) simulation.updateConfig({ timeScale })
+  onCameraShakeChange(enabled) { renderer.setCameraShakeEnabled(enabled) },
+  onTimeScaleChange(timeScale) {
+    if (view === 'SIMULATION') simulation.updateConfig({ timeScale })
+  },
+  alarms: {
+    add(timeS, label) { alarmClock.addAlarm(timeS, label || '自定义节点') },
+    toggle(id) { alarmClock.toggleAlarm(id) },
+    remove(id) { alarmClock.removeAlarm(id) },
+    restore() { alarmClock.presetAlarmsForMission(missionOf(config)) },
   },
   onReturnHome() {
     enterHome(missionOf(config))
@@ -267,9 +282,6 @@ const ui = createUi(app, config, {
       ui.openMonteCarlo()
     },
     onSolve: solvePlacement,
-    onCameraShakeChange(enabled) {
-      renderer.setCameraShakeEnabled(enabled)
-    },
   },
 })
 
@@ -323,8 +335,12 @@ function frame(nowMs: number): void {
       if (countdownRemainingS === 0) simulation.setPaused(false)
     } else {
       const prevTimeS = simulation.state.t
-      if (simulation.advance(wallDt) > 0 && alarmClock.checkAlarmTrigger(prevTimeS, simulation.state.t, simulation.config.timeScale)) {
-        simulation.updateConfig({ timeScale: 1 })
+      if (simulation.advance(wallDt) > 0) {
+        const alarm = alarmClock.checkAlarmTrigger(prevTimeS, simulation.state.t, simulation.config.timeScale)
+        if (alarm) {
+          simulation.updateConfig({ timeScale: 1 })
+          alarmToast = { text: `到达闹钟节点：${alarm.label}（已自动降回 1×）`, expiresMs: nowMs + 3000 }
+        }
       }
     }
     const predictedPath = simulation.predictedPathEnu()
@@ -341,11 +357,17 @@ function frame(nowMs: number): void {
   renderer.update(state, derived, renderedActuator, countdownRemainingS)
   const mechanism = simulation.catchMechanism
   if (mechanism) renderer.setCatchMechanism(mechanism)
-  ui.update({
-    state, derived, command, telemetry, outcome, stopReason, paused, countdownRemainingS,
-    actuator: countdownRemainingS === undefined ? actuator : renderedActuator,
-    config: activeConfig,
-  })
+  if (view === 'SIMULATION') {
+    const displayedActuator = countdownRemainingS === undefined ? actuator : renderedActuator
+    const pressure = atmosphereAt(derived.altitude, activeConfig.atmosphereDensityScale).pressure
+    const thrustN = computeThrust(state, displayedActuator, activeConfig, pressure).magnitude
+    if (alarmToast && nowMs >= alarmToast.expiresMs) alarmToast = undefined
+    ui.update({
+      state, derived, command, telemetry, outcome, stopReason, paused, countdownRemainingS,
+      actuator: displayedActuator, config: activeConfig, thrustN, initialFuel,
+      alarms: alarmClock.alarms, alarmToast: alarmToast?.text,
+    })
+  }
 
   frameTimes.push(nowMs)
   lastFpsUpdateMs ??= nowMs

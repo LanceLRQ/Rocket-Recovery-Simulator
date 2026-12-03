@@ -28,7 +28,7 @@ export class AlarmClock {
   get alarms(): readonly TimelineAlarm[] { return this.entries }
 
   addAlarm(timeS: number, label: string): TimelineAlarm {
-    if (!Number.isFinite(timeS)) throw new RangeError('闹钟时间必须是有限数值')
+    if (!Number.isFinite(timeS) || timeS < 0) throw new RangeError('闹钟时间必须是非负有限数值')
     const alarm = { id: String(this.nextId++), timeS, label, enabled: true, triggered: false }
     this.entries.push(alarm)
     this.entries.sort((a, b) => a.timeS - b.timeS)
@@ -65,7 +65,8 @@ export class AlarmClock {
     if (!(timeScale > 1)) return null
     for (const alarm of this.entries) {
       if (!(currentTimeS >= alarm.timeS - leadSeconds)) break
-      if (alarm.enabled && !alarm.triggered && prevTimeS < alarm.timeS) {
+      const upcoming = prevTimeS < alarm.timeS || (prevTimeS === 0 && alarm.timeS === 0)
+      if (alarm.enabled && !alarm.triggered && upcoming) {
         alarm.triggered = true
         return alarm
       }

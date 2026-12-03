@@ -1,0 +1,74 @@
+.ui-guidance__radar {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  background: var(--hair-3);
+}
+
+.ui-guidance__radar svg { display: block; width: 100%; }
+.ui-guidance__grid { fill: none; stroke: var(--hair); }
+.ui-guidance__radar text { fill: var(--ink-3); font: 10px var(--font-mono); }
+.ui-guidance__origin { fill: var(--ink-3); }
+.ui-guidance__vector { stroke: var(--alert); fill: var(--alert); }
+.ui-guidance__vector line { stroke-width: 1.5; }
+
+.ui-guidance__caption {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding-block: 8px;
+  overflow-wrap: anywhere;
+}
+
+.ui-guidance__distance { color: var(--ink); font-size: var(--fs-lg); line-height: 1.15; }
+.ui-guidance__coordinates, .ui-guidance__extent { color: var(--ink-3); font-size: var(--fs-xxs); }
+.ui-guidance__status { color: var(--ink-3); font: 600 var(--fs-xs) var(--font-display); }
+.ui-guidance__status[data-converged] { color: var(--ink); }
+
+.ui-guidance__metrics { display: grid; gap: 5px; }
+
+.ui-guidance__metric {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 3px 8px;
+}
+
+.ui-guidance__label { color: var(--ink-2); font: 600 var(--fs-xs) var(--font-display); }
+.ui-guidance__value { color: var(--ink); font: 500 var(--fs-xs) var(--font-mono); }
+
+.ui-guidance__track {
+  position: relative;
+  grid-column: 1 / -1;
+  height: 4px;
+  background: var(--hair-2);
+}
+
+.ui-guidance__fill, .ui-guidance__margin-fill { height: 100%; background: var(--ink-2); }
+.ui-guidance__margin, .ui-guidance__entry { margin-top: 10px; }
+.ui-guidance__track--signed { height: 7px; }
+.ui-guidance__margin-fill { position: absolute; }
+.ui-guidance__margin-fill[data-late] { background: var(--alert); }
+
+.ui-guidance__track--signed::after {
+  content: '';
+  position: absolute;
+  inset: -2px auto -2px 50%;
+  width: 1px;
+  background: var(--ink-3);
+}
+
+.ui-guidance__margin-scale {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 2px;
+  color: var(--ink-3);
+  font-size: var(--fs-xxs);
+}
+
+.ui-guidance__margin-scale span:last-child { text-align: right; }
+.ui-guidance__aero { margin-top: 5px; color: var(--ink-2); font-size: var(--fs-xs); }

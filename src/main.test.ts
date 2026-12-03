@@ -123,7 +123,52 @@ it('大厅待机，启动自动建压；地面倒计时按墙钟，节点闹钟�
   expect(selectedSpeed()).toBe('1×')
   expect(flightTimeS).toBeGreaterThanOrEqual(125.5)
   expect(flightTimeS).toBeLessThan(127.5)
+  expect(get('.ui-alarm-toast').textContent).toBe('到达闹钟节点：主机关机（已自动降回 1×）')
   expect(renderFrame(100)[0].t).toBeCloseTo(flightTimeS + 0.1, 9)
+  renderFrame(2899)
+  expect(get('.ui-alarm-toast').textContent).toContain('已自动降回 1×')
+  renderFrame(1)
+  expect(get('.ui-alarm-toast').textContent).toBe('')
+})
+
+it('自定义闹钟触发后可重跑，切换任务时装入对应预设', async () => {
+  history.replaceState(null, '', '#sim/F9_RTLS')
+  await import('./main')
+  renderFrame()
+  const tabs = document.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+  tabs[tabs.length - 1].click()
+  const time = get<HTMLInputElement>('.ui-alarm [name="time"]')
+  const label = get<HTMLInputElement>('.ui-alarm [name="label"]')
+  time.value = '4'
+  label.value = '自定义节点'
+  time.form!.dispatchEvent(new Event('submit', { cancelable: true }))
+  get<HTMLButtonElement>('.ui-controlbar__play').click()
+  get<HTMLButtonElement>('.ui-countdown__skip').click()
+  const fast = [...document.querySelectorAll<HTMLButtonElement>('.ui-button--scale')].find(button => button.textContent === '16×')!
+  fast.click()
+  renderFrame()
+  renderFrame(100)
+  renderFrame(100)
+  expect(selectedSpeed()).toBe('1×')
+  expect(get('.ui-alarm li').textContent).toContain('已触发')
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r' }))
+  renderFrame()
+  expect(get('.ui-alarm li').textContent).toContain('自定义节点')
+  expect(get('.ui-alarm li').textContent).toContain('等待中')
+  expect(get('.ui-alarm-toast').textContent).toBe('')
+
+  history.replaceState(null, '', '#sim/SHIP_CATCH')
+  window.dispatchEvent(new HashChangeEvent('hashchange'))
+  renderFrame()
+  expect(get('.ui-alarm').textContent).toContain('着陆翻转')
+  expect(get('.ui-alarm').textContent).not.toContain('自定义节点')
+  const flip = [...document.querySelectorAll<HTMLLIElement>('.ui-alarm li')].find(node => node.textContent?.includes('着陆翻转'))!
+  flip.querySelector('button')!.click()
+  renderFrame()
+  expect(get('.ui-alarm').textContent).not.toContain('着陆翻转')
+  get<HTMLButtonElement>('.ui-alarm__restore').click()
+  renderFrame()
+  expect(get('.ui-alarm').textContent).toContain('着陆翻转')
 })
 
 it('星舰自动执行 3 秒再入接入倒计时，跳过与返回都能结束倒计时', async () => {
@@ -132,8 +177,11 @@ it('星舰自动执行 3 秒再入接入倒计时，跳过与返回都能结束�
   const altitude = get<HTMLInputElement>('[data-param="entryAltitude"] input')
   altitude.value = '123'
   altitude.dispatchEvent(new Event('change'))
+  const propellant = get<HTMLInputElement>('[data-param="initialPropellantMass"] input')
+  propellant.value = '18'
+  propellant.dispatchEvent(new Event('change'))
   expect(preview.applyConfig).toHaveBeenLastCalledWith(expect.objectContaining({
-    vehicle: 'STARSHIP', entryInterface: expect.objectContaining({ altitude: 123_000 }),
+    vehicle: 'STARSHIP', entryInterface: expect.objectContaining({ altitude: 123_000 }), initialPropellantMass: 18_000,
   }))
   get<HTMLButtonElement>('.lobby-launch').click()
   expect(preview.transitionFromShowcaseTo).toHaveBeenLastCalledWith('ENTRY')
@@ -141,6 +189,9 @@ it('星舰自动执行 3 秒再入接入倒计时，跳过与返回都能结束�
   expect(initial.phase).toBe('HYPERSONIC_ENTRY')
   expect(remaining).toBe(3)
   expect(actuator.enginesFiring).toBe(0)
+  expect(get('[data-fuel="main"]').textContent).toContain('18.00 t')
+  expect(get('[data-fuel="main"]').textContent).toContain('100.0%')
+  expect(get('[data-fuel="rcs"]').textContent).toContain('100.0%')
   expect(get('.ui-countdown').textContent).toContain('再入界面接入')
   expect(renderFrame(1000)[0].t).toBe(0)
 

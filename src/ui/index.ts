@@ -20,6 +20,7 @@ import type {
 } from '@/types'
 import { PHASES } from '@/types'
 import type { CameraMode, RenderQuality } from '@/render'
+import type { TimelineAlarm } from '@/sim/alarmClock'
 import type { TelemetryView } from '@/sim/telemetry'
 import type { StopReason } from '@/sim/simulation'
 import { createStatusBar } from './panels'
@@ -28,6 +29,7 @@ import { createEventArc } from './eventArc'
 import { SHIP_ARC_PHASES } from './nominalTimeline'
 import { createReadouts } from './readouts'
 import { createDrawer } from './drawer'
+import type { AlarmCallbacks } from './alarmPanel'
 import type { MonteCarloCallbacks } from './monteCarloPanel'
 import { createBackdrop } from './backdrop'
 import { createCameraBar } from './cameraBar'
@@ -55,6 +57,12 @@ export interface UiSnapshot {
   stopReason: StopReason
   paused: boolean
   countdownRemainingS?: number
+  /** 当前发动机总推力 (N)，倒计时阶段来自建压展示工况。 */
+  thrustN: number
+  /** 本次运行起始装载量 (kg)，用于计算当前余量比例。 */
+  initialFuel: Readonly<Pick<VehicleState, 'mProp' | 'mRcs'>>
+  alarms: readonly Readonly<TimelineAlarm>[]
+  alarmToast?: string
   /**
    * 仿真当前实际生效的配置。
    *
@@ -67,8 +75,7 @@ export interface UiSnapshot {
 
 /** 用户操作回调。装配层（main.ts）实现，转发到 Simulation / Renderer。 */
 export interface UiCallbacks {
-  /** 播放倍速即时生效。任务参数由大厅整备。 */
-  onConfigChange(patch: Partial<SimConfig>): void
+  onTimeScaleChange(timeScale: number): void
   onReturnHome?(): void
   onSkipCountdown?(): void
   onReset(): void
@@ -76,9 +83,10 @@ export interface UiCallbacks {
   /** 单步推进一小段仿真时间（controlBar.STEP_SECONDS）。仅在暂停时可触发。 */
   onStep(): void
   onCameraChange(mode: CameraMode): void
-  /** 夜间模式开关（设置抽屉"光照"下拉）：true = 夜间。 */
   onNightModeChange(night: boolean): void
   onRenderQualityChange?(quality: RenderQuality): void
+  onCameraShakeChange?(enabled: boolean): void
+  alarms?: AlarmCallbacks
   /**
    * 导出本次飞行数据。
    *
@@ -94,7 +102,7 @@ export type { ExportKind }
 
 type ViewMode = 'HOME' | 'SIMULATION'
 type UiHomeOptions = Omit<HomeLobbyOptions, 'callbacks'> & {
-  callbacks: Omit<HomeLobbyOptions['callbacks'], 'onNightModeChange' | 'onRenderQualityChange'>
+  callbacks: Omit<HomeLobbyOptions['callbacks'], 'onNightModeChange' | 'onRenderQualityChange' | 'onCameraShakeChange'>
 }
 
 export interface UiRoot {
@@ -163,6 +171,10 @@ export function createUi(
   // ---- 顶栏：任务名 + 阶段计数 + 原状态条（含终局横幅 .ui-verdict） ----
   const top = el('header', 'ui-top')
   root.appendChild(top)
+  const alarmToast = el('div', 'ui-alarm-toast')
+  alarmToast.setAttribute('role', 'status')
+  alarmToast.setAttribute('aria-atomic', 'true')
+  top.append(alarmToast)
 
   const back = el('button', 'ui-button ui-top__return')
   back.type = 'button'
@@ -382,7 +394,7 @@ export function createUi(
   const eventArc = createEventArc()
   arcbar.appendChild(eventArc.element)
 
-  // ---- 工程抽屉（D）：图表 / 参数 / 设置 / 打靶 ----
+  // ---- 工程观测抽屉 ----
   const drawer = el('aside', 'ui-drawer')
   drawer.toggleAttribute('inert', root.dataset.drawer === 'closed')
   root.appendChild(drawer)
@@ -415,11 +427,17 @@ export function createUi(
     callbacks.onRenderQualityChange?.(quality)
   }
 
+  function onCameraShakeChange(enabled: boolean): void {
+    setPreferences({ shake: enabled })
+    callbacks.onCameraShakeChange?.(enabled)
+  }
+
   const drawerCallbacks: UiCallbacks = {
     ...callbacks,
     onCameraChange: selectCameraModeFromSettings,
     onNightModeChange,
     onRenderQualityChange,
+    onCameraShakeChange,
     monteCarlo: callbacks.monteCarlo && {
       ...callbacks.monteCarlo,
       load(baseConfig, run) {
@@ -440,10 +458,7 @@ export function createUi(
       ...homeOptions.callbacks,
       onNightModeChange,
       onRenderQualityChange,
-      onCameraShakeChange(enabled) {
-        setPreferences({ shake: enabled })
-        homeOptions.callbacks.onCameraShakeChange(enabled)
-      },
+      onCameraShakeChange,
     },
   })
   if (home) root.append(home.element)
@@ -459,6 +474,7 @@ export function createUi(
     home?.setActive(atHome)
     for (const layer of hud) layer.toggleAttribute('inert', atHome || layer === drawer && root.dataset.drawer === 'closed' || layer === countdown)
     if (atHome) {
+      alarmToast.textContent = ''
       dismissSummary()
       decisionLogModal.close()
       exportMenu.open = false
@@ -554,6 +570,8 @@ export function createUi(
 
   function update(snapshot: UiSnapshot): void {
     if (view === 'HOME') return
+    const toast = snapshot.alarmToast ?? ''
+    if (alarmToast.textContent !== toast) alarmToast.textContent = toast
     const countingDown = (snapshot.countdownRemainingS ?? 0) > 0
     const remaining = snapshot.countdownRemainingS
     countdown.dataset.active = String(remaining !== undefined)

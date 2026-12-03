@@ -253,11 +253,12 @@ describe('createChartsPanel', () => {
   })
 })
 
-it('飞船显示热流与非引力过载曲线，切回猎鹰移除这两张', () => {
+it('四张核心曲线始终显示，飞船的两张再入曲线默认收起', () => {
   const panel = createChartsPanel()
   const samples = makeSamples(20).map((sample) => ({ ...sample, derived: { ...sample.derived, heatFlux: 200000, gLoad: 2 } }))
   panel.update(makeFakeView(samples), 1, STARSHIP_SPEC)
   expect(panel.element.querySelectorAll('.ui-chart__canvas').length).toBe(6)
+  expect(panel.element.querySelector('details')?.open).toBe(false)
   expect(panel.element.textContent).toContain('热流')
   expect(panel.element.textContent).toContain('非引力过载')
   panel.update(makeFakeView(samples), 1, FALCON9_SPEC)
@@ -274,6 +275,8 @@ it('热流与过载曲线标注实际采样峰值', () => {
       heatFlux: [100000, 300000, 200000][index], gLoad: [1, 2, 3][index],
     } }))
     panel.update(makeFakeView(samples), 1, STARSHIP_SPEC)
+    panel.element.querySelector('details')!.open = true
+    panel.update(makeFakeView(samples), 1, STARSHIP_SPEC, true)
     const labels = fillText.mock.calls.map((call) => String(call[0]))
     expect(labels.some((label) => label.includes('峰值 300.00 kW/m²'))).toBe(true)
     expect(labels.some((label) => label.includes('峰值 3.00 g'))).toBe(true)

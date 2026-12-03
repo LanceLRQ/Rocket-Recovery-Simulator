@@ -1,19 +1,64 @@
-/* ============================================================
-   发动机工作示意图（01 图表 Tab）：点位矩阵本身复用 drawer.css 里
-   .ui-engine-matrix / .ui-engine-light 一套（02 参数 Tab 的发动机面板
-   也是同一份实现），这里只补矩阵之外、本模块独有的部分——图例、汇总
-   节流条、各台节流折叠列表。颜色 token 全部取自 ui.css 的 :root 变量，
-   不新增颜色。
-   ============================================================ */
+.ui-engine-matrix {
+  position: relative;
+  flex: none;
+  width: min(100%, 196px);
+  aspect-ratio: 1 / 1;
+  margin-block: 10px 8px;
+  margin-inline: auto;
+  border: 1px solid var(--hair);
+  border-radius: 50%;
+  background: var(--hair-3);
+}
+
+.ui-engine-ring,
+.ui-engine-light {
+  position: absolute;
+  aspect-ratio: 1 / 1;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--hair);
+  border-radius: 50%;
+}
+
+.ui-engine-ring {
+  top: 50%;
+  left: 50%;
+  border-color: var(--hair-2);
+}
+
+.ui-engine-light { width: 15px; background: var(--scrim); }
+.ui-engine-light--center { width: 20px; }
+.ui-engine-light--small { width: 9px; }
+.ui-engine-light--small.ui-engine-light--gimballed { width: 11px; }
+
+.ui-engine-light--on {
+  background: var(--ink);
+  border-color: var(--ink);
+  opacity: calc(0.42 + 0.58 * var(--engine-throttle, 0));
+}
+
+.ui-engine-light--gimballed.ui-engine-light--on::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  transform: translate(calc(-50% + var(--tvc-yaw, 0px)), calc(-50% + var(--tvc-pitch, 0px)));
+  background: var(--bg);
+  clip-path: polygon(43% 0, 57% 0, 57% 43%, 100% 43%, 100% 57%, 57% 57%, 57% 100%, 43% 100%, 43% 57%, 0 57%, 0 43%, 43% 43%);
+}
 
 .ui-enginediagram__legend {
   display: flex;
   justify-content: center;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 3px 12px;
   font-size: var(--fs-xxs);
   color: var(--ink-3);
-  margin: 2px 0 10px;
+  margin: 2px 0 6px;
 }
+
+.ui-enginediagram__type { color: var(--ink-2); }
 
 .ui-enginediagram__count {
   text-align: center;
@@ -21,6 +66,35 @@
   color: var(--ink-2);
   margin-bottom: 8px;
 }
+
+.ui-enginediagram__stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 8px;
+  border-block: 1px solid var(--hair-2);
+}
+
+.ui-enginediagram__stat {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  color: var(--ink-3);
+  font: 600 var(--fs-xs) var(--font-display);
+}
+
+.ui-enginediagram__stat + .ui-enginediagram__stat { border-inline-start: 1px solid var(--hair-2); }
+.ui-enginediagram__stat-value { color: var(--ink); font: 500 var(--fs-lg) var(--font-mono); }
+
+.ui-enginediagram__gimbal {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.ui-enginediagram__gimbal-value { color: var(--ink-2); }
 
 /* ---- 节流条：汇总行与各台节流行共用同一视觉语言 ---- */
 
@@ -94,6 +168,42 @@
   gap: 2px;
   margin-top: 8px;
 }
+
+.ui-enginediagram__fuel { padding-block: 6px; }
+
+.ui-enginediagram__fuel-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin-bottom: 4px;
+  color: var(--ink-2);
+  font: 600 var(--fs-xs) var(--font-display);
+}
+
+.ui-enginediagram__fuel-value {
+  margin-inline-start: auto;
+  color: var(--ink);
+  font: 500 var(--fs-sm) var(--font-mono);
+}
+
+.ui-enginediagram__fuel-percent {
+  min-width: 6ch;
+  text-align: right;
+  color: var(--ink-3);
+  font: 500 var(--fs-xs) var(--font-mono);
+  transition: color 340ms ease;
+}
+
+.ui-enginediagram__fuel-track { height: 8px; background: var(--hair-2); }
+.ui-enginediagram__fuel-fill {
+  height: 100%;
+  background: var(--ink-2);
+  transition: width 180ms ease-out, background-color 340ms ease;
+}
+
+.ui-enginediagram__fuel[data-low] .ui-enginediagram__fuel-fill { background-color: var(--alert); }
+.ui-enginediagram__fuel[data-low] .ui-enginediagram__fuel-percent { color: var(--alert); }
 
 /* ---- RCS 姿控：状态 + 三轴力矩双向条 ---- */
 

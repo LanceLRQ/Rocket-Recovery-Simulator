@@ -12,7 +12,7 @@ import { createControlBar, STEP_SECONDS, type ControlBarStatus } from './control
 
 function makeCallbacks(): UiCallbacks {
   return {
-    onConfigChange: vi.fn(),
+    onTimeScaleChange: vi.fn(),
     onReset: vi.fn(),
     onTogglePause: vi.fn(),
     onStep: vi.fn(),
@@ -124,7 +124,7 @@ describe('控制栏 · 倍速与重跑', () => {
 
     scale4.click()
 
-    expect(callbacks.onConfigChange).toHaveBeenCalledWith({ timeScale: 4 })
+    expect(callbacks.onTimeScaleChange).toHaveBeenCalledWith(4)
   })
 
   it('当前倍速高亮，且只高亮一个', () => {

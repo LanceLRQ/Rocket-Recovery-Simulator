@@ -150,13 +150,16 @@ function makeSnapshot(overrides: Partial<UiSnapshot> = {}): UiSnapshot {
     stopReason: null,
     paused: false,
     config: defaultSimConfig(),
+    thrustN: 1_000_000,
+    initialFuel: { mProp: 411_000, mRcs: 200 },
+    alarms: [],
     ...overrides,
   }
 }
 
 function makeCallbacks(): UiCallbacks {
   return {
-    onConfigChange: vi.fn(),
+    onTimeScaleChange: vi.fn(),
     onReset: vi.fn(),
     onTogglePause: vi.fn(),
     onStep: vi.fn(),
@@ -207,7 +210,7 @@ describe('createUi', () => {
     },
   )
 
-  it('窄屏抽屉打开时用最近快照同步图表', () => {
+  it('窄屏抽屉打开时用最近快照同步发动机示意', () => {
     const width = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390)
     const container = document.createElement('div')
     const ui = createUi(container, defaultSimConfig(), makeCallbacks())
@@ -245,8 +248,8 @@ describe('createUi', () => {
       .find(button => button.textContent === '打靶')!
     action.click()
     expect(drawer.hasAttribute('inert')).toBe(false)
-    expect(document.activeElement?.textContent).toBe('04 打靶')
-    expect(drawer.querySelector('.ui-drawer__tab--active')?.textContent).toBe('04 打靶')
+    expect(document.activeElement?.textContent).toBe('04 时间线与打靶')
+    expect(drawer.querySelector('.ui-drawer__tab--active')?.textContent).toBe('04 时间线与打靶')
     expect(drawer.querySelector('.ui-drawer__pane--active .ui-monte-carlo')).not.toBeNull()
     ui.dispose()
     container.remove()

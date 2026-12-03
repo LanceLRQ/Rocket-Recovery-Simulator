@@ -221,10 +221,10 @@ function newtonStep(
   entryBurnDuration: number,
   ctx: GuidanceContext,
   precomputed?: { ballistic: BallisticState; atInterface: BallisticState | null },
-): { next: BoostbackSolution; residual: number } {
+): { next: BoostbackSolution; residual: number; offset: Vec3 } {
   const f0 = predictBurnImpactPoint(r, v, mass, x, entryBurnDuration, ctx, precomputed)
   const residual = magnitude2(f0)
-  if (residual < CONVERGE_THRESHOLD) return { next: x, residual }
+  if (residual < CONVERGE_THRESHOLD) return { next: x, residual, offset: f0 }
 
   const f1 = predictBurnImpactPoint(r, v, mass, { ...x, tBurn: x.tBurn + DELTA_T_BURN }, entryBurnDuration, ctx)
   const f2 = predictBurnImpactPoint(r, v, mass, { ...x, thetaBb: x.thetaBb + DELTA_THETA }, entryBurnDuration, ctx)
@@ -281,9 +281,9 @@ function newtonStep(
     psiBb: clamp(x.psiBb + dPsi, PSI_MIN, PSI_MAX),
   }
   if (!Number.isFinite(next.tBurn) || !Number.isFinite(next.thetaBb) || !Number.isFinite(next.psiBb)) {
-    return { next: x, residual }
+    return { next: x, residual, offset: f0 }
   }
-  return { next, residual }
+  return { next, residual, offset: f0 }
 }
 
 export interface BoostbackGuidance {
@@ -336,11 +336,13 @@ export function createBoostbackGuidance(ctx: GuidanceContext): BoostbackGuidance
         : solveEntryBurnDuration(atInterface.position, atInterface.velocity, atInterface.mass, ctx).tBurn
 
     let residual = Number.NaN
+    let offset = V.zero()
     let iterations = 0
     for (let i = 0; i < MAX_ITERATIONS_PER_CYCLE; i++) {
       const precomputed = i === 0 ? { ballistic: ballistic0, atInterface } : undefined
       const step = newtonStep(solution, r, v, mass, entryBurnDuration, ctx, precomputed)
       residual = step.residual
+      offset = step.offset
       iterations++
       if (step.next === solution) break // 已收敛或雅可比奇异，本周期到此为止
       solution = step.next
@@ -388,6 +390,13 @@ export function createBoostbackGuidance(ctx: GuidanceContext): BoostbackGuidance
         )}m（${converged ? '已收敛' : '迭代中'}）`
 
     const debug: GuidanceDebug = {
+      projection: {
+        kind: 'impact',
+        offset: ctx.config.recoveryMode === 'TOWER_CATCH'
+          ? V.add(offset, catchDivertPoint(ctx.config.catchDivertOffset))
+          : offset,
+        converged,
+      },
       tGo: NaN,
       zem: NaN,
       zev: NaN,

@@ -1,13 +1,4 @@
 // @vitest-environment jsdom
-/**
- * 工程抽屉的结构与行为测试。
- *
- * 抽屉本身不产生新的数值逻辑——图表/决策日志/参数编辑器/遥测三面板都是
- * 原样承载别的模块，这里只验三件事：Tab 结构与切换是否只是 CSS 显隐
- * （不重建已挂载模块的 DOM，尤其是 charts 的 canvas），update() 是否把
- * 快照正确转发给了各个子面板，以及驳船解算按钮通路是否还在。
- */
-
 import { describe, expect, it, vi } from 'vitest'
 import type {
   ActuatorState,
@@ -142,13 +133,16 @@ function makeSnapshot(overrides: Partial<UiSnapshot> = {}): UiSnapshot {
     stopReason: null,
     paused: false,
     config: defaultSimConfig(),
+    thrustN: 1_000_000,
+    initialFuel: { mProp: 411_000, mRcs: 200 },
+    alarms: [],
     ...overrides,
   }
 }
 
 function makeCallbacks(): UiCallbacks {
   return {
-    onConfigChange: vi.fn(),
+    onTimeScaleChange: vi.fn(),
     onReset: vi.fn(),
     onTogglePause: vi.fn(),
     onStep: vi.fn(),
@@ -166,27 +160,45 @@ function readRowValue(root: HTMLElement, label: string): string | null | undefin
 }
 
 describe('工程抽屉 · 结构', () => {
-  it('四个 Tab 按两位数字编号', () => {
+  it('四个 Tab 分别承载动力、遥测算法、图表和时间线打靶', () => {
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
-    const tabs = Array.from(drawer.element.querySelectorAll('.ui-drawer__tab')).map((t) => t.textContent)
-    expect(tabs).toEqual(['01 图表', '02 参数', '03 设置', '04 打靶'])
+    const tabs = [...drawer.element.querySelectorAll('[role="tab"]')]
+    expect(tabs.map(tab => tab.textContent)).toEqual(['01 动力与燃料', '02 遥测与算法', '03 飞行图表', '04 时间线与打靶'])
+
+    const [power, guidance, charts, timeline] = [...drawer.element.querySelectorAll<HTMLElement>('[role="tabpanel"]')]
+    expect(power.hidden).toBe(false)
+    expect(power.querySelector('.ui-engine-matrix')).not.toBeNull()
+    expect(power.querySelector('.ui-chart__canvas')).toBeNull()
+    expect(guidance.hidden).toBe(true)
+    expect(guidance.querySelector('.ui-guidance')).not.toBeNull()
+    expect(guidance.querySelector('.ui-decisionlog')).not.toBeNull()
+    expect(charts.querySelectorAll('.ui-chart__canvas')).toHaveLength(4)
+    expect(charts.querySelector('.ui-decisionlog, .ui-engine-matrix')).toBeNull()
+    expect(timeline.querySelector('.ui-alarm')).not.toBeNull()
+    expect(timeline.querySelector('.ui-monte-carlo')).not.toBeNull()
+    expect(drawer.element.querySelectorAll('[role="tabpanel"]:not([hidden])')).toHaveLength(1)
+    expect(power.querySelector('input, select')).toBeNull()
+    expect(guidance.querySelector('input, select')).toBeNull()
   })
 
-  it('默认打开图表 Tab；charts 的 4 张画布与决策日志都原样承载', () => {
+  it('方向键切换焦点和可见面板，并从最后一项回到第一项', () => {
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
-    expect(drawer.element.querySelectorAll('.ui-chart__canvas').length).toBe(4)
-    expect(drawer.element.querySelector('.ui-decisionlog')).not.toBeNull()
-
-    const panes = Array.from(drawer.element.querySelectorAll('.ui-drawer__pane'))
-    expect(panes[0]?.classList.contains('ui-drawer__pane--active')).toBe(true)
-    expect(panes[1]?.classList.contains('ui-drawer__pane--active')).toBe(false)
-    expect(panes[2]?.classList.contains('ui-drawer__pane--active')).toBe(false)
-    expect(panes[3]?.classList.contains('ui-drawer__pane--active')).toBe(false)
+    document.body.append(drawer.element)
+    const tabs = drawer.element.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+    tabs[0].focus()
+    tabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))
+    expect(document.activeElement).toBe(tabs[3])
+    expect(tabs[3].getAttribute('aria-selected')).toBe('true')
+    expect(tabs[0].tabIndex).toBe(-1)
+    expect(drawer.element.querySelector('[role="tabpanel"]:not([hidden])')?.id).toBe(tabs[3].getAttribute('aria-controls'))
+    drawer.element.remove()
+    drawer.dispose()
   })
 
   it('图表 Tab 展示记录条数并转发单次飞行导出', () => {
     const callbacks = makeCallbacks()
     const drawer = createDrawer(defaultSimConfig(), callbacks)
+    drawer.element.querySelectorAll<HTMLButtonElement>('.ui-drawer__tab')[2].click()
     const snapshot = makeSnapshot()
     drawer.update({ ...snapshot, telemetry: {
       ...snapshot.telemetry,
@@ -203,17 +215,17 @@ describe('工程抽屉 · 结构', () => {
     drawer.dispose()
   })
 
-  it('模拟设置只提供机位、画质和光照', () => {
+  it('模拟设置只提供四项画面控制', () => {
     const drawer = createDrawer({ ...defaultSimConfig(), recoveryMode: 'ASDS' }, makeCallbacks())
-    const settingsPane = drawer.element.querySelectorAll('.ui-drawer__pane')[2] as HTMLElement
-    expect([...settingsPane.querySelectorAll('label span')].map(label => label.textContent)).toEqual(['相机视角', '渲染画质', '夜间模式'])
+    const settingsPane = drawer.element.querySelector('.ui-paramEditor')!
+    expect([...settingsPane.querySelectorAll('label span')].map(label => label.textContent)).toEqual(['相机视角', '渲染画质', '夜间模式', '镜头微震'])
     expect(settingsPane.querySelector('button, input[type="number"], input[type="range"]')).toBeNull()
     drawer.dispose()
   })
 })
 
 describe('工程抽屉 · Tab 切换是 CSS 显隐，不是重建', () => {
-  it('切到参数 Tab 后图表画布节点引用不变（没有被销毁重建）', () => {
+  it('切换 Tab 保留图表画布节点', () => {
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
     const canvasesBefore = Array.from(drawer.element.querySelectorAll('.ui-chart__canvas'))
 
@@ -228,7 +240,7 @@ describe('工程抽屉 · Tab 切换是 CSS 显隐，不是重建', () => {
     expect(canvasesAfter).toEqual(canvasesBefore)
   })
 
-  it('切回图表 Tab 后决策日志的滚动容器节点引用不变', () => {
+  it('切换 Tab 保留决策日志滚动容器', () => {
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
     const scrollerBefore = drawer.element.querySelector('.ui-decisionlog__scroller')
 
@@ -272,35 +284,25 @@ describe('工程抽屉 · update() 转发快照', () => {
     expect(lit()).toBe(3)
   })
 
-  it('参数 Tab 的遥测/姿态/发动机行反映快照数值', () => {
+  it('遥测 Tab 回显动压和位移，非有限值显示占位符', () => {
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
     drawer.element.querySelectorAll<HTMLButtonElement>('.ui-drawer__tab')[1].click()
-    drawer.update(makeSnapshot({ derived: makeDerivedState({ altitude: 15_000, mach: 2.1 }) }))
-
+    drawer.update(makeSnapshot({ derived: makeDerivedState({ altitude: 15_000, groundSpeed: NaN, dynamicPressure: 12000 }) }))
     expect(readRowValue(drawer.element, '高度')).toBe('15000')
-    expect(readRowValue(drawer.element, '马赫数')).toBe('2.10')
+    expect(readRowValue(drawer.element, '动压 q')).toBe('12.00')
+    expect(readRowValue(drawer.element, '对地速度')).toBe('—')
   })
 
-  it('NaN 字段显示占位符而非 "NaN"——遥测/姿态/发动机行都走 formatNumber/formatDegrees', () => {
+  it('动力 Tab 显示推进剂按初始装载的余量与 RCS 状态', () => {
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
-    drawer.element.querySelectorAll<HTMLButtonElement>('.ui-drawer__tab')[1].click()
-    drawer.update(
-      makeSnapshot({
-        derived: makeDerivedState({ mach: NaN, axialAccel: Infinity }),
-      }),
-    )
-
-    expect(readRowValue(drawer.element, '马赫数')).toBe('—')
-    expect(readRowValue(drawer.element, '轴向过载')).toBe('—')
-  })
-
-  it('RCS 喷气状态文本随快照切换', () => {
-    const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
-    drawer.element.querySelectorAll<HTMLButtonElement>('.ui-drawer__tab')[1].click()
-    drawer.update(makeSnapshot({ actuator: makeActuatorState({ rcsFiring: true }) }))
-    expect(readRowValue(drawer.element, 'RCS')).toBe('喷气中')
-    drawer.update(makeSnapshot({ actuator: makeActuatorState({ rcsFiring: false }) }))
-    expect(readRowValue(drawer.element, 'RCS')).toBe('关闭')
+    drawer.update(makeSnapshot({
+      state: makeVehicleState({ mProp: 10_000, mRcs: 5 }),
+      initialFuel: { mProp: 20_000, mRcs: 50 },
+      actuator: makeActuatorState({ rcsFiring: true }),
+    }))
+    expect(drawer.element.querySelector('[data-fuel="main"]')?.textContent).toContain('50.0%')
+    expect(drawer.element.querySelector('[data-fuel="rcs"]')?.textContent).toContain('10.0%')
+    expect(drawer.element.querySelector('.ui-enginediagram__rcs-status')?.textContent).toContain('喷气中')
   })
 
   it('update() 幂等：同一快照连调两次，抽屉整体 DOM 结果一致', () => {
@@ -312,46 +314,6 @@ describe('工程抽屉 · update() 转发快照', () => {
     expect(drawer.element.innerHTML).toBe(first)
   })
 
-  it('节流下限改变时才重建节流标尺限值（不是每帧重建）', () => {
-    const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
-    drawer.element.querySelectorAll<HTMLButtonElement>('.ui-drawer__tab')[1].click()
-    drawer.update(makeSnapshot({ config: { ...defaultSimConfig(), throttleMin: 0.4 } }))
-    // 同一限值再调用一次：不应产生第二条限值标签。
-    drawer.update(makeSnapshot({ config: { ...defaultSimConfig(), throttleMin: 0.4 } }))
-    expect(drawer.element.querySelectorAll('.ui-gauge__limit-label').length).toBe(1)
-
-    drawer.update(makeSnapshot({ config: { ...defaultSimConfig(), throttleMin: 0.5 } }))
-    expect(drawer.element.querySelectorAll('.ui-gauge__limit-label').length).toBe(1)
-    expect(drawer.element.querySelector('.ui-gauge__limit-label')?.textContent).toContain('50')
-  })
-})
-
-describe('工程抽屉 · 发动机工作示意图', () => {
-  it('挂在图表 Tab 里，排在四联图表与决策日志之间', () => {
-    const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
-    const chartsPane = drawer.element.querySelectorAll('.ui-drawer__pane')[0] as HTMLElement
-    const matrix = chartsPane.querySelector('.ui-engine-matrix')
-    expect(matrix).not.toBeNull()
-
-    // 顺序：图表 → 发动机 → 决策日志。用 compareDocumentPosition 判先后，
-    // 比数 childNodes 索引更抗后续插入其他面板。
-    const engineSection = matrix!.closest('.ui-panel')!
-    const chartsSection = chartsPane.querySelector('.ui-charts')!
-    const logSection = chartsPane.querySelector('.ui-decisionlog')!
-    expect(chartsSection.compareDocumentPosition(engineSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(engineSection.compareDocumentPosition(logSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  })
-
-  it('update() 把 actuator 转发过去：点亮灯数与点火台数一致', () => {
-    const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
-    const chartsPane = drawer.element.querySelectorAll('.ui-drawer__pane')[0] as HTMLElement
-
-    drawer.update(makeSnapshot({ actuator: makeActuatorState({ enginesFiring: 9 }) }))
-    expect(chartsPane.querySelectorAll('.ui-engine-light--on').length).toBe(9)
-
-    drawer.update(makeSnapshot({ actuator: makeActuatorState({ enginesFiring: 1 }) }))
-    expect(chartsPane.querySelectorAll('.ui-engine-light--on').length).toBe(1)
-  })
 })
 
 describe('工程抽屉 · 决策日志展开钩子', () => {

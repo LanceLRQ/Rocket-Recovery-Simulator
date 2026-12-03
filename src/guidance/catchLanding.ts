@@ -308,6 +308,7 @@ export function createCatchBurnGuidance(ctx: GuidanceContext, options: CatchBurn
       engineCount,
       throttle,
       debug: {
+        projection: { kind: 'capture', offset: { x: r.x + v.x * timeToPlane, y: r.y + v.y * timeToPlane } },
         tGo: timeToPlane,
         zem: miss,
         zev: Math.hypot(v.x, v.y),

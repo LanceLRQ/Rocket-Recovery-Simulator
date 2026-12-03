@@ -1,5 +1,6 @@
 import type { CameraMode, RenderQuality } from '@/render'
 import type { VehicleId } from '@/types'
+import type { ViewPreferences } from './homeLobby'
 
 const CAMERA_OPTIONS: readonly { value: CameraMode; label: string }[] = [
   { value: 'CHASE', label: '跟随视角' },
@@ -14,12 +15,13 @@ export function createViewSettings(vehicle: VehicleId, callbacks: {
   onCameraChange(mode: CameraMode): void
   onRenderQualityChange?(quality: RenderQuality): void
   onNightModeChange(night: boolean): void
+  onCameraShakeChange?(enabled: boolean): void
 }) {
   const element = document.createElement('section')
   element.className = 'ui-panel ui-paramEditor'
   const title = document.createElement('h2')
   title.className = 'ui-panel__title'
-  title.textContent = '▸ 画面设置'
+  title.textContent = '画面设置'
   const body = document.createElement('div')
   body.className = 'ui-panel__body ui-paramEditor__body'
   element.append(title, body)
@@ -53,6 +55,11 @@ export function createViewSettings(vehicle: VehicleId, callbacks: {
   night.addEventListener('change', () => callbacks.onNightModeChange(night.checked))
   field('夜间模式', night)
 
+  const shake = document.createElement('input')
+  shake.type = 'checkbox'
+  shake.addEventListener('change', () => callbacks.onCameraShakeChange?.(shake.checked))
+  field('镜头微震', shake)
+
   function setVehicle(next: VehicleId): void {
     if (next === 'FALCON9') tower.remove()
     else if (!tower.parentElement) camera.add(tower)
@@ -63,9 +70,10 @@ export function createViewSettings(vehicle: VehicleId, callbacks: {
     element,
     setVehicle,
     setCameraMode(mode: CameraMode) { camera.value = mode },
-    setPreferences(preferences: { night: boolean; quality: RenderQuality }) {
+    setPreferences(preferences: ViewPreferences) {
       quality.value = preferences.quality
       night.checked = preferences.night
+      shake.checked = preferences.shake
     },
   }
 }

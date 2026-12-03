@@ -229,7 +229,7 @@ export function createChartsPanel(): ChartsPanel {
 
   const title = document.createElement('h2')
   title.className = 'ui-panel__title'
-  title.textContent = '▸ 图表'
+  title.textContent = '核心曲线'
   element.appendChild(title)
 
   const grid = document.createElement('div')
@@ -237,7 +237,7 @@ export function createChartsPanel(): ChartsPanel {
   element.appendChild(grid)
 
   const altitudeChart = createMiniChart('高度剖面 (h - t)')
-  const speedAltitudeChart = createMiniChart('速度-高度（叠加 suicide burn 边界）')
+  const speedAltitudeChart = createMiniChart('速度—高度 · 自杀点火包线')
   const throttleChart = createMiniChart('节流历史')
   const dynamicPressureChart = createMiniChart('动压 q̄')
   const heatFluxChart = createMiniChart('驻点热流（kW/m²，仅遥测）')
@@ -247,6 +247,18 @@ export function createChartsPanel(): ChartsPanel {
   grid.appendChild(speedAltitudeChart.wrap)
   grid.appendChild(throttleChart.wrap)
   grid.appendChild(dynamicPressureChart.wrap)
+
+  const entry = document.createElement('details')
+  entry.className = 'ui-charts__entry'
+  const entryTitle = document.createElement('summary')
+  entryTitle.className = 'ui-panel__title'
+  entryTitle.textContent = '星舰再入曲线'
+  const entryGrid = document.createElement('div')
+  entryGrid.className = 'ui-charts__grid'
+  entryGrid.append(heatFluxChart.wrap, gLoadChart.wrap)
+  entry.append(entryTitle, entryGrid)
+  let redrawEntry = false
+  entry.addEventListener('toggle', () => { redrawEntry = entry.open })
 
   const sizes = new Map<Element, { width: number; height: number }>()
   const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(entries => {
@@ -439,11 +451,10 @@ export function createChartsPanel(): ChartsPanel {
 
   function update(view: TelemetryView, landingEngineCount: 1 | 3, spec: VehicleSpec, force = false): void {
     const isShip = spec.id === 'STARSHIP'
-    if (isShip && !heatFluxChart.wrap.parentElement) grid.append(heatFluxChart.wrap, gLoadChart.wrap)
-    if (!isShip) {
-      heatFluxChart.wrap.remove()
-      gLoadChart.wrap.remove()
-    }
+    if (isShip && !entry.parentElement) element.append(entry)
+    if (!isShip && entry.parentElement) entry.remove()
+    force ||= redrawEntry
+    redrawEntry = false
     frame = force ? 1 : frame + 1
     if (frame % REDRAW_INTERVAL !== 1) return
     if (force) sizes.clear() // 隐藏时缓存的尺寸可能为零，补刷时重新测量可见画布。
@@ -465,7 +476,7 @@ export function createChartsPanel(): ChartsPanel {
     drawSpeedAltitudeChart(samples, landingEngineCount, spec)
     drawThrottleChart(samples, spec)
     drawDynamicPressureChart(samples)
-    if (isShip) {
+    if (isShip && entry.open) {
       drawEntryChart(heatFluxChart, samples, 'heatFlux')
       drawEntryChart(gLoadChart, samples, 'gLoad')
     }

@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import type { ActuatorState, DerivedState, FlightOutcome, VehicleState } from '@/types'
+import type { ActuatorState, DerivedState, FlightOutcome } from '@/types'
 import { STARSHIP_SPEC } from '@/vehicle/starship'
 import {
   createAttitudePanel,
-  createEnginePanel,
   createStatusBar,
   createTelemetryPanel,
   formatDegrees,
@@ -22,20 +21,6 @@ function readGaugeValue(root: HTMLElement, label: string): string | null | undef
   const gauges = Array.from(root.querySelectorAll('.ui-gauge'))
   const match = gauges.find((g) => g.querySelector('.ui-gauge__label')?.textContent === label)
   return match?.querySelector('.ui-gauge__value')?.textContent
-}
-
-function makeVehicleState(overrides: Partial<VehicleState> = {}): VehicleState {
-  return {
-    t: 123.4,
-    r: { x: 0, y: 0, z: 6_378_137 },
-    v: { x: 100, y: 0, z: 0 },
-    q: { w: 1, x: 0, y: 0, z: 0 },
-    w: { x: 0.1, y: 0.2, z: 0.3 },
-    mProp: 200_000,
-    mRcs: 150,
-    phase: 'GRAVITY_TURN',
-    ...overrides,
-  }
 }
 
 function makeDerivedState(overrides: Partial<DerivedState> = {}): DerivedState {
@@ -121,122 +106,53 @@ describe('数值格式化', () => {
 })
 
 describe('遥测面板', () => {
-  it('飞船以再入计时显示 EI+mm:ss，切回旧箭型恢复秒数与单位', () => {
+  it('以 m、m/s、kPa 显示四项飞行读数', () => {
     const panel = createTelemetryPanel()
-    panel.update(makeVehicleState({ t: 3661 }), makeDerivedState(), 'STARSHIP')
-    expect(readRowValue(panel.element, '再入计时')).toBe('EI+61:01')
-    expect(panel.element.querySelector('.ui-row__unit')!.textContent).toBe('')
-    panel.update(makeVehicleState({ t: 3661 }), makeDerivedState(), 'FALCON9')
-    expect(readRowValue(panel.element, 'T+')).toBe('3661.0')
-    expect(panel.element.querySelector('.ui-row__unit')!.textContent).toBe('s')
-  })
-  it('渲染出关键字段的期望文本', () => {
-    const panel = createTelemetryPanel()
-    const state = makeVehicleState({ t: 447.2 })
-    const derived = makeDerivedState({ altitude: 15_000, mach: 2.1, dynamicPressure: 12_000 })
-    panel.update(state, derived)
-
-    expect(readRowValue(panel.element, 'T+')).toBe('447.2')
+    panel.update(makeDerivedState({ altitude: 15_000, groundSpeed: 640, verticalSpeed: -300, dynamicPressure: 12_000 }))
     expect(readRowValue(panel.element, '高度')).toBe('15000')
-    expect(readRowValue(panel.element, '马赫数')).toBe('2.10')
-    // 动压面板按 kPa 显示：12000 Pa = 12.00 kPa
-    expect(readRowValue(panel.element, '动压 q̄')).toBe('12.00')
+    expect(readRowValue(panel.element, '对地速度')).toBe('640.0')
+    expect(readRowValue(panel.element, '垂直速度')).toBe('-300.0')
+    expect(readRowValue(panel.element, '动压 q')).toBe('12.00')
   })
 
-  it('NaN 字段显示占位符，不显示 "NaN"', () => {
+  it('无效字段显示占位符，重复快照保持幂等', () => {
     const panel = createTelemetryPanel()
-    panel.update(makeVehicleState(), makeDerivedState({ mach: NaN, axialAccel: Infinity }))
-    expect(readRowValue(panel.element, '马赫数')).toBe('—')
-    expect(readRowValue(panel.element, '轴向过载')).toBe('—')
-  })
-
-  it('update 幂等：同一快照连调两次 DOM 结果一致', () => {
-    const panel = createTelemetryPanel()
-    const state = makeVehicleState()
-    const derived = makeDerivedState()
-    panel.update(state, derived)
+    const derived = makeDerivedState({ groundSpeed: NaN, dynamicPressure: Infinity })
+    panel.update(derived)
+    expect(readRowValue(panel.element, '对地速度')).toBe('—')
+    expect(readRowValue(panel.element, '动压 q')).toBe('—')
     const first = panel.element.innerHTML
-    panel.update(state, derived)
+    panel.update(derived)
     expect(panel.element.innerHTML).toBe(first)
   })
 })
 
 describe('姿态面板', () => {
-  it('俯仰角用带 tick 的标尺显示（doc 10 症状 3 的正解），不再是纯文本行', () => {
+  it('俯仰与攻角使用刻度，回显偏航及滚转', () => {
     const panel = createAttitudePanel()
-    panel.update(makeVehicleState(), makeDerivedState({ pitch: Math.PI / 2 }))
+    panel.update(makeDerivedState({ pitch: Math.PI / 2, aoa: 0.1, yaw: -Math.PI / 2, roll: Math.PI }), makeActuatorState())
     expect(readGaugeValue(panel.element, '俯仰')).toBe('90.0°')
-  })
-
-  it('攻角同样用带 tick 的标尺显示', () => {
-    const panel = createAttitudePanel()
-    panel.update(makeVehicleState(), makeDerivedState({ aoa: 0.1 }))
     expect(readGaugeValue(panel.element, '攻角')).toContain('5.7')
+    expect(readRowValue(panel.element, '偏航')).toBe('-90.0')
+    expect(readRowValue(panel.element, '滚转')).toBe('180.0')
   })
 
-  it('体轴角速度按度/秒显示', () => {
+  it('按箭型呈现实际的着陆腿、栅格翼或襟翼状态', () => {
     const panel = createAttitudePanel()
-    panel.update(makeVehicleState({ w: { x: Math.PI, y: 0, z: 0 } }), makeDerivedState())
-    expect(readRowValue(panel.element, '滚转角速度')).toBe('180.0')
-  })
-})
+    const visible = () => Array.from(panel.element.querySelectorAll('.ui-row:not([hidden]) .ui-row__label'))
+      .map(row => row.textContent)
+    panel.update(makeDerivedState(), makeActuatorState({ legDeployRatio: 0.75, gridfinDeployRatio: 0.5 }))
+    expect(visible()).toContain('着陆腿')
+    expect(visible()).toContain('栅格翼展开')
+    expect(visible()).not.toContain('襟翼偏角')
+    expect(readRowValue(panel.element, '着陆腿')).toBe('75')
+    expect(readRowValue(panel.element, '栅格翼展开')).toBe('50')
 
-describe('发动机面板', () => {
-  it('飞船参数和图表共用六台展示口径，真空机始终不点亮', () => {
-    const panel = createEnginePanel()
-    panel.update(makeActuatorState({ enginesFiring: 3 }), STARSHIP_SPEC)
-    expect(panel.element.textContent).toContain('点火 3 / 6 台（可用海平面机 3 台）')
-    expect(panel.element.querySelectorAll('.ui-engine-light').length).toBe(6)
-    expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(3)
-  })
-  it('按 enginesFiring 点亮对应数量的指示灯', () => {
-    const panel = createEnginePanel()
-
-    panel.update(makeActuatorState({ enginesFiring: 0 }))
-    expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(0)
-
-    panel.update(makeActuatorState({ enginesFiring: 1 }))
-    expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(1)
-
-    panel.update(makeActuatorState({ enginesFiring: 3 }))
-    expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(3)
-
-    panel.update(makeActuatorState({ enginesFiring: 9 }))
-    expect(panel.element.querySelectorAll('.ui-engine-light--on').length).toBe(9)
-  })
-
-  it('节流用带 tick 的标尺显示 throttleActual（百分比）', () => {
-    const panel = createEnginePanel()
-    panel.update(makeActuatorState({ throttleActual: 0.4 }))
-    expect(readGaugeValue(panel.element, '节流')).toBe('40.0%')
-  })
-
-  it('节流被夹到下限时指针转橙', () => {
-    const panel = createEnginePanel()
-    panel.setThrottleLimit(40)
-    panel.update(makeActuatorState({ throttleActual: 0.4 }))
-    const needle = panel.element.querySelector('.ui-gauge__needle') as HTMLElement
-    expect(needle.classList.contains('ui-gauge__needle--alert')).toBe(true)
-
-    panel.update(makeActuatorState({ throttleActual: 0.8 }))
-    expect(needle.classList.contains('ui-gauge__needle--alert')).toBe(false)
-  })
-
-  it('RCS 喷气状态切换文本', () => {
-    const panel = createEnginePanel()
-    panel.update(makeActuatorState({ rcsFiring: true }))
-    expect(readRowValue(panel.element, 'RCS')).toBe('喷气中')
-    panel.update(makeActuatorState({ rcsFiring: false }))
-    expect(readRowValue(panel.element, 'RCS')).toBe('关闭')
-  })
-
-  it('update 幂等：同一快照连调两次 DOM 结果一致', () => {
-    const panel = createEnginePanel()
-    const actuator = makeActuatorState()
-    panel.update(actuator)
-    const first = panel.element.innerHTML
-    panel.update(actuator)
-    expect(panel.element.innerHTML).toBe(first)
+    panel.update(makeDerivedState(), makeActuatorState({ flapActual: [0, Math.PI / 4, Math.PI / 2, 0] }), STARSHIP_SPEC)
+    expect(visible()).toContain('襟翼偏角')
+    expect(visible()).not.toContain('着陆腿')
+    expect(visible()).not.toContain('栅格翼展开')
+    expect(readRowValue(panel.element, '襟翼偏角')).toBe('0 / 45 / 90 / 0')
   })
 })
 
@@ -300,16 +216,4 @@ describe('状态条', () => {
     expect(badge.style.display).not.toBe('none')
     expect(badge.textContent).toBe('待发射')
   })
-})
-
-it('飞船热流、热载和总过载使用独立单位显示，旧箭型隐藏', () => {
-  const panel = createTelemetryPanel()
-  panel.update(makeVehicleState(), makeDerivedState({ heatFlux: 250000, heatLoad: 12500000, gLoad: 2.4 }))
-  expect(readRowValue(panel.element, '驻点热流')).toBe('250.00')
-  expect(readRowValue(panel.element, '累计热载')).toBe('12.500')
-  expect(readRowValue(panel.element, '非引力过载')).toBe('2.40')
-  const row = Array.from(panel.element.querySelectorAll('.ui-row')).find((item) => item.textContent?.includes('驻点热流'))!
-  expect(row.parentElement!.hidden).toBe(false)
-  panel.update(makeVehicleState(), makeDerivedState())
-  expect(row.parentElement!.hidden).toBe(true)
 })

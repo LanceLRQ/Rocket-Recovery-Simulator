@@ -1355,6 +1355,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       windDistY = aAirY - aNoWindY
     }
 
+    let projection: GuidanceDebug['projection']
     if (altitude < TERMINAL_ALTITUDE || floorMargin <= 0 || margin > 0) {
       terminalMode = true
       const throttleSolve = solveTerminalThrottle(
@@ -1396,6 +1397,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
 
       const gEff = windDistX !== 0 || windDistY !== 0 ? { x: windDistX, y: windDistY, z: g.z } : g
       const zemZev = zemZevAcceleration(r, v, gEff, tGoOut)
+      projection = { kind: 'zem', offset: V.negate(zemZev.zem), converged: tGoResult.converged }
       zemMag = V.length(zemZev.zem)
       zevMag = V.length(zemZev.zev)
       const maxAccelAvail = (engineCount * perEngineThrust) / mass
@@ -1459,6 +1461,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     })
 
     const debug: GuidanceDebug = {
+      projection,
       tGo: tGoOut,
       zem: zemMag,
       zev: zevMag,

@@ -1,5 +1,5 @@
 /** 1 Hz 数值预测-校正再入制导：cos(bank) 纵程校正 + 几何横程走廊倾侧反转 + 欠程平滑变攻角。 */
-import type { DerivedState, VehicleState } from '@/types'
+import type { DerivedState, GuidanceDebug, VehicleState } from '@/types'
 import { DEG, V, clamp } from '@/core/math'
 import { EARTH } from '@/core/constants'
 import type { GuidanceContext } from './predictor'
@@ -46,6 +46,7 @@ export function createClosedEntry(ctx: GuidanceContext, sharedCache?: EntryAeroC
   let next = -Infinity, sign = 1, bankMag = 0, bank = 0, applied = 0
   let targetAoa = 0, appliedAoa = 0
   let iterations = 0, error = NaN, previous = NaN, along = NaN, cross = NaN, steps = 0, reachable = false
+  let projection: GuidanceDebug['projection']
   let lastReversal = -Infinity
 
   function compute(state: VehicleState, derived: DerivedState) {
@@ -162,6 +163,8 @@ export function createClosedEntry(ctx: GuidanceContext, sharedCache?: EntryAeroC
         reachable = report.along <= 2000 || targetAoa > ENTRY_AOA_OFFSET_MIN + 1e-4
       }
       error = report.error; along = report.along; cross = report.cross
+      const site = ctx.frames.siteEciPosition!(ctx.targetSite, report.t)
+      projection = { kind: 'flip', offset: ctx.frames.eciVectorToEnu(V.sub(report.r, site), ctx.targetSite, report.t) }
     }
 
     const dt = Number.isFinite(previous) ? Math.max(0, state.t - previous) : 0
@@ -173,6 +176,7 @@ export function createClosedEntry(ctx: GuidanceContext, sharedCache?: EntryAeroC
       ...command,
       debug: {
         ...command.debug,
+        projection,
         entryPrediction: { bank: applied, targetBank: bank, along, cross, steps, reachable },
         saturated: reachable ? [] : ['entry_range_short'],
         impactPointError: error,

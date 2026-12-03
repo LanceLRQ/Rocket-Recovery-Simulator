@@ -328,11 +328,14 @@ describe('createAeroDescentGuidance.compute', () => {
     expect(cmd.debug.saturated).toContain('aero_lateral_accel_limit')
   })
 
-  it('debug.impactPointError 反映预报落点误差幅值', () => {
+  it('从同一次落点预报读取水平偏移、误差幅值和剩余时间', () => {
     const guidance = createAeroDescentGuidance({ env: idealEnvironment(), config: config(), targetSite: SITE, frames: approximateFrames })
     const cmd = guidance.compute(dummyState(), buildDerived())
     expect(cmd.debug.impactPointError).toBeGreaterThan(0)
-    expect(Number.isFinite(cmd.debug.impactPointError)).toBe(true)
+    const projection = cmd.debug.projection!
+    expect(projection.kind).toBe('impact')
+    expect(Math.hypot(projection.offset.x, projection.offset.y)).toBeCloseTo(cmd.debug.impactPointError)
+    expect(cmd.debug.tGo).toBeGreaterThan(0)
   })
 
   it('debug.ignitionMargin 复用 landing.ts 的点火裕度预测（供状态机判断点火窗口）', () => {

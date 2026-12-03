@@ -1,38 +1,20 @@
-/**
- * 工程抽屉：图表 / 参数 / 设置 / 打靶。
- *
- * 抽屉本身不产生新的展示逻辑——三个 Tab 分别原样承载别的模块已经测试过的实现：
- * 图表（charts.ts）+ 决策日志（decisionLog.ts）、遥测/姿态/发动机三面板
- * （panels.ts，姿态与节流的刻度标尺已由 panels.ts 内部接到 gauges.ts）、
- * 画面设置（paramEditor.ts）。本文件只做两件事：
- * 把这些模块的 DOM 挂进对应 Tab，以及在 update() 里把快照转发给它们。
- *
- * Tab 切换是纯 CSS 显隐（`ui-drawer__pane--active`），各 Tab 的 DOM 全程都在，
- * 不会重建——重建会打断 charts 的 canvas 与决策日志的滚动位置。
- */
-
+/** 工程观测抽屉按可见 Tab 转发快照，并保留各面板的 DOM。 */
 import type { SimConfig } from '@/types'
 import type { CameraMode } from '@/render'
-import type { UiCallbacks, UiSnapshot } from './index'
 import { vehicleSpec } from '@/vehicle/spec'
+import type { UiCallbacks, UiSnapshot } from './index'
+import { createAlarmPanel } from './alarmPanel'
 import { createChartsPanel } from './charts'
 import { createDecisionLogPanel } from './decisionLog'
 import { EXPORT_DEFS } from './decisionLogModal'
 import { createEngineDiagramPanel } from './engineDiagram'
+import { createGuidanceViz } from './guidanceViz'
 import { createMonteCarloPanel } from './monteCarloPanel'
 import { createViewSettings } from './paramEditor'
 import type { ViewPreferences } from './homeLobby'
-import { createAttitudePanel, createEnginePanel, createTelemetryPanel } from './panels'
+import { createAttitudePanel, createTelemetryPanel, el } from './panels'
 import './drawer.css'
 
-/**
- * 抽屉自身处理不了、必须由装配层接手的动作。
- *
- * 决策日志弹层就是典型：它是 `position: fixed` 的全屏遮罩，而 `.ui-drawer`
- * 折叠时带 `transform: translateX(100%)`——带 transform 的祖先会成为 fixed 的
- * 包含块，弹层挂在抽屉子树里会跟着抽屉一起飞出屏幕。所以弹层由 ui/index.ts
- * 创建并挂在 .ui-root 下，抽屉这边只负责把"用户点了展开"这件事传出去。
- */
 export interface DrawerHooks {
   onExpandDecisionLog?(): void
 }
@@ -44,187 +26,162 @@ export interface DrawerPanel {
   openMonteCarlo(): void
   applyConfig(config: SimConfig): void
   setPreferences(preferences: ViewPreferences): void
-  /**
-   * 广播层的机位按键组改了机位时，同步设置 Tab 里那个下拉的显示值。
-   *
-   * 画面设置实例由本模块创建并持有，外部拿不到引用；不透传这一层，调用方
-   * 就只能按类名 `querySelector` 去摸那个 DOM 节点，等于把内部结构变成隐式契约。
-   * 透传只改显示值、不派发 change 事件——否则会和按键组互相触发，绕成回环。
-   */
   setCameraMode(mode: CameraMode): void
   dispose(): void
 }
 
-type TabId = 'charts' | 'params' | 'settings' | 'monteCarlo'
+const TABS = [
+  { id: 'power', number: '01', label: '动力与燃料' },
+  { id: 'guidance', number: '02', label: '遥测与算法' },
+  { id: 'charts', number: '03', label: '飞行图表' },
+  { id: 'timeline', number: '04', label: '时间线与打靶' },
+] as const
 
-const TAB_DEFS: ReadonlyArray<{ id: TabId; label: string }> = [
-  { id: 'charts', label: '01 图表' },
-  { id: 'params', label: '02 参数' },
-  { id: 'settings', label: '03 设置' },
-  { id: 'monteCarlo', label: '04 打靶' },
-]
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag)
-  if (className) node.className = className
-  return node
-}
+type TabId = typeof TABS[number]['id']
+let drawerCount = 0
 
 export function createDrawer(
   initialConfig: SimConfig,
   callbacks: UiCallbacks,
   hooks: DrawerHooks = {},
 ): DrawerPanel {
-  // 这一层是 aside.ui-drawer（外壳的定位/宽度/折叠动画由装配层的 ui.css 负责）
-  // 的内容容器，填满外壳，自己只管 Tab 布局。
   const element = el('div', 'ui-drawer__panel')
-
   const tabsBar = el('div', 'ui-drawer__tabs')
-  element.appendChild(tabsBar)
-
+  tabsBar.setAttribute('role', 'tablist')
+  tabsBar.setAttribute('aria-label', '工程观测')
   const panes = el('div', 'ui-drawer__panes')
-  element.appendChild(panes)
+  element.append(tabsBar, panes)
 
+  const idPrefix = `engineering-drawer-${++drawerCount}`
   const tabButtons = new Map<TabId, HTMLButtonElement>()
   const paneEls = new Map<TabId, HTMLElement>()
-  let activeTab: TabId
+  let activeTab: TabId | undefined
   let open = true
   let latestSnapshot: UiSnapshot | undefined
 
   function setActive(tab: TabId): void {
     if (activeTab === tab) return
     activeTab = tab
-    for (const [id, btn] of tabButtons) {
-      btn.classList.toggle('ui-drawer__tab--active', id === tab)
-      btn.setAttribute('aria-pressed', String(id === tab))
+    for (const [id, button] of tabButtons) {
+      const active = id === tab
+      button.classList.toggle('ui-drawer__tab--active', active)
+      button.setAttribute('aria-selected', String(active))
+      button.tabIndex = active ? 0 : -1
+      const pane = paneEls.get(id)!
+      pane.hidden = !active
+      pane.classList.toggle('ui-drawer__pane--active', active)
     }
-    for (const [id, pane] of paneEls) pane.classList.toggle('ui-drawer__pane--active', id === tab)
-    if (tab === 'monteCarlo') panes.scrollTop = 0
-    monteCarloPanel.setVisible(open && tab === 'monteCarlo')
+    panes.scrollTop = 0
+    monteCarloPanel.setVisible(open && tab === 'timeline')
     refresh(true)
   }
 
-  for (const def of TAB_DEFS) {
-    const btn = el('button', 'ui-drawer__tab')
-    btn.type = 'button'
-    btn.textContent = def.label
-    btn.addEventListener('click', () => setActive(def.id))
-    tabsBar.appendChild(btn)
-    tabButtons.set(def.id, btn)
-
+  TABS.forEach(({ id, number, label }, index) => {
+    const button = el('button', 'ui-drawer__tab')
     const pane = el('div', 'ui-drawer__pane')
-    panes.appendChild(pane)
-    paneEls.set(def.id, pane)
-  }
+    button.type = 'button'
+    button.id = `${idPrefix}-${id}-tab`
+    pane.id = `${idPrefix}-${id}`
+    button.setAttribute('role', 'tab')
+    button.setAttribute('aria-controls', pane.id)
+    pane.setAttribute('role', 'tabpanel')
+    pane.setAttribute('aria-labelledby', button.id)
+    pane.tabIndex = 0
+    button.append(el('span', 'ui-drawer__tab-number', `${number} `), el('span', undefined, label))
+    button.addEventListener('click', () => setActive(id))
+    button.addEventListener('keydown', (event) => {
+      let next = index
+      switch (event.key) {
+        case 'ArrowRight': next = (index + 1) % TABS.length; break
+        case 'ArrowLeft': next = (index + TABS.length - 1) % TABS.length; break
+        case 'Home': next = 0; break
+        case 'End': next = TABS.length - 1; break
+        default: return
+      }
+      event.preventDefault()
+      const tab = TABS[next].id
+      setActive(tab)
+      tabButtons.get(tab)?.focus()
+    })
+    tabsBar.append(button)
+    panes.append(pane)
+    tabButtons.set(id, button)
+    paneEls.set(id, pane)
+  })
 
-  // ---- 01 图表：charts + 发动机工作示意 + 决策日志 ----
-  //
-  // 发动机示意图排在四联图表之后、决策日志之前：图表读的是"整段飞行怎么走的"，
-  // 决策日志读的是"这一周期为什么这么判"，发动机的即时工作状态正好是两者之间
-  // 那一层——它解释的是当下这一刻的执行结果。
-  const chartsPane = paneEls.get('charts')!
-  const chartsPanel = createChartsPanel()
-  const engineDiagramPanel = createEngineDiagramPanel()
-  const decisionLogPanel = createDecisionLogPanel({ onExpand: hooks.onExpandDecisionLog })
+  const engine = createEngineDiagramPanel()
+  paneEls.get('power')!.append(engine.element)
+
+  const telemetry = createTelemetryPanel()
+  const attitude = createAttitudePanel()
+  const guidance = createGuidanceViz()
+  const decisionLog = createDecisionLogPanel({ onExpand: hooks.onExpandDecisionLog })
+  paneEls.get('guidance')!.append(telemetry.element, attitude.element, guidance.element, decisionLog.element)
+
+  const charts = createChartsPanel()
   const telemetryExport = el('section', 'ui-panel ui-drawer__telemetry-export')
-  const exportTitle = el('h2', 'ui-panel__title')
-  exportTitle.textContent = '飞行遥测导出'
-  const exportCounts = el('div', 'ui-drawer__export-counts')
-  exportCounts.textContent = '采样 0 · 决策 0'
+  const exportTitle = el('h2', 'ui-panel__title', '飞行遥测导出')
+  const exportCounts = el('div', 'ui-drawer__export-counts', '采样 0 · 决策 0')
   const exportActions = el('div', 'ui-drawer__export-actions')
   for (const { kind, label } of EXPORT_DEFS) {
-    const button = el('button', 'ui-button')
+    const button = el('button', 'ui-button', label)
     button.type = 'button'
-    button.textContent = label
     button.addEventListener('click', () => callbacks.onExportRun(kind))
     exportActions.append(button)
   }
   telemetryExport.append(exportTitle, exportCounts, exportActions)
-  chartsPane.append(telemetryExport)
-  chartsPane.appendChild(chartsPanel.element)
-  chartsPane.appendChild(engineDiagramPanel.element)
-  chartsPane.appendChild(decisionLogPanel.element)
+  paneEls.get('charts')!.append(telemetryExport, charts.element)
 
-  // ---- 02 参数：密集读数行。三面板已经是"遥测 10 项 + 姿态 + 执行机构"的
-  // 现成实现，姿态/节流的刻度标尺是 panels.ts 内部接的 gauges.ts——本模块
-  // 不直接消费 gauges.ts，避免和左浮层的标尺抢同一处实现。----
-  const paramsPane = paneEls.get('params')!
-  const telemetryPanel = createTelemetryPanel()
-  const attitudePanel = createAttitudePanel()
-  const enginePanel = createEnginePanel()
-  paramsPane.appendChild(telemetryPanel.element)
-  paramsPane.appendChild(attitudePanel.element)
-  paramsPane.appendChild(enginePanel.element)
-
-  // 节流限值刻度只在真的变化时重建（EnginePanel.setThrottleLimit 内部会拆装
-  // DOM），不能每帧都调——否则 60 fps 下的重建违背"update() 不重建 DOM"的铁律。
-  let lastThrottleLimitPct: number | null = null
-
-  // ---- 03 设置：飞行参数已在大厅锁定，此处只控制画面 ----
-  const settingsPane = paneEls.get('settings')!
+  const alarms = createAlarmPanel(callbacks.alarms)
   const viewSettings = createViewSettings(initialConfig.vehicle, callbacks)
-  settingsPane.appendChild(viewSettings.element)
-
   const monteCarloPanel = createMonteCarloPanel(initialConfig.vehicle, callbacks.monteCarlo)
-  paneEls.get('monteCarlo')!.append(monteCarloPanel.element)
-  setActive('charts')
+  paneEls.get('timeline')!.append(alarms.element, viewSettings.element, monteCarloPanel.element)
+  setActive('power')
 
   function refresh(force = false): void {
     if (!open || !latestSnapshot) return
     const snapshot = latestSnapshot
+    const spec = vehicleSpec(snapshot.config.vehicle)
     switch (activeTab) {
+      case 'power':
+        engine.update(snapshot.actuator, spec, {
+          thrustN: snapshot.thrustN, massKg: snapshot.derived.mass, fuel: snapshot.state, initialFuel: snapshot.initialFuel,
+        })
+        break
+      case 'guidance':
+        telemetry.update(snapshot.derived)
+        attitude.update(snapshot.derived, snapshot.actuator, spec)
+        guidance.update(snapshot.command.debug, snapshot.derived.heatFlux)
+        decisionLog.update(snapshot.telemetry.decisions())
+        break
       case 'charts': {
-        const spec = vehicleSpec(snapshot.config.vehicle)
         const counts = `采样 ${snapshot.telemetry.totalRecorded()} · 决策 ${snapshot.telemetry.totalDecisionsRecorded()}`
         if (exportCounts.textContent !== counts) exportCounts.textContent = counts
-        chartsPanel.update(snapshot.telemetry, snapshot.config.landingEngineCount, spec, force)
-        engineDiagramPanel.update(snapshot.actuator, spec)
-        decisionLogPanel.update(snapshot.telemetry.decisions())
+        charts.update(snapshot.telemetry, snapshot.config.landingEngineCount, spec, force)
         break
       }
-      case 'params': {
-        const spec = vehicleSpec(snapshot.config.vehicle)
-        telemetryPanel.update(snapshot.state, snapshot.derived, snapshot.config.vehicle)
-        attitudePanel.update(snapshot.state, snapshot.derived)
-        enginePanel.update(snapshot.actuator, spec)
-
-        const throttleLimitPct = snapshot.config.throttleMin * 100
-        if (lastThrottleLimitPct === null || Math.abs(lastThrottleLimitPct - throttleLimitPct) > 1e-9) {
-          enginePanel.setThrottleLimit(throttleLimitPct)
-          lastThrottleLimitPct = throttleLimitPct
-        }
-        break
-      }
-      case 'monteCarlo':
-        monteCarloPanel.setVehicle(snapshot.config.vehicle)
+      case 'timeline':
+        alarms.update(snapshot.alarms, snapshot.state.t)
         break
     }
   }
 
-  function update(snapshot: UiSnapshot): void {
-    latestSnapshot = snapshot
-    refresh()
-  }
-
-  function setOpen(next: boolean): void {
-    if (open === next) return
-    open = next
-    monteCarloPanel.setVisible(open && activeTab === 'monteCarlo')
-    if (open) refresh(true)
-  }
-
-  function dispose(): void {
-    chartsPanel.dispose()
-    monteCarloPanel.dispose()
-  }
-
   return {
     element,
-    update,
-    setOpen,
+    update(snapshot) {
+      latestSnapshot = snapshot
+      refresh()
+    },
+    setOpen(next) {
+      if (open === next) return
+      open = next
+      monteCarloPanel.setVisible(open && activeTab === 'timeline')
+      if (open) refresh(true)
+    },
     openMonteCarlo() {
-      setActive('monteCarlo')
-      tabButtons.get('monteCarlo')!.focus({ preventScroll: true })
+      setActive('timeline')
+      tabButtons.get('timeline')!.focus({ preventScroll: true })
+      monteCarloPanel.element.scrollIntoView?.({ block: 'start' })
     },
     applyConfig(next) {
       viewSettings.setVehicle(next.vehicle)
@@ -232,6 +189,9 @@ export function createDrawer(
     },
     setCameraMode: viewSettings.setCameraMode,
     setPreferences: viewSettings.setPreferences,
-    dispose,
+    dispose() {
+      charts.dispose()
+      monteCarloPanel.dispose()
+    },
   }
 }

@@ -26,26 +26,25 @@ export function createDecisionLogPanel(options?: DecisionLogPanelOptions): Decis
   const element = document.createElement('section')
   element.className = 'ui-panel ui-decisionlog'
 
-  // 标题仍是单独一行的 h2（沿用 .ui-panel__title 的边框/间距），展开按钮绝对
-  // 定位挂在它右侧——不新引入一层 flex 容器，就不必改动 .ui-panel__title 这个
-  // 被所有面板共用的选择器。定位样式在 drawer.css，这里只管结构与行为。
-  const title = document.createElement('h2')
+  const details = document.createElement('details')
+  const title = document.createElement('summary')
   title.className = 'ui-panel__title'
-  title.textContent = '▸ 算法决策日志'
-  element.appendChild(title)
+  title.textContent = '阶段决策日志'
+  details.append(title)
+  element.append(details)
 
   if (options?.onExpand) {
     const expandButton = document.createElement('button')
     expandButton.type = 'button'
     expandButton.className = 'ui-button ui-decisionlog__expand'
-    expandButton.textContent = '⤢ 展开'
+    expandButton.textContent = '全屏展开'
     expandButton.addEventListener('click', () => options.onExpand!())
-    title.appendChild(expandButton)
+    element.append(expandButton)
   }
 
   const scroller = document.createElement('div')
   scroller.className = 'ui-decisionlog__scroller'
-  element.appendChild(scroller)
+  details.append(scroller)
 
   let autoScroll = true
   let lastRenderedT = -Infinity
@@ -54,6 +53,9 @@ export function createDecisionLogPanel(options?: DecisionLogPanelOptions): Decis
     const distanceFromBottom =
       scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
     autoScroll = distanceFromBottom <= AUTO_SCROLL_THRESHOLD
+  })
+  details.addEventListener('toggle', () => {
+    if (details.open && autoScroll) scroller.scrollTop = scroller.scrollHeight
   })
 
   function renderEntry(entry: DecisionEntry): HTMLElement {

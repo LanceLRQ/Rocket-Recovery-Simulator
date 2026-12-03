@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { G0 } from '@/core/constants'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import { STARSHIP_SPEC } from '@/vehicle/starship'
+import { SUPER_HEAVY_SPEC } from '@/vehicle/superHeavy'
 import type { ActuatorState } from '@/types'
 import { createEngineDiagramPanel } from './engineDiagram'
 
@@ -51,10 +54,10 @@ describe('发动机工作示意图', () => {
     }
   })
 
-  it('标题与外壳复用 .ui-panel 结构', () => {
+  it('发动机与推进剂余量分组展示', () => {
     const panel = createEngineDiagramPanel()
-    expect(panel.element.classList.contains('ui-panel')).toBe(true)
-    expect(panel.element.querySelector('.ui-panel__title')?.textContent).toBe('▸ 发动机工作')
+    expect([...panel.element.querySelectorAll('.ui-panel__title')].map(title => title.textContent))
+      .toEqual(['发动机工况', '推进剂余量'])
   })
 
   it('按 enginesFiring 点亮对应数量的灯，0/1/3/9 台均正确', () => {
@@ -133,12 +136,47 @@ describe('发动机工作示意图', () => {
     expect(readEngineRowValue(panel.element, 'M3')).toBe('0%')
   })
 
-  it('发动机灯是圆的（border-radius 由 drawer.css 提供，这里只锁类名契约）', () => {
+  it('猎鹰盘面使用一台中心机与八台外环发动机', () => {
     const panel = createEngineDiagramPanel()
-    // jsdom 不加载 drawer.css，形状本身测不出来；能测的是"用的仍是那套共用类名"，
-    // 一旦有人另起一套类名，圆角就会悄悄丢掉。
     expect(panel.element.querySelectorAll('.ui-engine-light').length).toBe(9)
     expect(panel.element.querySelector('.ui-engine-light--center')).not.toBeNull()
+  })
+
+  it('圆盘使用 1:1 受限宽度，超重保持三个喷管环和固定外环', () => {
+    const css = readFileSync('src/ui/engineDiagram.css', 'utf8')
+    const rule = css.match(/\.ui-engine-matrix\s*\{([^}]+)\}/)?.[1]
+    expect(rule).toMatch(/aspect-ratio:\s*1\s*\/\s*1/)
+    expect(rule).toMatch(/width:\s*min\(100%,\s*(?:18\d|19\d|20\d|210)px\)/)
+    expect(rule).toMatch(/margin-inline:\s*auto/)
+
+    const panel = createEngineDiagramPanel()
+    panel.update(makeActuatorState({ enginesFiring: 33, gimbalPitch: 0.03 }), SUPER_HEAVY_SPEC)
+    expect(panel.element.querySelectorAll('.ui-engine-ring')).toHaveLength(3)
+    expect(panel.element.querySelectorAll('.ui-engine-light--on')).toHaveLength(33)
+    expect(panel.element.querySelectorAll('.ui-engine-light--gimballed')).toHaveLength(13)
+    expect(panel.element.querySelector('.ui-engine-matrix')?.getAttribute('style')).toContain('--tvc-pitch:')
+  })
+
+  it('报告实推力、TWR、主推进剂吨数与冷气公斤数，并独立标记低液位', () => {
+    const panel = createEngineDiagramPanel()
+    const readings = {
+      thrustN: 500_000,
+      massKg: 25_000,
+      fuel: { mProp: 1_500, mRcs: 45 },
+      initialFuel: { mProp: 20_000, mRcs: 90 },
+    }
+    panel.update(makeActuatorState(), FALCON9_SPEC, readings)
+    const prop = panel.element.querySelector<HTMLElement>('[data-fuel="main"]')!
+    const rcs = panel.element.querySelector<HTMLElement>('[data-fuel="rcs"]')!
+    expect(panel.element.textContent).toContain('500.0 kN')
+    expect(panel.element.textContent).toContain((readings.thrustN / (readings.massKg * G0)).toFixed(2))
+    expect(prop.textContent).toContain('1.50 t')
+    expect(prop.textContent).toContain('7.5%')
+    expect(prop.dataset.low).toBeDefined()
+    expect(rcs.textContent).toContain('45.0 kg')
+    expect(rcs.textContent).toContain('50.0%')
+    expect(rcs.dataset.low).toBeUndefined()
+    expect(panel.element.querySelectorAll('.ui-enginediagram__axis-deadband')).toHaveLength(3)
   })
 
   it('RCS 状态随 rcsFiring 切换文案与高亮', () => {

@@ -215,7 +215,8 @@ export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuid
     }`
 
     const debug: GuidanceDebug = {
-      tGo: NaN,
+      projection: prediction.reachedGround ? { kind: 'impact', offset: prediction.point } : undefined,
+      tGo: prediction.reachedGround ? prediction.timeToImpact : NaN,
       zem: NaN,
       zev: NaN,
       ignitionMargin,

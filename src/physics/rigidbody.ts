@@ -179,7 +179,7 @@ function tvcThrustDirection(gimbalPitch: number, gimbalYaw: number): Vec3 {
 }
 
 /** 推力（BODY 系），推进剂耗尽或未点火时恒为零矢量。 */
-function computeThrust(
+export function computeThrust(
   state: VehicleState,
   actuator: ActuatorState,
   config: SimConfig,

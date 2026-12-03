@@ -79,7 +79,7 @@ export function createControlBar(callbacks: UiCallbacks): ControlBarPanel {
   scaleGroup.appendChild(el('span', 'ui-controlbar__label', '倍速'))
   const scaleButtons = TIME_SCALES.map((scale) => {
     const node = button('ui-button ui-button--scale', `${scale}×`)
-    node.addEventListener('click', () => callbacks.onConfigChange({ timeScale: scale }))
+    node.addEventListener('click', () => callbacks.onTimeScaleChange(scale))
     scaleGroup.appendChild(node)
     return { scale, node }
   })

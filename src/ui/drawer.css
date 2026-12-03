@@ -1,14 +1,4 @@
-/* 工程抽屉：图表 / 参数 / 设置 / 打靶。
- *
- * 抽屉外壳（aside.ui-drawer 的定位/宽度/scrim/折叠动画）由装配层的 ui.css 负责
- * （契约 §7）；这里只管外壳内部的布局与视觉。charts.ts / decisionLog.ts /
- * paramEditor.ts / panels.ts 里那些原有的模块级类名（.ui-panel、.ui-row、
- * .ui-decisionlog__*、.ui-field 等）此前的样式挂在旧版 ui.css 上，旧版已被
- * 整页重写；这些模块现在全部只活在抽屉里，所以它们的视觉由本文件统一接管，
- * 不重复散在各处。
- *
- * 零卡片：全文件不出现圆角 / 阴影 / 渐变，分组只用发丝线（--hair / --hair-2）。
- */
+/* 工程观测抽屉的布局与共享面板样式。 */
 
 .ui-drawer__panel {
   position: relative;
@@ -22,52 +12,48 @@
 /* ---- Tab 头：两位数字编号，扫读顺序天然 ---- */
 
 .ui-drawer__tabs {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   flex: 0 0 auto;
-  padding: 0 12px;
+  padding-inline: 6px;
   border-bottom: 1px solid var(--hair);
 }
 
-.ui-drawer__tab {
-  flex: 1;
-  padding: 11px 0 10px;
-  font: 600 var(--fs-xs) / 1 var(--font-display);
-  letter-spacing: 0.04em;
-  color: var(--ink-3);
-  border-bottom: 1.5px solid transparent;
+.ui-root .ui-drawer__tab {
+  display: grid;
+  place-content: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: 5px 0;
+  font: 600 var(--fs-xs) / 1.15 var(--font-display);
+  text-align: center;
+  color: var(--ink-2);
+  border-bottom: 2px solid transparent;
   margin-bottom: -1px;
 }
 
-.ui-drawer__tab:hover {
-  color: var(--ink-2);
+.ui-drawer__tab-number {
+  color: var(--ink-3);
+  font: 500 var(--fs-xxs) var(--font-mono);
 }
 
-.ui-drawer__tab--active {
-  color: var(--ink);
+.ui-root .ui-drawer__tab:is(:hover, [aria-selected='true']) { color: var(--ink); }
+
+.ui-root .ui-drawer__tab[aria-selected='true'] {
   border-bottom-color: var(--alert);
 }
 
-/* ---- Tab 内容：CSS 显隐，绝不重建——重建会打断 charts 的 canvas 与
-   决策日志的滚动位置。 ---- */
+.ui-root .ui-drawer__tab:focus-visible { outline-offset: -3px; }
 
 .ui-drawer__panes {
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
-  padding: 14px 16px 20px;
+  overscroll-behavior: contain;
+  padding: 16px 14px 20px;
 }
 
-.ui-drawer__pane {
-  display: none;
-}
-
-.ui-drawer__pane--active {
-  display: block;
-}
-
-.ui-drawer__export-counts {
-  color: var(--ink-3);
-  margin: 0 0 4px;
-}
+.ui-drawer__export-counts { color: var(--ink-3); margin-bottom: 6px; }
 
 .ui-drawer__export-actions {
   display: flex;
@@ -95,12 +81,11 @@
 }
 
 .ui-panel__title {
-  font: 600 var(--fs-xxs) / 1 var(--font-display);
-  letter-spacing: 0.04em;
-  color: var(--ink-3);
-  padding-bottom: 5px;
-  border-bottom: 1px solid var(--hair-2);
-  margin: 0 0 6px;
+  font: 600 var(--fs-md) / 1.25 var(--font-display);
+  color: var(--ink-2);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--hair);
+  margin: 0 0 8px;
 }
 
 .ui-panel__body {
@@ -123,6 +108,8 @@
   border-top: 0;
 }
 
+.ui-row[hidden] { display: none; }
+
 .ui-row__label {
   font-size: var(--fs-xs);
   color: var(--ink-3);
@@ -133,112 +120,38 @@
   color: var(--ink);
 }
 
-.ui-row__value--active {
-  color: var(--alert);
-}
-
 .ui-row__unit {
   font-size: var(--fs-xxs);
   color: var(--ink-3);
 }
 
-/* ---- 发动机 9 宫格：方形基座灯位，不用圆形发光 ---- */
-
-.ui-engine-matrix {
-  position: relative;
-  width: 100%;
-  padding-top: 62%;
-  margin: 8px 0 4px;
+.ui-observations {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
 }
 
-/* 圆形而非方形：梅林喷管本来就是圆的，而两处面板的图例用的又是 ●/○ 圆点
-   字符——方灯配圆图例是两套语言。改这一条同时影响 02 参数 Tab 的发动机面板
-   与 01 图表 Tab 的工作示意图（两者共用 panels.ts 的 createEngineMatrix）。 */
-.ui-engine-light {
-  position: absolute;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-  border: 1px solid var(--hair);
-  background: rgba(255, 255, 255, 0.04);
+.ui-observations .ui-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  justify-content: start;
+  column-gap: 5px;
+  row-gap: 2px;
+  padding: 6px 0;
+  border-block-start: 0;
+  border-block-end: 1px solid var(--hair-2);
 }
 
-/* 中心机比外围八台大一圈：这是 Merlin 1D 布局的实体差异，
-   panels.ts 单独给中心机挂了 --center，不给样式就退化成九台等大。 */
-.ui-engine-light--center {
-  width: 17px;
-  height: 17px;
-}
-
-/* 超重 33 台：外环 20 台排在同一圈上，按猎鹰的灯径会挤成色带 */
-.ui-engine-light--small {
-  width: 7px;
-  height: 7px;
-}
-
-.ui-engine-light--on {
-  background: var(--ink);
-  border-color: var(--ink);
-}
-
-.ui-engine-count {
-  text-align: center;
-  font: 500 var(--fs-xs) / 1 var(--font-mono);
-  color: var(--ink-2);
-  margin-bottom: 8px;
-}
-
-/* ---- 着陆腿 / 栅格翼展开进度条：细线轨道，无卡片 ---- */
-
-.ui-progress {
-  margin: 6px 0;
-}
-
-.ui-progress__header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  font-size: var(--fs-xs);
-  color: var(--ink-3);
-  margin-bottom: 3px;
-}
-
-.ui-progress__value {
-  font: 500 var(--fs-xs) / 1 var(--font-mono);
-  color: var(--ink-2);
-}
-
-.ui-progress__track {
-  height: 3px;
-  background: var(--hair-2);
-}
-
-.ui-progress__fill {
-  height: 100%;
-  background: var(--ink);
-}
-
-.ui-gridfin-row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 4px 0;
-  border-top: 1px solid var(--hair-3);
-  font-size: var(--fs-xs);
-}
-
-.ui-gridfin-value {
-  font: 500 var(--fs-xs) / 1 var(--font-mono);
-  color: var(--ink-2);
-}
+.ui-observations .ui-row__label { grid-column: 1 / -1; }
+.ui-observations .ui-row__value { font-size: var(--fs-lg); }
+.ui-attitude__surfaces { margin-top: 7px; }
 
 /* ---- 图表（charts.ts 套壳）：无边框无坐标轴的 Territory 风格，
    .ui-chart__canvas 类名不许改，charts.ts 自己按容器宽度绘制 ---- */
 
 .ui-charts__grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
@@ -252,28 +165,27 @@
 .ui-chart__canvas {
   display: block;
   width: 100%;
-  height: 68px;
+  height: clamp(110px, 20vh, 144px);
 }
+
+.ui-charts__entry { margin-block-start: 10px; }
+.ui-charts__entry summary { cursor: pointer; }
 
 /* ---- 决策日志：去掉左侧粗色条，改发丝线；饱和行标橙 ---- */
 
-/* 展开按钮绝对定位在标题行右端。只给决策日志这一个面板的标题开定位上下文，
-   不动 .ui-panel__title 本身——那个选择器是所有面板共用的。 */
-.ui-decisionlog .ui-panel__title {
-  position: relative;
-}
+.ui-decisionlog { position: relative; }
+.ui-decisionlog summary { min-height: 30px; padding: 6px 78px 5px 0; cursor: pointer; }
 
 .ui-root .ui-decisionlog__expand {
   position: absolute;
   right: 0;
-  top: 50%;
-  transform: translateY(-50%);
+  top: 0;
   padding: 2px 7px;
   font-size: var(--fs-xxs);
 }
 
 .ui-decisionlog__scroller {
-  max-height: 220px;
+  max-height: 160px;
   overflow-y: auto;
 }
 
@@ -347,14 +259,27 @@
 }
 
 .ui-field__select,
-.ui-field__number {
+.ui-field__number,
+.ui-field__text {
   width: 100%;
+  min-width: 0;
   padding: 4px 6px;
   border: 1px solid var(--hair);
   background: rgba(6, 7, 9, 0.7);
   color: var(--ink);
-  font: 400 var(--fs-xs) / 1 var(--font-mono);
+  font: 400 var(--fs-xs) / 1.4 var(--font-mono);
 }
+
+.ui-field__text::placeholder { color: var(--ink-3); }
+
+.ui-paramEditor__body {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+}
+
+.ui-paramEditor__body .ui-field { margin: 0; }
+.ui-paramEditor__body .ui-field input { accent-color: var(--ink-2); }
 
 .ui-field__range {
   width: 100%;
