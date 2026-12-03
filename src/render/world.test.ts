@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import * as THREE from 'three'
 import {
   WorldScenery,
@@ -11,9 +11,11 @@ import {
   SEA_SWELL_FREQUENCY,
   DRONE_SHIP_FREEBOARD_M,
   buildEarthSurfaceTextures,
+  enuToEcefMatrix,
   type WorldSceneryConfig,
 } from './world'
 import { WORLD_OFFSET_UNIFORM } from './floatingOrigin'
+import { preciseGeodeticOffsetEnu } from './adapters'
 import { CloudLayer } from './clouds'
 import { NOZZLE_GROUND_GAP } from './rocket'
 import { coastSignedDistance, waterPolygonsInScene } from './coastline'
@@ -27,6 +29,58 @@ function rtlsConfig(): WorldSceneryConfig {
 function asdsConfig(droneShipSite: GeodeticSite | null = null): WorldSceneryConfig {
   return { recoveryMode: 'ASDS', droneShipSite }
 }
+
+function compileSurface(world: WorldScenery, name: string) {
+  const mesh = world.object.getObjectByName(name) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>
+  const shader = { ...THREE.ShaderLib.standard, uniforms: {} as Record<string, THREE.IUniform> }
+  mesh.material.onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
+  return { mesh, shader }
+}
+
+describe('地球地理坐标', () => {
+  it.each([SITES.launchPad, SITES.starbase])('$name 的站点天顶、正东与正北映射到 ECEF', (site) => {
+    const matrix = enuToEcefMatrix(site)
+    const up = new THREE.Vector3(0, 1, 0).applyMatrix3(matrix)
+    const east = new THREE.Vector3(1, 0, 0).applyMatrix3(matrix)
+    const north = new THREE.Vector3(0, 0, -1).applyMatrix3(matrix)
+    const toDeg = THREE.MathUtils.radToDeg
+    expect(toDeg(Math.atan2(up.y, up.x))).toBeCloseTo(site.longitude, 10)
+    expect(toDeg(Math.asin(up.z))).toBeCloseTo(site.latitude, 10)
+    const towardEast = up.clone().addScaledVector(east, 1e-6).normalize()
+    const towardNorth = up.clone().addScaledVector(north, 1e-6).normalize()
+    expect(toDeg(Math.atan2(towardEast.y, towardEast.x))).toBeGreaterThan(site.longitude)
+    expect(toDeg(Math.asin(towardNorth.z))).toBeGreaterThan(site.latitude)
+    expect(east.z).toBe(0)
+    expect(north.distanceTo(up.clone().cross(east))).toBeLessThan(1e-12)
+    expect(matrix.determinant()).toBeCloseTo(1, 12)
+  })
+
+  it.each([
+    [rtlsConfig(), SITES.landingZone],
+    [asdsConfig(SITES.droneShipSolved), SITES.droneShipSolved],
+    [{ ...rtlsConfig(), site: 'STARBASE' }, SITES.starbase],
+  ] as const)('按场景的实际 ENU 原点对齐全球底图 %#', (config, site) => {
+    const world = new WorldScenery(config)
+    const { mesh, shader } = compileSurface(world, 'earth')
+    const up = new THREE.Vector3(0, 1, 0).applyMatrix3(shader.uniforms.uEnuToEcef!.value as THREE.Matrix3)
+    expect(THREE.MathUtils.radToDeg(Math.atan2(up.y, up.x))).toBeCloseTo(site.longitude, 10)
+    expect(THREE.MathUtils.radToDeg(Math.asin(up.z))).toBeCloseTo(site.latitude, 10)
+    expect(mesh.frustumCulled).toBe(false)
+    expect(shader.fragmentShader).toMatch(/length\(ecefNormal\.xy\)\s*<=\s*1e-6\s*\?\s*0\.0\s*:\s*atan\(/)
+    expect(shader.fragmentShader).toContain('uEnuToEcef * surfaceNormal')
+    expect(shader.fragmentShader).toContain('textureGrad(uEarthWaterMap, earthUv, earthUvDx, earthUvDy)')
+    expect(shader.fragmentShader).toContain('mix(0.88, 0.32, waterMask)')
+    expect(shader.fragmentShader).toContain('dotEye > 0.0 && impact <= surfaceRadius')
+    expect(shader.fragmentShader).toContain('max(dotEye + halfChord, 1e-4)')
+    expect(shader.fragmentShader).toMatch(/float distanceKm = clamp\([\s\S]+?,\s*1e-4,\s*eyeRadius \+ surfaceRadius/)
+    expect(shader.fragmentShader).toContain('log2(max(1.0 + surfaceViewPosition.z, 1.0))')
+    expect(shader.fragmentShader).toContain('max(surfaceClip.w, 1e-4)')
+    expect(shader.fragmentShader).toContain('earthUvDx.x -= round(earthUvDx.x)')
+    expect(shader.fragmentShader).toContain('earthUvDy.x -= round(earthUvDy.x)')
+    expect(shader.fragmentShader).toContain('if (!hitSurface) discard;')
+    world.dispose()
+  })
+})
 
 describe('groundEnuZ', () => {
   it('目标点自身（d=0，海拔与目标点相同）恒为 0——ENU 原点锚定在目标点地表', () => {
@@ -302,15 +356,32 @@ describe('WorldScenery 场景几何', () => {
     expect(LAND_TEXTURE_MID_FREQUENCY).toBeGreaterThan(LAND_TEXTURE_COARSE_FREQUENCY)
   })
 
-  it('地球材质关闭场景雾，陆地色块材质保留雾——雾密度按箭体轨迹 0~140 km 尺度整定，套到 6378 km 的地球上会被整片糊成雾色', () => {
-    const world = new WorldScenery(rtlsConfig())
-    const earthMesh = world.object.children.find((child) => child.name === 'earth') as THREE.Mesh
-    const landMesh = findLandPatchMesh(world)
-
-    expect((earthMesh.material as THREE.MeshStandardMaterial).fog).toBe(false)
-    // MeshStandardMaterial 默认 fog=true，陆地色块（半径 30 km，与雾的整定
-    // 尺度同量级）应保持默认，不能被一起关掉
-    expect((landMesh.material as THREE.MeshStandardMaterial).fog).not.toBe(false)
+  it('陆地和驳船海面与地球共用昼夜空气透视，透明外缘不写入深度', () => {
+    const world = new WorldScenery(asdsConfig())
+    const earth = compileSurface(world, 'earth')
+    expect(earth.mesh.material.fog).toBe(false)
+    const clouds = new CloudLayer()
+    clouds.updateForCamera(new THREE.Vector3(0, 200_000, 0), world.earthCenterY)
+    for (const name of ['land-patch', 'sea-surface']) {
+      const { mesh, shader } = compileSurface(world, name)
+      expect(mesh.material).toMatchObject({ fog: false, transparent: true, depthWrite: true })
+      expect(mesh.material.depthFunc).toBe(name === 'land-patch' ? THREE.AlwaysDepth : THREE.LessEqualDepth)
+      expect(mesh.receiveShadow).toBe(true)
+      expect(mesh.renderOrder).toBeGreaterThan(earth.mesh.renderOrder)
+      expect(mesh.renderOrder).toBeLessThan(clouds.object.children[1]!.renderOrder)
+      expect(shader.uniforms.uEarthNight).toBe(earth.shader.uniforms.uEarthNight)
+      expect(shader.uniforms.uEarthCenterY?.value).toBe(world.earthCenterY)
+      expect(shader.fragmentShader).toContain('1.0 - smoothstep(0.60, 0.98, radiusFraction)')
+      expect(shader.fragmentShader).toMatch(/1\.0 - smoothstep\([^,]+, [^,]+, patchDistanceM\)/)
+      expect(shader.fragmentShader).toContain('diffuseColor.a *=')
+      expect(shader.fragmentShader).toContain('if (diffuseColor.a <= 0.0) discard;')
+      expect(shader.fragmentShader).toContain('outgoingLight = surfaceAerialPerspective(')
+      expect(shader.fragmentShader).toContain('scatterAtmosphere(eye * (radius / eyeRadius)')
+    }
+    world.setNightMode(true)
+    expect(earth.shader.uniforms.uEarthNight?.value).toBe(1)
+    clouds.dispose()
+    world.dispose()
   })
 
   it('dispose() 后不残留未释放的 disposables（仅回归性冒烟，不重复验证 three.js 内部行为）', () => {
@@ -582,9 +653,9 @@ describe('WorldScenery 场景几何', () => {
  * 正确转换后，冰盖像素的分量峰值接近冰盖基色的 sRGB 分量。
  */
 describe('地球贴图采样', () => {
-  it('颜色和粗糙度贴图都在掠射角使用各向异性三线性过滤', () => {
-    const { colorMap, roughnessMap } = buildEarthSurfaceTextures()
-    for (const map of [colorMap, roughnessMap]) {
+  it('颜色和水域掩码贴图都在掠射角使用各向异性三线性过滤', () => {
+    const { colorMap, waterMap } = buildEarthSurfaceTextures()
+    for (const map of [colorMap, waterMap]) {
       expect(map.image.width).toBe(1024)
       expect(map.image.height).toBe(512)
       expect(map.magFilter).toBe(THREE.LinearFilter)
@@ -596,15 +667,15 @@ describe('地球贴图采样', () => {
       map.dispose()
     }
     expect(colorMap.colorSpace).toBe(THREE.SRGBColorSpace)
-    expect(roughnessMap.colorSpace).toBe(THREE.NoColorSpace)
+    expect(waterMap.colorSpace).toBe(THREE.NoColorSpace)
   })
 
   it('布景之间复用像素，释放第一组贴图后仍能构造独立的贴图', () => {
     const first = buildEarthSurfaceTextures()
     first.colorMap.dispose()
-    first.roughnessMap.dispose()
+    first.waterMap.dispose()
     const second = buildEarthSurfaceTextures()
-    for (const key of ['colorMap', 'roughnessMap'] as const) {
+    for (const key of ['colorMap', 'waterMap'] as const) {
       expect(second[key] === first[key]).toBe(false)
       expect(second[key].source === first[key].source).toBe(false)
       expect(second[key].image.data === first[key].image.data).toBe(true)
@@ -612,9 +683,9 @@ describe('地球贴图采样', () => {
     }
   })
 
-  it('颜色和粗糙度在经度接缝处的变化与相邻列同量级', () => {
-    const { colorMap, roughnessMap } = buildEarthSurfaceTextures()
-    for (const map of [colorMap, roughnessMap]) {
+  it('颜色和水域掩码在经度接缝处的变化与相邻列同量级', () => {
+    const { colorMap, waterMap } = buildEarthSurfaceTextures()
+    for (const map of [colorMap, waterMap]) {
       const { width, height } = map.image
       const data = map.image.data as Uint8Array
       const diff = (a: number, b: number): number => {
@@ -630,11 +701,97 @@ describe('地球贴图采样', () => {
       map.dispose()
     }
   })
+
+  it('程序贴图的南极在首行，北半球卡纳维拉尔角和博卡奇卡都是西陆东海', () => {
+    const { colorMap, waterMap } = buildEarthSurfaceTextures()
+    expect(colorMap.flipY).toBe(false)
+    expect(waterMap.flipY).toBe(false)
+    const { width, height, data } = waterMap.image
+    const waterAt = (lat: number, lon: number) =>
+      data![(Math.floor((lat + 90) / 180 * height) * width + Math.floor((lon + 180) / 360 * width)) * 4]
+    expect(waterAt(28.6, -81.1)).toBeLessThan(40)
+    expect(waterAt(28.6, -80.1)).toBeGreaterThan(215)
+    expect(waterAt(26, -97.7)).toBeLessThan(40)
+    expect(waterAt(26, -96.7)).toBeGreaterThan(215)
+    colorMap.dispose()
+    waterMap.dispose()
+  })
+})
+
+describe('浏览器全球贴图的资源生命周期', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  function holdImageLoads() {
+    vi.stubGlobal('window', {})
+    vi.stubGlobal('Image', class {})
+    const pending = new Map<string, { texture: THREE.Texture; complete: () => void }>()
+    vi.spyOn(THREE.TextureLoader.prototype, 'load').mockImplementation((url, onLoad) => {
+      const texture = new THREE.Texture<HTMLImageElement>()
+      pending.set(url, { texture, complete: () => onLoad?.(texture) })
+      return texture
+    })
+    return pending
+  }
+
+  it('以同步贴图首帧渲染，独立切换成功加载的颜色图和水域掩码并释放它们', () => {
+    const pending = holdImageLoads()
+    const world = new WorldScenery(rtlsConfig())
+    const { mesh, shader } = compileSurface(world, 'earth')
+    const fallbackColor = mesh.material.map!
+    const fallbackWater = shader.uniforms.uEarthWaterMap!.value as THREE.Texture
+    expect(fallbackColor).toBeInstanceOf(THREE.DataTexture)
+    expect(fallbackWater).toBeInstanceOf(THREE.DataTexture)
+    const releaseColor = vi.spyOn(fallbackColor, 'dispose')
+    const releaseWater = vi.spyOn(fallbackWater, 'dispose')
+    const releaseMaterial = vi.spyOn(mesh.material, 'dispose')
+    const releaseGeometry = vi.spyOn(mesh.geometry, 'dispose')
+    const color = pending.get(`${import.meta.env.BASE_URL}textures/earth-bluemarble.jpg`)!
+    const water = pending.get(`${import.meta.env.BASE_URL}textures/earth-water.jpg`)!
+    water.complete()
+    expect(releaseWater).toHaveBeenCalledOnce()
+    expect(mesh.material.map).toBe(fallbackColor)
+    expect(shader.uniforms.uEarthWaterMap!.value).toBe(water.texture)
+    expect(shader.uniforms.uEarthSatellite!.value).toBe(0)
+    color.complete()
+    expect(releaseColor).toHaveBeenCalledOnce()
+    expect(mesh.material.map).toBe(color.texture)
+    expect(shader.uniforms.uEarthSatellite!.value).toBe(1)
+    for (const [texture, colorSpace] of [[color.texture, THREE.SRGBColorSpace], [water.texture, THREE.NoColorSpace]] as const) {
+      expect(texture).toMatchObject({ colorSpace, flipY: true, wrapS: THREE.RepeatWrapping,
+        wrapT: THREE.ClampToEdgeWrapping, minFilter: THREE.LinearMipmapLinearFilter, anisotropy: 8 })
+    }
+    const releases = [color.texture, water.texture].map((texture) => vi.spyOn(texture, 'dispose'))
+    world.dispose()
+    world.dispose()
+    for (const release of [...releases, releaseColor, releaseWater, releaseMaterial, releaseGeometry]) {
+      expect(release).toHaveBeenCalledOnce()
+    }
+  })
+
+  it('场景销毁后才完成下载的贴图立即释放，材质不再被更新', () => {
+    const pending = holdImageLoads()
+    const world = new WorldScenery(rtlsConfig())
+    const { mesh, shader } = compileSurface(world, 'earth')
+    const firstColor = mesh.material.map
+    const firstWater = shader.uniforms.uEarthWaterMap!.value
+    world.dispose()
+    expect(pending.size).toBe(2)
+    for (const { texture, complete } of pending.values()) {
+      const release = vi.spyOn(texture, 'dispose')
+      complete()
+      expect(release).toHaveBeenCalledOnce()
+    }
+    expect(mesh.material.map).toBe(firstColor)
+    expect(shader.uniforms.uEarthWaterMap!.value).toBe(firstWater)
+  })
 })
 
 describe('地球贴图的色彩空间编码', () => {
   it('贴图字节是 sRGB 值，不是被二次线性化的暗值', () => {
-    const { colorMap } = buildEarthSurfaceTextures()
+    const { colorMap, waterMap } = buildEarthSurfaceTextures()
     const data = colorMap.image.data as Uint8Array
 
     let maxR = 0
@@ -648,6 +805,7 @@ describe('地球贴图的色彩空间编码', () => {
     expect(maxR).toBeGreaterThan(190)
     expect(maxG).toBeGreaterThan(212)
     colorMap.dispose()
+    waterMap.dispose()
   })
 })
 
@@ -789,5 +947,52 @@ describe('卡纳维拉尔角岸线与陆地色块高度（S5）', () => {
     ] as const) {
       expect(Math.abs(landPatchHeightAt(world, pad.x + dx, pad.z + dz) - center)).toBeLessThan(0.5)
     }
+  })
+
+  it('ASDS：发射场补丁的整个渐隐带贴着地球，靠近驳船的一侧不会先被球面切断', () => {
+    const site = SITES.droneShipSolved
+    const world = new WorldScenery(asdsConfig(site))
+    const pad = launchPadWorldPosition('ASDS', site)
+    const radius = EARTH.equatorialRadius
+    for (const distance of [18_000, 24_000, 29_400]) {
+      for (const angle of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+        const x = pad.x + Math.cos(angle) * distance
+        const z = pad.z + Math.sin(angle) * distance
+        const globeY = world.earthCenterY + Math.sqrt(radius * radius - x * x - z * z)
+        expect(landPatchHeightAt(world, x, z)).toBeCloseTo(globeY, -1)
+      }
+    }
+    world.dispose()
+  })
+})
+
+describe('近景岸线轮廓', () => {
+  const cape = waterPolygonsInScene(SITES.landingZone)
+  const boca = waterPolygonsInScene(SITES.starbase, 'BOCA_CHICA')
+
+  it.each([
+    ['香蕉河南段', SITES.landingZone, cape, 28.36, -80.646, true],
+    ['印第安河', SITES.landingZone, cape, 28.608, -80.773, true],
+    ['卡纳维拉尔港航道', SITES.landingZone, cape, 28.411, -80.599, false],
+    ['南湾', SITES.starbase, boca, 26.028, -97.195, true],
+    ['马德雷潟湖', SITES.starbase, boca, 26.10171, -97.17006, true],
+    ['布拉索斯圣地亚哥水道', SITES.starbase, boca, 26.0645, -97.1614, false],
+    ['格兰德河入海河段', SITES.starbase, boca, 25.9592, -97.1585, true],
+  ] as const)('%s 保持为连续水面', (_, site, water, latitude, longitude, lagoon) => {
+    const { east, north } = preciseGeodeticOffsetEnu(site, { latitude, longitude, elevation: 0 },
+      EARTH.equatorialRadius, EARTH.polarRadius)
+    const result = coastSignedDistance(east, -north, water)
+    expect(result.distance).toBeLessThan(-45)
+    expect(result.lagoon).toBe(lagoon)
+  })
+
+  it.each([
+    ['梅里特岛', SITES.landingZone, cape, 28.43, -80.68],
+    ['南帕德雷岛', SITES.starbase, boca, 26.10, -97.160],
+    ['Starbase 发射台', SITES.starbase, boca, SITES.starbase.latitude, SITES.starbase.longitude],
+  ] as const)('%s 保持陆地覆盖', (_, site, water, latitude, longitude) => {
+    const { east, north } = preciseGeodeticOffsetEnu(site, { latitude, longitude, elevation: 0 },
+      EARTH.equatorialRadius, EARTH.polarRadius)
+    expect(coastSignedDistance(east, -north, water).distance).toBeGreaterThan(150)
   })
 })

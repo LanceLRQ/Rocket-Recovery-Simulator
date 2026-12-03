@@ -20,6 +20,28 @@ export function setSunShadowForAltitude(sun: THREE.DirectionalLight, altitude: n
   sun.castShadow = altitude <= 600
 }
 
+export function orderSurfacePatches(scene: THREE.Scene): void {
+  let orderedList: ReturnType<THREE.WebGLRenderer['renderLists']['get']> | undefined
+  scene.onBeforeRender = renderer => {
+    const list = renderer.renderLists.get(scene, 0)
+    if (orderedList === list) return
+    orderedList = list
+    const sort = list.sort
+    // Three.js 在独立队列内按 renderOrder 排序。地表需要在同一次渲染中
+    // 混合地球底图、写入深度，再由设施与箭体做深度测试。
+    list.sort = (...args) => {
+      for (let i = list.transparent.length - 1; i >= 0; i--) {
+        const item = list.transparent[i]!
+        if (item.object.name === 'land-patch' || item.object.name === 'sea-surface') {
+          list.transparent.splice(i, 1)
+          list.opaque.push(item)
+        }
+      }
+      sort(...args)
+    }
+  }
+}
+
 /**
  * 色调映射算子，由 postprocessing.ts 的 OutputPass 读取 `renderer.toneMapping` 执行
  * （场景本身画进线性 HDR 目标，材质里不做色调映射）。AgX 对高亮（尾焰、Bloom
@@ -141,6 +163,7 @@ export interface SceneContext {
 
 export function createSceneContext(container: HTMLElement): SceneContext {
   const scene = new THREE.Scene()
+  orderSurfacePatches(scene)
   // 背景不再写死纯黑：改由 sky.ts 的 SkyAtmosphere 穹顶（跟随相机、按高度
   // 渐变）覆盖整个视口，scene.background 留空即可（装配点在 render/index.ts）。
   scene.background = null

@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest'
-import { DirectionalLight } from 'three'
-import { ENVIRONMENT_INTENSITY, SUN_INTENSITY, TONE_MAPPING_EXPOSURE, renderPixelRatio, setSunShadowForAltitude } from './scene'
+import { Camera, DirectionalLight, Group, Mesh, MeshBasicMaterial, Scene, type WebGLRenderer } from 'three'
+import { WebGLProperties } from 'three/src/renderers/webgl/WebGLProperties.js'
+import { WebGLRenderLists } from 'three/src/renderers/webgl/WebGLRenderLists.js'
+import { ENVIRONMENT_INTENSITY, SUN_INTENSITY, TONE_MAPPING_EXPOSURE, orderSurfacePatches, renderPixelRatio, setSunShadowForAltitude } from './scene'
 
 it('晴天降低直射与曝光，并用天光照亮阴影', () => {
   expect(SUN_INTENSITY).toBe(3.3)
@@ -22,4 +24,50 @@ it('画质档位只限制 DPR 上限', () => {
   expect(renderPixelRatio(3, 'high')).toBe(2)
   expect(renderPixelRatio(3, 'balanced')).toBe(1.25)
   expect(renderPixelRatio(1, 'balanced')).toBe(1)
+})
+
+it('地球和透明地表先于火箭、建筑、云和尾焰绘制', () => {
+  const scene = new Scene()
+  const renderLists = new WebGLRenderLists(new WebGLProperties())
+  const renderer = { renderLists } as WebGLRenderer
+  const camera = new Camera()
+  const group = new Group()
+  const solid = new MeshBasicMaterial()
+  const blended = new MeshBasicMaterial({ transparent: true, depthWrite: true })
+  const layers = [
+    ['cloud', -10, blended],
+    ['rocket', 0, solid],
+    ['earth', -2_000, solid],
+    ['land-patch', -1_000, blended],
+    ['sea-surface', -1_000, blended],
+    ['building', 0, solid],
+    ['plume', 10, blended],
+  ] as const
+  const byOrder = (a: { renderOrder: number }, b: { renderOrder: number }) => a.renderOrder - b.renderOrder
+
+  orderSurfacePatches(scene)
+  for (const restoreContext of [false, true]) {
+    if (restoreContext) renderLists.dispose()
+    const list = renderLists.get(scene, 0)
+    const geometry = new Mesh().geometry
+    scene.onBeforeRender(renderer, scene, camera, geometry, solid, group)
+    list.init()
+    for (const [name, order, material] of layers) {
+      const mesh = new Mesh(geometry, material)
+      mesh.name = name
+      mesh.renderOrder = order
+      list.push(mesh, geometry, material, 0, 0, null)
+    }
+    list.sort(byOrder, byOrder, false)
+    const opaqueNames = list.opaque.map(item => item.object.name)
+    expect(opaqueNames[0]).toBe('earth')
+    expect(opaqueNames.slice(1, 3).sort()).toEqual(['land-patch', 'sea-surface'])
+    expect(opaqueNames.slice(3)).toEqual(['rocket', 'building'])
+    expect(list.opaque[1]?.material).toMatchObject({ transparent: true, depthWrite: true })
+    expect(list.opaque[2]?.material).toBe(blended)
+    expect(list.transparent.map(item => item.object.name)).toEqual(['cloud', 'plume'])
+    geometry.dispose()
+  }
+  solid.dispose()
+  blended.dispose()
 })
