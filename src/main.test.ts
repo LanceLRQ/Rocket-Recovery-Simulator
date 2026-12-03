@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-import { expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Renderer } from '@/render'
+import { computeMonteCarloSummary, type MonteCarloProgress, type MonteCarloRunResult } from '@/sim/monteCarlo'
+import { missionConfig } from '@/vehicle/missions'
 
 const preview = vi.hoisted(() => ({
   update: vi.fn<Renderer['update']>(),
@@ -9,49 +11,106 @@ const preview = vi.hoisted(() => ({
   resetTrajectory: vi.fn(),
   setPredictedPath: vi.fn(),
   setImpactError: vi.fn(),
+  setCatchMechanism: vi.fn(),
+  applyConfig: vi.fn(),
+  setShowcaseParallax: vi.fn(),
+  setReducedMotion: vi.fn(),
+  setNightMode: vi.fn(),
+  setQuality: vi.fn(),
+  setCameraShakeEnabled: vi.fn(),
 }))
+const worker = vi.hoisted(() => ({ request: vi.fn(), cancel: vi.fn() }))
 vi.mock('@/render', () => ({ createRenderer: () => preview }))
+vi.mock('@/sim/workerClient', () => ({ WorkerClient: class {
+  request = worker.request
+  cancel = worker.cancel
+} }))
 
-it('从首页以 16× 启动，建压期间锁住箭体，起飞后由节点闹钟降回 1×', async () => {
+let listeners: Parameters<Window['addEventListener']>[]
+let documentListeners: Parameters<Document['addEventListener']>[]
+let frames: FrameRequestCallback[]
+let nowMs: number
+
+beforeEach(() => {
+  vi.resetModules()
+  vi.clearAllMocks()
+  listeners = []
+  documentListeners = []
+  const addListener = window.addEventListener.bind(window)
+  vi.spyOn(window, 'addEventListener').mockImplementation((...args) => {
+    listeners.push(args)
+    addListener(...args)
+  })
+  const addDocumentListener = document.addEventListener.bind(document)
+  vi.spyOn(document, 'addEventListener').mockImplementation((...args) => {
+    documentListeners.push(args)
+    addDocumentListener(...args)
+  })
+  history.replaceState(null, '', '/')
   document.body.innerHTML = '<div id="app"></div>'
-  const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
-  const frames: FrameRequestCallback[] = []
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  frames = []
+  nowMs = 0
   vi.stubGlobal('requestAnimationFrame', (draw: FrameRequestCallback) => frames.push(draw))
+})
+
+afterEach(() => {
+  for (const [type, listener, options] of listeners) window.removeEventListener(type, listener, options)
+  for (const [type, listener, options] of documentListeners) document.removeEventListener(type, listener, options)
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+function renderFrame(elapsedMs = 0): Parameters<Renderer['update']> {
+  nowMs += elapsedMs
+  for (const draw of frames.splice(0)) draw(nowMs)
+  return preview.update.mock.lastCall!
+}
+
+const get = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
+const selectedSpeed = () => get('.ui-button--scale.ui-button--active')?.textContent
+
+it('大厅待机，启动自动建压；地面倒计时按墙钟，节点闹钟仍让 16× 降回 1×', async () => {
   await import('./main')
-
-  const play = document.querySelector<HTMLButtonElement>('.ui-controlbar__play')!
-  const clock = document.querySelector('.ui-arc__clock-time')!
-  const selectedSpeed = () => document.querySelector('.ui-button--scale.ui-button--active')?.textContent
-  let nowMs = 0
-  function renderFrame(elapsedMs = 0): Parameters<Renderer['update']> {
-    nowMs += elapsedMs
-    for (const draw of frames.splice(0)) draw(nowMs)
-    return preview.update.mock.lastCall!
-  }
-
+  expect(get('.ui-root').dataset.view).toBe('HOME')
   const [atPad] = renderFrame()
   expect(preview.setCameraMode).toHaveBeenLastCalledWith('SHOWCASE')
+  expect(renderFrame(3000)[0]).toEqual(atPad)
+  const viewport = get('.ui-viewport')
+  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 1000, 600))
+  viewport.dispatchEvent(new PointerEvent('pointermove', { clientX: 760, clientY: 170 }))
+  expect(preview.setShowcaseParallax).toHaveBeenLastCalledWith(0.5, -0.5)
+  viewport.dispatchEvent(new PointerEvent('pointerleave'))
+  expect(preview.setShowcaseParallax).toHaveBeenLastCalledWith(0, 0)
+
+  get<HTMLButtonElement>('.lobby-launch').click()
+  expect(get('.ui-root').dataset.view).toBe('SIMULATION')
+  expect(location.hash).toBe('#sim/F9_RTLS')
+  expect(preview.transitionFromShowcaseTo).toHaveBeenLastCalledWith('PAD')
+  renderFrame()
+  const clock = get('.ui-arc__clock-time')
+  const countdown = get('.ui-countdown')
+  expect(clock.textContent).toBe('T-00:05')
+  expect(countdown.textContent).toContain('压紧臂锁定')
   const speeds = [...document.querySelectorAll<HTMLButtonElement>('.ui-button--scale')]
   speeds.find(button => button.textContent === '16×')!.click()
-  play.click()
-  renderFrame(1)
-  expect(preview.transitionFromShowcaseTo).toHaveBeenLastCalledWith('CHASE')
-  expect(clock.textContent).toBe('T-00:05')
-  expect(selectedSpeed()).toBe('16×')
-  const [building, , buildingActuator] = renderFrame(2_399)
+  const [building, , buildingActuator] = renderFrame(2400)
   expect(building).toEqual(atPad)
   expect(buildingActuator.enginesFiring).toBe(9)
   expect(buildingActuator.throttleActual).toBeCloseTo(0.5, 9)
+  expect(countdown.textContent).toContain('主发动机点火建压')
+  expect(selectedSpeed()).toBe('16×')
 
-  play.click()
+  get<HTMLButtonElement>('.ui-controlbar__play').click()
   const [cancelled, , cancelledActuator] = renderFrame(1)
   expect(cancelled).toEqual(atPad)
   expect(cancelledActuator.enginesFiring).toBe(0)
   expect(clock.textContent).toBe('T+00:00:00')
-  play.click()
-  const [released, , releasedActuator, countdownRemainingS] = renderFrame(5_000)
+  get<HTMLButtonElement>('.ui-controlbar__play').click()
+  renderFrame()
+  const [released, , releasedActuator, remaining] = renderFrame(5000)
   expect(clock.textContent).toBe('T-00:00')
-  expect(countdownRemainingS).toBe(0)
+  expect(remaining).toBe(0)
   expect(released).toEqual(atPad)
   expect(releasedActuator.throttleActual).toBe(1)
   const [firstFlightFrame] = renderFrame(50)
@@ -65,7 +124,175 @@ it('从首页以 16× 启动，建压期间锁住箭体，起飞后由节点闹�
   expect(flightTimeS).toBeGreaterThanOrEqual(125.5)
   expect(flightTimeS).toBeLessThan(127.5)
   expect(renderFrame(100)[0].t).toBeCloseTo(flightTimeS + 0.1, 9)
+})
 
-  canvas.mockRestore()
-  vi.unstubAllGlobals()
+it('星舰自动执行 3 秒再入接入倒计时，跳过与返回都能结束倒计时', async () => {
+  await import('./main')
+  get<HTMLButtonElement>('[data-vehicle="STARSHIP"]').click()
+  const altitude = get<HTMLInputElement>('[data-param="entryAltitude"] input')
+  altitude.value = '123'
+  altitude.dispatchEvent(new Event('change'))
+  expect(preview.applyConfig).toHaveBeenLastCalledWith(expect.objectContaining({
+    vehicle: 'STARSHIP', entryInterface: expect.objectContaining({ altitude: 123_000 }),
+  }))
+  get<HTMLButtonElement>('.lobby-launch').click()
+  expect(preview.transitionFromShowcaseTo).toHaveBeenLastCalledWith('ENTRY')
+  const [initial, , actuator, remaining] = renderFrame()
+  expect(initial.phase).toBe('HYPERSONIC_ENTRY')
+  expect(remaining).toBe(3)
+  expect(actuator.enginesFiring).toBe(0)
+  expect(get('.ui-countdown').textContent).toContain('再入界面接入')
+  expect(renderFrame(1000)[0].t).toBe(0)
+
+  get<HTMLButtonElement>('.ui-top__summary').click()
+  const summary = get<HTMLDialogElement>('.ui-param-summary')
+  expect(summary.open).toBe(true)
+  expect(summary.textContent).toContain('123 km')
+  expect(summary.querySelector('input, select')).toBeNull()
+  get<HTMLButtonElement>('.ui-param-summary button').click()
+  get<HTMLButtonElement>('.ui-top__return').click()
+  expect(get('.ui-root').dataset.view).toBe('HOME')
+  expect(location.hash).toBe('#home/SHIP_CATCH')
+  expect(preview.setCameraMode).toHaveBeenLastCalledWith('SHOWCASE')
+  expect(renderFrame(3000)[3]).toBeUndefined()
+  expect(altitude.value).toBe('123')
+
+  get<HTMLButtonElement>('.lobby-launch').click()
+  renderFrame()
+  get<HTMLButtonElement>('.ui-countdown__skip').click()
+  renderFrame()
+  expect(renderFrame(100)[0].t).toBeCloseTo(0.1)
+})
+
+it('Hash 直达与前后导航恢复剖面，打开打靶时保持待机', async () => {
+  history.replaceState(null, '', '#home/F9_ASDS')
+  await import('./main')
+  expect(get<HTMLButtonElement>('[data-mission="F9_ASDS"]').getAttribute('aria-pressed')).toBe('true')
+  get<HTMLButtonElement>('.lobby-monte-carlo').click()
+  expect(location.hash).toBe('#sim/F9_ASDS')
+  expect(get('.ui-root').dataset.view).toBe('SIMULATION')
+  expect(get('.ui-drawer__tab--active').textContent).toContain('打靶')
+  expect(renderFrame(5000)[3]).toBeUndefined()
+  expect(renderFrame(5000)[0].t).toBe(0)
+
+  history.replaceState(null, '', '#home/SH_CATCH')
+  window.dispatchEvent(new HashChangeEvent('hashchange'))
+  expect(get('.ui-root').dataset.view).toBe('HOME')
+  expect(get<HTMLButtonElement>('[data-vehicle="SUPER_HEAVY"]').getAttribute('aria-pressed')).toBe('true')
+  expect(preview.applyConfig).toHaveBeenLastCalledWith(missionConfig('SH_CATCH'))
+  expect(renderFrame(3000)[0].t).toBe(0)
+})
+
+it('显示驳船迭代进度，离开大厅后取消任务并丢弃迟到的结果', async () => {
+  history.replaceState(null, '', '#home/F9_ASDS')
+  let resolve!: (value: unknown) => void
+  const promise = new Promise(done => { resolve = done })
+  worker.request.mockImplementationOnce((_type, _config, onProgress) => {
+    onProgress(2, 82)
+    return { requestId: 42, promise }
+  })
+  await import('./main')
+  get<HTMLButtonElement>('.lobby-solve').click()
+  expect(get('.lobby-solve-status').textContent).toContain('第 2 次')
+  get<HTMLButtonElement>('.lobby-launch').click()
+  expect(worker.cancel).toHaveBeenCalledWith(42)
+  get<HTMLButtonElement>('.ui-top__return').click()
+  resolve({ site: { name: '测试', latitude: 27, longitude: -74, elevation: 0 }, residual: 82, converged: true })
+  await promise
+  expect(get('.lobby-solve-status').textContent).toContain('预置解')
+  expect(preview.applyConfig.mock.lastCall?.[0].droneShipSite).toEqual(missionConfig('F9_ASDS').droneShipSite)
+})
+
+it.each([
+  { converged: false, stalled: true, residual: 2.8, display: '残差地板 2.8 m' },
+  { converged: false, stalled: false, residual: 12_345, display: '未收敛，已应用最优位置 12.3 km' },
+])('应用驳船最优位置并报告实际状态（$display）', async ({ display, ...result }) => {
+  history.replaceState(null, '', '#home/F9_ASDS')
+  const site = { name: 'ASOG', latitude: 28.263, longitude: -73.468, elevation: 0 }
+  const promise = Promise.resolve({ ...result, site })
+  worker.request.mockReturnValueOnce({ requestId: 41, promise })
+  await import('./main')
+  const solve = get<HTMLButtonElement>('.lobby-solve')
+  solve.click()
+  expect(solve.disabled).toBe(true)
+  expect(get('.lobby-solve-status').textContent).toContain('解算中')
+  await promise
+  expect(solve.disabled).toBe(false)
+  expect(get('.lobby-solve-status').textContent).toContain(display)
+  expect(preview.applyConfig).toHaveBeenLastCalledWith(expect.objectContaining({ droneShipSite: site }))
+})
+
+it('星舰 EI 解算读取当前草稿并将迭代结果回填大厅', async () => {
+  history.replaceState(null, '', '#home/SHIP_CATCH')
+  const entryInterface = { ...missionConfig('SHIP_CATCH').entryInterface!, altitude: 125_000 }
+  const promise = Promise.resolve({ entryInterface, residual: 21_000, converged: true, elapsedMs: 12_000 })
+  worker.request.mockImplementationOnce((_type, _config, onProgress) => {
+    onProgress(1, 21_000)
+    return { requestId: 43, promise }
+  })
+  await import('./main')
+  const altitude = get<HTMLInputElement>('[data-param="entryAltitude"] input')
+  altitude.value = '123'
+  altitude.dispatchEvent(new Event('change'))
+  get<HTMLButtonElement>('.lobby-solve').click()
+  expect(worker.request).toHaveBeenCalledWith('solveEntryInterface', expect.objectContaining({
+    entryInterface: expect.objectContaining({ altitude: 123_000 }),
+  }), expect.any(Function))
+  expect(get('.lobby-solve-status').textContent).toContain('第 1 次迭代')
+  await promise
+  expect(altitude.value).toBe('125')
+  expect(get('.lobby-solve-status').textContent).toContain('已收敛')
+})
+
+it('载入打靶样本直接进入该发 3D 倒计时，返回保留草稿并取消打靶', async () => {
+  let progress!: (update: MonteCarloProgress) => void
+  let cancel!: (error: DOMException) => void
+  const promise = new Promise((_, reject) => { cancel = reject })
+  worker.request.mockImplementationOnce((_type, _config, onProgress) => {
+    progress = onProgress
+    return { requestId: 50, promise }
+  })
+  worker.cancel.mockImplementationOnce(() => cancel(new DOMException('已取消', 'AbortError')))
+  await import('./main')
+  const mass = get<HTMLInputElement>('[data-param="dryMass"] input')
+  mass.value = '27000'
+  mass.dispatchEvent(new Event('change'))
+  get<HTMLButtonElement>('.lobby-monte-carlo').click()
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>('.ui-drawer button')]
+  buttons.find(button => button.textContent === '开始打靶')!.click()
+  expect(worker.request).toHaveBeenCalledWith('runMonteCarlo', expect.objectContaining({
+    baseConfig: expect.objectContaining({ dryMass: 27_000 }),
+  }), expect.any(Function))
+  const run: MonteCarloRunResult = {
+    index: 1, seed: 11, verdict: 'SUCCESS', stopReason: 'TOUCHDOWN',
+    eastErrorM: 3, northErrorM: 4, radialErrorM: 5, verticalSpeed: -1, horizontalSpeed: 2, tiltDeg: 3,
+    propellantRemainingKg: 200, flightTimeS: 350, windSpeed: 5, windDirectionDeg: 75,
+    dryMassKg: 26_000, initialPropellantMassKg: 411_000,
+  }
+  progress({ completed: 1, total: 20, latestRun: run, summary: computeMonteCarloSummary([run]) })
+  const samples = get<HTMLSelectElement>('select[name="run"]')
+  samples.value = '1'
+  samples.dispatchEvent(new Event('change'))
+  buttons.find(button => button.textContent === '载入该发复现')!.click()
+  expect(get('.ui-root').dataset.drawer).toBe('closed')
+  expect(preview.applyConfig).toHaveBeenLastCalledWith(expect.objectContaining({ dryMass: 26_000, windSpeed: 5 }))
+  expect(renderFrame()[3]).toBe(5)
+  get<HTMLButtonElement>('.ui-top__return').click()
+  expect(mass.value).toBe('27000')
+  expect(worker.cancel).toHaveBeenCalledWith(50)
+  await vi.waitFor(() => expect(get('.ui-drawer').textContent).toContain('已取消'))
+})
+
+it('减少动态效果时跳过镜头推进，仿真仍自动倒计时', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn() }))
+  await import('./main')
+  expect(preview.setReducedMotion).toHaveBeenCalledWith(true)
+  const viewport = get('.ui-viewport')
+  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1280, 720))
+  viewport.dispatchEvent(new PointerEvent('pointermove', { clientX: 960, clientY: 180 }))
+  expect(preview.setShowcaseParallax).not.toHaveBeenCalled()
+  get<HTMLButtonElement>('.lobby-launch').click()
+  expect(preview.setCameraMode).toHaveBeenLastCalledWith('PAD')
+  expect(preview.transitionFromShowcaseTo).not.toHaveBeenCalled()
+  expect(renderFrame()[3]).toBe(5)
 })

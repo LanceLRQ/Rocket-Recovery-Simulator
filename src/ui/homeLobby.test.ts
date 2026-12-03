@@ -1,0 +1,133 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from 'vitest'
+import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
+import { missionConfig } from '@/vehicle/missions'
+import type { MissionId } from '@/types'
+import { createHomeLobby } from './homeLobby'
+
+const cleanups: (() => void)[] = []
+afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup() })
+
+function mount(mission: MissionId = 'F9_RTLS') {
+  const callbacks = {
+    onMissionChange: vi.fn<(mission: MissionId) => void>(), onConfigChange: vi.fn(),
+    onRestoreDefaults: vi.fn(), onLaunch: vi.fn(), onMonteCarlo: vi.fn(), onSolve: vi.fn(),
+    onNightModeChange: vi.fn(), onRenderQualityChange: vi.fn(), onCameraShakeChange: vi.fn(),
+  }
+  const lobby = createHomeLobby({ vehicles: Object.values(MISSION_MODULES), model: missionLobbyModel(missionConfig(mission)), callbacks })
+  document.body.append(lobby.element)
+  lobby.setActive(true)
+  callbacks.onMissionChange.mockImplementation(next => lobby.update(missionLobbyModel(missionConfig(next))))
+  cleanups.push(() => { lobby.dispose(); lobby.element.remove() })
+  return { lobby, callbacks, root: lobby.element }
+}
+
+it('切换火箭和剖面，只呈现当前任务的参数与解算操作', () => {
+  const { root, callbacks } = mount()
+  expect(root.querySelector('[data-param="solveDroneShipSite"]')).toBeNull()
+  root.querySelector<HTMLButtonElement>('[data-mission="F9_ASDS"]')!.click()
+  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('F9_ASDS')
+  expect(root.querySelector('[data-param="solveDroneShipSite"]')).not.toBeNull()
+  root.querySelector<HTMLButtonElement>('[data-vehicle="SUPER_HEAVY"]')!.click()
+  expect(root.querySelector('[data-param="catchDivertOffset"]')).not.toBeNull()
+  expect(root.querySelector('[data-param="landingEngineCount"]')).toBeNull()
+  root.querySelector<HTMLButtonElement>('[data-vehicle="STARSHIP"]')!.click()
+  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('SHIP_CATCH')
+  expect(root.querySelector('[data-param="entryAltitude"]')).not.toBeNull()
+  expect(root.querySelector('[data-param="launchAzimuth"]')).toBeNull()
+  expect(root.querySelector('details')!.open).toBe(false)
+  root.querySelector<HTMLButtonElement>('[data-vehicle="FALCON9"]')!.click()
+  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('F9_ASDS')
+})
+
+it('每个参数的说明从按钮打开，可用 ESC、再次点击或点击外部关闭', () => {
+  const { root } = mount()
+  const fields = [...root.querySelectorAll('[data-param]')]
+  expect(fields.length).toBeGreaterThan(8)
+  for (const field of fields) expect(field.querySelector('button[aria-expanded="false"]')?.textContent).toBe('?')
+  const help = root.querySelector<HTMLButtonElement>('[data-param="dryMass"] button[aria-expanded]')!
+  const popup = root.querySelector<HTMLElement>('.lobby-help')!
+  help.focus()
+  help.click()
+  expect(help.getAttribute('aria-expanded')).toBe('true')
+  expect(popup.hidden).toBe(false)
+  expect(popup.textContent).toContain('干质量')
+  document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  expect(document.activeElement).toBe(help)
+  expect(help.getAttribute('aria-expanded')).toBe('false')
+  help.click()
+  help.click()
+  expect(popup.hidden).toBe(true)
+  help.click()
+  document.body.click()
+  expect(popup.hidden).toBe(true)
+})
+
+it('转发启动、打靶和解算，并显示解算进度', () => {
+  const { root, callbacks, lobby } = mount('F9_ASDS')
+  root.querySelector<HTMLButtonElement>('.lobby-launch')!.click()
+  root.querySelector<HTMLButtonElement>('.lobby-monte-carlo')!.click()
+  const solve = root.querySelector<HTMLButtonElement>('[data-param="solveDroneShipSite"] .lobby-solve')!
+  solve.click()
+  expect(callbacks.onLaunch).toHaveBeenCalledOnce()
+  expect(callbacks.onMonteCarlo).toHaveBeenCalledOnce()
+  expect(callbacks.onSolve).toHaveBeenCalledWith('solveDroneShipSite')
+  lobby.setSolveStatus({ busy: true, message: '第 2 次迭代 · 残差 80 m' })
+  expect(solve.disabled).toBe(true)
+  expect(root.querySelector('[role="status"]')?.textContent).toContain('残差 80 m')
+})
+
+it('配置输入按显示量纲回传，风速与制导测风倍率受风场开关控制', () => {
+  const { root, callbacks } = mount('SHIP_CATCH')
+  const input = (key: string) => root.querySelector<HTMLInputElement>(`[data-param="${key}"] input`)!
+  const change = (key: string, value: string) => {
+    input(key).value = value
+    input(key).dispatchEvent(new Event('change'))
+  }
+  expect(input('windSpeed').disabled).toBe(true)
+  expect(input('windEstimateScale').disabled).toBe(true)
+  input('windEnabled').click()
+  expect(callbacks.onConfigChange).toHaveBeenCalledWith({ windEnabled: true })
+  change('entryAltitude', '125')
+  expect(callbacks.onConfigChange).toHaveBeenCalledWith({ entryInterface: expect.objectContaining({ altitude: 125_000 }) })
+  change('initialPropellantMass', '18')
+  expect(callbacks.onConfigChange).toHaveBeenCalledWith({ initialPropellantMass: 18_000 })
+  callbacks.onConfigChange.mockClear()
+  for (const value of ['', '-1', '21']) change('initialPropellantMass', value)
+  expect(callbacks.onConfigChange).not.toHaveBeenCalled()
+  expect(input('atmosphereDensityScale').value).toBe('1')
+  change('atmosphereDensityScale', '1.1')
+  expect(callbacks.onConfigChange).toHaveBeenCalledWith({ atmosphereDensityScale: 1.1 })
+})
+
+it('发射方位角显示方位并按弧度回传，载荷按千克回传', () => {
+  const { root, callbacks } = mount()
+  const row = root.querySelector('[data-param="launchAzimuth"]')!
+  const azimuth = row.querySelector('input')!
+  expect(row.querySelector('output')?.textContent).toBe('90° 东')
+  azimuth.value = '135'
+  azimuth.dispatchEvent(new Event('input'))
+  expect(row.querySelector('output')?.textContent).toBe('135° 东南')
+  azimuth.dispatchEvent(new Event('change'))
+  expect(callbacks.onConfigChange).toHaveBeenCalledWith({ launchAzimuth: 3 * Math.PI / 4 })
+  const payload = root.querySelector<HTMLInputElement>('[data-param="payloadMass"] input')!
+  payload.value = '5500'
+  payload.dispatchEvent(new Event('change'))
+  expect(callbacks.onConfigChange).toHaveBeenCalledWith({ payloadMass: 5500 })
+  expect(root.querySelector('[data-param="atmosphereDensityScale"]')).toBeNull()
+})
+
+it('整备面板可折叠并恢复，恢复默认按钮沿用当前剖面', () => {
+  const { root, callbacks } = mount('SH_CATCH')
+  const panel = root.querySelector('.lobby-setup')!
+  root.querySelector<HTMLButtonElement>('.lobby-collapse')!.click()
+  expect(panel.hasAttribute('inert')).toBe(true)
+  const expand = root.querySelector<HTMLButtonElement>('.lobby-expand')!
+  expect(document.activeElement).toBe(expand)
+  expand.click()
+  expect(panel.hasAttribute('inert')).toBe(false)
+  const reset = [...panel.querySelectorAll('button')].find(btn => btn.textContent === '恢复默认')!
+  reset.click()
+  expect(callbacks.onRestoreDefaults).toHaveBeenCalledOnce()
+  expect(callbacks.onMissionChange).not.toHaveBeenCalled()
+})

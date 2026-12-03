@@ -93,6 +93,12 @@ body {
   display: block;
 }
 
+.ui-root[data-view='HOME'] .ui-simulation-layer {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* 网格 + 扫描线 + 颗粒都画在这张 canvas 里（backdrop.ts），纯装饰、
    不接收交互，绝不能挡住视口下方的点击/拖拽（若有）。 */
 .ui-backdrop {
@@ -128,6 +134,57 @@ body {
   font: 700 16px / 1.2 var(--font-display);
   letter-spacing: 0.04em;
 }
+
+.ui-top__return { min-height: 28px; white-space: nowrap; }
+
+.ui-countdown {
+  position: absolute;
+  z-index: 29;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  bottom: clamp(122px, calc(var(--arc-h) + 38px), 34%);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 5px 14px;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 138, 30, 0.55);
+  border-radius: 6px;
+  background: rgba(9, 13, 20, 0.88);
+  backdrop-filter: blur(9px);
+  opacity: 0;
+  visibility: hidden;
+}
+
+.ui-root[data-view='SIMULATION'] .ui-countdown[data-active='true'] { opacity: 1; visibility: visible; }
+.ui-countdown__announce { display: flex; align-items: baseline; gap: 9px; }
+.ui-countdown__clock { color: #ffb66f; font: 700 clamp(23px, 3.8vw, 52px) / 1 var(--font-display); }
+.ui-countdown__stage { color: var(--ink); font-size: clamp(11px, 1.5vw, 16px); }
+.ui-countdown__stage::before { content: '·'; margin-right: 7px; color: var(--alert); }
+.ui-countdown__skip { min-height: 32px; }
+
+.ui-param-summary {
+  width: min(450px, calc(100% - 24px));
+  max-height: min(82dvh, 700px);
+  padding: 0;
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: #101722;
+  color: var(--ink);
+  font: 400 13px / 1.5 var(--font-display);
+}
+
+.ui-param-summary::backdrop { background: rgba(3, 6, 11, 0.65); }
+.ui-param-summary__header { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--hair); background: #101722; }
+.ui-param-summary__header h2 { margin: 0; font-size: 20px; }
+.ui-param-summary__body { padding: 0 16px 10px; }
+.ui-param-summary__mission { color: #ffb66f; font-weight: 700; }
+.ui-param-summary dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 0; }
+.ui-param-summary dt { color: var(--ink-2); }
+.ui-param-summary dd { margin: 0; font-family: var(--font-mono); text-align: right; }
 
 .ui-top__count,
 .ui-top__fps {
@@ -409,6 +466,10 @@ body {
   transform: translateX(100%);
 }
 
+.ui-simulation-layer {
+  transition: opacity 300ms var(--ease), visibility 300ms, transform 300ms var(--ease), margin-right 300ms var(--ease);
+}
+
 /* ============================================================
    响应式
    ============================================================ */
@@ -432,6 +493,8 @@ body {
   .ui-root[data-drawer='open'] :is(.ui-overlay-bottom, .ui-arcbar) {
     right: var(--drawer-w);
   }
+
+  .ui-root[data-drawer='open'] .ui-countdown { left: calc((100% - var(--drawer-w)) / 2); }
 }
 
 @media (max-width: 1180px) {

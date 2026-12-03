@@ -73,6 +73,7 @@ export interface DroneShipPlacementResult {
 }
 
 export interface DroneShipPlacementOptions {
+  onProgress?: (iteration: number, residualM: number) => void
   /** 收敛判据：落点偏移小于此值即停 (m)，默认 100 */
   tolerance?: number
   /** 迭代次数上限，默认 6 */
@@ -162,6 +163,7 @@ export function solveDroneShipSite(
   for (; iterations < maxIterations; iterations++) {
     const offset = impactOffset(config, site)
     const residual = Math.hypot(offset.east, offset.north)
+    options.onProgress?.(iterations + 1, residual)
 
     if (residual < bestResidual) {
       bestSite = site

@@ -43,7 +43,7 @@ export const workerTasks: {
   [T in WorkerTask]: (config: WorkerInput<T>, onProgress?: WorkerProgress<T>, signal?: AbortSignal) =>
     WorkerResult<T> | Promise<WorkerResult<T>>
 } = {
-  solveDroneShipSite: config => solveDroneShipSite(config),
+  solveDroneShipSite: (config, onProgress) => solveDroneShipSite(config, { onProgress }),
   solveEntryInterface: (config, onProgress, signal) => solveEntryInterface(config, { onProgress, signal }),
   runMonteCarlo: (config, onProgress, signal) => runMonteCarloBatch(config, {
     onProgress,

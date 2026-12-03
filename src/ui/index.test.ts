@@ -157,20 +157,12 @@ function makeSnapshot(overrides: Partial<UiSnapshot> = {}): UiSnapshot {
 function makeCallbacks(): UiCallbacks {
   return {
     onConfigChange: vi.fn(),
-    onMissionChange: vi.fn(),
     onReset: vi.fn(),
     onTogglePause: vi.fn(),
     onStep: vi.fn(),
     onCameraChange: vi.fn(),
     onNightModeChange: vi.fn(),
     onExportRun: vi.fn(),
-    onSolveDroneShipPlacement: vi.fn(() => ({
-      site: { name: 'ASOG', latitude: 28.263, longitude: -73.468, elevation: 0 },
-      residual: 33,
-      iterations: 3,
-      converged: true,
-      stalled: false,
-    })),
   }
 }
 
@@ -183,7 +175,7 @@ describe('createUi', () => {
     // 顶栏容器改名为 .ui-top（原 .ui-statusbar 现在是挂在顶栏里的子元素，
     // 承接原有的终局横幅/徽标逻辑，见 index.ts 的 createStatusBar 调用处）。
     expect(container.querySelector('.ui-top')).not.toBeNull()
-    expect(container.querySelector('h1.ui-top__mission')?.textContent).toBe('FALCON 9 · BOOSTER RECOVERY')
+    expect(container.querySelector('.ui-top__mission')?.textContent).toBe('FALCON 9 · BOOSTER RECOVERY')
     expect(container.querySelector<HTMLElement>('.ui-root')?.dataset.drawer).toBe('open')
     // 四张图表现在挂在工程抽屉的"图表"Tab 里（drawer.ts，D 负责），
     // 类名契约锁定不许改，跨模块合流后才能实际渲染出来。
@@ -284,22 +276,16 @@ describe('createUi', () => {
     container.remove()
   })
 
-  it('顶栏和设置使用同一套任务，切换时保留当前倍速', () => {
+  it('装载任务后，顶栏更新只读任务徽标，图表与倍速仍使用运行快照', () => {
     const container = document.createElement('div')
     const callbacks = makeCallbacks()
     const ui = createUi(container, defaultSimConfig(), callbacks)
-    ui.update(makeSnapshot({ config: { ...defaultSimConfig(), timeScale: 4 } }))
-    const top = container.querySelector<HTMLSelectElement>('.ui-top select')!
-    expect(top.value).toBe('F9_RTLS')
-    top.value = 'SHIP_CATCH'
-    top.dispatchEvent(new Event('change'))
-    expect(callbacks.onMissionChange).toHaveBeenCalledExactlyOnceWith({ ...starshipCatchConfig(), timeScale: 4 })
-    const settings = container.querySelector<HTMLSelectElement>('.ui-paramEditor select')!
-    expect(settings.value).toBe('SHIP_CATCH')
-    settings.value = 'F9_ASDS'
-    settings.dispatchEvent(new Event('change'))
-    expect(top.value).toBe('F9_ASDS')
-    expect(callbacks.onMissionChange).toHaveBeenCalledTimes(2)
+    const config = { ...starshipCatchConfig(), timeScale: 4 }
+    ui.applyConfig(config)
+    ui.update(makeSnapshot({ config }))
+    expect(container.querySelector('.ui-top select')).toBeNull()
+    expect(container.querySelector('.ui-top__mission')?.textContent).toContain('STARSHIP')
+    expect(container.querySelector('.ui-button--scale.ui-button--active')?.textContent).toBe('4×')
     ui.dispose()
   })
 

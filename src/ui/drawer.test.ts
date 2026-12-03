@@ -149,20 +149,12 @@ function makeSnapshot(overrides: Partial<UiSnapshot> = {}): UiSnapshot {
 function makeCallbacks(): UiCallbacks {
   return {
     onConfigChange: vi.fn(),
-    onMissionChange: vi.fn(),
     onReset: vi.fn(),
     onTogglePause: vi.fn(),
     onStep: vi.fn(),
     onCameraChange: vi.fn(),
     onNightModeChange: vi.fn(),
     onExportRun: vi.fn(),
-    onSolveDroneShipPlacement: vi.fn(() => ({
-      site: { name: 'ASOG', latitude: 28.263, longitude: -73.468, elevation: 0 },
-      residual: 33,
-      iterations: 3,
-      converged: true,
-      stalled: false,
-    })),
   }
 }
 
@@ -211,13 +203,12 @@ describe('工程抽屉 · 结构', () => {
     drawer.dispose()
   })
 
-  it('设置 Tab 原样承载参数编辑器，驳船布放解算按钮仍在', () => {
+  it('模拟设置只提供机位、画质和光照', () => {
     const drawer = createDrawer({ ...defaultSimConfig(), recoveryMode: 'ASDS' }, makeCallbacks())
     const settingsPane = drawer.element.querySelectorAll('.ui-drawer__pane')[2] as HTMLElement
-    const button = Array.from(settingsPane.querySelectorAll('button')).find(
-      (b) => b.textContent === '按弹道解算位置',
-    )
-    expect(button).not.toBeUndefined()
+    expect([...settingsPane.querySelectorAll('label span')].map(label => label.textContent)).toEqual(['相机视角', '渲染画质', '夜间模式'])
+    expect(settingsPane.querySelector('button, input[type="number"], input[type="range"]')).toBeNull()
+    drawer.dispose()
   })
 })
 

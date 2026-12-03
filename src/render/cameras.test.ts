@@ -955,6 +955,7 @@ describe('SHOWCASE 展示与起飞转场', () => {
     const dom = document.createElement('div')
     Object.assign(dom, { setPointerCapture: () => {} })
     const rig = new CameraRig(dom, new THREE.Vector3(), new THREE.Vector3())
+    rig.resize(1280, 720)
     rig.setMode('SHOWCASE')
     rig.update(0, target)
     const camera = rig.getActiveCameras()[0]!.camera
@@ -968,6 +969,60 @@ describe('SHOWCASE 展示与起飞转场', () => {
     dom.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 220 }))
     rig.update(1, target)
     expect(camera.position.distanceTo(withParallax)).toBeGreaterThan(25)
+    rig.dispose()
+  })
+
+  it('减少动态效果时视差和自动环绕停用，仍能手动拖拽', () => {
+    const dom = document.createElement('div')
+    Object.assign(dom, { setPointerCapture: () => {} })
+    const rig = new CameraRig(dom, new THREE.Vector3(), new THREE.Vector3())
+    rig.resize(1280, 720)
+    rig.setMode('SHOWCASE')
+    rig.setReducedMotion(true)
+    rig.update(0, target)
+    const camera = rig.getActiveCameras()[0]!.camera
+    const initial = camera.position.clone()
+    rig.setShowcaseParallax(1, 1)
+    rig.update(1, target)
+    expect(camera.position.distanceTo(initial)).toBeLessThan(1e-8)
+    dom.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, clientX: 100 }))
+    dom.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 220 }))
+    rig.update(1, target)
+    expect(camera.position.distanceTo(initial)).toBeGreaterThan(25)
+    rig.dispose()
+  })
+
+  it('窄屏箭体构图在整备面板上方', () => {
+    const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3())
+    rig.resize(390, 844)
+    rig.setMode('SHOWCASE')
+    rig.update(0, target)
+    const camera = rig.getActiveCameras()[0]!.camera
+    camera.updateMatrixWorld(true)
+    expect(target.position.clone().project(camera).y).toBeGreaterThan(0.3)
+    expect(new THREE.Vector3(0, 0, 0).project(camera).y).toBeGreaterThan(0.06)
+    rig.dispose()
+  })
+
+  it('星舰发射台至再入机位的扫掠保持在地球表面外', () => {
+    const earthRadius = 6_378_137
+    const earth = new THREE.Vector3(0, -earthRadius, 0)
+    const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3(), () => 0)
+    rig.resize(1280, 720)
+    rig.setMode('SHOWCASE')
+    rig.update(0, target)
+    const start = rig.getActiveCameras()[0]!.camera.position.clone()
+    rig.startLaunchTransition(0.9, earth.y)
+    rig.setMode('ENTRY')
+    const transition = rig.getActiveCameras()[0]!.camera
+    const entry = makeCameraTarget({ position: new THREE.Vector3(-4_000_000, -1_300_000, 300_000) })
+    expect(transition.position.distanceTo(start)).toBeLessThan(1e-8)
+    rig.update(0.45, entry)
+    expect(transition.position.distanceTo(earth)).toBeGreaterThan(earthRadius + 120_000)
+    rig.update(0.45, entry)
+    const destination = rig.getActiveCameras()[0]!.camera
+    expect(destination).not.toBe(transition)
+    expect(transition.position.distanceTo(destination.position)).toBeLessThan(1e-7)
     rig.dispose()
   })
 

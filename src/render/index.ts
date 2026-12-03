@@ -18,11 +18,11 @@ import { WorldScenery, launchPadWorldPosition } from './world'
 import { TrajectoryTrail, toThreePoints } from './trajectory'
 import { CameraRig } from './cameras'
 import type { CameraMode, CameraTarget } from './cameras'
-import { enuToThreeVector3 } from './adapters'
+import { enuToThreeVector3, threeToEnuVector3 } from './adapters'
 import { SkyAtmosphere } from './sky'
 import { CloudLayer } from './clouds'
 import { ParticleSystem, type ParticleContext } from './particles'
-import { SITES, TIMING, TOWER } from '@/core/constants'
+import { SITES, STARBASE_SITES, TIMING, TOWER } from '@/core/constants'
 import { PostProcessingPipeline } from './postprocessing'
 import { applyShadowFlags } from './shadowRig'
 import { FloatingOrigin } from './floatingOrigin'
@@ -35,6 +35,7 @@ export interface Renderer {
   update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, countdownRemainingS?: number): void
   setCameraMode(mode: CameraMode): void
   setShowcaseParallax(nx: number, ny: number): void
+  setReducedMotion(reduced: boolean): void
   transitionFromShowcaseTo(mode: CameraMode): void
   setCameraShakeEnabled(enabled: boolean): void
   setQuality(quality: RenderQuality): void
@@ -267,6 +268,15 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   }
 
   function update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, countdownRemainingS?: number): void {
+    const showcase = cameraRig.getMode() === 'SHOWCASE'
+    if (showcase && setup.vehicle === 'STARSHIP') {
+      // 星舰的运行起点在 EI，大厅只把模型摆到 Starbase 台面。
+      derived = {
+        ...derived, targetEnuFrame: undefined, heatFlux: 0, altitude: STARBASE_SITES.mount.elevation,
+        pitch: Math.PI / 2, yaw: 0, roll: 0, enuVelocity: { x: 0, y: 0, z: 0 },
+        enuPosition: { ...threeToEnuVector3(particleContext.launchPad), z: particleContext.launchPad.y + TOWER.mountTopHeight },
+      }
+    }
     setSunShadowForAltitude(sceneContext.sun, derived.altitude)
     const dt = lastT === null ? 0 : Math.max(0, state.t - lastT)
     lastT = state.t
@@ -280,8 +290,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     world.update(state.t)
     clouds.update(state.t)
 
-    const position = enuToThreeVector3(derived.enuPosition)
-    trail.recordSample(position, state.phase)
+    if (!showcase) trail.recordSample(enuToThreeVector3(derived.enuPosition), state.phase)
 
     particleContext.phase = state.phase
     particleContext.dt = countdownRemainingS === undefined ? dt : Math.min(effectsDt, TIMING.maxFrameTime)
@@ -309,7 +318,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
 
     cameraTarget.position = rocket.getBodyPosition()
     cameraTarget.quaternion = rocket.getBodyQuaternion()
-    if (cameraRig.getMode() === 'SHOWCASE') {
+    if (showcase) {
       const span = SHOWCASE_SPANS[setup.vehicle]
       cameraTarget.showcaseSpanM = span
       cameraTarget.showcaseCenter = showcaseCenter.set(0, span / 2, 0)
@@ -339,7 +348,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   }
 
   function transitionFromShowcaseTo(mode: CameraMode): void {
-    if (mode !== 'SHOWCASE') cameraRig.startLaunchTransition()
+    if (mode !== 'SHOWCASE') cameraRig.startLaunchTransition(0.9, setup.vehicle === 'STARSHIP' ? world.earthCenterY : undefined)
     setCameraMode(mode)
   }
 
@@ -357,7 +366,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     particles.reset()
     lastT = null
     lastEffectsTimeS = null
-    cameraRig.resetTracking()
+    if (cameraRig.getMode() !== 'SHOWCASE') cameraRig.resetTracking()
   }
 
   /** 箭型变了：箭体模型与挂在它挂点上的尾焰整体换掉。 */
@@ -448,6 +457,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     setCameraMode,
     transitionFromShowcaseTo,
     setShowcaseParallax(nx, ny) { cameraRig.setShowcaseParallax(nx, ny) },
+    setReducedMotion(reduced) { cameraRig.setReducedMotion(reduced) },
     setCameraShakeEnabled(enabled) { cameraRig.setShakeEnabled(enabled) },
     setQuality(quality) {
       sceneContext.setQuality(quality)

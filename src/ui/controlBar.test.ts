@@ -13,20 +13,12 @@ import { createControlBar, STEP_SECONDS, type ControlBarStatus } from './control
 function makeCallbacks(): UiCallbacks {
   return {
     onConfigChange: vi.fn(),
-    onMissionChange: vi.fn(),
     onReset: vi.fn(),
     onTogglePause: vi.fn(),
     onStep: vi.fn(),
     onCameraChange: vi.fn(),
     onNightModeChange: vi.fn(),
     onExportRun: vi.fn(),
-    onSolveDroneShipPlacement: vi.fn(() => ({
-      site: { name: 'ASOG', latitude: 28.263, longitude: -73.468, elevation: 0 },
-      residual: 33,
-      iterations: 3,
-      converged: true,
-      stalled: false,
-    })),
   }
 }
 

@@ -602,10 +602,12 @@ export class CameraRig {
   private showcaseElevationTarget = SHOWCASE_ELEVATION
   private readonly parallax = new THREE.Vector2()
   private readonly parallaxTarget = new THREE.Vector2()
+  private reducedMotion = false
 
   private readonly transitionFromPosition = new THREE.Vector3()
   private readonly transitionFromQuaternion = new THREE.Quaternion()
   private readonly transitionToQuaternion = new THREE.Quaternion()
+  private transitionGlobeCenterY: number | undefined
   private transitionFromFov = SHOWCASE_FOV
   private transitionFromNear = NEAR_DEFAULT
   private transitionElapsedS = 0
@@ -696,12 +698,6 @@ export class CameraRig {
   }
 
   private readonly onPointerMove = (event: PointerEvent): void => {
-    if (this.dragPointerId === null) {
-      if (this.mode === 'SHOWCASE' && event.pointerType !== 'touch') {
-        this.setShowcaseParallax(2 * event.offsetX / this.fullViewport.width - 1, 2 * event.offsetY / this.fullViewport.height - 1)
-      }
-      return
-    }
     if (event.pointerId !== this.dragPointerId) return
     const dx = event.clientX - this.lastPointerX
     const dy = event.clientY - this.lastPointerY
@@ -836,12 +832,22 @@ export class CameraRig {
   }
 
   setShowcaseParallax(nx: number, ny: number): void {
+    if (this.reducedMotion) return
     this.parallaxTarget.set(THREE.MathUtils.clamp(nx, -1, 1), THREE.MathUtils.clamp(ny, -1, 1))
   }
 
+  setReducedMotion(reduced: boolean): void {
+    this.reducedMotion = reduced
+    if (!reduced) return
+    this.parallax.set(0, 0)
+    this.parallaxTarget.set(0, 0)
+    this.transitionDurationS = 0
+    this.shakeStrength = 0
+  }
+
   /** 先保存当前展示镜头，再用 setMode 选择过渡目标。 */
-  startLaunchTransition(durationS = 0.9): void {
-    if (this.mode !== 'SHOWCASE' || !this.showcaseReady || !(durationS > 0)) return
+  startLaunchTransition(durationS = 0.9, globeCenterY?: number): void {
+    if (this.reducedMotion || this.mode !== 'SHOWCASE' || !this.showcaseReady || !(durationS > 0)) return
     this.transitionFromPosition.copy(this.showcaseCamera.position)
     this.transitionFromQuaternion.copy(this.showcaseCamera.quaternion)
     this.transitionFromFov = this.showcaseCamera.fov
@@ -853,6 +859,7 @@ export class CameraRig {
     this.transitionElapsedS = 0
     this.transitionDurationS = durationS
     this.transitionYaw = 0
+    this.transitionGlobeCenterY = globeCenterY
   }
 
   setShakeEnabled(enabled: boolean): void {
@@ -941,7 +948,7 @@ export class CameraRig {
   }
 
   private updateShowcase(dt: number, target: CameraTarget): void {
-    const drift = this.dragPointerId === null ? SHOWCASE_YAW_RATE * dt : 0
+    const drift = !this.reducedMotion && this.dragPointerId === null ? SHOWCASE_YAW_RATE * dt : 0
     this.showcaseAzimuthTarget += drift
     this.showcaseAzimuth = dampAngleShortestPath(this.showcaseAzimuth + drift, this.showcaseAzimuthTarget, dt, SHOWCASE_DAMPING_TAU)
     this.showcaseElevation = expDamp(this.showcaseElevation, this.showcaseElevationTarget, dt, SHOWCASE_DAMPING_TAU)
@@ -949,7 +956,10 @@ export class CameraRig {
 
     const camera = this.showcaseCamera
     const center = target.showcaseCenter ?? target.position
-    const distance = (target.showcaseSpanM ?? 70) * 1.7 * Math.max(1, 0.85 / camera.aspect)
+    // 窄屏在画面下半部停靠整备面板，展示箭体取景随之上移、缩小。
+    const narrow = this.fullViewport.width <= 820
+    const frameScale = narrow ? Math.max(this.fullViewport.height <= 600 ? 3.5 : 2.7, 1.15 / camera.aspect) : Math.max(1, 0.85 / camera.aspect)
+    const distance = (target.showcaseSpanM ?? 70) * 1.7 * frameScale
     const azimuth = this.showcaseAzimuth + this.parallax.x * 0.05
     const elevation = this.showcaseElevation - this.parallax.y * 0.035
     const horizontal = distance * Math.cos(elevation)
@@ -959,8 +969,11 @@ export class CameraRig {
 
     // 向镜头右侧移瞄准点，给发射准备区留出画面空间。
     const right = this.scratchSide.crossVectors(WORLD_UP, offset).normalize()
-    const shift = 0.28 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect
-    camera.lookAt(this.scratchForward.copy(center).addScaledVector(right, shift))
+    const halfHeight = distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
+    const aim = this.scratchForward.copy(center)
+    if (narrow) aim.y -= halfHeight * 0.46
+    else aim.addScaledVector(right, 0.28 * halfHeight * camera.aspect)
+    camera.lookAt(aim)
     updateNear(camera, distance)
     this.showcaseReady = true
   }
@@ -978,7 +991,7 @@ export class CameraRig {
 
   /** 每帧更新所有相机的姿态跟随，dt 单位秒。 */
   update(dt: number, target: CameraTarget): void {
-    const launchThrust = this.shakeEnabled ? target.launchThrust ?? 0 : 0
+    const launchThrust = this.shakeEnabled && !this.reducedMotion ? target.launchThrust ?? 0 : 0
     this.shakeStrength = expDamp(this.shakeStrength, THREE.MathUtils.clamp((launchThrust - 0.45) / 0.55, 0, 1), dt, 0.12)
     this.shakeTimeS += dt
 
@@ -1117,21 +1130,33 @@ export class CameraRig {
       const progress = this.transitionElapsedS / this.transitionDurationS
       const t = progress * progress * (3 - 2 * progress)
       const camera = this.transitionCamera
-      // 围绕箭体插值方位与距离。两机位位于对侧时，直线插值会让镜头冲向箭身。
-      const from = this.scratchOffset.subVectors(this.transitionFromPosition, target.position)
-      const to = this.scratchForward.subVectors(destination.position, target.position)
-      const fromAzimuth = Math.atan2(from.x, from.z)
-      const yawDelta = Math.atan2(to.x, to.z) - fromAzimuth - this.transitionYaw
-      this.transitionYaw += Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta))
-      const azimuth = fromAzimuth + this.transitionYaw * t
-      const radius = THREE.MathUtils.lerp(Math.hypot(from.x, from.z), Math.hypot(to.x, to.z), t)
-      camera.position.set(Math.sin(azimuth) * radius, THREE.MathUtils.lerp(from.y, to.y, t), Math.cos(azimuth) * radius)
-        .add(target.position)
+      if (this.transitionGlobeCenterY !== undefined) {
+        // 星舰由塔旁切到 EI，沿地球外侧抬升转场，避免横穿地表。
+        const center = this.scratchSide.set(0, this.transitionGlobeCenterY, 0)
+        const from = this.scratchOffset.subVectors(this.transitionFromPosition, center)
+        const to = this.scratchForward.subVectors(destination.position, center)
+        const sweep = t * (1 - t)
+        const radius = THREE.MathUtils.lerp(from.length(), to.length(), t) + this.transitionFromPosition.distanceTo(destination.position) * sweep
+        camera.position.copy(from.normalize()).lerp(to.normalize(), t).setLength(radius).add(center)
+        camera.lookAt(center)
+        this.transitionToQuaternion.copy(this.transitionFromQuaternion).slerp(destination.quaternion, t)
+        camera.quaternion.slerp(this.transitionToQuaternion, 1 - 4 * sweep)
+      } else {
+        // 围绕箭体插值方位与距离，保留拖到对侧时的避让。
+        const from = this.scratchOffset.subVectors(this.transitionFromPosition, target.position)
+        const to = this.scratchForward.subVectors(destination.position, target.position)
+        const fromAzimuth = Math.atan2(from.x, from.z)
+        const yawDelta = Math.atan2(to.x, to.z) - fromAzimuth - this.transitionYaw
+        this.transitionYaw += Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta))
+        const azimuth = fromAzimuth + this.transitionYaw * t
+        const radius = THREE.MathUtils.lerp(Math.hypot(from.x, from.z), Math.hypot(to.x, to.z), t)
+        camera.position.set(Math.sin(azimuth) * radius, THREE.MathUtils.lerp(from.y, to.y, t), Math.cos(azimuth) * radius)
+          .add(target.position)
+        this.transitionToQuaternion.setFromAxisAngle(WORLD_UP, this.transitionYaw * (t - 1)).multiply(destination.quaternion)
+        camera.quaternion.setFromAxisAngle(WORLD_UP, this.transitionYaw * t).multiply(this.transitionFromQuaternion)
+          .slerp(this.transitionToQuaternion, t)
+      }
       this.keepAboveSurface(camera.position)
-      // 两端的瞄准朝向随绕飞角度同步旋转，再插值镜头自身的俯仰和构图。
-      this.transitionToQuaternion.setFromAxisAngle(WORLD_UP, this.transitionYaw * (t - 1)).multiply(destination.quaternion)
-      camera.quaternion.setFromAxisAngle(WORLD_UP, this.transitionYaw * t).multiply(this.transitionFromQuaternion)
-        .slerp(this.transitionToQuaternion, t)
       camera.fov = THREE.MathUtils.lerp(this.transitionFromFov, destination.fov, t)
       camera.near = THREE.MathUtils.lerp(this.transitionFromNear, destination.near, t)
       camera.updateProjectionMatrix()

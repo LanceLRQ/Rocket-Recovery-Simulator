@@ -4,14 +4,14 @@
  * 抽屉本身不产生新的展示逻辑——三个 Tab 分别原样承载别的模块已经测试过的实现：
  * 图表（charts.ts）+ 决策日志（decisionLog.ts）、遥测/姿态/发动机三面板
  * （panels.ts，姿态与节流的刻度标尺已由 panels.ts 内部接到 gauges.ts）、
- * 参数编辑器（paramEditor.ts，含驳船布放解算按钮）。本文件只做两件事：
+ * 画面设置（paramEditor.ts）。本文件只做两件事：
  * 把这些模块的 DOM 挂进对应 Tab，以及在 update() 里把快照转发给它们。
  *
  * Tab 切换是纯 CSS 显隐（`ui-drawer__pane--active`），各 Tab 的 DOM 全程都在，
  * 不会重建——重建会打断 charts 的 canvas 与决策日志的滚动位置。
  */
 
-import type { MissionId, SimConfig } from '@/types'
+import type { SimConfig } from '@/types'
 import type { CameraMode } from '@/render'
 import type { UiCallbacks, UiSnapshot } from './index'
 import { vehicleSpec } from '@/vehicle/spec'
@@ -20,7 +20,8 @@ import { createDecisionLogPanel } from './decisionLog'
 import { EXPORT_DEFS } from './decisionLogModal'
 import { createEngineDiagramPanel } from './engineDiagram'
 import { createMonteCarloPanel } from './monteCarloPanel'
-import { createParamEditorPanel } from './paramEditor'
+import { createViewSettings } from './paramEditor'
+import type { ViewPreferences } from './homeLobby'
 import { createAttitudePanel, createEnginePanel, createTelemetryPanel } from './panels'
 import './drawer.css'
 
@@ -42,15 +43,15 @@ export interface DrawerPanel {
   setOpen(open: boolean): void
   openMonteCarlo(): void
   applyConfig(config: SimConfig): void
+  setPreferences(preferences: ViewPreferences): void
   /**
    * 广播层的机位按键组改了机位时，同步设置 Tab 里那个下拉的显示值。
    *
-   * 参数编辑器实例由本模块创建并持有，外部拿不到引用；不透传这一层，调用方
+   * 画面设置实例由本模块创建并持有，外部拿不到引用；不透传这一层，调用方
    * 就只能按类名 `querySelector` 去摸那个 DOM 节点，等于把内部结构变成隐式契约。
    * 透传只改显示值、不派发 change 事件——否则会和按键组互相触发，绕成回环。
    */
   setCameraMode(mode: CameraMode): void
-  selectMission(mission: MissionId): void
   dispose(): void
 }
 
@@ -159,10 +160,10 @@ export function createDrawer(
   // DOM），不能每帧都调——否则 60 fps 下的重建违背"update() 不重建 DOM"的铁律。
   let lastThrottleLimitPct: number | null = null
 
-  // ---- 03 设置：原样承载参数编辑器（含驳船布放解算按钮） ----
+  // ---- 03 设置：飞行参数已在大厅锁定，此处只控制画面 ----
   const settingsPane = paneEls.get('settings')!
-  const paramEditorPanel = createParamEditorPanel(initialConfig, callbacks)
-  settingsPane.appendChild(paramEditorPanel.element)
+  const viewSettings = createViewSettings(initialConfig.vehicle, callbacks)
+  settingsPane.appendChild(viewSettings.element)
 
   const monteCarloPanel = createMonteCarloPanel(initialConfig.vehicle, callbacks.monteCarlo)
   paneEls.get('monteCarlo')!.append(monteCarloPanel.element)
@@ -194,9 +195,6 @@ export function createDrawer(
         }
         break
       }
-      case 'settings':
-        paramEditorPanel.setTimeScale(snapshot.config.timeScale)
-        break
       case 'monteCarlo':
         monteCarloPanel.setVehicle(snapshot.config.vehicle)
         break
@@ -229,14 +227,11 @@ export function createDrawer(
       tabButtons.get('monteCarlo')!.focus({ preventScroll: true })
     },
     applyConfig(next) {
-      paramEditorPanel.applyConfig(next)
+      viewSettings.setVehicle(next.vehicle)
       monteCarloPanel.setVehicle(next.vehicle)
     },
-    setCameraMode: paramEditorPanel.setCameraMode,
-    selectMission(mission) {
-      if (latestSnapshot) paramEditorPanel.setTimeScale(latestSnapshot.config.timeScale)
-      paramEditorPanel.selectMission(mission)
-    },
+    setCameraMode: viewSettings.setCameraMode,
+    setPreferences: viewSettings.setPreferences,
     dispose,
   }
 }

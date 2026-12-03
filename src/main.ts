@@ -1,18 +1,11 @@
-/**
- * 入口装配点。
- *
- * 这里是唯一同时持有 Simulation / Renderer / Ui 三者的地方，职责只有两件：
- * 把用户操作路由到仿真，把仿真结果分发给渲染与界面。**不含任何算法逻辑**——
- * 一旦这里出现物理或制导的计算，就说明某层的职责漏了。
- *
- * 渲染帧率与物理步长的解耦发生在 Simulation.advance 内部（固定 5 ms 累加器），
- * 本文件只负责把墙钟增量交给它，不关心它推进了多少步。
- */
-
+/** 装配层管理任务草稿、视图与飞行播放，并把仿真快照交给 UI 和渲染器。 */
+import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
+import { readViewLocation, viewHash, type AppView } from '@/app/viewState'
 import { createSimulation } from '@/sim/simulation'
 import { AlarmClock } from '@/sim/alarmClock'
 import { LaunchCountdown } from '@/sim/launchCountdown'
 import { WorkerClient } from '@/sim/workerClient'
+import type { WorkerResult } from '@/sim/workerTasks'
 import { buildMonteCarloCsv, buildMonteCarloJson, monteCarloRunConfig } from '@/sim/monteCarlo'
 import {
   buildDecisionsCsv,
@@ -22,92 +15,160 @@ import {
   type RunExportInput,
 } from '@/sim/exportRun'
 import { triggerDownload } from '@/ui/download'
-import { createRenderer } from '@/render'
-import type { CameraMode, Renderer } from '@/render'
+import { createRenderer, type CameraMode, type Renderer, type RenderQuality } from '@/render'
 import { createUi } from '@/ui'
 import { STEP_SECONDS } from '@/ui/controlBar'
-import { defaultSimConfig } from '@/vehicle/falcon9'
-import { missionOf } from '@/vehicle/missions'
-import type { SimConfig, Vec3 } from '@/types'
+import type { LobbySolver } from '@/ui/homeLobby'
+import { missionConfig, missionOf } from '@/vehicle/missions'
+import type { MissionId, SimConfig, Vec3 } from '@/types'
 
 const app = document.querySelector<HTMLDivElement>('#app')
 if (!app) throw new Error('缺少挂载点 #app')
 
-// 装配层跟一份配置镜像：Simulation 内部也有一份（updateConfig 打补丁进去），
-// 但驳船布放解算需要"当前完整配置"作为输入，所以这里必须同步维护。
-let config: SimConfig = defaultSimConfig()
+const initialLocation = readViewLocation(location.hash)
+let view: AppView = 'HOME'
+let config = missionConfig(initialLocation.mission)
+const drafts = new Map<MissionId, SimConfig>([[initialLocation.mission, config]])
 const simulation = createSimulation(config)
+simulation.setPaused(true)
 const alarmClock = new AlarmClock()
 alarmClock.presetAlarmsForMission(missionOf(config))
 let countdown = new LaunchCountdown(config.vehicle)
 const workerClient = new WorkerClient()
 let solveRequestId: number | undefined
+let batchRequestId: number | undefined
+let renderer: Renderer
+let lastFrameMs: number | null = null
+let lastPredictedPath: readonly Vec3[] | undefined
+const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
 
-// 页面加载后不自动起跑，等用户在控制栏按"开始"。
-//
-// 这个策略放在装配层而不是 Simulation 内部：仿真层的 paused 默认值是"构造出来
-// 就能推进"，测试与整定驱动器都依赖这一点；"要不要自动播放"是界面的事，不该
-// 反过来改变仿真层的默认语义。
-simulation.setPaused(true)
+function writeHash(replace = false): void {
+  const hash = viewHash(view, missionOf(config))
+  if (location.hash === hash) return
+  if (replace) history.replaceState(null, '', hash)
+  else history.pushState(null, '', hash)
+}
 
-// renderer 需要 UI 布局出来的视口容器，而 UI 的回调又需要操作 renderer，
-// 两者互为前置。用延迟绑定打破：回调触发时 renderer 必定已完成构造。
-let renderer: Renderer | null = null
-let flightCameraMode: CameraMode = 'CHASE'
+function cancelPlacement(): void {
+  if (solveRequestId === undefined) return
+  workerClient.cancel(solveRequestId)
+  solveRequestId = undefined
+  ui.setSolveStatus(null)
+}
+
+function cancelBatch(): void {
+  if (batchRequestId === undefined) return
+  workerClient.cancel(batchRequestId)
+  batchRequestId = undefined
+}
 
 function resetPlayback(): void {
   simulation.setPaused(true)
   countdown.reset()
   alarmClock.resetTriggered()
-  renderer?.resetTrajectory()
-  renderer?.setCameraMode('SHOWCASE')
+  lastFrameMs = null
+  lastPredictedPath = undefined
+  renderer.resetTrajectory()
 }
 
-function resetMission(next: SimConfig): void {
-  if (solveRequestId !== undefined) workerClient.cancel(solveRequestId)
+function resetRun(next: SimConfig): void {
   simulation.reset(next)
   config = simulation.config
   countdown = new LaunchCountdown(config.vehicle)
   alarmClock.presetAlarmsForMission(missionOf(config))
   resetPlayback()
-  renderer?.applyConfig(config)
+  renderer.applyConfig(config)
+  ui.applyConfig(config, missionLobbyModel(config))
+}
+
+function updateDraft(next: SimConfig): void {
+  resetRun(next)
+  drafts.set(missionOf(config), config)
+}
+
+function enterHome(mission: MissionId): void {
+  cancelPlacement()
+  cancelBatch()
+  view = 'HOME'
+  updateDraft(drafts.get(mission) ?? missionConfig(mission))
+  renderer.setCameraMode('SHOWCASE')
+  ui.setView(view)
+}
+
+function enterSimulation(launch: boolean, cinematic: boolean): void {
+  cancelPlacement()
+  view = 'SIMULATION'
+  const mode = MISSION_MODULES[config.vehicle].defaultCamera
+  if (cinematic && !reducedMotion?.matches) renderer.transitionFromShowcaseTo(mode)
+  else renderer.setCameraMode(mode)
+  ui.setCameraMode(mode)
+  ui.setView(view)
+  if (launch) startCountdown()
+}
+
+function startCountdown(): void {
+  lastFrameMs = null
+  countdown.start()
+}
+
+function placementDistance(m: number): string {
+  return m < 1000 ? `${m.toFixed(1)} m` : `${(m / 1000).toFixed(1)} km`
+}
+
+async function runPlacement<T extends LobbySolver>(action: T, apply: (result: WorkerResult<T>) => void): Promise<void> {
+  if (view !== 'HOME' || solveRequestId !== undefined) return
+  ui.setSolveStatus({ busy: true, message: '解算中…' })
+  const job = workerClient.request(action, config, (iteration, residual) => {
+    ui.setSolveStatus({ busy: true, message: `第 ${iteration} 次迭代 · 残差 ${placementDistance(residual)}` })
+  })
+  solveRequestId = job.requestId
+  try {
+    const result = await job.promise
+    if (solveRequestId !== job.requestId) return
+    solveRequestId = undefined
+    apply(result)
+  } catch (error) {
+    if (solveRequestId !== job.requestId) return
+    solveRequestId = undefined
+    ui.setSolveStatus({ busy: false, message: error instanceof Error ? error.message : '解算失败' })
+  }
+}
+
+function solvePlacement(action: LobbySolver): void {
+  if (action === 'solveDroneShipSite') {
+    void runPlacement(action, result => {
+      updateDraft({ ...config, droneShipSite: result.site })
+      const coordinates = `${result.site.latitude.toFixed(3)}°, ${result.site.longitude.toFixed(3)}°`
+      const state = result.converged ? '已收敛' : result.stalled ? '已达残差地板' : '未收敛，已应用最优位置'
+      ui.setSolveStatus({ busy: false, message: `${coordinates} · ${state} ${placementDistance(result.residual)}` })
+    })
+  } else {
+    void runPlacement(action, result => {
+      updateDraft({ ...config, entryInterface: result.entryInterface })
+      const state = result.converged ? '已收敛' : result.stalled ? '停滞，已应用最优解' : '达到迭代上限，已应用最优解'
+      ui.setSolveStatus({
+        busy: false,
+        message: `${state} · 残差 ${placementDistance(result.residual)} · ${(result.elapsedMs / 1000).toFixed(1)} s`,
+      })
+    })
+  }
 }
 
 const ui = createUi(app, config, {
-  onConfigChange(patch) {
-    const previousRecoveryMode = config.recoveryMode
-    simulation.updateConfig(patch)
-    config = simulation.config
-    // recoveryMode 变更会让 Simulation 自行重置，历史轨迹随之失效
-    if (config.recoveryMode !== previousRecoveryMode) {
-      alarmClock.presetAlarmsForMission(missionOf(config))
-      resetPlayback()
-      // 布景必须跟着重建——否则切到 ASDS 后画面仍是构造时那份 RTLS 布景
-      // （陆地色块/LC-39A 建筑群/RTLS 着陆坪），见 Renderer.applyConfig 注释。
-      renderer?.applyConfig(config)
-    }
+  onNightModeChange(night: boolean) { renderer.setNightMode(night) },
+  onRenderQualityChange(quality: RenderQuality) { renderer.setQuality(quality) },
+  onConfigChange({ timeScale }) {
+    if (view === 'SIMULATION' && timeScale !== undefined) simulation.updateConfig({ timeScale })
   },
-  onMissionChange: resetMission,
-  async onSolveDroneShipPlacement() {
-    const startedWith = config
-    const job = workerClient.request('solveDroneShipSite', startedWith)
-    solveRequestId = job.requestId
-    const result = await job.promise
-    if (config !== startedWith) throw new Error('参数已改变，请按当前参数重新解算')
-    // 即使没收敛也把当前最好的位置应用下去并如实回传：面板会显示残差，让用户
-    // 看到"解到哪一步"，而不是悄悄退回固定默认值假装成功。
-    config = { ...config, droneShipSite: result.site }
-    simulation.updateConfig({ droneShipSite: result.site })
-    renderer?.resetTrajectory()
-    // 驳船站点变了，布景（海面/驳船位置）与 PAD 机位锚点都要跟着重算，
-    // 否则解算完还是看着旧位置的驳船。
-    renderer?.applyConfig(config)
-    return result
+  onReturnHome() {
+    enterHome(missionOf(config))
+    writeHash()
   },
-  onSolveEntryInterface(config, onProgress) {
-    const job = workerClient.request('solveEntryInterface', config, onProgress)
-    solveRequestId = job.requestId
-    return job.promise
+  onSkipCountdown() {
+    if (countdown.status !== 'running') return
+    countdown.skip()
+    lastFrameMs = null
+    simulation.setPaused(false)
   },
   onReset() {
     simulation.reset()
@@ -116,36 +177,22 @@ const ui = createUi(app, config, {
   onTogglePause() {
     if (countdown.status === 'running') {
       countdown.cancel()
-      renderer?.resetTrajectory()
-      renderer?.setCameraMode('SHOWCASE')
+      renderer.resetTrajectory()
     } else if (countdown.status === 'idle') {
-      countdown.start()
-      renderer?.transitionFromShowcaseTo(flightCameraMode)
+      startCountdown()
     } else {
       simulation.setPaused(!simulation.paused)
     }
   },
   onStep() {
     if (!simulation.paused || countdown.status === 'running') return
-    if (countdown.status === 'idle') {
-      countdown.skip()
-      renderer?.transitionFromShowcaseTo(flightCameraMode)
-    }
+    if (countdown.status === 'idle') countdown.skip()
     simulation.stepBy(STEP_SECONDS)
   },
-  onCameraChange(mode) {
-    if (mode !== 'SHOWCASE') flightCameraMode = mode
-    renderer?.transitionFromShowcaseTo(mode)
-  },
-  onNightModeChange(night) {
-    renderer?.setNightMode(night)
-  },
-  onRenderQualityChange(quality) {
-    renderer?.setQuality(quality)
+  onCameraChange(mode: CameraMode) {
+    renderer.setCameraMode(mode)
   },
   onExportRun(kind) {
-    // 配置读 simulation.config 而不是本文件那份镜像：Simulation 可能对入参限幅
-    // 或自行重置，导出的应当是"当时真正在跑的那份配置"。
     const input: RunExportInput = {
       view: simulation.telemetry,
       config: simulation.config,
@@ -153,11 +200,6 @@ const ui = createUi(app, config, {
       exportedAt: new Date().toISOString(),
     }
     const base = buildExportBaseName(input)
-    // CSV 不加 UTF-8 BOM：加了 Excel 能直接双击打开、中文不乱码，代价是首列列名
-    // 前会多出一个 U+FEFF 零宽字符，pandas/csv 等标准解析器于是把第一列的列名
-    // 读成「零宽字符 + t」而不是 t（除非显式指定 encoding='utf-8-sig'）。这份
-    // 数据的主要去向是脚本分析，所以选不带 BOM；Excel 侧用「数据→从文本导入」
-    // 指定 UTF-8 即可。
     switch (kind) {
       case 'json':
         triggerDownload(`${base}.json`, 'application/json;charset=utf-8', buildRunExportJson(input))
@@ -173,69 +215,132 @@ const ui = createUi(app, config, {
   monteCarlo: {
     run(settings, onProgress) {
       const request = { ...settings, baseConfig: structuredClone(simulation.config) }
-      return { ...workerClient.request('runMonteCarlo', request, onProgress), request }
+      const job = workerClient.request('runMonteCarlo', request, onProgress)
+      batchRequestId = job.requestId
+      const promise = job.promise.finally(() => {
+        if (batchRequestId === job.requestId) batchRequestId = undefined
+      })
+      return { ...job, promise, request }
     },
     cancel(requestId) {
       workerClient.cancel(requestId)
     },
     load(baseConfig, run) {
-      const next = monteCarloRunConfig(baseConfig, run)
-      resetMission(next)
-      ui.applyConfig(next)
+      resetRun(monteCarloRunConfig(baseConfig, run))
+      enterSimulation(true, false)
+      writeHash()
     },
     export(format, result) {
       const { baseConfig, seed } = result.meta
       const name = `monte-carlo-${missionOf(baseConfig)}-${seed}`
       if (format === 'csv') triggerDownload(`${name}.csv`, 'text/csv;charset=utf-8', buildMonteCarloCsv(result))
-      else triggerDownload(`${name}.json`, 'application/json;charset=utf-8', buildMonteCarloJson(result))
+      else triggerDownload(`${name}.json`, 'text/csv;charset=utf-8', buildMonteCarloJson(result))
+    },
+  },
+}, {
+  vehicles: Object.values(MISSION_MODULES),
+  model: missionLobbyModel(config),
+  callbacks: {
+    onMissionChange(mission) {
+      if (mission === missionOf(config)) return
+      cancelPlacement()
+      updateDraft(drafts.get(mission) ?? missionConfig(mission))
+      writeHash()
+    },
+    onConfigChange(patch) {
+      cancelPlacement()
+      ui.setSolveStatus(null)
+      updateDraft({ ...config, ...patch })
+    },
+    onRestoreDefaults() {
+      cancelPlacement()
+      ui.setSolveStatus(null)
+      updateDraft(missionConfig(missionOf(config)))
+    },
+    onLaunch() {
+      enterSimulation(true, true)
+      writeHash()
+    },
+    onMonteCarlo() {
+      enterSimulation(false, true)
+      writeHash()
+      ui.openMonteCarlo()
+    },
+    onSolve: solvePlacement,
+    onCameraShakeChange(enabled) {
+      renderer.setCameraShakeEnabled(enabled)
     },
   },
 })
 
 renderer = createRenderer(ui.viewportElement, config)
 renderer.setCameraMode('SHOWCASE')
+renderer.setReducedMotion(reducedMotion?.matches ?? false)
+if (initialLocation.view === 'SIMULATION') enterSimulation(false, false)
+writeHash(true)
 
-window.addEventListener('resize', () => renderer?.resize())
+window.addEventListener('hashchange', () => {
+  const route = readViewLocation(location.hash)
+  if (route.view === view && route.mission === missionOf(config)) {
+    writeHash(true)
+    return
+  }
+  if (route.view === 'HOME') {
+    enterHome(route.mission)
+  } else {
+    cancelBatch()
+    resetRun(drafts.get(route.mission) ?? missionConfig(route.mission))
+    enterSimulation(false, false)
+  }
+  writeHash(true)
+})
+window.addEventListener('resize', () => renderer.resize())
+reducedMotion?.addEventListener('change', event => renderer.setReducedMotion(event.matches))
 
-let lastFrameMs: number | null = null
-let lastPredictedPath: readonly Vec3[] | undefined
+ui.viewportElement.addEventListener('pointermove', event => {
+  if (view !== 'HOME' || reducedMotion?.matches || event.pointerType === 'touch' || event.buttons !== 0) return
+  const rect = ui.viewportElement.getBoundingClientRect()
+  if (rect.width === 0 || rect.height === 0) return
+  renderer.setShowcaseParallax(2 * (event.clientX - rect.left) / rect.width - 1, 2 * (event.clientY - rect.top) / rect.height - 1)
+})
+ui.viewportElement.addEventListener('pointerleave', () => {
+  if (view === 'HOME') renderer.setShowcaseParallax(0, 0)
+})
+
 const FPS_WINDOW_MS = 500
 const frameTimes: number[] = []
 let lastFpsUpdateMs: number | undefined
 
 function frame(nowMs: number): void {
-  // 首帧没有上一帧可参照，按零增量处理，避免把页面加载耗时当成仿真时间推进
   const wallDt = lastFrameMs === null ? 0 : (nowMs - lastFrameMs) / 1000
   lastFrameMs = nowMs
 
   let countdownRemainingS: number | undefined
-  if (countdown.status === 'running') {
-    countdown.update(wallDt)
-    countdownRemainingS = countdown.remainingS
-    if (countdownRemainingS === 0) simulation.setPaused(false)
-  } else {
-    const prevTimeS = simulation.state.t
-    if (simulation.advance(wallDt) > 0 && alarmClock.checkAlarmTrigger(prevTimeS, simulation.state.t, simulation.config.timeScale)) {
-      simulation.updateConfig({ timeScale: 1 })
-      config = simulation.config
+  if (view === 'SIMULATION') {
+    if (countdown.status === 'running') {
+      countdown.update(wallDt)
+      countdownRemainingS = countdown.remainingS
+      if (countdownRemainingS === 0) simulation.setPaused(false)
+    } else {
+      const prevTimeS = simulation.state.t
+      if (simulation.advance(wallDt) > 0 && alarmClock.checkAlarmTrigger(prevTimeS, simulation.state.t, simulation.config.timeScale)) {
+        simulation.updateConfig({ timeScale: 1 })
+      }
     }
-  }
-  const { state, derived, actuator, command, telemetry, outcome, stopReason, paused, config: activeConfig } = simulation
-  const renderedActuator = countdown.applyToActuator(actuator, state.t)
-
-  if (renderer) {
     const predictedPath = simulation.predictedPathEnu()
     if (predictedPath !== lastPredictedPath) {
       renderer.setPredictedPath(predictedPath)
       lastPredictedPath = predictedPath
     }
-    renderer.update(state, derived, renderedActuator, countdownRemainingS)
-    const mechanism = simulation.catchMechanism
-    if (mechanism) renderer.setCatchMechanism(mechanism)
-    const impactError = command.debug.impactPointError
+    const impactError = simulation.command.debug.impactPointError
     renderer.setImpactError(Number.isFinite(impactError) ? impactError : null)
   }
 
+  const { state, derived, actuator, command, telemetry, outcome, stopReason, paused, config: activeConfig } = simulation
+  const renderedActuator = countdown.applyToActuator(actuator, state.t)
+  renderer.update(state, derived, renderedActuator, countdownRemainingS)
+  const mechanism = simulation.catchMechanism
+  if (mechanism) renderer.setCatchMechanism(mechanism)
   ui.update({
     state, derived, command, telemetry, outcome, stopReason, paused, countdownRemainingS,
     actuator: countdownRemainingS === undefined ? actuator : renderedActuator,
@@ -251,7 +356,6 @@ function frame(nowMs: number): void {
     ui.setFps(Math.round(fps))
     lastFpsUpdateMs = nowMs
   }
-
   requestAnimationFrame(frame)
 }
 

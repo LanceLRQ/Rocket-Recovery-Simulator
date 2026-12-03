@@ -14,7 +14,6 @@ import type {
   DerivedState,
   FlightOutcome,
   GuidanceCommand,
-  MissionId,
   Phase,
   SimConfig,
   VehicleState,
@@ -23,9 +22,6 @@ import { PHASES } from '@/types'
 import type { CameraMode, RenderQuality } from '@/render'
 import type { TelemetryView } from '@/sim/telemetry'
 import type { StopReason } from '@/sim/simulation'
-import type { DroneShipPlacementResult } from '@/sim/droneShipPlacement'
-import type { EntryPlacementOptions, EntryPlacementResult } from '@/sim/entryInterfacePlacement'
-import { missionOf } from '@/vehicle/missions'
 import { createStatusBar } from './panels'
 import { createControlBar } from './controlBar'
 import { createEventArc } from './eventArc'
@@ -36,7 +32,7 @@ import type { MonteCarloCallbacks } from './monteCarloPanel'
 import { createBackdrop } from './backdrop'
 import { createCameraBar } from './cameraBar'
 import { createDecisionLogModal, EXPORT_DEFS, type ExportKind } from './decisionLogModal'
-import { MISSION_OPTIONS } from './paramEditor'
+import { createHomeLobby, type HomeLobbyModel, type HomeLobbyOptions, type SolveStatus, type ViewPreferences } from './homeLobby'
 // 字体走本地包而非 Google Fonts CDN——离线可用，也不给页面加一次跨域请求。
 // 只导入用到的字重：Barlow Semi Condensed 400/500/600/700（正文/中标/粗标/顶栏），
 // JetBrains Mono 400/500（数值/单位）。
@@ -71,13 +67,10 @@ export interface UiSnapshot {
 
 /** 用户操作回调。装配层（main.ts）实现，转发到 Simulation / Renderer。 */
 export interface UiCallbacks {
-  /** 参数编辑器改动。增益与倍速即时生效，recoveryMode 由 Simulation 自行触发重置 */
+  /** 播放倍速即时生效。任务参数由大厅整备。 */
   onConfigChange(patch: Partial<SimConfig>): void
-  /**
-   * 切换任务（docs/13 §4.1）：传入新任务的整套配置。箭型、站点都可能变，装配层要重置
-   * 仿真并重建布景与箭体模型，不能当作普通补丁打进去。
-   */
-  onMissionChange(config: SimConfig): void
+  onReturnHome?(): void
+  onSkipCountdown?(): void
   onReset(): void
   onTogglePause(): void
   /** 单步推进一小段仿真时间（controlBar.STEP_SECONDS）。仅在暂停时可触发。 */
@@ -86,12 +79,6 @@ export interface UiCallbacks {
   /** 夜间模式开关（设置抽屉"光照"下拉）：true = 夜间。 */
   onNightModeChange(night: boolean): void
   onRenderQualityChange?(quality: RenderQuality): void
-  /** 按当前配置解算 ASDS 驳船布放位置，应用到仿真，并把结果回传给面板显示。 */
-  onSolveDroneShipPlacement(): DroneShipPlacementResult | Promise<DroneShipPlacementResult>
-  onSolveEntryInterface?(
-    config: SimConfig,
-    onProgress: NonNullable<EntryPlacementOptions['onProgress']>,
-  ): Promise<EntryPlacementResult>
   /**
    * 导出本次飞行数据。
    *
@@ -105,6 +92,11 @@ export interface UiCallbacks {
 
 export type { ExportKind }
 
+type ViewMode = 'HOME' | 'SIMULATION'
+type UiHomeOptions = Omit<HomeLobbyOptions, 'callbacks'> & {
+  callbacks: Omit<HomeLobbyOptions['callbacks'], 'onNightModeChange' | 'onRenderQualityChange'>
+}
+
 export interface UiRoot {
   /**
    * 3D 视口容器。UI 负责整页布局（含为视口预留的区域），装配层把它交给
@@ -113,7 +105,11 @@ export interface UiRoot {
   readonly viewportElement: HTMLElement
   /** 每个渲染帧调用一次。必须是幂等的纯展示更新，不得有副作用。 */
   update(snapshot: UiSnapshot): void
-  applyConfig(config: SimConfig): void
+  applyConfig(config: SimConfig, model?: HomeLobbyModel): void
+  setView(view: ViewMode): void
+  setCameraMode(mode: CameraMode): void
+  setSolveStatus(status: SolveStatus | null): void
+  openMonteCarlo(): void
   setFps(fps: number): void
   dispose(): void
 }
@@ -145,10 +141,13 @@ export function createUi(
   container: HTMLElement,
   initialConfig: SimConfig,
   callbacks: UiCallbacks,
+  homeOptions?: UiHomeOptions,
 ): UiRoot {
   container.innerHTML = ''
 
   const root = el('div', 'ui-root')
+  let view: ViewMode = homeOptions ? 'HOME' : 'SIMULATION'
+  root.dataset.view = view
   root.dataset.drawer = typeof window !== 'undefined' && window.innerWidth <= 900 ? 'closed' : 'open'
   root.dataset.arc = 'open'
   container.appendChild(root)
@@ -165,8 +164,14 @@ export function createUi(
   const top = el('header', 'ui-top')
   root.appendChild(top)
 
-  const taskName = el('h1', 'ui-top__mission')
-  taskName.textContent = TASK_NAMES[initialConfig.vehicle]
+  const back = el('button', 'ui-button ui-top__return')
+  back.type = 'button'
+  back.textContent = '← 返回大厅'
+  back.addEventListener('click', () => callbacks.onReturnHome?.())
+  back.hidden = !homeOptions
+  top.append(back)
+
+  const taskName = el('span', 'ui-top__mission')
   top.appendChild(taskName)
 
   const phaseCounter = el('span', 'ui-top__count')
@@ -186,12 +191,62 @@ export function createUi(
   const actions = el('div', 'ui-top__actions')
   top.appendChild(actions)
 
-  const missionSelect = el('select', 'ui-button')
-  missionSelect.setAttribute('aria-label', '切换任务')
-  for (const { value, label } of MISSION_OPTIONS) missionSelect.add(new Option(label, value))
-  missionSelect.value = missionOf(initialConfig)
-  missionSelect.addEventListener('change', () => drawerPanel.selectMission(missionSelect.value as MissionId))
-  actions.appendChild(missionSelect)
+  const summaryButton = el('button', 'ui-button ui-top__summary')
+  summaryButton.type = 'button'
+  summaryButton.textContent = '参数摘要'
+  summaryButton.setAttribute('aria-haspopup', 'dialog')
+  summaryButton.hidden = !homeOptions
+  actions.append(summaryButton)
+
+  const summaryDialog = el('dialog', 'ui-param-summary')
+  summaryDialog.setAttribute('aria-label', '本次运行参数摘要')
+  const summaryHeader = el('header', 'ui-param-summary__header')
+  const summaryTitle = el('h2')
+  summaryTitle.textContent = '参数摘要'
+  const closeSummary = el('button', 'ui-button')
+  closeSummary.type = 'button'
+  closeSummary.textContent = '关闭'
+  closeSummary.autofocus = true
+  summaryHeader.append(summaryTitle, closeSummary)
+  const summaryBody = el('div', 'ui-param-summary__body')
+  summaryDialog.append(summaryHeader, summaryBody)
+  root.append(summaryDialog)
+  let summaryModel = homeOptions?.model
+
+  function dismissSummary(): void {
+    if (!summaryDialog.open) return
+    if (typeof summaryDialog.close === 'function') summaryDialog.close()
+    else summaryDialog.removeAttribute('open')
+    summaryButton.focus({ preventScroll: true })
+  }
+
+  closeSummary.addEventListener('click', dismissSummary)
+  summaryButton.addEventListener('click', () => {
+    if (!summaryModel || summaryDialog.open) return
+    const { vehicle, mission, groups } = summaryModel
+    const module = homeOptions?.vehicles.find(item => item.vehicle === vehicle)
+    const profile = module?.profiles.find(profile => profile.id === mission)
+    if (!module || !profile) return
+    const missionName = el('p', 'ui-param-summary__mission')
+    missionName.textContent = `${module.code} · ${profile.label}`
+    summaryBody.replaceChildren(missionName)
+    for (const group of groups) {
+      const title = el('h3')
+      title.textContent = group.title
+      const rows = el('dl')
+      for (const field of group.fields) {
+        if (field.kind === 'solve' && field.action === 'solveEntryInterface') continue
+        const label = el('dt')
+        label.textContent = field.kind === 'solve' ? '驳船位置' : field.label
+        const value = el('dd')
+        value.textContent = field.display
+        rows.append(label, value)
+      }
+      summaryBody.append(title, rows)
+    }
+    if (typeof summaryDialog.showModal === 'function') summaryDialog.showModal()
+    else { summaryDialog.setAttribute('open', ''); closeSummary.focus() }
+  })
 
   const arcButton = el('button', 'ui-button')
   const drawerButton = el('button', 'ui-button')
@@ -210,10 +265,11 @@ export function createUi(
   const monteCarloButton = el('button', 'ui-button')
   monteCarloButton.type = 'button'
   monteCarloButton.textContent = '打靶'
-  monteCarloButton.addEventListener('click', () => {
+  function openMonteCarlo(): void {
     setDrawerOpen(true)
     drawerPanel.openMonteCarlo()
-  })
+  }
+  monteCarloButton.addEventListener('click', openMonteCarlo)
   actions.appendChild(monteCarloButton)
 
   const exportMenu = el('details', 'ui-top__export')
@@ -233,6 +289,24 @@ export function createUi(
   }
   exportMenu.append(exportToggle, exportOptions)
   actions.appendChild(exportMenu)
+
+  const countdown = el('div', 'ui-countdown')
+  const countdownStatus = el('div', 'ui-countdown__announce')
+  countdownStatus.setAttribute('role', 'status')
+  const countdownClock = el('strong', 'ui-countdown__clock')
+  const countdownStage = el('span', 'ui-countdown__stage')
+  const skip = el('button', 'ui-button ui-countdown__skip')
+  skip.type = 'button'
+  skip.textContent = '跳过倒计时'
+  skip.addEventListener('click', () => {
+    callbacks.onSkipCountdown?.()
+    countdown.toggleAttribute('inert', true)
+    back.focus({ preventScroll: true })
+  })
+  countdownStatus.append(countdownClock, countdownStage)
+  countdown.append(countdownStatus, skip)
+  countdown.setAttribute('inert', '')
+  root.append(countdown)
 
   // ---- 左浮层：制导四项 + 剖面 sparkline（C） ----
   const overlayLeft = el('div', 'ui-overlay-left')
@@ -270,10 +344,14 @@ export function createUi(
    * （只改显示值、不派发 change），所以不会触发下拉自己的 onChange 再调一次
    * onCameraChange 造成回环。
    */
-  function selectCameraModeFromBar(mode: CameraMode): void {
+  function setCameraMode(mode: CameraMode): void {
     cameraMode = mode
     cameraBar.setMode(mode)
     drawerPanel.setCameraMode(mode)
+  }
+
+  function selectCameraModeFromBar(mode: CameraMode): void {
+    setCameraMode(mode)
     callbacks.onCameraChange(mode)
   }
 
@@ -320,13 +398,34 @@ export function createUi(
   })
   root.appendChild(decisionLogModal.element)
 
-  // 设置抽屉里的机位与任务变化同步到广播层控件，再通知装配层。
+  let preferences: ViewPreferences = { night: false, quality: 'high', shake: true }
+  function setPreferences(patch: Partial<ViewPreferences>): void {
+    preferences = { ...preferences, ...patch }
+    drawerPanel.setPreferences(preferences)
+    home?.setPreferences(preferences)
+  }
+
+  function onNightModeChange(night: boolean): void {
+    setPreferences({ night })
+    callbacks.onNightModeChange(night)
+  }
+
+  function onRenderQualityChange(quality: RenderQuality): void {
+    setPreferences({ quality })
+    callbacks.onRenderQualityChange?.(quality)
+  }
+
   const drawerCallbacks: UiCallbacks = {
     ...callbacks,
     onCameraChange: selectCameraModeFromSettings,
-    onMissionChange(config) {
-      missionSelect.value = missionOf(config)
-      callbacks.onMissionChange(config)
+    onNightModeChange,
+    onRenderQualityChange,
+    monteCarlo: callbacks.monteCarlo && {
+      ...callbacks.monteCarlo,
+      load(baseConfig, run) {
+        setDrawerOpen(false)
+        callbacks.monteCarlo?.load(baseConfig, run)
+      },
     },
   }
   const drawerPanel = createDrawer(initialConfig, drawerCallbacks, {
@@ -335,6 +434,39 @@ export function createUi(
   drawerPanel.setOpen(root.dataset.drawer === 'open')
   drawer.appendChild(drawerPanel.element)
 
+  const home = homeOptions && createHomeLobby({
+    ...homeOptions,
+    callbacks: {
+      ...homeOptions.callbacks,
+      onNightModeChange,
+      onRenderQualityChange,
+      onCameraShakeChange(enabled) {
+        setPreferences({ shake: enabled })
+        homeOptions.callbacks.onCameraShakeChange(enabled)
+      },
+    },
+  })
+  if (home) root.append(home.element)
+  setPreferences({})
+
+  const hud = [top, overlayLeft, overlayBottom, arcbar, drawer, countdown]
+  for (const layer of hud) layer.classList.add('ui-simulation-layer')
+
+  function setView(next: ViewMode, focus = true): void {
+    view = next
+    root.dataset.view = view
+    const atHome = view === 'HOME'
+    home?.setActive(atHome)
+    for (const layer of hud) layer.toggleAttribute('inert', atHome || layer === drawer && root.dataset.drawer === 'closed' || layer === countdown)
+    if (atHome) {
+      dismissSummary()
+      decisionLogModal.close()
+      exportMenu.open = false
+      countdown.dataset.active = 'false'
+      if (focus) home?.focus()
+    } else if (focus) back.focus({ preventScroll: true })
+  }
+
   function toggleDrawer(): void {
     setDrawerOpen(root.dataset.drawer !== 'open')
   }
@@ -342,7 +474,7 @@ export function createUi(
   function setDrawerOpen(open: boolean): void {
     root.dataset.drawer = open ? 'open' : 'closed'
     if (!open && drawer.contains(document.activeElement)) drawerButton.focus()
-    drawer.toggleAttribute('inert', !open)
+    drawer.toggleAttribute('inert', !open || view === 'HOME')
     drawerButton.setAttribute('aria-pressed', String(open))
     drawerPanel.setOpen(open)
   }
@@ -363,7 +495,11 @@ export function createUi(
   }
 
   function onKeyDown(event: KeyboardEvent): void {
-    if (isTypingTarget(event.target)) return
+    if (view !== 'SIMULATION' || event.defaultPrevented || isTypingTarget(event.target)) return
+    if (summaryDialog.open) {
+      if (event.key === 'Escape') dismissSummary()
+      return
+    }
     // 弹层是模态的：开着的时候只接受再按一次 L 把它关掉，其余快捷键一律不响应。
     // 否则用户正读着日志按个空格，仿真就被放出去跑了。ESC 由弹层自己监听处理。
     if (decisionLogModal.isOpen()) {
@@ -417,8 +553,20 @@ export function createUi(
   window.addEventListener('resize', onResize)
 
   function update(snapshot: UiSnapshot): void {
-    taskName.textContent = TASK_NAMES[snapshot.config.vehicle]
+    if (view === 'HOME') return
     const countingDown = (snapshot.countdownRemainingS ?? 0) > 0
+    const remaining = snapshot.countdownRemainingS
+    countdown.dataset.active = String(remaining !== undefined)
+    countdown.toggleAttribute('inert', !countingDown)
+    skip.hidden = !countingDown
+    if (remaining !== undefined) {
+      const time = `T-00:${String(Math.ceil(remaining)).padStart(2, '0')}`
+      const stage = snapshot.config.vehicle === 'STARSHIP'
+        ? remaining === 0 ? '开始再入' : '再入界面接入'
+        : remaining === 0 ? '释放起飞' : remaining > 3 ? '压紧臂锁定' : '主发动机点火建压'
+      if (countdownClock.textContent !== time) countdownClock.textContent = time
+      if (countdownStage.textContent !== stage) countdownStage.textContent = stage
+    }
     // "尚未起跑"是派生的，不是仿真层的状态位：还在发射台上且仿真时间为零。
     // 单步过一次之后 t > 0，此后就是"已暂停"而非"待发射"。
     const atStart = snapshot.state.t === 0 && (snapshot.state.phase === 'PRELAUNCH' ||
@@ -463,16 +611,29 @@ export function createUi(
     eventArc.dispose()
     drawerPanel.dispose()
     decisionLogModal.dispose()
+    home?.dispose()
     container.innerHTML = ''
   }
+
+  function applyConfig(config: SimConfig, model?: HomeLobbyModel): void {
+    const module = homeOptions?.vehicles.find(vehicle => vehicle.vehicle === config.vehicle)
+    const profile = module?.profiles.find(profile => profile.id === model?.mission)
+    taskName.textContent = module && profile ? `${module.code.toUpperCase()} · ${profile.label}` : TASK_NAMES[config.vehicle]
+    drawerPanel.applyConfig(config)
+    if (model) { summaryModel = model; home?.update(model) }
+  }
+
+  applyConfig(initialConfig, summaryModel)
+  setView(view, false)
 
   return {
     viewportElement,
     update,
-    applyConfig(config) {
-      missionSelect.value = missionOf(config)
-      drawerPanel.applyConfig(config)
-    },
+    applyConfig,
+    setView,
+    setCameraMode,
+    setSolveStatus(status) { home?.setSolveStatus(status) },
+    openMonteCarlo,
     setFps(fps) {
       const text = `${fps} FPS`
       if (fpsLabel.textContent === text) return
