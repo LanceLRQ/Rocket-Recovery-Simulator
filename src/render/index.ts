@@ -25,7 +25,7 @@ import { ParticleSystem, type ParticleContext } from './particles'
 import { EARTH, SITES, TOWER } from '@/core/constants'
 import { PostProcessingPipeline } from './postprocessing'
 import { applyShadowFlags } from './shadowRig'
-import { FloatingOrigin, WORLD_OFFSET_UNIFORM } from './floatingOrigin'
+import { FloatingOrigin } from './floatingOrigin'
 
 export type { CameraMode } from './cameras'
 export type { RenderQuality } from './scene'
@@ -111,8 +111,6 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   let appliedRecoveryMode = config.recoveryMode
   let appliedDroneShipSite = config.droneShipSite
 
-  // 天空穹顶必须最先加进场景（renderOrder 已在 sky.ts 里钉死为最先绘制，
-  // 这里的添加顺序只是让场景图的逻辑顺序与绘制顺序对应，便于读代码）。
   sceneContext.scene.add(sky.object)
   sceneContext.scene.add(world.object)
   sceneContext.scene.add(rocket.object)
@@ -203,6 +201,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
         }
       })
       if (particles.liveCount === 0) geometry.instanceCount = 1
+      sky.update(active.camera, setup.vehicle === 'STARSHIP', world.earthCenterY)
       renderer.compile(scene, active.camera)
       postprocessing.renderViewport(0, active.camera, active.viewport)
     } finally {
@@ -230,7 +229,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
       // 天空按当前相机各更新一次：分屏时两个相机高度可能差很多（例如 PAD
       // 机位在地面、ORBIT 机位跟着箭体飞到几十公里高空），共用一份 uniform
       // 会让其中一个视口的天空错成另一台相机的高度。
-      sky.update(camera, setup.vehicle === 'STARSHIP')
+      sky.update(camera, setup.vehicle === 'STARSHIP', world.earthCenterY)
       // 阴影窗口同理按当前相机的观察距离各摆一次：three 每次 render 都会重画
       // 阴影贴图（shadowMap.autoUpdate），分屏两个视口各自得到匹配自己距离的窗口，
       // 不多花一次阴影绘制。
@@ -240,7 +239,6 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
         sceneContext.shadowRig.update(focus, cameraWorldPosition.distanceTo(focus))
       }
       floatingOrigin.render(camera, setup.vehicle === 'STARSHIP', () => {
-        sky.setWorldOffset(WORLD_OFFSET_UNIFORM.value)
         postprocessing.renderViewport(index, camera, viewport)
       })
     })

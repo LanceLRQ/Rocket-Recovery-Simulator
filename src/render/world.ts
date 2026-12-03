@@ -149,6 +149,7 @@ export interface WorldSceneryConfig {
 
 export class WorldScenery {
   readonly object = new THREE.Group()
+  readonly earthCenterY: number
 
   private readonly disposables: Array<{
     geometry: THREE.BufferGeometry
@@ -163,7 +164,10 @@ export class WorldScenery {
   private readonly starbase: Starbase | null = null
 
   constructor(config: WorldSceneryConfig) {
-    this.buildEarth(config)
+    // 星舰基地的 ENU 原点在捕获面，地球与大气共用下移后的球心。
+    const originAboveSea = config.site === 'STARBASE' ? targetSiteElevation(config) : 0
+    this.earthCenterY = -EARTH.equatorialRadius - originAboveSea
+    this.buildEarth()
     this.buildLandPatch(config)
     if (config.site === 'STARBASE') {
       this.starbase = this.buildStarbase(config)
@@ -194,7 +198,7 @@ export class WorldScenery {
    * 讲得通的处理方式。陆地色块（半径仅 30 km，雾遮蔽 3.2%，量级和雾的整定
    * 尺度一致）保持吃雾，不受影响。
    */
-  private buildEarth(config: WorldSceneryConfig): void {
+  private buildEarth(): void {
     const geometry = new THREE.SphereGeometry(EARTH.equatorialRadius - EARTH_MESH_SINK_M, 96, 96)
     const { colorMap, roughnessMap } = buildEarthSurfaceTextures()
     const material = new THREE.MeshStandardMaterial({
@@ -217,10 +221,7 @@ export class WorldScenery {
     }
     const mesh = new THREE.Mesh(geometry, material)
     mesh.name = 'earth'
-    // 星舰基地的 ENU 原点是 37 m 高的捕获面（core/constants.ts STARBASE_SITES），球面要跟着
-    // 下移，否则会盖住地面陆地色块。卡纳维拉尔角的目标点高程只有 0~3 m，落在下沉量里
-    const originAboveSea = config.site === 'STARBASE' ? targetSiteElevation(config) : 0
-    mesh.position.set(0, -EARTH.equatorialRadius - originAboveSea, 0)
+    mesh.position.y = this.earthCenterY
     this.object.add(mesh)
     this.track(geometry, material, [colorMap, roughnessMap])
   }

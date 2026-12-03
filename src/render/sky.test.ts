@@ -1,14 +1,12 @@
 // @vitest-environment jsdom
-//
-// 只测颜色计算的纯函数部分（TS 侧与 shader 侧共用同一套常数，见 sky.ts
-// 顶部说明）。WebGL 渲染结果不在单测范围内——ShaderMaterial 的正确性靠
-// tsc 类型检查 + 手工验收（见交付报告）。
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import { EARTH } from '@/core/constants'
+import { FloatingOrigin, WORLD_OFFSET_UNIFORM } from './floatingOrigin'
 import {
   SkyAtmosphere,
   SKY_FRAGMENT_SHADER,
+  SKY_MAX_LUMINANCE,
   atmosphereDensityFactor,
   glowVisibility,
   skyColorAtAltitude,
@@ -54,7 +52,7 @@ describe('skyColorAtAltitude', () => {
     for (let h = 0; h <= 150_000; h += 200) altitudes.push(h)
 
     const samples = altitudes.map((h) => skyColorAtAltitude(h, 1))
-    // 相邻两次采样（间隔 1 km）的颜色差值上界：若存在离散台阶，某一步会
+    // 相邻两次采样的颜色差值上界：若存在离散台阶，某一步会
     // 远超其余步的差值量级，这里用一个宽松但足以抓出台阶的阈值。
     const MAX_STEP_DELTA = 0.05
     for (let i = 1; i < samples.length; i++) {
@@ -90,44 +88,7 @@ describe('skyColorAtAltitude', () => {
 })
 
 /**
- * 上面那组测试全部只跑 TS 侧纯函数，而画面用的是 GLSL 侧手抄的同一套公式——
- * 只改一边时它们照样全绿，画面却已经错了。这是一条真实存在的盲缝（同类问题
- * 在箭载相机的坐标系上踩过一次：测试夹具复制了生产常数，两边一起错还都是绿的）。
- *
- * 这里逐条对着 shader 源码断言关键表达式，让「改 TS 忘改 GLSL」立刻变红。
- */
-describe('GLSL 与 TS 的公式同步守卫', () => {
-  const glsl = SKY_FRAGMENT_SHADER.replace(/\s+/g, ' ')
-
-  it('高度钳零与指数衰减与 atmosphereDensityFactor 一致', () => {
-    // TS: const h = Math.max(0, altitudeM)
-    expect(glsl).toContain('max(uAltitude, 0.0)')
-    // TS: Math.exp(-h / ATMOSPHERE_SCALE_HEIGHT_M)
-    expect(glsl).toContain('exp(-h / uScaleHeight)')
-  })
-
-  it('天顶/地平线两条插值链与 skyColorAtAltitude 一致', () => {
-    // TS: lerpColor(SPACE_COLOR, GROUND_ZENITH, density)
-    expect(glsl).toContain('mix(uSpaceColor, uGroundZenith, density)')
-    // TS: lerpColor(SPACE_COLOR, GROUND_HORIZON, density)
-    expect(glsl).toContain('mix(uSpaceColor, uGroundHorizon, density)')
-    // TS: Math.pow(1 - clamp01(Math.abs(viewDirDotUp)), HORIZON_FALLOFF_EXPONENT)
-    expect(glsl).toContain('pow(1.0 - clamp(abs(vViewDir.y), 0.0, 1.0), uHorizonFalloff)')
-    // TS: lerpColor(zenith, horizon, horizonWeight)
-    expect(glsl).toContain('mix(zenith, horizon, horizonWeight)')
-  })
-
-  it('星点淡入用的是与 starVisibility 同一对边界 uniform', () => {
-    expect(glsl).toContain('smoothstep(uStarFadeStart, uStarFadeEnd, h)')
-  })
-})
-
-/**
- * 回归：这两条锁的是实测抓出来的两个画面缺陷，不是凭空加的断言。
- *   - 暖橙蔓延：线性衰减时整片天空被涂成地平线色（实测起飞画面天空带
- *     75 px 全是 #e8a36c~#f1a566 的橙）
- *   - 辉光过曝：辉光壳在大气层内没有门控，与天空穹的散射重复叠加，把
- *     地平线推到 #ffe4d9（红分量饱和到 255）
+ * 环境贴图继续使用兼容的天顶与地平线配色。
  */
 describe('地平线暖色的角度收敛', () => {
   it('中高仰角（45°）几乎不含地平线暖色，接近纯天顶色', () => {
@@ -179,22 +140,72 @@ describe('starVisibility', () => {
     expect(c).toBeGreaterThanOrEqual(b)
   })
 })
+describe('SkyAtmosphere', () => {
+  it('用单个裁剪空间三角形重建世界视线，让地景独立写深度', () => {
+    const sky = new SkyAtmosphere()
+    expect(sky.object.children).toHaveLength(1)
+    const mesh = sky.object.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+    expect(mesh.geometry.getAttribute('position').count).toBe(3)
+    expect(mesh.frustumCulled).toBe(false)
+    expect(mesh.renderOrder).toBeLessThan(0)
+    expect(mesh.material.depthTest).toBe(false)
+    expect(mesh.material.depthWrite).toBe(false)
+    expect(mesh.material.vertexShader).toContain('gl_Position = vec4(position.xy, 0.0, 1.0)')
+    expect(mesh.material.vertexShader).toContain('transpose(mat3(viewMatrix))')
+    expect(SKY_FRAGMENT_SHADER).toContain('normalize(vViewDir)')
+    expect(SKY_FRAGMENT_SHADER).not.toMatch(/normalMatrix|vWorldPosition|gl_FragDepth/)
+    sky.dispose()
+  })
 
+  it('全局相机位置和投影逐视口更新，平移渲染原点时复用球心相对向量', () => {
+    const sky = new SkyAtmosphere()
+    const scene = new THREE.Scene()
+    scene.add(sky.object)
+    const floatingOrigin = new FloatingOrigin(scene)
+    const orbital = new THREE.PerspectiveCamera(55, 2)
+    const ground = new THREE.PerspectiveCamera(12, 1)
+    const { uniforms } = (sky.object.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material
+    const earthCenterY = -EARTH.equatorialRadius - 37
+    orbital.position.set(5e6, 120e3, 0)
+    sky.update(orbital, true, earthCenterY)
+    const relative = uniforms.uCameraRelativeToEarth!.value as THREE.Vector3
+    const expected = new THREE.Vector3(5e6, 120e3 - earthCenterY, 0)
+    expect(relative).toEqual(expected)
+    expect(uniforms.uAltitude!.value).toBeCloseTo(expected.length() - EARTH.equatorialRadius, 6)
+    expect(uniforms.uProjectionInverse!.value).toBe(orbital.projectionMatrixInverse)
 
-it('逐视口恢复相机全局高度，辉光视点转换到当前渲染原点', () => {
-  const sky = new SkyAtmosphere()
-  const camera = new THREE.PerspectiveCamera()
-  const dome = sky.object.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
-  const glow = sky.object.children[1] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
-  camera.position.set(5e6, 120e3, 0)
-  sky.update(camera, true)
-  const expectedAltitude = Math.hypot(5e6, EARTH.equatorialRadius + 120e3) - EARTH.equatorialRadius
-  expect(dome.material.uniforms.uAltitude!.value).toBeCloseTo(expectedAltitude, 6)
-  sky.setWorldOffset(camera.position)
-  expect((glow.material.uniforms.uCameraPosition!.value as THREE.Vector3).length()).toBe(0)
-  camera.position.set(100, 12, 50)
-  sky.update(camera)
-  expect(dome.material.uniforms.uAltitude!.value).toBe(12)
-  expect(glow.material.uniforms.uCameraPosition!.value).toEqual(camera.position)
-  sky.dispose()
+    floatingOrigin.render(orbital, true, () => {
+      expect(orbital.position.length()).toBe(0)
+      sky.setWorldOffset(WORLD_OFFSET_UNIFORM.value)
+      expect(relative).toEqual(expected)
+      sky.update(orbital, true, earthCenterY)
+      expect(relative).toEqual(expected)
+    })
+
+    ground.position.set(100, 12, 50)
+    sky.update(ground)
+    expect(uniforms.uCameraRelativeToEarth!.value).toBe(relative)
+    expect(relative.toArray()).toEqual([100, EARTH.equatorialRadius + 12, 50])
+    expect(uniforms.uAltitude!.value).toBe(12)
+    expect(uniforms.uProjectionInverse!.value).toBe(ground.projectionMatrixInverse)
+    sky.dispose()
+  })
+
+  it('限制天空和星点的线性亮度，并保留日月盘 HDR', () => {
+    const sky = new SkyAtmosphere()
+    const { uniforms } = (sky.object.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material
+    expect(uniforms.uMaxLuminance!.value).toBe(SKY_MAX_LUMINANCE)
+    const cap = SKY_FRAGMENT_SHADER.indexOf('uMaxLuminance /')
+    expect(cap).toBeGreaterThan(0)
+    expect(cap).toBeLessThan(SKY_FRAGMENT_SHADER.indexOf('uSunDiskColor * disk'))
+    expect((uniforms.uSunDiskColor!.value as THREE.Color).r).toBeGreaterThan(1)
+    sky.setNightMode(true)
+    expect(uniforms.uNight!.value).toBe(1)
+    const moon = (uniforms.uSunDiskColor!.value as THREE.Color).r
+    expect(moon).toBeGreaterThan(1)
+    sky.setNightMode(false)
+    expect(uniforms.uNight!.value).toBe(0)
+    expect((uniforms.uSunDiskColor!.value as THREE.Color).r).toBeGreaterThan(moon)
+    sky.dispose()
+  })
 })

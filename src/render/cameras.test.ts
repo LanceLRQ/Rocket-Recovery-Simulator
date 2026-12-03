@@ -56,6 +56,16 @@ function makeCameraTarget(overrides: Partial<CameraTarget> = {}): CameraTarget {
   }
 }
 
+it('飞行、轨道和分屏机位的默认远裁剪面为 25,000 km', () => {
+  const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3())
+  rig.setTowerCameraPosition(new THREE.Vector3())
+  for (const mode of ['ENTRY', 'CHASE', 'ONBOARD', 'PAD', 'ORBIT', 'TOWER', 'SPLIT'] as const) {
+    rig.setMode(mode)
+    for (const { camera } of rig.getActiveCameras()) expect(camera.far).toBe(25_000_000)
+  }
+  rig.dispose()
+})
+
 describe('expDamp', () => {
   it('dt <= 0 时保持当前值不变', () => {
     expect(expDamp(10, 20, 0, 1)).toBe(10)

@@ -457,15 +457,11 @@ const TOWER_DEFAULT_FOV = 40
 const DEFAULT_ORBIT_OFFSET = new THREE.Vector3(150, 100, 150)
 
 const NEAR_DEFAULT = 0.1
-const FAR_DEFAULT = 5_000_000
+const FAR_DEFAULT = 25_000_000
 
 /**
- * 近裁剪面动态取值：near 与 far 的比值决定深度缓冲精度，固定 near=0.1 配
- * far=5e6 时比值达 5×10⁷，观察点稍远就会 z-fighting。这里按当前观察距离
- * 的千分之一动态抬高 near——距离 30 m 时 near≈0.1（贴回下限，不影响近处
- * 观察），距离 2,000,000 m（CHASE_MAX_DISTANCE）时 near=2000，深度比降到
- * 2500 量级，肉眼可见地缓解远处闪烁。下限 0.1 保底，避免极近距离时 near
- * 反而比 NEAR_DEFAULT 还小导致近处穿模。
+ * 按当前观察距离的千分之一抬高近裁剪面，给远景保留深度精度。距离 30 m
+ * 时 near 取下限 0.1，距离 2,000,000 m 时 near 为 2,000 m。
  */
 const NEAR_DISTANCE_RATIO = 0.001
 
