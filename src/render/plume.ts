@@ -71,8 +71,9 @@ void main() {
   vS = s;
   vAngle = atan(position.z, position.x) / 6.2831853 + 0.5;
   vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
-  vViewNormal = normalize(normalMatrix * vec3(position.x, 0.0, position.z));
-  vViewDir = normalize(-mvPosition.xyz);
+  vec3 viewNormal = normalMatrix * vec3(position.x, 0.0, position.z);
+  vViewNormal = viewNormal / max(length(viewNormal), 1e-5);
+  vViewDir = -mvPosition.xyz / max(length(mvPosition.xyz), 1e-5);
   gl_Position = projectionMatrix * mvPosition;
   #include <logdepthbuf_vertex>
 }
@@ -97,7 +98,8 @@ varying vec3 vViewDir;
 void main() {
   #include <logdepthbuf_fragment>
   // 视角软边：正对视线处最厚、轮廓处趋于 0——加色混合下近似一根发光的体积柱
-  float facing = max(abs(dot(normalize(vViewNormal), normalize(vViewDir))), 1e-5);
+  float normProduct = dot(vViewNormal, vViewNormal) * dot(vViewDir, vViewDir);
+  float facing = clamp(abs(dot(vViewNormal, vViewDir)) * inversesqrt(max(normProduct, 1e-8)), 1e-5, 1.0);
   float body = pow(facing, 1.4);
 
   // 湍流：噪声沿轴向尾端流动（仿真时间驱动，暂停即冻结）
@@ -141,7 +143,7 @@ interface PlumeUniforms {
  * 带烟炱；甲烷液氧几乎不出烟，海平面偏淡黄白，真空里是一层淡蓝紫的膨胀壳。
  */
 const PLUME_COLORS: Record<
-  PlumePropellant,
+  PlumePropellant | 'BLUE_METHANE',
   { seaCore: THREE.Color; seaBody: THREE.Color; vacuumCore: THREE.Color; vacuumBody: THREE.Color }
 > = {
   KEROSENE: {
@@ -155,6 +157,12 @@ const PLUME_COLORS: Record<
     seaBody: new THREE.Color(1.0, 0.58, 0.26),
     vacuumCore: new THREE.Color(0.82, 0.86, 1.0),
     vacuumBody: new THREE.Color(0.42, 0.48, 0.95),
+  },
+  BLUE_METHANE: {
+    seaCore: new THREE.Color(0.48, 0.69, 1.0),
+    seaBody: new THREE.Color(0.17, 0.085, 0.76),
+    vacuumCore: new THREE.Color(0.43, 0.55, 1.0),
+    vacuumBody: new THREE.Color(0.26, 0.17, 0.80),
   },
 }
 
@@ -173,8 +181,8 @@ export class PlumeSystem {
     this.noise = tileableNoiseTexture({ size: 256, seed: 211 })
 
     const exhaustMounts = vehicle.getEngineExhaustMounts()
-    const { exitRadii, minLength, propellant } = vehicle.plumeProfile
-    const colors = PLUME_COLORS[propellant]
+    const { exitRadii, minLength, propellant, palette } = vehicle.plumeProfile
+    const colors = PLUME_COLORS[palette ?? propellant]
     this.plumeMeshes = []
     this.plumeMaterials = []
     exhaustMounts.forEach((mount, i) => {
@@ -211,19 +219,20 @@ export class PlumeSystem {
 
     // 发动机光源常驻（强度为 0 时等于关闭）：灯的数量变化会让所有材质重新编译，
     // 每次点火/关机都会卡一帧
-    this.engineLight = new THREE.PointLight(0xffa860, 0, ENGINE_LIGHT_RANGE_M, 2)
+    this.engineLight = new THREE.PointLight(palette === 'BLUE_METHANE' ? 0x7a9fff : 0xffa860, 0, ENGINE_LIGHT_RANGE_M, 2)
     this.engineLight.position.y = -2
     exhaustMounts[0]!.add(this.engineLight)
   }
 
   update(derived: DerivedState, actuator: ActuatorState, simTimeS: number): void {
-    const densityRatio = clamp(derived.airDensity / ATMOSPHERE.seaLevelDensity, 0, 1)
+    const densityRatio = Number.isFinite(derived.airDensity) ? clamp(derived.airDensity / ATMOSPHERE.seaLevelDensity, 0, 1) : 0
     // 膨胀程度按密度的平方根插值：真空泡在 30~40 km 以上才真正鼓起来，海平面附近
     // 维持紧凑锥形
     const expansion = 1 - Math.sqrt(densityRatio)
-    const throttle = actuator.throttleActual
+    const throttle = Number.isFinite(actuator.throttleActual) ? clamp(actuator.throttleActual, 0, 1) : 0
+    const time = Number.isFinite(simTimeS) ? simTimeS % 1000 : 0
     const profile = this.vehicle.plumeProfile
-    const colors = PLUME_COLORS[profile.propellant]
+    const colors = PLUME_COLORS[profile.palette ?? profile.propellant]
     const length = lerp(profile.minLength, profile.maxLength, throttle) * lerp(LENGTH_VACUUM_BOOST, 1, densityRatio)
     const firingIndices = profile.firingIndices(actuator.enginesFiring)
     const firing = new Set(firingIndices)
@@ -239,7 +248,7 @@ export class PlumeSystem {
       u.uExpansion.value = expansion
       u.uDiamondStrength.value = densityRatio
       u.uIntensity.value = intensity
-      u.uTime.value = simTimeS + i * 0.37 // 各台相位错开，免得多台同步闪烁
+      u.uTime.value = time + i * 0.37 // 各台相位错开，免得多台同步闪烁
       u.uCoreColor.value.lerpColors(colors.vacuumCore, colors.seaCore, densityRatio)
       u.uBodyColor.value.lerpColors(colors.vacuumBody, colors.seaBody, densityRatio)
     }

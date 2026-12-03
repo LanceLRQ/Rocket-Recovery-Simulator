@@ -12,12 +12,13 @@ import * as THREE from 'three'
 import type { CatchMechanismState, GeodeticSite, RecoveryMode, Site, VehicleId } from '@/types'
 import { EARTH, RECOVERY_GEOMETRY, SITES, TOWER } from '@/core/constants'
 import { launchSiteFor, surfaceElevationOf, targetSiteFor } from '@/core/sites'
+import { ZHUQUE3_SPEC } from '@/vehicle/zhuque3'
 import { preciseGeodeticOffsetEnu, enuToThreeVector3 } from './adapters'
-import { buildLaunchComplex } from './launchComplex'
+import { buildJiuquanLaunchComplex, buildLaunchComplex, LC96B_TRENCH_HALF_SCALE } from './launchComplex'
 import { buildCoastMaskTexture, COAST_MASK_RANGE_M } from './coastline'
 import { buildStarbase, type Starbase } from './starbase'
 import type { RenderSite } from './renderSetup'
-import { buildLandingZone } from './landingZone'
+import { buildLandingZone, buildSquareLandingZone, LANDSPACE_APRON_DROP_M, LANDSPACE_APRON_WIDTH_M } from './landingZone'
 import { buildDroneShip } from './droneShip'
 import { OCEAN_WAVES_GLSL, oceanNormalChunk } from './ocean'
 import { applySiteNightMode } from './siteLighting'
@@ -25,6 +26,7 @@ import { CLOUD_DENSITY_GLSL, CLOUD_UNIFORMS, cloudShadowChunk } from './clouds'
 import { WORLD_OFFSET_UNIFORM } from './floatingOrigin'
 import { ATMOSPHERE_SCATTER_GLSL, SKY_MAX_LUMINANCE, SKY_SPACE_COLOR, SUN_DIRECTION } from './sky'
 import { tileableFbm } from './textures'
+import { ZHUQUE3_NOZZLE_CLEARANCE } from './zhuque3'
 
 /**
  * 地球背景球与大气同心，半径下沉 20 m，让真实球面上的陆地和驳船海面色块盖住它。
@@ -149,6 +151,7 @@ interface LandPatchSurface {
   tiltBlend: boolean
   targetElevationM?: number
   globeLevelY?: number
+  gobi?: true
 }
 
 /** Three 的东、上、南三轴在 ECEF 中的单位向量，分别写入矩阵的三列。 */
@@ -173,7 +176,9 @@ export class WorldScenery {
   readonly launchElevation: number
   readonly targetSurfaceY: number
   readonly touchdownGroundY: number
+  readonly gobiLanding: boolean
   private readonly landPatch: LandPatchSurface
+  private readonly targetGobiPatch: LandPatchSurface | null
   private readonly landingPad: Required<Pick<Site, 'padShape' | 'padHalfSize'>> | null
   private seaLevelY: number | null = null
 
@@ -193,8 +198,10 @@ export class WorldScenery {
   private readonly starbase: Starbase | null = null
 
   constructor(config: WorldSceneryConfig) {
-    const { launch, target } = scenerySites(config)
+    const { launch, target, vehicle } = scenerySites(config)
     const starbase = config.site === 'STARBASE'
+    const gobiLaunch = launch.biome === 'gobi_desert'
+    this.gobiLanding = target.biome === 'gobi_desert'
     const launchGround = starbase ? { ...launch, elevation: launch.elevation - TOWER.mountTopHeight } : launch
     const targetElevation = surfaceElevationOf(target)
     // 发射场以实际海拔锚定，地球和大气的公共球心在目标 ENU 原点下方。
@@ -205,7 +212,7 @@ export class WorldScenery {
     this.launchPadPosition = siteWorldPosition(target, launchGround)
     this.targetSurfaceY = targetElevation - target.elevation
     this.touchdownGroundY = starbase ? this.launchPadPosition.y + TOWER.mountTopHeight : this.targetSurfaceY
-    this.landingPad = !starbase && (config.recoveryMode === 'RTLS' || target.padShape === 'square')
+    this.landingPad = !starbase && (config.recoveryMode === 'RTLS' || target.padShape === 'square' || this.gobiLanding)
       ? { padShape: target.padShape ?? 'circle', padHalfSize: target.padHalfSize ?? RECOVERY_GEOMETRY.padRadiusM }
       : null
     this.surfaceAtmosphere = {
@@ -217,21 +224,36 @@ export class WorldScenery {
     }
     const center = this.launchPadPosition
     const launchDistanceM = Math.hypot(center.x, center.z)
+    const sharedGobi = gobiLaunch && this.gobiLanding && launchDistanceM < LAND_PATCH_RADIUS * 0.6
     this.landPatch = {
       center,
       siteElevationM: launchGround.elevation,
       launchDistanceM,
       tiltBlend: true,
-      targetElevationM: starbase ? launchGround.elevation : targetElevation,
+      targetElevationM: starbase || (gobiLaunch && !sharedGobi) ? launchGround.elevation : targetElevation,
       globeLevelY: -originAboveSea,
+      gobi: gobiLaunch ? true : undefined,
     }
+    this.targetGobiPatch = this.gobiLanding && !sharedGobi ? {
+      center: new THREE.Vector3(0, this.targetSurfaceY, 0),
+      siteElevationM: targetElevation,
+      launchDistanceM: 0,
+      tiltBlend: false,
+      globeLevelY: -originAboveSea,
+      gobi: true,
+    } : null
+
+    const trench = gobiLaunch && vehicle === 'zhuque3'
+      ? LC96B_TRENCH_HALF_SCALE.clone().multiplyScalar(ZHUQUE3_SPEC.diameter) : undefined
     this.buildEarth(target)
-    this.buildLandPatch(config, target)
+    if (gobiLaunch) this.buildGobiPatch(this.landPatch, launch, trench)
+    else this.buildLandPatch(config, target)
+    if (this.targetGobiPatch) this.buildGobiPatch(this.targetGobiPatch, target)
     if (starbase) {
       this.starbase = this.buildStarbase()
       return
     }
-    this.buildLaunchPad()
+    this.buildLaunchPad(trench)
     this.buildTargetSite()
   }
 
@@ -246,6 +268,9 @@ export class WorldScenery {
       const { padShape, padHalfSize } = this.landingPad
       const extent = padShape === 'square' ? Math.max(Math.abs(x), Math.abs(z)) : distanceM
       if (extent <= padHalfSize) return this.targetSurfaceY
+      if (this.gobiLanding && padShape === 'square' && extent <= padHalfSize + LANDSPACE_APRON_WIDTH_M) {
+        return this.targetSurfaceY - LANDSPACE_APRON_DROP_M
+      }
     }
     let asdsY = -Infinity
     if (this.seaLevelY !== null && distanceM <= LAND_PATCH_RADIUS) {
@@ -255,10 +280,14 @@ export class WorldScenery {
     }
     const { center } = this.landPatch
     const landDistanceM = Math.hypot(x - center.x, z - center.z)
+    let groundY = asdsY
     if (landDistanceM <= LAND_PATCH_RADIUS) {
-      return Math.max(asdsY, landPatchHeightAt(this.landPatch, x, z, landDistanceM))
+      groundY = Math.max(groundY, landPatchHeightAt(this.landPatch, x, z, landDistanceM))
     }
-    if (asdsY !== -Infinity) return asdsY
+    if (this.targetGobiPatch && distanceM <= LAND_PATCH_RADIUS) {
+      groundY = Math.max(groundY, landPatchHeightAt(this.targetGobiPatch, x, z, distanceM))
+    }
+    if (groundY !== -Infinity) return groundY
     const radius = EARTH.equatorialRadius - EARTH_MESH_SINK_M
     return distanceM <= radius ? this.earthCenterY + Math.sqrt((radius - distanceM) * (radius + distanceM)) : -Infinity
   }
@@ -451,6 +480,31 @@ export class WorldScenery {
     this.track(geometry, material, [coastMask])
   }
 
+  private buildGobiPatch(patch: LandPatchSurface, site: GeodeticSite, trenchHalfExtent = new THREE.Vector2()): void {
+    const material = new THREE.MeshStandardMaterial({ fog: false, transparent: true, roughness: 0.96 })
+    const center = new THREE.Vector2(patch.center.x, patch.center.z)
+    const apronHalfSize = this.landingPad?.padShape === 'square' ? this.landingPad.padHalfSize + LANDSPACE_APRON_WIDTH_M : 0
+    material.onBeforeCompile = shader => {
+      Object.assign(shader.uniforms, CLOUD_UNIFORMS, this.surfaceAtmosphere, {
+        uPatchCenter: { value: center },
+        uPatchRadius: { value: LAND_PATCH_RADIUS },
+        uTrenchHalfExtent: { value: trenchHalfExtent },
+        uApronHalfSize: { value: apronHalfSize },
+        uGobiSeed: { value: new THREE.Vector2(site.longitude, site.latitude) },
+        uGobiGravel: { value: new THREE.Color(0x947249) },
+        uGobiSand: { value: new THREE.Color(0xcbae7a) },
+      })
+      injectGobiPatchShaderCode(shader)
+    }
+    const mesh = new THREE.Mesh(buildLandPatchGeometry(patch), material)
+    mesh.position.copy(patch.center)
+    mesh.name = 'land-patch'
+    mesh.renderOrder = SURFACE_PATCH_RENDER_ORDER
+    mesh.receiveShadow = true
+    this.object.add(mesh)
+    this.track(mesh.geometry, material)
+  }
+
   /**
    * 发射场（launchComplex.ts）。整簇的**基准**锚在 `launchPadWorldPosition` 给出的
    * 精确 `up`，不能用 `groundEnuZ(到 ENU 原点的距离, …)` 反推——那条路径在 ASDS
@@ -458,15 +512,18 @@ export class WorldScenery {
    * 的竖向错位。组内每个设施相对发射台中心的**局部**下沉（半径几百米）用
    * `groundEnuZ` 的二阶近似仍然成立：基准 + 只吃局部偏移的曲率差分。
    */
-  private buildLaunchPad(): void {
+  private buildLaunchPad(trench?: THREE.Vector2): void {
     const { x, y, z } = this.launchPadPosition
     const groundYAtLocal = (dxM: number, dzM: number): number =>
       y + groundEnuZ(Math.hypot(dxM, dzM), 0, 0)
-    const group = buildLaunchComplex({
+    const context = {
       offset: new THREE.Vector3(x, 0, z),
       groundYAtLocal,
-      track: (geometry, material, textures) => this.track(geometry, material, textures),
-    })
+      track: (geometry: THREE.BufferGeometry, material: THREE.Material, textures?: THREE.Texture[]) => this.track(geometry, material, textures),
+    }
+    const group = trench
+      ? buildJiuquanLaunchComplex(context, ZHUQUE3_SPEC.diameter, ZHUQUE3_NOZZLE_CLEARANCE, trench)
+      : buildLaunchComplex(context)
     this.object.add(group)
   }
 
@@ -488,15 +545,7 @@ export class WorldScenery {
   private buildTargetSite(): void {
     const groundY = this.targetSurfaceY
     if (this.landingPad?.padShape === 'square') {
-      const size = this.landingPad.padHalfSize * 2
-      const geometry = new THREE.BoxGeometry(size, 0.1, size)
-      geometry.translate(0, 0.05, 0)
-      const material = new THREE.MeshStandardMaterial({ color: 0x8b8a84, roughness: 1 })
-      const pad = new THREE.Mesh(geometry, material)
-      pad.name = 'landing-pad'
-      pad.position.y = groundY
-      this.object.add(pad)
-      this.track(geometry, material)
+      this.object.add(buildSquareLandingZone(groundY, this.landingPad.padHalfSize, (geometry, material, textures) => this.track(geometry, material, textures)))
       return
     }
     if (this.landingPad) {
@@ -650,10 +699,10 @@ function scenerySites(config: WorldSceneryConfig) {
   const starbase = config.site === 'STARBASE'
   const sites = {
     ...config,
-    vehicle: config.vehicle ?? (starbase ? 'SUPER_HEAVY' : 'FALCON9'),
+    vehicle: config.vehicle ?? (starbase ? 'SUPER_HEAVY' : config.site === 'JIUQUAN' ? 'zhuque3' : 'FALCON9'),
     recoveryMode: starbase ? 'TOWER_CATCH' as const : config.recoveryMode,
   }
-  return { launch: launchSiteFor(sites), target: targetSiteFor(sites) }
+  return { launch: launchSiteFor(sites), target: targetSiteFor(sites), vehicle: sites.vehicle }
 }
 
 /**
@@ -728,6 +777,15 @@ function landPatchHeightAt(patch: LandPatchSurface, x: number, z: number, localD
   const distanceM = Math.hypot(x, z)
   const elevation = simGroundElevation(distanceM, launchDistanceM, siteElevationM, targetElevationM)
   let y = center.y + groundEnuZ(localDistanceM, elevation, siteElevationM)
+  if (patch.gobi) {
+    const radius = EARTH.equatorialRadius - EARTH_MESH_SINK_M
+    const globeY = globeLevelY + Math.sqrt(Math.max(0, (radius - distanceM) * (radius + distanceM))) - EARTH.equatorialRadius
+    // LC-96B 附近保持局部水平，随后接入区域曲率，外圈让高程和透明度一同归入底图。
+    const localWeight = THREE.MathUtils.smoothstep(localDistanceM, 250, 1_800)
+    const regionalY = globeY + EARTH_MESH_SINK_M + elevation
+    const edgeWeight = THREE.MathUtils.smoothstep(localDistanceM, LAND_PATCH_RADIUS * 0.6, LAND_PATCH_RADIUS)
+    return THREE.MathUtils.lerp(THREE.MathUtils.lerp(y, regionalY, localWeight), globeY, edgeWeight)
+  }
   if (tiltBlend) {
     const radius = EARTH.equatorialRadius
     const weight = THREE.MathUtils.smoothstep(localDistanceM, TILT_BLEND_START_M, TILT_BLEND_END_M)
@@ -743,20 +801,24 @@ function landPatchHeightAt(patch: LandPatchSurface, x: number, z: number, localD
 
 function buildLandPatchGeometry(patch: LandPatchSurface): THREE.BufferGeometry {
   const { center } = patch
+  const rings = patch.gobi ? 42 : LAND_PATCH_RINGS
   const positions: number[] = []
   const indices: number[] = []
 
   const pushVertex = (worldX: number, worldZ: number): void => {
     const localDistanceM = Math.hypot(worldX - center.x, worldZ - center.z)
-    positions.push(worldX, landPatchHeightAt(patch, worldX, worldZ, localDistanceM), worldZ)
+    const y = landPatchHeightAt(patch, worldX, worldZ, localDistanceM)
+    if (patch.gobi) positions.push(worldX - center.x, y - center.y, worldZ - center.z)
+    else positions.push(worldX, y, worldZ)
   }
 
   // index 0：圆心
   pushVertex(center.x, center.z)
 
-  // 之后每环 LAND_PATCH_SEGMENTS 个顶点，ring 从 1 到 LAND_PATCH_RINGS
-  for (let ring = 1; ring <= LAND_PATCH_RINGS; ring++) {
-    const radius = (ring / LAND_PATCH_RINGS) * LAND_PATCH_RADIUS
+  // 戈壁在内圈加密，让发射台与方坪周围的网格贴近解析地表。
+  for (let ring = 1; ring <= rings; ring++) {
+    const fraction = ring / rings
+    const radius = (patch.gobi ? fraction * Math.sqrt(fraction) : fraction) * LAND_PATCH_RADIUS
     for (let seg = 0; seg < LAND_PATCH_SEGMENTS; seg++) {
       const theta = (seg / LAND_PATCH_SEGMENTS) * Math.PI * 2
       pushVertex(center.x + radius * Math.cos(theta), center.z + radius * Math.sin(theta))
@@ -775,7 +837,7 @@ function buildLandPatchGeometry(patch: LandPatchSurface): THREE.BufferGeometry {
   }
 
   // 相邻环之间：四边形拆两个三角形，同样为保证 +Y 朝上的绕行方向
-  for (let ring = 1; ring < LAND_PATCH_RINGS; ring++) {
+  for (let ring = 1; ring < rings; ring++) {
     for (let seg = 0; seg < LAND_PATCH_SEGMENTS; seg++) {
       const nextSeg = (seg + 1) % LAND_PATCH_SEGMENTS
       const innerA = ringStartIndex(ring) + seg
@@ -862,12 +924,14 @@ function generateEarthSurfacePixels() {
       const elevation = lerp(continents, coastalPlain, localCoast) + (detail - 0.5) * 0.10
       const shelf = smoothstep(elevation, 0.44, 0.58)
       const inland = smoothstep(elevation, 0.57, 0.67)
-      const landness = smoothstep(elevation, 0.566, 0.604)
+      // Blue Marble 首帧前，中国西北在临时底图中也保持内陆旱地的底色。
+      const gobi = 1 - smoothstep(Math.hypot((latitudeDeg - 40) / 4.5, (longitudeDeg - 102) / 7), 0.58, 1)
+      const landness = Math.max(gobi, smoothstep(elevation, 0.566, 0.604))
       const ridge = 1 - Math.abs(2 * detail - 1)
       const highland = smoothstep(elevation + 0.08 * ridge, 0.71, 0.87)
 
       const dryBelt = smoothstep(latitude, 0.20, 0.37) * (1 - smoothstep(latitude, 0.53, 0.72))
-      const desert = dryBelt * smoothstep(aridity, 0.42, 0.66)
+      const desert = Math.max(gobi * 0.87, dryBelt * smoothstep(aridity, 0.42, 0.66))
       const ice = smoothstep(latitude + (detail - 0.5) * 0.08, 0.88, 0.97)
 
       sea.copy(EARTH_OCEAN_DEEP_COLOR).lerp(EARTH_OCEAN_SHALLOW_COLOR, shelf)
@@ -962,7 +1026,7 @@ function injectSurfacePatch(shader: { fragmentShader: string }, worldPosition: s
       ${SURFACE_ATMOSPHERE_GLSL}
     `)
     .replace('#include <color_fragment>', `#include <color_fragment>
-      float radiusFraction = length(${worldPosition}.xz - uPatchCenter) / uPatchRadius;
+      float radiusFraction = length(${worldPosition}.xz - uPatchCenter) / max(uPatchRadius, 1e-4);
       float patchDistanceM = length(vViewPosition);
       float edgeKeep = 1.0 - smoothstep(0.60, 0.98, radiusFraction);
       float distanceKeep = 1.0 - smoothstep(12000.0, 42000.0, patchDistanceM);
@@ -972,8 +1036,10 @@ function injectSurfacePatch(shader: { fragmentShader: string }, worldPosition: s
     .replace('#include <opaque_fragment>', `
       vec3 earthCenter = vec3(0.0, uEarthCenterY, 0.0);
       vec3 eye = (cameraPosition + uWorldOffset - earthCenter) * 0.001;
-      vec3 surfaceNormal = normalize(${worldPosition} - earthCenter);
-      vec3 towardCamera = transformDirectionByInverseViewMatrix(normalize(vViewPosition), viewMatrix);
+      vec3 radial = ${worldPosition} - earthCenter;
+      vec3 surfaceNormal = radial / max(length(radial), 1e-4);
+      vec3 viewRay = patchDistanceM > 1e-4 ? vViewPosition / patchDistanceM : vec3(0.0, 0.0, 1.0);
+      vec3 towardCamera = transformDirectionByInverseViewMatrix(viewRay, viewMatrix);
       outgoingLight = surfaceAerialPerspective(outgoingLight, eye, surfaceNormal, towardCamera, patchDistanceM * 0.001);
       #include <opaque_fragment>
     `)
@@ -1013,6 +1079,70 @@ float landFbm(vec2 p) {
   return sum / normalizer;
 }
 `
+
+const GOBI_PATCH_COLOR_GLSL = /* glsl */ `
+uniform vec3 uGobiGravel;
+uniform vec3 uGobiSand;
+uniform vec2 uGobiSeed;
+uniform vec2 uTrenchHalfExtent;
+uniform float uApronHalfSize;
+
+vec3 gobiSurfaceColor(vec2 local, float footprint) {
+  // 公里级的沙丘色差、几十米砾带与地面机位可见的风蚀沟纹。
+  vec2 wind = mat2(0.86, -0.51, 0.51, 0.86) * local;
+  float dunes = landFbm(wind * vec2(0.00068, 0.00023) + 3.7 * uGobiSeed);
+  float beds = landValueNoise(wind * vec2(0.053, 0.012) + uGobiSeed);
+  float bedWeight = 1.0 - smoothstep(7.0, 36.0, footprint);
+  float sand = smoothstep(0.26, 0.76, 0.73 * dunes + 0.27 * mix(0.5, beds, bedWeight));
+  vec3 color = mix(uGobiGravel, uGobiSand, sand);
+
+  // 按片元覆盖范围淡出高频，俯视拉远时砾石不会跳变成摩尔纹。
+  float ripplesKeep = 1.0 - smoothstep(0.14, 0.55, footprint);
+  float gravelKeep = 1.0 - smoothstep(0.027, 0.16, footprint);
+  float phase = wind.x * 5.5 + 6.0 * landValueNoise(wind * vec2(0.18, 0.037));
+  float ripples = sin(phase) * ripplesKeep;
+  float coarse = landValueNoise(local * 2.4);
+  float grain = landValueNoise(local * 10.0 + vec2(17.0, 4.0));
+  float stones = smoothstep(0.57, 0.83, coarse);
+  return color * (1.0 + 0.10 * ripples + gravelKeep * (0.32 * (grain - 0.5) - 0.34 * stones));
+}
+`
+
+function injectGobiPatchShaderCode(shader: { vertexShader: string; fragmentShader: string }): void {
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', `#include <common>
+      uniform vec3 uWorldOffset;
+      varying vec3 vGobiWorldPosition;
+      varying vec2 vGobiLocal;
+    `)
+    .replace('#include <begin_vertex>', `#include <begin_vertex>
+      vGobiLocal = transformed.xz;
+      vGobiWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz + uWorldOffset;
+    `)
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', `#include <common>
+      varying vec3 vGobiWorldPosition;
+      varying vec2 vGobiLocal;
+      ${LAND_PATCH_NOISE_GLSL}
+      ${GOBI_PATCH_COLOR_GLSL}
+      ${CLOUD_DENSITY_GLSL}
+    `)
+    .replace('#include <map_fragment>', `#include <map_fragment>
+      float gobiFootprint = max(length(dFdx(vGobiLocal)), length(dFdy(vGobiLocal)));
+    `)
+    .replace('#include <color_fragment>', `#include <color_fragment>
+      if (all(lessThan(abs(vGobiLocal), uTrenchHalfExtent))) discard;
+      vec2 fromTarget = abs(vGobiWorldPosition.xz);
+      if (max(fromTarget.x, fromTarget.y) < uApronHalfSize) discard;
+      diffuseColor.rgb = gobiSurfaceColor(vGobiLocal, gobiFootprint);
+      ${cloudShadowChunk('vGobiWorldPosition')}
+    `)
+    .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      vec3 gobiSpecular = clamp(reflectedLight.directSpecular, 0.0, 16.0);
+      reflectedLight.directSpecular = gobiSpecular / (1.0 + 2.0 * gobiSpecular);
+    `)
+  injectSurfacePatch(shader, 'vGobiWorldPosition')
+}
 
 /**
  * 陆地色块主色函数：岸线判据（东侧过渡为大西洋，噪声扰动海岸线走向）+

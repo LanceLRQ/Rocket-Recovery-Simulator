@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import { EARTH } from './core/constants'
 import { JIUQUAN_RTLS_PAD, MINQIN_LP } from './core/sites'
+import { createVehicleModel } from './render'
+import { padStandoffDirection } from './render/cameras'
+import { PlumeSystem } from './render/plume'
 import { renderSetupFor } from './render/renderSetup'
 import { RocketModel } from './render/rocket'
-import { WorldScenery } from './render/world'
+import { GROUND_PROJECTION_NAME, TrajectoryTrail } from './render/trajectory'
+import { LAUNCH_PAD_CLUSTER_DIRECTION, WorldScenery } from './render/world'
 import { createSimulation } from './sim/simulation'
 import { defaultSimConfig } from './vehicle/falcon9'
 import { missionConfig } from './vehicle/missions'
@@ -31,24 +35,143 @@ describe('发射支座与仿真初始位置', () => {
   })
 
   it.each([
-    ['ZQ3_DOWNRANGE', MINQIN_LP],
-    ['ZQ3_RTLS', JIUQUAN_RTLS_PAD],
-  ] as const)('%s 使用与仿真共用高程的固定方坪', (mission, target) => {
+    ['ZQ3_DOWNRANGE', MINQIN_LP, 2],
+    ['ZQ3_RTLS', JIUQUAN_RTLS_PAD, 1],
+  ] as const)('%s 的戈壁地表与起降设施对齐', (mission, target, patchCount) => {
     const config = missionConfig(mission)
     const world = new WorldScenery(config)
     const sim = createSimulation(config)
     const { x: east, y: north, z: up } = sim.derived.enuPosition
 
-    expect(renderSetupFor(config).vehicle).toBe('FALCON9')
     expect(world.seaLanding).toBe(false)
+    expect(world.object.getObjectByName('sea-surface')).toBeUndefined()
     expect(world.earthCenterY + EARTH.equatorialRadius).toBe(-target.elevation)
+    expect(world.launchElevation).toBe(1_000)
+    expect(sim.derived.altitude).toBeCloseTo(1_000, 5)
     expect(world.surfaceHeightAt(east, -north)).toBeCloseTo(up, 6)
     expect(world.surfaceHeightAt(0, 0)).toBe(0)
     expect(world.surfaceHeightAt(25, 25)).toBe(0)
+    expect(Math.abs(world.surfaceHeightAt(100, 0))).toBeLessThan(0.1)
+
+    const terrain = world.object.getObjectsByProperty('name', 'land-patch') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[]
+    expect(terrain).toHaveLength(patchCount)
+    for (const mesh of terrain) {
+      const shader = { ...THREE.ShaderLib.standard, uniforms: {} }
+      mesh.material.onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
+      expect(shader.uniforms).not.toHaveProperty('uCoastMask')
+      expect(shader.uniforms).not.toHaveProperty('uOceanTime')
+    }
+    world.object.updateMatrixWorld(true)
+    const ray = new THREE.Raycaster(new THREE.Vector3(100, 30, 0), new THREE.Vector3(0, -1, 0))
+    expect(ray.intersectObjects(terrain)[0]?.point.y).toBeCloseTo(world.surfaceHeightAt(100, 0), 1)
+
     const pad = world.object.getObjectByName('landing-pad')!
-    expect(pad.position.y).toBe(0)
-    const size = new THREE.Box3().setFromObject(pad).getSize(new THREE.Vector3())
+    const bounds = new THREE.Box3().setFromObject(pad)
+    expect(bounds.max.y - (world.earthCenterY + EARTH.equatorialRadius)).toBeCloseTo(target.elevation, 6)
+    const size = bounds.getSize(new THREE.Vector3())
     expect([size.x, size.z]).toEqual([60, 60])
+
+    const setup = renderSetupFor(config)
+    expect(setup).toEqual({ vehicle: 'zhuque3', site: 'JIUQUAN' })
+    const rocket = createVehicleModel(setup.vehicle)
+    rocket.update(sim.state, sim.derived, sim.actuator, 0)
+    const mount = world.object.getObjectByName('launch-mount-top')!
+    const mountTopY = new THREE.Box3().setFromObject(mount).max.y
+    expect(mountTopY).toBeGreaterThan(up)
+    expect(mountTopY).toBeCloseTo(new THREE.Box3().setFromObject(rocket.object, true).min.y, 4)
+    const trenchBottom = world.object.getObjectByName('flame-trench')!
+    expect(new THREE.Box3().setFromObject(trenchBottom).max.y).toBeLessThan(up)
+    const padView = padStandoffDirection(world.launchPadPosition, new THREE.Vector3(), LAUNCH_PAD_CLUSTER_DIRECTION)
+    const eye = padView.multiplyScalar(200).setY(8).add(world.launchPadPosition)
+    const viewToRocket = new THREE.Ray(eye, rocket.getBodyPosition().clone().sub(eye).normalize())
+    const towerBounds = new THREE.Box3().setFromObject(world.object.getObjectByName('lc96b-service-tower')!)
+    expect(viewToRocket.intersectBox(towerBounds, new THREE.Vector3())?.distanceTo(eye) ?? Infinity).toBeGreaterThan(200)
+
+    const trail = new TrajectoryTrail((x, z) => world.surfaceHeightAt(x, z))
+    trail.recordSample(new THREE.Vector3(east, up + 50, -north), 'LIFTOFF')
+    trail.recordSample(new THREE.Vector3(0, 50, 0), 'LANDING_BURN')
+    const line = trail.object.getObjectByName(GROUND_PROJECTION_NAME) as THREE.Line
+    const positions = line.geometry.getAttribute('position')
+    expect(positions.getY(0)).toBeCloseTo(up, 3)
+    expect(positions.getY(1)).toBe(0)
+    trail.dispose()
+    rocket.dispose()
     world.dispose()
+  })
+})
+
+describe('朱雀三号渲染模型', () => {
+  it('具有独立的上下级、面对称边条翼、四舵四腿和九喷口', () => {
+    const sim = createSimulation(missionConfig('ZQ3_RTLS'))
+    const rocket = createVehicleModel(renderSetupFor(missionConfig('ZQ3_RTLS')).vehicle)
+    const derived = { ...sim.derived, enuPosition: { x: 0, y: 0, z: 0 }, enuVelocity: { x: 0, y: 0, z: 0 }, pitch: Math.PI / 2, yaw: 0, roll: 0 }
+    rocket.update(sim.state, derived, sim.actuator, 0)
+
+    const count = (name: string) => rocket.object.getObjectsByProperty('name', name).length
+    expect(count('zq3-strake')).toBe(2)
+    expect(count('zq3-grid-fin')).toBe(4)
+    expect(count('zq3-landing-leg')).toBe(4)
+    expect(count('zq3-nozzle')).toBe(9)
+    expect(rocket.getEngineExhaustMounts()).toHaveLength(9)
+    expect(rocket.getRcsMounts()).toHaveLength(4)
+
+    const boundsOf = (name: string) => new THREE.Box3().setFromObject(rocket.object.getObjectByName(name)!, true)
+    expect(boundsOf('zq3-core').getSize(new THREE.Vector3()).x).toBeCloseTo(4.5, 5)
+    expect(boundsOf('zq3-fairing').getSize(new THREE.Vector3()).x).toBeCloseTo(5.2, 5)
+    const clearance = new THREE.Box3().setFromObject(rocket.object, true).min.y
+    expect(boundsOf('zq3-first-stage').max.y - clearance).toBeCloseTo(45.5, 5)
+    expect(boundsOf('zq3-upper-stage').max.y - clearance).toBeCloseTo(66.1, 5)
+
+    const fin = rocket.object.getObjectByName('zq3-grid-fin')!
+    const stowedFin = fin.getWorldQuaternion(new THREE.Quaternion())
+    const stage = rocket.object.getObjectByName('zq3-upper-stage')!
+    rocket.update({ ...sim.state, phase: 'SEPARATION', t: 100 }, derived, sim.actuator, 0.1)
+    const separationY = stage.getWorldPosition(new THREE.Vector3()).y
+    rocket.update({ ...sim.state, phase: 'LANDING_BURN', t: 101 }, derived, {
+      ...sim.actuator, legDeployRatio: 1, gridfinDeployRatio: 1, gridfinActual: [0.2, -0.1, 0.1, 0],
+      gimbalPitch: 0.07, gimbalYaw: -0.03,
+    }, 0.1)
+    expect(stage.getWorldPosition(new THREE.Vector3()).y).toBeGreaterThan(separationY)
+    expect(fin.getWorldQuaternion(new THREE.Quaternion()).angleTo(stowedFin)).toBeGreaterThan(Math.PI / 2)
+    const legs = rocket.object.getObjectsByProperty('name', 'zq3-landing-leg')
+    for (const leg of legs) expect(new THREE.Box3().setFromObject(leg, true).min.y).toBeCloseTo(0, 6)
+
+    const exhaust = rocket.getEngineExhaustMounts()
+    const upright = new THREE.Quaternion()
+    const gimballed = exhaust.map((nozzle, i) => [i, nozzle.getWorldQuaternion(new THREE.Quaternion()).angleTo(upright)] as const)
+      .filter(([, angle]) => angle > 0.03).map(([i]) => i)
+    expect(gimballed).toHaveLength(5)
+    expect(gimballed).toEqual(expect.arrayContaining([0, 1, 5]))
+
+    rocket.update({ ...sim.state, phase: 'TOUCHDOWN', t: 102 }, { ...derived, pitch: Math.PI / 2 - 0.004 }, {
+      ...sim.actuator, legDeployRatio: 1,
+    }, 0.1)
+    rocket.object.updateMatrixWorld(true)
+    for (const foot of rocket.object.getObjectsByProperty('name', 'zq3-foot')) {
+      expect(new THREE.Box3().setFromObject(foot, true).min.y).toBeCloseTo(0, 6)
+    }
+
+    rocket.reset()
+    rocket.update(sim.state, derived, sim.actuator, 0)
+    expect(stage.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(separationY, 6)
+    expect(boundsOf('zq3-first-stage').min.y).toBeCloseTo(clearance, 6)
+    rocket.dispose()
+  })
+
+  it('按任务点亮 9 / 3 / 1 台发动机并使用蓝紫尾焰', () => {
+    const config = missionConfig('ZQ3_RTLS')
+    const sim = createSimulation(config)
+    const rocket = createVehicleModel(renderSetupFor(config).vehicle)
+    const plume = new PlumeSystem(rocket)
+    const meshes = rocket.getEngineExhaustMounts().map(mount => mount.getObjectByName('engine-plume') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>)
+    for (const [count, expected] of [[9, [0, 1, 2, 3, 4, 5, 6, 7, 8]], [3, [0, 1, 5]], [1, [0]], [0, []]] as const) {
+      plume.update(sim.derived, { ...sim.actuator, throttleActual: 1, enginesFiring: count }, 0)
+      expect(meshes.flatMap((mesh, i) => mesh.visible ? [i] : [])).toEqual(expected)
+    }
+    const blue = meshes[0]!.material.uniforms.uBodyColor!.value as THREE.Color
+    expect(blue.b).toBeGreaterThan(blue.r)
+    expect(blue.b).toBeGreaterThan(blue.g)
+    plume.dispose()
+    rocket.dispose()
   })
 })

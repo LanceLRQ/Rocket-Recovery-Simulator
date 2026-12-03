@@ -1,15 +1,14 @@
 /**
  * 渲染配置：画哪种箭体、在哪个场站（docs/13 §6）。
  *
- * 渲染层不依赖 vehicle/（docs/04 §8），箭型与场站在这里由 `SimConfig` 映射成渲染
- * 层自己的枚举。猎鹰 9 号两个剖面都在卡纳维拉尔角一带（RTLS 着陆区 / ASDS 驳船
- * 由 `recoveryMode` 再区分）；超重与飞船的塔臂捕获都在星舰基地。
+ * 猎鹰 9 号在卡纳维拉尔角起飞，超重与飞船使用星舰基地，朱雀三号从酒泉起飞。
+ * 同一场站的回收点由任务配置决定。
  */
 
-import type { SimConfig } from '@/types'
+import type { SimConfig, VehicleId } from '@/types'
 
-export type RenderVehicle = 'FALCON9' | 'SUPER_HEAVY' | 'STARSHIP'
-export type RenderSite = 'CAPE' | 'STARBASE'
+export type RenderVehicle = VehicleId
+export type RenderSite = 'CAPE' | 'STARBASE' | 'JIUQUAN'
 
 export interface RenderSetup {
   vehicle: RenderVehicle
@@ -19,8 +18,9 @@ export interface RenderSetup {
 export function renderSetupFor(config: SimConfig): RenderSetup {
   switch (config.vehicle) {
     case 'FALCON9':
-    case 'zhuque3':
       return { vehicle: 'FALCON9', site: 'CAPE' }
+    case 'zhuque3':
+      return { vehicle: 'zhuque3', site: 'JIUQUAN' }
     case 'STARSHIP':
       return { vehicle: 'STARSHIP', site: 'STARBASE' }
     case 'SUPER_HEAVY':

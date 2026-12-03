@@ -44,7 +44,7 @@ export function launchSiteFor(config: Pick<SimConfig, 'vehicle' | 'launchSite'> 
 }
 
 /** 回收目标为 ENU 原点。任务可覆盖固定站点，ASDS 也可按当次弹道布放。 */
-export function targetSiteFor(config: Pick<SimConfig, 'vehicle' | 'recoveryMode' | 'targetSite' | 'droneShipSite'>): GeodeticSite & Pick<Site, 'padShape' | 'padHalfSize'> {
+export function targetSiteFor(config: Pick<SimConfig, 'vehicle' | 'recoveryMode' | 'targetSite' | 'droneShipSite'>): GeodeticSite & Partial<Pick<Site, 'biome' | 'padShape' | 'padHalfSize'>> {
   if (config.targetSite) return config.targetSite
   if (config.vehicle === 'FALCON9' && config.recoveryMode === 'ASDS' && config.droneShipSite) {
     const ship = config.droneShipSite

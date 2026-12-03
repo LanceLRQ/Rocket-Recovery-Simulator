@@ -131,6 +131,34 @@ export function disposeSurfaceTextures(textures: SurfaceTextures): void {
   textures.normalMap?.dispose()
 }
 
+/** 在 sRGB 基色贴图上加涂装，保持它与法线、粗糙度贴图的 UV 对齐。 */
+export function paintSurfaceMap(base: THREE.DataTexture, paint: (ctx: CanvasRenderingContext2D, width: number, height: number) => void): THREE.Texture {
+  if (typeof document === 'undefined' || typeof CanvasRenderingContext2D === 'undefined') return base
+  const { data, width, height } = base.image as { data: Uint8Array; width: number; height: number }
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return base
+
+  // DataTexture 的首行是 v=0，画布的首行在顶部。
+  const pixels = ctx.createImageData(width, height)
+  const stride = width * 4
+  for (let row = 0; row < height; row++) {
+    const start = (height - 1 - row) * stride
+    pixels.data.set(data.subarray(start, start + stride), row * stride)
+  }
+  ctx.putImageData(pixels, 0, 0)
+  paint(ctx, width, height)
+
+  const map = new THREE.CanvasTexture(canvas)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.wrapS = base.wrapS
+  map.wrapT = base.wrapT
+  map.anisotropy = base.anisotropy
+  return map
+}
+
 /**
  * 一张"表面"的中间表示：每像素一个 RGB 基色、一个粗糙度、一个高度，三张贴图
  * 由同一份数据导出，保证接缝在颜色、粗糙度、法线上严格对位。

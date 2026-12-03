@@ -11,6 +11,7 @@ import { createSceneContext, setSunShadowForAltitude, type RenderQuality } from 
 import { RocketModel, TOTAL_LENGTH as FALCON9_LENGTH } from './rocket'
 import { BOOSTER_LENGTH, SuperHeavyModel } from './superHeavy'
 import { SHIP_LENGTH, StarshipModel } from './starship'
+import { ZHUQUE3_LENGTH, Zhuque3Model } from './zhuque3'
 import type { VehicleModel } from './vehicleModel'
 import { renderSetupEquals, renderSetupFor, type RenderSetup, type RenderVehicle } from './renderSetup'
 import { PlumeSystem } from './plume'
@@ -73,9 +74,10 @@ const SHOWCASE_SPANS: Record<RenderVehicle, number> = {
   FALCON9: FALCON9_LENGTH,
   SUPER_HEAVY: BOOSTER_LENGTH + SHIP_LENGTH,
   STARSHIP: SHIP_LENGTH,
+  zhuque3: ZHUQUE3_LENGTH,
 }
 
-function createVehicleModel(vehicle: RenderVehicle): VehicleModel {
+export function createVehicleModel(vehicle: RenderVehicle): VehicleModel {
   switch (vehicle) {
     case 'FALCON9':
       return new RocketModel()
@@ -83,6 +85,8 @@ function createVehicleModel(vehicle: RenderVehicle): VehicleModel {
       return new SuperHeavyModel()
     case 'STARSHIP':
       return new StarshipModel()
+    case 'zhuque3':
+      return new Zhuque3Model()
   }
 }
 
@@ -197,7 +201,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
 
   function updateAtmosphere(camera: THREE.Camera): void {
     // 分屏视口的海拔可以差几十公里，天空和云场必须在当前视口绘制前同步。
-    sky.update(camera, setup.vehicle === 'STARSHIP', world.earthCenterY)
+    sky.update(camera, setup.vehicle === 'STARSHIP' || world.gobiLanding, world.earthCenterY)
     camera.getWorldPosition(cameraWorldPosition)
     clouds.updateForCamera(cameraWorldPosition, world.earthCenterY)
   }
@@ -261,7 +265,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
       if (sceneContext.sun.castShadow) {
         sceneContext.shadowRig.update(focus, cameraWorldPosition.distanceTo(focus))
       }
-      floatingOrigin.render(camera, setup.vehicle === 'STARSHIP', () => {
+      floatingOrigin.render(camera, setup.vehicle === 'STARSHIP' || world.gobiLanding, () => {
         postprocessing.renderViewport(index, camera, viewport)
       })
     })
@@ -278,7 +282,9 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
         enuPosition: { ...threeToEnuVector3(particleContext.launchPad), z: particleContext.launchPad.y + TOWER.mountTopHeight },
       }
     }
-    setSunShadowForAltitude(sceneContext.sun, derived.altitude)
+    const localGroundY = world.gobiLanding
+      ? world.surfaceHeightAt(derived.enuPosition.x, -derived.enuPosition.y) : undefined
+    setSunShadowForAltitude(sceneContext.sun, localGroundY === undefined ? derived.altitude : derived.enuPosition.z - localGroundY)
     const dt = lastT === null ? 0 : Math.max(0, state.t - lastT)
     lastT = state.t
     // 建压时箭体和仿真时钟静止，尾焰与水汽仍随倒计时推进。归零后两套时间自然接续。
@@ -300,6 +306,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     particleContext.enginesFiring = actuator.enginesFiring
     particleContext.throttle = actuator.throttleActual
     particleContext.altitude = derived.altitude
+    particleContext.targetGroundY = localGroundY ?? world.touchdownGroundY
     particleContext.rcsFiring = actuator.rcsFiring
     if (actuator.rcsFiring) {
       rocket.object.updateMatrixWorld()
@@ -397,6 +404,8 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
       siteDatumEquals(newConfig.droneShipSite, appliedConfig.droneShipSite) &&
       siteDatumEquals(newConfig.launchSite, appliedConfig.launchSite) &&
       siteDatumEquals(newConfig.targetSite, appliedConfig.targetSite) &&
+      newConfig.launchSite?.biome === appliedConfig.launchSite?.biome &&
+      newConfig.targetSite?.biome === appliedConfig.targetSite?.biome &&
       newConfig.targetSite?.padShape === appliedConfig.targetSite?.padShape &&
       newConfig.targetSite?.padHalfSize === appliedConfig.targetSite?.padHalfSize
     ) {

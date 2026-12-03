@@ -12,13 +12,15 @@ import * as THREE from 'three'
 import { RECOVERY_GEOMETRY } from '@/core/constants'
 import type { TrackResource } from './launchComplex'
 import { beamGeometry, mergeAll, pipeGeometry, worldScaledBoxGeometry } from './structureGeometry'
-import { concreteTextures, corrugatedTextures, scorchDecalTexture, type SurfaceTextures } from './textures'
+import { concreteTextures, corrugatedTextures, paintSurfaceMap, scorchDecalTexture, type SurfaceTextures } from './textures'
 import { addFloodlight, nightLampMaterial } from './siteLighting'
 
 const PAD_RADIUS = RECOVERY_GEOMETRY.padRadiusM
 const PAD_TOP = 0.1
 const APRON_TOP = 0.06
 const MARKING_THICKNESS = 0.02
+export const LANDSPACE_APRON_WIDTH_M = 5
+export const LANDSPACE_APRON_DROP_M = 0.025
 
 function texturesOf(t: SurfaceTextures): THREE.Texture[] {
   return [t.map, t.roughnessMap, ...(t.normalMap ? [t.normalMap] : [])]
@@ -195,6 +197,92 @@ export function buildLandingZone(groundY: number, track: TrackResource): THREE.G
     add(sock, windsockCloth, x, z)
   }
 
+  return group
+}
+
+export function buildSquareLandingZone(groundY: number, halfSize: number, track: TrackResource): THREE.Group {
+  const group = new THREE.Group()
+  group.name = 'target-site-complex'
+  group.position.y = groundY
+
+  const size = 2 * halfSize
+  const concrete = concreteTextures({ baseColor: 0x777676, slabs: 5, stains: 0.7, seed: 96 })
+  const paint = paintSurfaceMap(concrete.map, (ctx, width, height) => {
+    ctx.scale(width, height)
+    const blue = ctx.createLinearGradient(0, 0.22, 0, 0.62)
+    blue.addColorStop(0, '#68b3ff')
+    blue.addColorStop(0.47, '#1664d8')
+    blue.addColorStop(1, '#104a9e')
+    ctx.fillStyle = blue
+    ctx.beginPath()
+    ctx.moveTo(0.5, 0.23)
+    ctx.lineTo(0.69, 0.44)
+    ctx.lineTo(0.79, 0.402)
+    ctx.lineTo(0.74, 0.506)
+    ctx.lineTo(0.638, 0.55)
+    ctx.lineTo(0.5, 0.405)
+    ctx.lineTo(0.362, 0.55)
+    ctx.lineTo(0.26, 0.506)
+    ctx.lineTo(0.21, 0.402)
+    ctx.lineTo(0.31, 0.44)
+    ctx.closePath()
+    ctx.fill()
+
+    ctx.save()
+    ctx.resetTransform()
+    ctx.fillStyle = '#dce5ef'
+    ctx.font = `bold ${0.077 * height}px Arial, sans-serif`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('LANDSPACE', 0.5 * width, 0.664 * height, 0.57 * width)
+    ctx.restore()
+
+    for (const x of [0.062, 0.938]) {
+      for (const y of [0.062, 0.938]) {
+        ctx.save()
+        ctx.translate(x, y)
+        ctx.scale(x < 0.5 ? 1 : -1, y < 0.5 ? 1 : -1)
+        ctx.strokeStyle = '#d6ab52'
+        ctx.lineWidth = 0.012
+        ctx.beginPath()
+        ctx.moveTo(0, 0.096)
+        ctx.lineTo(0, 0)
+        ctx.lineTo(0.096, 0)
+        ctx.stroke()
+        for (let stripe = 1; stripe <= 3; stripe++) {
+          const o = 0.022 * stripe
+          ctx.beginPath()
+          ctx.moveTo(o, 0.014)
+          ctx.lineTo(0.014, o)
+          ctx.stroke()
+        }
+        ctx.restore()
+      }
+    }
+  })
+  const thickness = 0.24
+  const padGeometry = new THREE.BoxGeometry(size, thickness, size)
+  padGeometry.translate(0, -thickness / 2, 0)
+  const edges = new THREE.MeshStandardMaterial({ color: 0x66635f, roughness: 0.94 })
+  const surface = new THREE.MeshStandardMaterial({
+    map: paint, roughnessMap: concrete.roughnessMap, normalMap: concrete.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.42, 0.42), roughness: 1,
+  })
+  const pad = new THREE.Mesh(padGeometry, [edges, edges, surface, edges, edges, edges])
+  pad.name = 'landing-pad'
+  group.add(pad)
+  track(padGeometry, edges)
+  track(padGeometry, surface, paint === concrete.map ? texturesOf(concrete) : [...texturesOf(concrete), paint])
+
+  const apronSize = size + 2 * LANDSPACE_APRON_WIDTH_M
+  const apronGeometry = new THREE.BoxGeometry(apronSize, 0.14, apronSize)
+  apronGeometry.translate(0, -0.14 / 2 - LANDSPACE_APRON_DROP_M, 0)
+  const compacted = concreteTextures({ baseColor: 0x9e907b, slabs: 0, stains: 0.6, seed: 97 })
+  const apronMaterial = new THREE.MeshStandardMaterial({ map: compacted.map, roughness: 0.98 })
+  const apron = new THREE.Mesh(apronGeometry, apronMaterial)
+  apron.name = 'landing-apron'
+  group.add(apron)
+  track(apronGeometry, apronMaterial, texturesOf(compacted))
   return group
 }
 
