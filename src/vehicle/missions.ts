@@ -7,26 +7,29 @@ import { MISSION_PROFILES } from '@/core/sites'
 import { defaultSimConfig } from './falcon9'
 import { starshipCatchConfig } from './starship'
 import { superHeavyCatchConfig } from './superHeavy'
+import { zhuque3Config } from './zhuque3'
 
 export const MISSIONS = Object.keys(MISSION_PROFILES) as readonly MissionId[]
-const vehicleConfig: Record<VehicleId, () => SimConfig> = {
+const vehicleConfig: Record<VehicleId, (recoveryMode: SimConfig['recoveryMode']) => SimConfig> = {
   FALCON9: defaultSimConfig,
   SUPER_HEAVY: superHeavyCatchConfig,
   STARSHIP: starshipCatchConfig,
+  zhuque3: zhuque3Config,
 }
 
 /** 任务的整套默认配置。`F9_RTLS` 与 `defaultSimConfig()` 逐字段相同。 */
 export function missionConfig(mission: MissionId): SimConfig {
   const profile = MISSION_PROFILES[mission]
-  return { ...vehicleConfig[profile.vehicle](), ...profile }
+  return { ...vehicleConfig[profile.vehicle](profile.recoveryMode), ...profile }
 }
 
 /** 由配置反查任务。 */
-export function missionOf(config: SimConfig): MissionId {
+export function missionOf(config: Pick<SimConfig, 'vehicle' | 'recoveryMode'>): MissionId {
   if (config.vehicle === 'STARSHIP') {
     if (config.recoveryMode !== 'TOWER_CATCH') throw new Error('飞船只支持塔臂捕获任务')
     return 'SHIP_CATCH'
   }
   if (config.vehicle === 'SUPER_HEAVY') return 'SH_CATCH'
+  if (config.vehicle === 'zhuque3') return config.recoveryMode === 'ASDS' ? 'ZQ3_DOWNRANGE' : 'ZQ3_RTLS'
   return config.recoveryMode === 'ASDS' ? 'F9_ASDS' : 'F9_RTLS'
 }

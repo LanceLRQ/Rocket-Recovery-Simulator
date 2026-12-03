@@ -103,7 +103,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   // 箭体与尾焰随箭型重建（见 applyConfig），布景随场站 / 回收剖面重建，故都不用 const
   let rocket = createVehicleModel(setup.vehicle)
   let plume = new PlumeSystem(rocket)
-  let world = new WorldScenery({ ...config, ...setup })
+  let world = new WorldScenery({ ...config, site: setup.site, vehicle: options.setup?.vehicle ?? config.vehicle })
   const trail = new TrajectoryTrail((x, z) => world.surfaceHeightAt(x, z))
   trail.setTargetSurfaceY(world.targetSurfaceY)
   const sky = new SkyAtmosphere()
@@ -177,7 +177,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     rcsNozzles,
     launchPad: initialPad.clone(),
     targetGroundY: world.touchdownGroundY,
-    seaLanding: setup.site === 'CAPE' && config.recoveryMode === 'ASDS',
+    seaLanding: world.seaLanding,
   }
   const rcsWorldQuaternion = new THREE.Quaternion()
 
@@ -392,6 +392,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     const newSetup = setupFor(newConfig)
     if (
       renderSetupEquals(newSetup, setup) &&
+      newConfig.vehicle === appliedConfig.vehicle &&
       newConfig.recoveryMode === appliedConfig.recoveryMode &&
       siteDatumEquals(newConfig.droneShipSite, appliedConfig.droneShipSite) &&
       siteDatumEquals(newConfig.launchSite, appliedConfig.launchSite) &&
@@ -407,7 +408,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
 
     floatingOrigin.root.remove(world.object)
     world.dispose()
-    world = new WorldScenery({ ...newConfig, ...setup })
+    world = new WorldScenery({ ...newConfig, site: setup.site, vehicle: options.setup?.vehicle ?? newConfig.vehicle })
     applyShadowFlags(world.object)
     world.setNightMode(nightMode)
     floatingOrigin.root.add(world.object)
@@ -420,7 +421,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     cameraRig.resetTracking()
     particleContext.launchPad.copy(padPosition)
     particleContext.targetGroundY = world.touchdownGroundY
-    particleContext.seaLanding = setup.site === 'CAPE' && newConfig.recoveryMode === 'ASDS'
+    particleContext.seaLanding = world.seaLanding
     particles.reset()
     trail.setTargetSurfaceY(world.targetSurfaceY)
     trail.reset()

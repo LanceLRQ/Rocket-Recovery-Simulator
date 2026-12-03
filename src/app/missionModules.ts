@@ -1,5 +1,6 @@
 import { SITES } from '@/core/constants'
 import { DEG } from '@/core/math'
+import { JIUQUAN_LC96B } from '@/core/sites'
 import { bi, type BilingualText } from '@/i18n'
 import type { CameraMode } from '@/render'
 import type { MissionId, SimConfig, VehicleId } from '@/types'
@@ -69,7 +70,7 @@ function makeModule(
     get badge() { return `${spec.length} m · ${engineCount}${bi(' 台', ' engines')}` },
     get specs() {
       return [
-        { label: bi('高度 / 直径', 'Height / Diameter'), value: `${spec.length} / ${spec.diameter} m${spec.totalLength === spec.length ? '' : ` · ${bi('全栈', 'Full stack')} ${spec.totalLength} m`}` },
+        { label: bi('高度 / 直径', 'Height / Diameter'), value: `${spec.length} / ${spec.diameter} m${spec.totalLength === spec.length ? '' : ` · ${bi('全栈', 'Full stack')} ${spec.totalLength} m`}${spec.fairingDiameter === undefined ? '' : ` · ${bi('整流罩', 'Fairing')} Ø${spec.fairingDiameter} m`}` },
         { label: bi('发动机 / 推进剂', 'Engines / Propellant'), value: `${bi(...engines)} · ${bi(...propellant)}` },
         { label: metadata.vehicle === 'STARSHIP' ? bi('海平面标称推力', 'Nominal Sea-level Thrust') : bi('标称起飞推力', 'Nominal Liftoff Thrust'), value: `${thrust(ascent)} MN` },
         { label: bi('标称着陆推力', 'Nominal Landing Thrust'), value: `${thrust(landingLow)}–${thrust(landingHigh)} MN` },
@@ -80,6 +81,7 @@ function makeModule(
 
 const STARBASE = { ...SITES.starbase, name: 'Starbase', description: ['美国得克萨斯州 · OLP-2 发射工位', 'Texas, USA · OLP-2 Launch Mount'] } as const
 const TOWER_CATCH = ['塔臂捕获', 'Tower Catch'] as const
+const FALCON9_SILHOUETTE = 'M24 2Q30 7 30 17V27L28 31V65L31 69V77L28 80V94H20V80L17 77V69L20 65V31L18 27V17Q18 7 24 2Z M20 83L14 92H20ZM28 83L34 92H28Z M20 94L19 98H29L28 94Z'
 
 export const MISSION_MODULES = {
   FALCON9: makeModule({
@@ -89,7 +91,7 @@ export const MISSION_MODULES = {
       { id: 'F9_RTLS', label: ['RTLS 返场着陆', 'RTLS'], recovery: ['返场着陆', 'Return to Launch Site'], target: ['卡纳维拉尔角 LZ-1 着陆区', 'Landing Zone 1, Cape Canaveral'] },
       { id: 'F9_ASDS', label: ['ASDS 海上驳船', 'ASDS'], recovery: ['驳船着陆', 'Drone Ship Landing'], target: ['大西洋下程 · 海上无人驳船', 'Atlantic downrange · Autonomous drone ship'], extraFields: ['solveDroneShipSite'] },
     ],
-    silhouette: 'M24 2Q30 7 30 17V27L28 31V65L31 69V77L28 80V94H20V80L17 77V69L20 65V31L18 27V17Q18 7 24 2Z M20 83L14 92H20ZM28 83L34 92H28Z M20 94L19 98H29L28 94Z',
+    silhouette: FALCON9_SILHOUETTE,
     parameterGroups: [
       { title: MISSION_GROUP, fields: ['landingEngineCount', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
       { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
@@ -119,6 +121,21 @@ export const MISSION_MODULES = {
     ],
     defaultCamera: 'ENTRY',
   }, ['3 台 Raptor + 3 台真空型', '3 Raptor + 3 vacuum Raptor'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
+  zhuque3: makeModule({
+    vehicle: 'zhuque3', title: '朱雀三号', code: 'Zhuque-3',
+    site: { ...JIUQUAN_LC96B, description: ['酒泉 · LC-96B 发射工位', 'Jiuquan · LC-96B Launch Pad'] },
+    profiles: [
+      { id: 'ZQ3_DOWNRANGE', label: ['民勤下程着陆', 'Minqin Downrange'], recovery: ['下程着陆', 'Downrange Landing'], target: ['民勤着陆坪', 'Minqin Landing Pad'] },
+      { id: 'ZQ3_RTLS', label: ['酒泉返场着陆', 'Jiuquan RTLS'], recovery: ['返场着陆', 'Return to Launch Site'], target: ['酒泉返场坪', 'Jiuquan Landing Pad'] },
+    ],
+    silhouette: FALCON9_SILHOUETTE,
+    parameterGroups: [
+      { title: MISSION_GROUP, fields: ['landingEngineCount', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
+      { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
+      { title: GUIDANCE_GROUP, fields: [...ASCENT, ...ATTITUDE], advanced: true },
+    ],
+    defaultCamera: 'PAD',
+  }, ['9 台天鹊-12A', '9 Tianque-12A'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
 } satisfies Record<VehicleId, MissionModule>
 
 type NumberKey = 'throttleMin' | 'thrustScale' | 'windSpeed' | 'windEstimateScale' | 'catchSwitchSpeed' | 'catchDivertOffset' |
@@ -149,6 +166,7 @@ const MASS_RANGES = {
   FALCON9: { dryMass: [15_000, 35_000, 100], payloadMass: [0, 23_000, 500] },
   SUPER_HEAVY: { dryMass: [200_000, 300_000, 1000], payloadMass: [0, 100_000, 1000] },
   STARSHIP: { dryMass: [100_000, 150_000, 1000], payloadMass: [0, 0, 1] },
+  zhuque3: { dryMass: [38_000, 42_000, 100], payloadMass: [0, 10_000, 500] },
 } as const
 
 const RANGES = {

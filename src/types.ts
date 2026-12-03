@@ -90,13 +90,13 @@ export const PHASES: readonly Phase[] = [
 export type RecoveryMode = 'RTLS' | 'ASDS' | 'TOWER_CATCH'
 
 /** 箭型。参数见 `vehicle/spec.ts::vehicleSpec`。 */
-export type VehicleId = 'FALCON9' | 'SUPER_HEAVY' | 'STARSHIP'
+export type VehicleId = 'FALCON9' | 'SUPER_HEAVY' | 'STARSHIP' | 'zhuque3'
 
 /**
  * 任务 = 箭型 + 回收方式（docs/13 §4.1）。UI 只暴露这几个组合，默认配置见
  * `vehicle/missions.ts::missionConfig`。
  */
-export type MissionId = 'F9_RTLS' | 'F9_ASDS' | 'SH_CATCH' | 'SHIP_CATCH'
+export type MissionId = 'F9_RTLS' | 'F9_ASDS' | 'SH_CATCH' | 'SHIP_CATCH' | 'ZQ3_DOWNRANGE' | 'ZQ3_RTLS'
 
 /**
  * 点火台数，0 表示关机。合法取值随箭型而定（`VehicleSpec.engineCounts`），
@@ -561,6 +561,12 @@ export interface SimConfig {
    * 初始扰动确定并保持，不需要逐周期再控。
    */
   launchAzimuth: number
+  /** 回收剖面要求一级在主机关机时至少保留的主推进剂 (kg)。 */
+  ascentPropellantReserve?: number
+  /** 下降段再入点火的海拔门限 (m)。 */
+  entryBurnAltitude?: number
+  /** 再入燃烧的 40 km 参考高度限速 (m/s)。 */
+  entryTargetSpeed?: number
   /**
    * ASDS 驳船站点。`null` 表示用 `SITES.droneShip` 的固定典型值兜底。
    *

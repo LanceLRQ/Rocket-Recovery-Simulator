@@ -9,7 +9,7 @@
 import type { DerivedState, GuidanceCommand, GuidanceDebug, Vec3, VehicleState } from '@/types'
 import { DEG, Q, V, clamp } from '@/core/math'
 import { bodyAeroMoment, gridfinDeflectionsForMoment } from '@/vehicle/aeroModel'
-import { normalForceCoefficient, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
+import { normalForceCoefficient, normalForceScale, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
 import { attitudeFromEnuThrustDirection, predictImpactPoint, type GuidanceContext } from './predictor'
 import { createLandingGuidance, type LandingGuidance } from './landing'
 import { catchDivertPoint } from './catchLanding'
@@ -160,7 +160,7 @@ export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuid
     const vLateral = V.create(v.x, v.y, 0)
     let aLatCmd = computeLateralAccelCommand(e, vLateral, tGo, ctx.config.gains.aeroKp, ctx.config.gains.aeroKd)
 
-    const refArea = spec.gridFin.count * spec.gridFin.area
+    const refArea = spec.gridFin.count * spec.gridFin.area * normalForceScale(spec, derived.mach)
     const aLatMax = (q * refArea * CN_MAX) / mass
     const aLatMagRaw = V.length(aLatCmd)
     // clampMagnitude 对 maxLen=0 也正确处理（退化为零矢量）——q̄ 过低时栅格翼

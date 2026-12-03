@@ -205,8 +205,8 @@ export class WorldScenery {
     this.launchPadPosition = siteWorldPosition(target, launchGround)
     this.targetSurfaceY = targetElevation - target.elevation
     this.touchdownGroundY = starbase ? this.launchPadPosition.y + TOWER.mountTopHeight : this.targetSurfaceY
-    this.landingPad = !starbase && config.recoveryMode === 'RTLS'
-      ? { padShape: config.targetSite?.padShape ?? 'circle', padHalfSize: config.targetSite?.padHalfSize ?? RECOVERY_GEOMETRY.padRadiusM }
+    this.landingPad = !starbase && (config.recoveryMode === 'RTLS' || target.padShape === 'square')
+      ? { padShape: target.padShape ?? 'circle', padHalfSize: target.padHalfSize ?? RECOVERY_GEOMETRY.padRadiusM }
       : null
     this.surfaceAtmosphere = {
       uEarthNight: this.earthNight,
@@ -232,7 +232,11 @@ export class WorldScenery {
       return
     }
     this.buildLaunchPad()
-    this.buildTargetSite(config)
+    this.buildTargetSite()
+  }
+
+  get seaLanding(): boolean {
+    return this.seaLevelY !== null
   }
 
   /** 摄像机脚下的地表高度。近景色块沿用网格的曲率与场站高程。 */
@@ -481,11 +485,21 @@ export class WorldScenery {
     return starbase
   }
 
-  private buildTargetSite(config: WorldSceneryConfig): void {
+  private buildTargetSite(): void {
     const groundY = this.targetSurfaceY
-    const recoveryMode = config.recoveryMode
-
-    if (recoveryMode === 'RTLS') {
+    if (this.landingPad?.padShape === 'square') {
+      const size = this.landingPad.padHalfSize * 2
+      const geometry = new THREE.BoxGeometry(size, 0.1, size)
+      geometry.translate(0, 0.05, 0)
+      const material = new THREE.MeshStandardMaterial({ color: 0x8b8a84, roughness: 1 })
+      const pad = new THREE.Mesh(geometry, material)
+      pad.name = 'landing-pad'
+      pad.position.y = groundY
+      this.object.add(pad)
+      this.track(geometry, material)
+      return
+    }
+    if (this.landingPad) {
       this.object.add(buildLandingZone(groundY, (geometry, material, textures) => this.track(geometry, material, textures)))
       return
     }
@@ -632,7 +646,7 @@ export function groundEnuZ(distanceM: number, siteElevationM: number, targetElev
  * 回收目标站点（ENU 原点所在地）本身。RTLS 是固定设施 LZ-1；ASDS 是按当次
  * 布景与仿真共用站点解析。星舰基地的场站模型包含发射台与捕获塔。
  */
-function scenerySites(config: WorldSceneryConfig): { launch: Site; target: GeodeticSite } {
+function scenerySites(config: WorldSceneryConfig) {
   const starbase = config.site === 'STARBASE'
   const sites = {
     ...config,

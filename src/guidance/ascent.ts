@@ -7,7 +7,7 @@
  * 按契约要求折算成 ENU 分量时才用到 predictor.ts 的站心基向量投影。
  */
 
-import type { DerivedState, GuidanceCommand, GuidanceDebug, RecoveryMode, Vec3, VehicleState } from '@/types'
+import type { DerivedState, GuidanceCommand, GuidanceDebug, RecoveryMode, SimConfig, Vec3, VehicleState } from '@/types'
 import { DEG, Q, V, clamp } from '@/core/math'
 import { EARTH, ENTRY_TARGET_SPEED, G0, PHASE_TRIGGERS } from '@/core/constants'
 import { launchSiteFor } from '@/core/sites'
@@ -86,10 +86,10 @@ const ENTRY_BURN_ALTITUDE = 70_000
  * `v² = v₀² + 2g(h₀ − h_entry)`。该式对上升段与下降段同样成立，
  * 因此在 MECO 时刻（仍在爬升）也能用。
  */
-function estimateEntryDeltaV(derived: DerivedState, recoveryMode: RecoveryMode): number {
-  const dh = derived.altitude - ENTRY_BURN_ALTITUDE
+function estimateEntryDeltaV(derived: DerivedState, config: SimConfig): number {
+  const dh = derived.altitude - (config.entryBurnAltitude ?? ENTRY_BURN_ALTITUDE)
   const speedAtEntry = Math.sqrt(Math.max(0, derived.speed * derived.speed + 2 * G0 * dh))
-  return Math.max(0, speedAtEntry - ENTRY_TARGET_SPEED[recoveryMode])
+  return Math.max(0, speedAtEntry - (config.entryTargetSpeed ?? ENTRY_TARGET_SPEED[config.recoveryMode]))
 }
 const LANDING_DELTA_V = 425 // m/s，区间 350~500
 /**
@@ -239,7 +239,7 @@ function estimateBoostbackReturnSpeed(derived: DerivedState, targetOffsetFromPad
  */
 export function computeMecoPropellantBudget(derived: DerivedState, ctx: GuidanceContext): MecoBudgetResult {
   const deltaVBoostback = budgetBoostbackDeltaV(derived, ctx)
-  const deltaVEntry = estimateEntryDeltaV(derived, ctx.config.recoveryMode)
+  const deltaVEntry = estimateEntryDeltaV(derived, ctx.config)
   const landingDeltaV = ctx.config.recoveryMode === 'TOWER_CATCH' ? CATCH_LANDING_DELTA_V : LANDING_DELTA_V
   const deltaVTotal = deltaVBoostback + deltaVEntry + landingDeltaV
   const ve = vehicleSpec(ctx.config.vehicle).engine.ispVacuum * G0
@@ -251,7 +251,7 @@ export function computeMecoPropellantBudget(derived: DerivedState, ctx: Guidance
   // 发生（典型 k ≈ 0.4~0.6）；兜底给一个远超实际推进剂装载量的值，让上层
   // 状态机永远等不到 MECO 条件成立，而不是产生负数或除零的预算。
   const budget = k >= 1 ? dryMass * 10 : (k * dryMass) / (1 - k)
-  return { budget, deltaVBoostback, deltaVTotal }
+  return { budget: Math.max(budget, ctx.config.ascentPropellantReserve ?? 0), deltaVBoostback, deltaVTotal }
 }
 
 // ============================================================
@@ -336,6 +336,8 @@ export interface AscentGuidance {
 }
 
 export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
+  const courseSite = ctx.config.vehicle === 'zhuque3' ? launchSiteFor(ctx.config) : undefined
+
   function mecoBudget(derived: DerivedState): MecoBudgetResult {
     return computeMecoPropellantBudget(derived, ctx)
   }
@@ -367,8 +369,17 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
       attitudeNote = [`Pitch Kick，俯仰偏置 ${pitch}°，方位角 ${azimuth}°`, `Pitch kick, pitch offset ${pitch}°, azimuth ${azimuth}°`]
     } else {
       const vAir = velocityRelativeToAir(state)
-      thrustDirEci = V.length(vAir) > 1e-6 ? V.normalize(vAir) : localUpAt(state.r)
-      attitudeNote = ['引力转弯，推力沿相对气流速度方向', 'Gravity turn, thrust aligned with air-relative velocity']
+      if (courseSite) {
+        // 保持下程转弯平面，略向东提前以补偿无动力滑行中的科里奥利横偏。
+        const azimuth = ctx.config.launchAzimuth - 3 * DEG
+        const crossCourse = ctx.frames.enuVectorToEci({ x: Math.cos(azimuth), y: -Math.sin(azimuth), z: 0 }, courseSite, state.t)
+        const inPlaneVelocity = V.rejectFrom(vAir, crossCourse)
+        thrustDirEci = V.length(inPlaneVelocity) > 1e-6 ? V.normalize(inPlaneVelocity) : localUpAt(state.r)
+        attitudeNote = ['引力转弯，保持发射航向', 'Gravity turn, holding launch course']
+      } else {
+        thrustDirEci = V.length(vAir) > 1e-6 ? V.normalize(vAir) : localUpAt(state.r)
+        attitudeNote = ['引力转弯，推力沿相对气流速度方向', 'Gravity turn, thrust aligned with air-relative velocity']
+      }
     }
     const qCmd = Q.fromVectors(V.create(1, 0, 0), thrustDirEci)
 

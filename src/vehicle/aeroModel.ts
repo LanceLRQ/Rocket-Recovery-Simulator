@@ -19,7 +19,7 @@
 
 import type { Vec3 } from '@/types'
 import { V, clamp, smoothstep } from '@/core/math'
-import { centerOfPressureRatio, normalForceCoefficient, type VehicleSpec } from './spec'
+import { centerOfPressureRatio, normalForceCoefficient, normalForceScale, type VehicleSpec } from './spec'
 
 /** 箭体 +X 轴，即箭体纵轴在 BODY 系下的固定表示。 */
 export const X_AXIS: Vec3 = { x: 1, y: 0, z: 0 }
@@ -42,8 +42,8 @@ export function angleOfAttackFromBodyAirflow(vAirBody: Vec3): number {
  * 与横流同向意味着对侧滑做正功、凭空注入能量，且会把力矩符号整体翻转，
  * 使静稳定性反号——气动力恒为阻碍相对运动的力。
  */
-export function normalForceBody(spec: VehicleSpec, vAirBody: Vec3, dynamicPressure: number): Vec3 {
-  const cn = normalForceCoefficient(angleOfAttackFromBodyAirflow(vAirBody))
+export function normalForceBody(spec: VehicleSpec, vAirBody: Vec3, dynamicPressure: number, mach = 0): Vec3 {
+  const cn = normalForceCoefficient(angleOfAttackFromBodyAirflow(vAirBody)) * normalForceScale(spec, mach)
   const crossflowDir = V.normalize({ x: 0, y: vAirBody.y, z: vAirBody.z })
   return V.scale(crossflowDir, -cn * dynamicPressure * spec.refArea)
 }
@@ -73,7 +73,7 @@ export function bodyAeroMoment(
   dynamicPressure: number,
   comOffset: number,
 ): Vec3 {
-  return V.cross(aeroLeverArm(spec, mach, comOffset), normalForceBody(spec, vAirBody, dynamicPressure))
+  return V.cross(aeroLeverArm(spec, mach, comOffset), normalForceBody(spec, vAirBody, dynamicPressure, mach))
 }
 
 /**

@@ -241,6 +241,7 @@ const EXPORT_VEHICLE_PREFIX: Record<SimConfig['vehicle'], string> = {
   FALCON9: 'falcon9',
   SUPER_HEAVY: 'superheavy',
   STARSHIP: 'starship',
+  zhuque3: 'zhuque3',
 }
 
 /** 建议文件名，如 falcon9-ASDS-T569s-20260826-161559Z。不含扩展名。 */
@@ -248,5 +249,7 @@ export function buildExportBaseName(input: RunExportInput): string {
   const latest = input.view.latest()
   const missionSeconds = Math.round(latest?.t ?? 0)
   const timestamp = formatTimestampForFilename(input.exportedAt)
-  return `${EXPORT_VEHICLE_PREFIX[input.config.vehicle]}-${input.config.recoveryMode}-T${missionSeconds}s-${timestamp}`
+  const { vehicle, recoveryMode } = input.config
+  const profile = vehicle === 'zhuque3' && recoveryMode === 'ASDS' ? 'DOWNRANGE' : recoveryMode
+  return `${EXPORT_VEHICLE_PREFIX[vehicle]}-${profile}-T${missionSeconds}s-${timestamp}`
 }

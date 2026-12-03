@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import { EARTH } from './core/constants'
-import { JIUQUAN_LC96B, MINQIN_LP } from './core/sites'
+import { JIUQUAN_RTLS_PAD, MINQIN_LP } from './core/sites'
+import { renderSetupFor } from './render/renderSetup'
 import { RocketModel } from './render/rocket'
 import { WorldScenery } from './render/world'
 import { createSimulation } from './sim/simulation'
 import { defaultSimConfig } from './vehicle/falcon9'
+import { missionConfig } from './vehicle/missions'
 
 describe('发射支座与仿真初始位置', () => {
   it.each(['RTLS', 'ASDS'] as const)('%s 支座顶面与 t=0 箭体几何最低点之差 < 0.1 m', (recoveryMode) => {
@@ -28,16 +30,25 @@ describe('发射支座与仿真初始位置', () => {
     world.dispose()
   })
 
-  it('目标 ENU 原点位于高程 1250 m 的接触面，1000 m 发射场与箭体共用同一个球心基准', () => {
-    const config = { ...defaultSimConfig(), launchSite: JIUQUAN_LC96B, targetSite: MINQIN_LP }
+  it.each([
+    ['ZQ3_DOWNRANGE', MINQIN_LP],
+    ['ZQ3_RTLS', JIUQUAN_RTLS_PAD],
+  ] as const)('%s 使用与仿真共用高程的固定方坪', (mission, target) => {
+    const config = missionConfig(mission)
     const world = new WorldScenery(config)
     const sim = createSimulation(config)
     const { x: east, y: north, z: up } = sim.derived.enuPosition
 
-    expect(world.earthCenterY + EARTH.equatorialRadius).toBe(-1250)
+    expect(renderSetupFor(config).vehicle).toBe('FALCON9')
+    expect(world.seaLanding).toBe(false)
+    expect(world.earthCenterY + EARTH.equatorialRadius).toBe(-target.elevation)
     expect(world.surfaceHeightAt(east, -north)).toBeCloseTo(up, 6)
     expect(world.surfaceHeightAt(0, 0)).toBe(0)
-    expect(world.object.getObjectByName('landing-pad')?.position.y).toBe(0)
+    expect(world.surfaceHeightAt(25, 25)).toBe(0)
+    const pad = world.object.getObjectByName('landing-pad')!
+    expect(pad.position.y).toBe(0)
+    const size = new THREE.Box3().setFromObject(pad).getSize(new THREE.Vector3())
+    expect([size.x, size.z]).toEqual([60, 60])
     world.dispose()
   })
 })

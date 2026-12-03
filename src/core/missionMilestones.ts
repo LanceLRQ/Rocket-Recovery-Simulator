@@ -88,4 +88,23 @@ export const MISSION_MILESTONE_TIMES = {
     LANDING_BURN: 1056.7,
     CATCH: 1086.82,
   },
+
+  /** 朱雀三号双场坪的标称无风仿真，两个剖面均判定 SUCCESS。 */
+  ZQ3_DOWNRANGE: {
+    LIFTOFF: 0,
+    MECO: 130.41,
+    ENTRY_BURN: 352.79,
+    AERO_DESCENT: 389.8,
+    LANDING_BURN: 502.62,
+    TOUCHDOWN: 539.85,
+  },
+  ZQ3_RTLS: {
+    LIFTOFF: 0,
+    MECO: 126.6,
+    BOOSTBACK: 149.9,
+    ENTRY_BURN: 410.16,
+    AERO_DESCENT: 422.8,
+    LANDING_BURN: 476.26,
+    TOUCHDOWN: 509.51,
+  },
 } as const satisfies Record<MissionId, Partial<Record<Phase, number>>>

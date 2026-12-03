@@ -26,12 +26,15 @@ export const MISSION_PROFILES: Readonly<Record<MissionId, Pick<SimConfig, 'vehic
   F9_ASDS: { vehicle: 'FALCON9', recoveryMode: 'ASDS' },
   SH_CATCH: { vehicle: 'SUPER_HEAVY', recoveryMode: 'TOWER_CATCH' },
   SHIP_CATCH: { vehicle: 'STARSHIP', recoveryMode: 'TOWER_CATCH' },
+  ZQ3_DOWNRANGE: { vehicle: 'zhuque3', recoveryMode: 'ASDS', launchSite: JIUQUAN_LC96B, targetSite: MINQIN_LP },
+  ZQ3_RTLS: { vehicle: 'zhuque3', recoveryMode: 'RTLS', launchSite: JIUQUAN_LC96B, targetSite: JIUQUAN_RTLS_PAD },
 }
 
 const VEHICLE_SITES: Record<VehicleId, { launch: Site; targets: Partial<Record<RecoveryMode, Site>> }> = {
   FALCON9: { launch: SITES.launchPad, targets: { RTLS: SITES.landingZone, ASDS: SITES.droneShip } },
   SUPER_HEAVY: { launch: STARBASE_SITES.mount, targets: { TOWER_CATCH: STARBASE_SITES.catch } },
   STARSHIP: { launch: STARBASE_SITES.mount, targets: { TOWER_CATCH: STARBASE_SITES.catch } },
+  zhuque3: { launch: JIUQUAN_LC96B, targets: { RTLS: JIUQUAN_RTLS_PAD, ASDS: MINQIN_LP } },
 }
 
 /** 发射工位为起飞时箭底所在位置。 */
@@ -41,9 +44,9 @@ export function launchSiteFor(config: Pick<SimConfig, 'vehicle' | 'launchSite'> 
 }
 
 /** 回收目标为 ENU 原点。任务可覆盖固定站点，ASDS 也可按当次弹道布放。 */
-export function targetSiteFor(config: Pick<SimConfig, 'vehicle' | 'recoveryMode' | 'targetSite' | 'droneShipSite'>): GeodeticSite {
+export function targetSiteFor(config: Pick<SimConfig, 'vehicle' | 'recoveryMode' | 'targetSite' | 'droneShipSite'>): GeodeticSite & Pick<Site, 'padShape' | 'padHalfSize'> {
   if (config.targetSite) return config.targetSite
-  if (config.recoveryMode === 'ASDS' && config.droneShipSite) {
+  if (config.vehicle === 'FALCON9' && config.recoveryMode === 'ASDS' && config.droneShipSite) {
     const ship = config.droneShipSite
     // 布放接口原先只移动驳船 ENU 原点，甲板按海平面标定。显式接触面或目标站点可以覆盖。
     return ship.elevation === 0 || ship.surfaceElevation !== undefined

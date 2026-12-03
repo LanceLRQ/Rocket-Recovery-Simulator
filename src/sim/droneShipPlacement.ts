@@ -149,6 +149,7 @@ export function solveDroneShipSite(
   config: SimConfig,
   options: DroneShipPlacementOptions = {},
 ): DroneShipPlacementResult {
+  if (config.vehicle === 'zhuque3') throw new Error('朱雀三号的回收目标是固定场坪')
   const tolerance = options.tolerance ?? 100
   const maxIterations = options.maxIterations ?? 6
   const stallLimit = options.stallLimit ?? 2

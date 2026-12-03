@@ -1,4 +1,5 @@
 import { RECOVERY_GEOMETRY, TOWER } from '@/core/constants'
+import { targetSiteFor } from '@/core/sites'
 import { bi, type BilingualText } from '@/i18n'
 import type { SimConfig } from '@/types'
 import type {
@@ -108,7 +109,11 @@ function drawScatter(
   }
 
   ctx.strokeStyle = '#687686'
-  if (config?.recoveryMode === 'RTLS') {
+  const site = config ? targetSiteFor(config) : undefined
+  if (site?.padShape === 'square' && site.padHalfSize !== undefined) {
+    const half = site.padHalfSize
+    rect(-half, half, half * 2, half * 2)
+  } else if (config?.recoveryMode === 'RTLS') {
     circle(cx, cy, RECOVERY_GEOMETRY.padRadiusM * scale)
     ctx.stroke()
   } else if (config?.recoveryMode === 'ASDS') {

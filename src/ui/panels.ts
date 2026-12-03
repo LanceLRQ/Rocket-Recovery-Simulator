@@ -274,7 +274,8 @@ export function createStatusBar(): StatusBarPanel {
 
   function update(data: StatusBarUpdate): void {
     phase.textContent = `${bi('阶段：', 'Phase: ')}${phaseLabel(data.phase)}`
-    recoveryMode.textContent = bi(...RECOVERY_LABELS[data.recoveryMode])
+    recoveryMode.textContent = data.vehicle === 'zhuque3' && data.recoveryMode === 'ASDS'
+      ? bi('下程陆地回收', 'Downrange Land Recovery') : bi(...RECOVERY_LABELS[data.recoveryMode])
     // 加载后仿真默认暂停，此时写"已暂停"会读成"有人把它停下了"。分开表述：
     // 还没动过的叫"待发射"，动过之后停下的才叫"已暂停"。
     pausedBadge.textContent = data.atStart

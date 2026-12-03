@@ -3,7 +3,7 @@
  * 一维反解燃烧时长，使 40km 高度处的速度落到目标值，同时对峰值动压做保护。
  */
 
-import type { DerivedState, GuidanceCommand, GuidanceDebug, RecoveryMode, Vec3, VehicleState } from '@/types'
+import type { DerivedState, GuidanceCommand, GuidanceDebug, SimConfig, Vec3, VehicleState } from '@/types'
 import { V, bisect } from '@/core/math'
 import { ENTRY_TARGET_SPEED } from '@/core/constants'
 import { engineIsp, engineThrust, massFlowRate, vehicleSpec } from '@/vehicle/spec'
@@ -31,8 +31,8 @@ const PEAK_Q_SCAN_DT = 0.5
 const BURN_EXTENSION_STEP = 2 // s，超过峰值动压保护限值时的延长步长
 const MAX_EXTENSION_ATTEMPTS = 5
 
-function targetVelocity(recoveryMode: RecoveryMode): number {
-  return ENTRY_TARGET_SPEED[recoveryMode]
+function targetVelocity(config: SimConfig): number {
+  return config.entryTargetSpeed ?? ENTRY_TARGET_SPEED[config.recoveryMode]
 }
 
 /** 3 台机沿反向速度矢量（retrograde）减速燃烧 burnDuration 秒，返回燃烧结束时的弹道状态。 */
@@ -167,7 +167,7 @@ export function solveEntryBurnDuration(
   mass: number,
   ctx: GuidanceContext,
 ): EntryBurnSolveResult {
-  const vTarget = targetVelocity(ctx.config.recoveryMode)
+  const vTarget = targetVelocity(ctx.config)
   const residual = (tBurn: number) => speedAt40km(position, velocity, mass, tBurn, ctx) - vTarget
 
   const f0 = residual(0)
@@ -224,7 +224,7 @@ export function predictEntryInterfaceState(
   ctx: GuidanceContext,
   opts: { dt?: number; maxTime?: number } = {},
 ): BallisticState | null {
-  return predictStateAfterApogeeAtAltitude(initial, ENTRY_TRIGGER_ALTITUDE, ctx.env, ctx.targetSite, opts)
+  return predictStateAfterApogeeAtAltitude(initial, ctx.config.entryBurnAltitude ?? ENTRY_TRIGGER_ALTITUDE, ctx.env, ctx.targetSite, opts)
 }
 
 /**
@@ -286,9 +286,10 @@ export function predictImpactPointThroughEntryBurn(
   return predictImpactPointFromEntryInterface(atInterface, initial, burnDuration, ctx)
 }
 
-/** 供状态机判断 COAST → ENTRY_BURN 转换：h < 70km 且预测 40km 处速度超限。 */
+/** 下降穿过任务再入高度门限后，若预测 40 km 处速度超限则点火。 */
 export function shouldTriggerEntryBurn(derived: DerivedState, ctx: GuidanceContext): boolean {
-  if (derived.altitude >= ENTRY_TRIGGER_ALTITUDE) return false
+  if (ctx.config.entryBurnAltitude !== undefined && derived.verticalSpeed >= 0) return false
+  if (derived.altitude >= (ctx.config.entryBurnAltitude ?? ENTRY_TRIGGER_ALTITUDE)) return false
   const crossing = predictStateAtAltitude(
     { t: 0, position: derived.enuPosition, velocity: derived.enuVelocity, mass: derived.mass },
     TARGET_ALTITUDE,
@@ -317,7 +318,7 @@ export function createEntryGuidance(ctx: GuidanceContext): EntryGuidance {
     if (!solved.converged) saturated.push('burn_duration_max')
     if (solved.peakDynamicPressure > PEAK_Q_LIMIT) saturated.push('dynamic_pressure_limit')
 
-    const vTarget = targetVelocity(ctx.config.recoveryMode)
+    const vTarget = targetVelocity(ctx.config)
     const burn = solved.tBurn.toFixed(1)
     const peakPressure = (solved.peakDynamicPressure / 1000).toFixed(1)
     const saturation = saturated.join('/')

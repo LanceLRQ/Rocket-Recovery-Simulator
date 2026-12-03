@@ -20,7 +20,6 @@ import type {
   CatchMechanismState,
   DerivedState,
   FlightOutcome,
-  GeodeticSite,
   GuidanceCommand,
   Phase,
   SimConfig,
@@ -199,6 +198,7 @@ const PREDICT_INAPPLICABLE_PHASES = new Set<Phase>(['PRELAUNCH', 'TOUCHDOWN', 'F
  * （触地 7 m/s 量级）有更长时间把箭体推歪。
  */
 const IGNITION_ALTITUDE_RESERVE = 95
+const ZHUQUE3_IGNITION_ALTITUDE_RESERVE = 500
 
 /**
  * 塔臂捕获的点火高度余量 (m) [近似]。点火高度按"13 台满推降到切换速度、再 3 台缓降"
@@ -231,7 +231,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
   // 返回的方法）实际执行时这些变量必已就绪。
   let cfg: SimConfig = config
   let launchSite = launchSiteFor(cfg)
-  let targetSite: GeodeticSite = targetSiteFor(cfg)
+  let targetSite = targetSiteFor(cfg)
   let ctx: GuidanceContext = { env, config: cfg, targetSite, frames: createGuidanceFrames() }
   let guidance: Guidance = createGuidance(ctx, options.openEntry)
   let controller: Controller = createController(cfg)
@@ -378,7 +378,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
         catchOffset: { closing: catchAt.offsets.closing, alongArm: catchAt.offsets.alongArm },
       }
     }
-    const touchdown = evaluateTouchdown(vehicleSpec(cfg.vehicle), state, derived)
+    const touchdown = evaluateTouchdown(vehicleSpec(cfg.vehicle), state, derived, targetSite)
     const horizontalSpeed = Math.hypot(derived.enuVelocity.x, derived.enuVelocity.y)
     const targetMiss = Math.hypot(derived.enuPosition.x, derived.enuPosition.y)
     return {
@@ -516,11 +516,12 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     //
     // NaN 表示制导层还没解出有效的点火高度（窗口未开启或二分不收敛），不作判据。
     const ignitionAltitude = command.debug.ignitionAltitude
+    const ignitionReserve = cfg.vehicle === 'zhuque3' ? ZHUQUE3_IGNITION_ALTITUDE_RESERVE
+      : cfg.recoveryMode === 'TOWER_CATCH' ? CATCH_IGNITION_ALTITUDE_RESERVE : IGNITION_ALTITUDE_RESERVE
     if (
       !ignitionLatched &&
       Number.isFinite(ignitionAltitude) &&
-      derived.terminalHeight <=
-        ignitionAltitude + (cfg.recoveryMode === 'TOWER_CATCH' ? CATCH_IGNITION_ALTITUDE_RESERVE : IGNITION_ALTITUDE_RESERVE)
+      derived.terminalHeight <= ignitionAltitude + ignitionReserve
     ) {
       ignitionLatched = true
     }

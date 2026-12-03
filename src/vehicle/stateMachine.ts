@@ -9,7 +9,7 @@
  * 单独可测、可独立跑通全流程。
  */
 
-import type { CatchVerdict, DerivedState, FlightEvent, Phase, SimConfig, TouchdownVerdict, VehicleState } from '@/types'
+import type { CatchVerdict, DerivedState, FlightEvent, Phase, SimConfig, Site, TouchdownVerdict, VehicleState } from '@/types'
 import { DEG, V, Q } from '@/core/math'
 import { ENTRY_TARGET_SPEED, PHASE_TRIGGERS } from '@/core/constants'
 import { launchSiteFor, siteDatumEquals, surfaceElevationOf, targetSiteFor } from '@/core/sites'
@@ -176,7 +176,9 @@ function defaultMecoBudget(config: SimConfig): number {
 const MAX_SUCCESS_TILT = 5 * DEG
 
 /** 触地结局判定，docs/02 第 6 节的 6 种结局，按严重程度排序。 */
-export function evaluateTouchdown(spec: VehicleSpec, state: VehicleState, derived: DerivedState): TouchdownVerdict {
+export function evaluateTouchdown(
+  spec: VehicleSpec, state: VehicleState, derived: DerivedState, pad?: Pick<Site, 'padShape' | 'padHalfSize'>,
+): TouchdownVerdict {
   const verticalSpeed = Math.abs(derived.verticalSpeed)
   const enuV = derived.enuVelocity
   const horizontalSpeed = Math.hypot(enuV.x, enuV.y)
@@ -184,9 +186,12 @@ export function evaluateTouchdown(spec: VehicleSpec, state: VehicleState, derive
   const targetMiss = Math.hypot(enuP.x, enuP.y)
   const tiltAngle = V.angleBetween(bodyXAxisEci(state), localUpEci(state))
   const missLimit = spec.landingLegs.span / 2
+  const squareHalfSize = pad?.padShape === 'square' ? pad.padHalfSize ?? missLimit : undefined
+  const onSquare = squareHalfSize !== undefined
+    && Math.abs(enuP.x) <= squareHalfSize && Math.abs(enuP.y) <= squareHalfSize
 
-  if (state.mProp <= 0) return 'OUT_OF_FUEL'
-  if (verticalSpeed > 6) return 'CRASH'
+  if (state.mProp <= 0) return squareHalfSize === undefined ? 'OUT_OF_FUEL' : 'CRASH'
+  if (verticalSpeed > 6 || (squareHalfSize !== undefined && !onSquare)) return 'CRASH'
   if (
     tipsOver(spec, {
       mass: derived.mass,
@@ -196,11 +201,10 @@ export function evaluateTouchdown(spec: VehicleSpec, state: VehicleState, derive
       horizontalSpeed,
     })
   ) {
-    return 'TIPPED_OVER'
+    return squareHalfSize === undefined ? 'TIPPED_OVER' : 'CRASH'
   }
-  if (targetMiss > missLimit) return 'MISSED_TARGET'
-  if (verticalSpeed >= 2) return 'HARD_LANDING'
-  if (horizontalSpeed < 1 && targetMiss < 5 && tiltAngle < MAX_SUCCESS_TILT) return 'SUCCESS'
+  if (squareHalfSize === undefined && targetMiss > missLimit) return 'MISSED_TARGET'
+  if (verticalSpeed < 2 && horizontalSpeed < 1 && (onSquare || targetMiss < 5) && tiltAngle < MAX_SUCCESS_TILT) return 'SUCCESS'
   return 'HARD_LANDING'
 }
 
@@ -211,8 +215,9 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
   const targetSite = targetSiteFor(config)
   const targetElevation = surfaceElevationOf(targetSite)
   // 既有上升剖面标定在 MSL 500 m，换算成当地 AGL 后保留同一转换点。
-  const pitchKickHeight = PHASE_TRIGGERS.pitchKickAltitude
-    - (siteDatumEquals(launchSite, launchSiteFor(config.vehicle)) ? launchElevation : 0)
+  const legacyPitchKickDatum = launchElevation < PHASE_TRIGGERS.pitchKickAltitude
+    && siteDatumEquals(launchSite, launchSiteFor(config.vehicle))
+  const pitchKickHeight = PHASE_TRIGGERS.pitchKickAltitude - (legacyPitchKickDatum ? launchElevation : 0)
   const flipHeight = 1000 - (targetSite.legacyPredictionDatum ? targetElevation : 0)
   let trackedPhase: Phase | null = null
   let phaseEnteredAt = 0
@@ -272,7 +277,7 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
         state.phase !== 'FAILED'
       ) {
         if (config.vehicle === 'STARSHIP') return goTo('FAILED', 'Ballistic Ground Impact')
-        return goTo('TOUCHDOWN', `Touchdown - ${evaluateTouchdown(vehicleSpec(config.vehicle), state, derived)}`)
+        return goTo('TOUCHDOWN', `Touchdown - ${evaluateTouchdown(vehicleSpec(config.vehicle), state, derived, targetSite)}`)
       }
 
       const pitchKickReached = derived.altitude - launchElevation > pitchKickHeight

@@ -6,11 +6,13 @@ import { bindLocale } from './localizedDom'
 import './flightInstruments.css'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
+const FALCON9_SILHOUETTE = 'M 46 21 H 54 V 29 L 60 26 V 34 L 54 38 V 66 L 56 71 H 44 L 46 66 V 38 L 40 34 V 26 L 46 29 Z'
 
 const SILHOUETTES: Record<VehicleId, string> = {
-  FALCON9: 'M 46 21 H 54 V 29 L 60 26 V 34 L 54 38 V 66 L 56 71 H 44 L 46 66 V 38 L 40 34 V 26 L 46 29 Z',
+  FALCON9: FALCON9_SILHOUETTE,
   SUPER_HEAVY: 'M 44 21 H 56 V 29 L 64 25 V 34 L 56 39 V 65 L 58 71 H 42 L 44 65 V 39 L 36 34 V 25 L 44 29 Z',
   STARSHIP: 'M 50 20 Q 55 25 56 34 L 62 31 V 37 L 56 41 V 59 L 65 66 L 64 71 H 36 L 35 66 L 44 59 V 41 L 38 37 V 31 L 44 34 Q 45 25 50 20 Z',
+  zhuque3: FALCON9_SILHOUETTE,
 }
 
 export function createFlightInstruments() {

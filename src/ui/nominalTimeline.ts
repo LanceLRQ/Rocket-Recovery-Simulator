@@ -20,6 +20,7 @@
 
 import type { FlightEvent, Phase, RecoveryMode, VehicleId } from '@/types'
 import { MISSION_MILESTONE_TIMES } from '@/core/missionMilestones'
+import { missionOf } from '@/vehicle/missions'
 
 /**
  * RTLS 弧上展示的节点，按标称发生顺序排列（不含 FLIP / LEG_DEPLOY / COAST，
@@ -132,7 +133,7 @@ export function mergeTimeline(
   vehicle?: VehicleId,
 ): ArcNode[] {
   const phases = arcPhasesFor(recoveryMode, vehicle)
-  const mission = vehicle === 'STARSHIP' ? 'SHIP_CATCH' : recoveryMode === 'TOWER_CATCH' ? 'SH_CATCH' : recoveryMode === 'ASDS' ? 'F9_ASDS' : 'F9_RTLS'
+  const mission = missionOf({ vehicle: vehicle ?? (recoveryMode === 'TOWER_CATCH' ? 'SUPER_HEAVY' : 'FALCON9'), recoveryMode })
   const nominal: Partial<Record<ArcPhase, number>> = MISSION_MILESTONE_TIMES[mission]
   const actualByPhase = new Map<Phase, number>()
   for (const event of events) {

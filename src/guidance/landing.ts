@@ -9,7 +9,7 @@
  */
 
 import type { DerivedState, EnvironmentModel, GuidanceCommand, GuidanceDebug, Vec3, VehicleState } from '@/types'
-import { DEG, V, bisect, clamp, newtonSolve, solveQuarticReal } from '@/core/math'
+import { DEG, Q, V, bisect, clamp, newtonSolve, solveQuarticReal } from '@/core/math'
 import { surfaceElevationOf } from '@/core/sites'
 import { engineIsp, engineThrust, massFlowRate, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
 import { attitudeFromEnuThrustDirection, ballisticSurfaceHeight, type GuidanceContext } from './predictor'
@@ -29,12 +29,13 @@ export interface ZemZevResult {
  * ZEM/ZEV 反馈律。r、v 为相对目标（r_f=0, v_f=0）的位置/速度，g 为重力矢量。
  * 理想环境（g=0）下，此律必须精确到达目标且末速为零——见 landing.test.ts。
  */
-export function zemZevAcceleration(r: Vec3, v: Vec3, g: Vec3, tGo: number): ZemZevResult {
+export function zemZevAcceleration(r: Vec3, v: Vec3, g: Vec3, tGo: number, targetVelocity?: Vec3): ZemZevResult {
   const tGo2 = tGo * tGo
   // ZEM = r_f - (r + v·tgo + ½g·tgo²)，r_f = 0
   const zem = V.negate(V.add(r, V.add(V.scale(v, tGo), V.scale(g, 0.5 * tGo2))))
-  // ZEV = v_f - (v + g·tgo)，v_f = 0
-  const zev = V.negate(V.add(v, V.scale(g, tGo)))
+  // ZEV = v_f - (v + g·tgo)
+  const velocityAtTarget = V.add(v, V.scale(g, tGo))
+  const zev = targetVelocity ? V.sub(targetVelocity, velocityAtTarget) : V.negate(velocityAtTarget)
   const aCmd = V.sub(V.scale(zem, 6 / tGo2), V.scale(zev, 2 / tGo))
   return { zem, zev, aCmd }
 }
@@ -661,6 +662,7 @@ export function solveIgnitionAltitude(
 // ============================================================
 
 const V_SWITCH_3TO1 = 60 // m/s，3-1 模式下切换到单台的速度阈值
+const ZHUQUE3_FINAL_DECEL = 4 // m/s²，单机接管时的标称净减速度
 const TERMINAL_ALTITUDE = 50 // m，切终端模式的高度
 /**
  * 终端模式横向阻尼增益 (1/s)，即 `a_lat = −kp·v_lat`，时间常数 τ = 1/kp。
@@ -1048,18 +1050,20 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
   const lowCount = spec.engineUsage.landingLow
   const highCount = spec.engineUsage.landingHigh
   const catchMission = ctx.config.recoveryMode === 'TOWER_CATCH'
+  const zhuque3Landing = spec.id === 'zhuque3'
   const switchSpeed = catchMission ? ctx.config.catchSwitchSpeed : V_SWITCH_3TO1
+  const finalDecel = zhuque3Landing ? ZHUQUE3_FINAL_DECEL : CATCH_FINAL_DECEL
   /**
-   * 塔臂捕获的两档点火判据（docs/13 §7.5）：按"高档台数烧到切换速度、再换低档"的
+   * 塔臂捕获与朱雀三号的两档点火判据：按"高档台数烧到切换速度、再换低档"的
    * 剖面反解点火高度，而不是猎鹰 9 号那样按单台机反解。
    *
    * 猎鹰 9 号的 3-1 模式没有这样做（点火仍按单台机判），这里不顺手改：那条路径有
    * 自己的整定与测试，改它会动到金标准之外的既有行为。
    */
   const twoStepStage: TouchdownPredictionOptions['stage'] =
-    catchMission && ctx.config.landingEngineCount === 3 ? { lowEngineCount: lowCount, switchSpeed } : undefined
-  /** 两档模式的点火燃烧由专门的捕获律执行（catchLanding.ts），本文件只负责点火判据 */
-  const catchBurn = twoStepStage !== undefined ? createCatchBurnGuidance(ctx) : null
+    (catchMission || zhuque3Landing) && ctx.config.landingEngineCount === 3 ? { lowEngineCount: lowCount, switchSpeed } : undefined
+  /** 塔臂捕获的动力下降由专门的捕获律执行。 */
+  const catchBurn = catchMission && twoStepStage !== undefined ? createCatchBurnGuidance(ctx) : null
   let prevTGo: number | null = null
   // 供 selectEngineCount 的台数迟滞使用（见 ENGINE_DOWNSHIFT_HYSTERESIS 注释）；
   // null 表示尚未选过台数（本次飞行的第一次 compute() 调用）。
@@ -1141,7 +1145,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     if (twoStepStage === undefined) return touchdownOptionsFor(lowCount)
     const surfacePressure = ctx.env.atmosphere(surfaceElevation).pressure
     const lowThrust = lowCount * engineThrust(spec, surfacePressure, ctx.config.thrustScale * IGNITION_DECISION_THRUST_DERATE)
-    const lowThrottle = clamp((mass * (ctx.env.gravityMagnitude(surfaceElevation) + CATCH_FINAL_DECEL)) / lowThrust, 0, 1)
+    const lowThrottle = clamp((mass * (ctx.env.gravityMagnitude(surfaceElevation) + finalDecel)) / lowThrust, 0, 1)
     return touchdownOptionsFor(highCount, { ...twoStepStage, lowThrottle })
   }
 
@@ -1225,12 +1229,13 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     const r = surfaceHeight === 0 ? derived.enuPosition : { ...derived.enuPosition, z: derived.enuPosition.z - surfaceHeight }
     const v = derived.enuVelocity
     const altitude = Math.max(0, derived.terminalHeight)
+    const thrustCone = zhuque3Landing ? Math.min(20, 3 + altitude / 2) * DEG : THRUST_CONE_HALF_ANGLE
     const altitudeMsl = altitude + surfaceElevation
     const speed = V.length(v)
     const vertical = verticalKinematics(derived)
     const engineCount = selectEngineCount(
       ctx.config.landingEngineCount,
-      speed,
+      zhuque3Landing ? vertical.verticalSpeed : speed,
       switchSpeed,
       vertical,
       ctx.env,
@@ -1248,7 +1253,10 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     const pressure = ctx.env.atmosphere(altitudeMsl).pressure
     const perEngineThrust = engineThrust(spec, pressure, ctx.config.thrustScale)
 
-    const touchdownOptions = touchdownOptionsFor(engineCount)
+    const stage = zhuque3Landing && engineCount === highCount ? twoStepStage : undefined
+    // 三机段先到达带下降速度的交接点，为单机留出完整刹车距离。
+    const handoffHeight = stage ? switchSpeed ** 2 / (2 * finalDecel) : 0
+    const touchdownOptions = touchdownOptionsFor(engineCount, stage)
     // 与 ignitionMargin() 同一个预测函数，只是这里的引擎台数取本周期真正
     // 选中的 engineCount，而不是固定 3 台——两者在"选中台数恰好是 3"时
     // 应给出相同的数（landing.test.ts 有条一致性断言守着这一点）。
@@ -1295,6 +1303,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       throttle: ctx.config.throttleMin,
       dryMass: ctx.config.dryMass,
       thrustScale: ctx.config.thrustScale,
+      stage,
     })
 
     // 触地关机（见 shouldCutOff 注释）。必须放在终端模式分支**之前**：那条分支
@@ -1365,24 +1374,32 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     }
 
     let projection: GuidanceDebug['projection']
-    if (altitude < TERMINAL_ALTITUDE || floorMargin <= 0 || margin > 0) {
+    const singleEngineApproach = zhuque3Landing && engineCount === lowCount
+    if (singleEngineApproach || (!stage && (altitude < TERMINAL_ALTITUDE || floorMargin <= 0 || margin > 0))) {
       terminalMode = true
-      const throttleSolve = solveTerminalThrottle(
-        vertical,
-        ctx.env,
-        engineCount,
-        spec,
-        ctx.config.dryMass,
-        ctx.config.thrustScale,
-        ctx.config.throttleMin,
-      )
-      const verticalAccelCmd = (throttleSolve.throttle * engineCount * perEngineThrust) / mass
+      let verticalAccelCmd: number
+      if (singleEngineApproach) {
+        // 单机最低推重比小于 1，用下降率闭环给横向修正和扶正留出时间。
+        const speedSlope = 0.24
+        const brakingSpeed = Math.sqrt(TERMINAL_TARGET_TOUCHDOWN_SPEED ** 2 + 2 * finalDecel * altitude)
+        const approachSpeed = TERMINAL_TARGET_TOUCHDOWN_SPEED + speedSlope * altitude
+        const targetSpeed = Math.min(brakingSpeed, approachSpeed)
+        const targetDecel = brakingSpeed < approachSpeed ? finalDecel : speedSlope * targetSpeed
+        verticalAccelCmd = Math.max(0, gravityMag + targetDecel + 0.85 * (vertical.verticalSpeed - targetSpeed))
+      } else {
+        const throttleSolve = solveTerminalThrottle(vertical, ctx.env, engineCount, spec, ctx.config.dryMass,
+          ctx.config.thrustScale, ctx.config.throttleMin)
+        verticalAccelCmd = (throttleSolve.throttle * engineCount * perEngineThrust) / mass
+      }
       const maxAccelAvail = (engineCount * perEngineThrust) / mass
-      const lateralCapByAngle = verticalAccelCmd * Math.tan(THRUST_CONE_HALF_ANGLE)
+      const lateralCapByAngle = verticalAccelCmd * Math.tan(thrustCone)
       const lateralCapByMagnitude = Math.sqrt(Math.max(0, maxAccelAvail ** 2 - verticalAccelCmd ** 2))
       const lateralCap = Math.min(lateralCapByAngle, lateralCapByMagnitude)
+      const positionGain = singleEngineApproach ? 0.05 : 0
+      const velocityGain = singleEngineApproach ? 0.38 : TERMINAL_LATERAL_KP
       const lateralCmd = V.clampMagnitude(
-        V.create(-TERMINAL_LATERAL_KP * v.x - windDistX, -TERMINAL_LATERAL_KP * v.y - windDistY, 0),
+        V.create(-velocityGain * v.x - positionGain * r.x - windDistX,
+          -velocityGain * v.y - positionGain * r.y - windDistY, 0),
         lateralCap,
       )
       aCmd = {
@@ -1391,22 +1408,25 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
         z: verticalAccelCmd,
       }
     } else {
-      const tGoResult = solveTGo(r, v, g, prevTGo ?? undefined)
-      tGoIterations = tGoResult.iterations
-      if (tGoResult.converged) {
-        tGoOut = tGoResult.tGo
+      const aim = stage ? { ...r, z: r.z - handoffHeight } : r
+      const handoffVelocity = stage ? V.create(0, 0, -switchSpeed) : undefined
+      let tGoConverged = true
+      if (stage) {
+        tGoOut = Math.max(T_GO_MIN, 2 * (altitude - handoffHeight) / (vertical.verticalSpeed + switchSpeed))
       } else {
-        // 牛顿迭代发散：回退到上一周期解，绝不把发散结果当有效值往下传
-        tGoOut = prevTGo !== null ? clamp(prevTGo - 0.1, T_GO_MIN, T_GO_MAX) : T_GO_MIN
+        const tGoResult = solveTGo(r, v, g, prevTGo ?? undefined)
+        tGoConverged = tGoResult.converged
+        tGoIterations = tGoResult.iterations
+        // 牛顿迭代发散时回退到上一周期解。
+        tGoOut = tGoResult.converged ? tGoResult.tGo
+          : prevTGo !== null ? clamp(prevTGo - 0.1, T_GO_MIN, T_GO_MAX) : T_GO_MIN
+        tGoOut = Math.min(tGoOut, verticalTimeBudget(altitude, v.z))
+        prevTGo = tGoOut
       }
-      // 物理上限夹紧（见 verticalTimeBudget 注释）：落点误差再大，也不能让
-      // 竖直方向的紧迫性被稀释成"还有 60s"的假象。
-      tGoOut = Math.min(tGoOut, verticalTimeBudget(altitude, v.z))
-      prevTGo = tGoOut
 
       const gEff = windDistX !== 0 || windDistY !== 0 ? { x: windDistX, y: windDistY, z: g.z } : g
-      const zemZev = zemZevAcceleration(r, v, gEff, tGoOut)
-      projection = { kind: 'zem', offset: V.negate(zemZev.zem), converged: tGoResult.converged }
+      const zemZev = zemZevAcceleration(aim, v, gEff, tGoOut, handoffVelocity)
+      projection = { kind: 'zem', offset: V.negate(zemZev.zem), converged: tGoConverged }
       zemMag = V.length(zemZev.zem)
       zevMag = V.length(zemZev.zev)
       const maxAccelAvail = (engineCount * perEngineThrust) / mass
@@ -1429,7 +1449,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
         v,
         tGo: tGoOut,
         maxAccelAvail,
-        coneHalfAngleRad: THRUST_CONE_HALF_ANGLE,
+        coneHalfAngleRad: thrustCone,
         disturbanceLat: windMag > 1e-6 ? { x: windDistX, y: windDistY } : undefined,
       })
       if (gate.gated) saturated.push('lateral_authority')
@@ -1443,14 +1463,22 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       mass,
       minThrust: thrustMinTotal,
       maxThrust: thrustMaxTotal,
-      coneHalfAngleRad: THRUST_CONE_HALF_ANGLE,
+      coneHalfAngleRad: thrustCone,
     })
     saturated.push(...constrained.saturated)
 
     const throttle = clamp(constrained.thrust / (engineCount * perEngineThrust), ctx.config.throttleMin, 1.0)
 
     const thrustDirEnu = V.length(constrained.aCmd) > 1e-9 ? V.normalize(constrained.aCmd) : { x: 0, y: 0, z: 1 }
-    const qCmd = attitudeFromEnuThrustDirection(thrustDirEnu, ctx.targetSite, state.t, ctx.frames)
+    let qCmd: GuidanceCommand['qCmd']
+    if (singleEngineApproach) {
+      // 单机末段仅跟踪推力轴，避免让滚转误差占用末段姿态机动的角速度额度。
+      const bodyAxis = Q.rotate(state.q, V.create(1, 0, 0))
+      const thrustDirEci = ctx.frames.enuVectorToEci(thrustDirEnu, ctx.targetSite, state.t)
+      qCmd = Q.multiply(Q.fromVectors(bodyAxis, thrustDirEci), state.q)
+    } else {
+      qCmd = attitudeFromEnuThrustDirection(thrustDirEnu, ctx.targetSite, state.t, ctx.frames)
+    }
 
     // 报给外部的裕度走**点火判据**口径（单台机 + IGNITION_TARGET_MARGIN），与
     // 下面 debug.ignitionAltitude 是同一条曲线。上面那个 margin 是"本周期选中

@@ -19,6 +19,7 @@ export interface RenderSetup {
 export function renderSetupFor(config: SimConfig): RenderSetup {
   switch (config.vehicle) {
     case 'FALCON9':
+    case 'zhuque3':
       return { vehicle: 'FALCON9', site: 'CAPE' }
     case 'STARSHIP':
       return { vehicle: 'STARSHIP', site: 'STARBASE' }

@@ -94,7 +94,7 @@ export function aerodynamics(input: AeroInput): AeroResult {
   const axialSign = vAirBody.x >= 0 ? 1 : -1
   const axialForceBody = V.scale(X_AXIS, -axialSign * cdTotal * dynamicPressure * spec.refArea)
 
-  const normalForce = normalForceBody(spec, vAirBody, dynamicPressure)
+  const normalForce = normalForceBody(spec, vAirBody, dynamicPressure, mach)
   const forceBody = V.add(axialForceBody, normalForce)
   let force = Q.rotate(q, forceBody)
   const finDrag = gridfinDragArea(spec) * gridfinDeployRatio * dynamicPressure

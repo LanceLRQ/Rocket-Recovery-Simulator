@@ -16,6 +16,7 @@ import { interpolateTable } from '@/core/math'
 import { FALCON9_SPEC } from './falcon9'
 import { STARSHIP_SPEC } from './starship'
 import { SUPER_HEAVY_SPEC } from './superHeavy'
+import { ZHUQUE3_SPEC } from './zhuque3'
 
 export interface EngineSpec {
   /** 总台数 */
@@ -131,6 +132,8 @@ export interface EngineUsage {
 export interface AeroTableSpec {
   cdMach: readonly number[]
   cdValue: readonly number[]
+  /** 相对细长体基准的法向力倍率，与 cdMach 共用马赫数节点。 */
+  cnScale?: readonly number[]
   /** 压心位置，以距箭底的距离占箭长的比例表示 */
   xcpMach: readonly number[]
   xcpRatio: readonly number[]
@@ -143,6 +146,8 @@ export interface VehicleSpec {
   /** 本箭体长度 (m) */
   length: number
   diameter: number
+  /** 整流罩外径 (m)。 */
+  fairingDiameter?: number
   /** 气动参考面积 (m²) */
   refArea: number
   /** 主推进剂质量 (kg) */
@@ -190,6 +195,7 @@ const SPECS: Record<VehicleId, VehicleSpec> = {
   STARSHIP: STARSHIP_SPEC,
   FALCON9: FALCON9_SPEC,
   SUPER_HEAVY: SUPER_HEAVY_SPEC,
+  zhuque3: ZHUQUE3_SPEC,
 }
 
 export function vehicleSpec(id: VehicleId): VehicleSpec {
@@ -271,6 +277,11 @@ export function rcsMaxTorquePerAxis(spec: VehicleSpec): number {
 /** 轴向阻力系数随马赫数变化。 */
 export function dragCoefficient(spec: VehicleSpec, mach: number): number {
   return interpolateTable(spec.aero.cdMach, spec.aero.cdValue, mach)
+}
+
+export function normalForceScale(spec: VehicleSpec, mach: number): number {
+  const { cdMach, cnScale } = spec.aero
+  return cnScale ? interpolateTable(cdMach, cnScale, mach) : 1
 }
 
 /** 压心位置随马赫数变化，以距箭底的距离占箭长的比例表示。 */
