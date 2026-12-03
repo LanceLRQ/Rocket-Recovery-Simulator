@@ -1,0 +1,120 @@
+// @vitest-environment jsdom
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
+import { defaultSimConfig } from '@/vehicle/falcon9'
+import { createUi } from './index'
+
+function mount() {
+  const container = document.body.appendChild(document.createElement('div'))
+  const config = defaultSimConfig()
+  const callbacks = {
+    onTimeScaleChange: vi.fn(), onReset: vi.fn(), onTogglePause: vi.fn(), onStep: vi.fn(),
+    onCameraChange: vi.fn(), onNightModeChange: vi.fn(), onExportRun: vi.fn(),
+  }
+  const ui = createUi(container, config, callbacks, {
+    model: missionLobbyModel(config),
+    vehicles: Object.values(MISSION_MODULES),
+    callbacks: {
+      onMissionChange: vi.fn(), onConfigChange: vi.fn(), onRestoreDefaults: vi.fn(),
+      onLaunch: vi.fn(), onMonteCarlo: vi.fn(), onSolve: vi.fn(),
+    },
+  })
+  onTestFinished(() => { ui.dispose(); container.remove() })
+  const dialog = container.querySelector<HTMLDialogElement>('.ui-help-modal')!
+  return { container, callbacks, dialog, ui }
+}
+
+function press(key: string, init?: KeyboardEventInit) {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
+  document.activeElement!.dispatchEvent(event)
+  return event
+}
+
+it('大厅和模拟页打开同一个有名称的模态指南，关闭后焦点回到入口', () => {
+  const { container, dialog, ui } = mount()
+  const home = container.querySelector<HTMLButtonElement>('.home-lobby button[aria-keyshortcuts="Shift+/ F1"]')!
+  expect(home.textContent).toBe('操作指南 ?')
+  home.click()
+  expect(dialog.open).toBe(true)
+  expect(dialog.getAttribute('role')).toBe('dialog')
+  expect(dialog.getAttribute('aria-modal')).toBe('true')
+  const title = document.getElementById(dialog.getAttribute('aria-labelledby')!)!
+  expect(title.textContent).toBe('操作指南')
+  expect(document.activeElement).toBe(title)
+  expect([...dialog.querySelectorAll('section > h3')].map(node => node.textContent)).toEqual([
+    '快速上手', '快捷键速查', '鼠标与镜头', '进阶功能',
+  ])
+  dialog.querySelector<HTMLButtonElement>('button')!.click()
+  expect(dialog.open).toBe(false)
+  expect(document.activeElement).toBe(home)
+
+  ui.setView('SIMULATION')
+  const simulation = container.querySelector<HTMLButtonElement>('.ui-top button[aria-keyshortcuts="Shift+/ F1"]')!
+  expect(simulation.textContent).toBe('?')
+  simulation.click()
+  expect(dialog.open).toBe(true)
+  press('Escape')
+  expect(dialog.open).toBe(false)
+  expect(document.activeElement).toBe(simulation)
+})
+
+it.each(['HOME', 'SIMULATION'] as const)('%s 的 ?、Shift+/ 和 F1 可打开或关闭指南', view => {
+  const { container, callbacks, dialog, ui } = mount()
+  ui.setView(view)
+  expect(press('?', { shiftKey: true }).defaultPrevented).toBe(true)
+  expect(dialog.open).toBe(true)
+  for (const key of [' ', 'ArrowRight', '1', 'r', 'h']) press(key)
+  expect(callbacks.onTogglePause).not.toHaveBeenCalled()
+  expect(callbacks.onStep).not.toHaveBeenCalled()
+  expect(callbacks.onCameraChange).not.toHaveBeenCalled()
+  expect(callbacks.onReset).not.toHaveBeenCalled()
+  expect(container.querySelector<HTMLElement>('.ui-top')?.hidden).toBe(false)
+  press('/', { code: 'Slash', shiftKey: true })
+  expect(dialog.open).toBe(false)
+  expect(press('F1').defaultPrevented).toBe(true)
+  expect(dialog.open).toBe(true)
+  press('F1', { repeat: true })
+  expect(dialog.open).toBe(true)
+  press('F1')
+  expect(dialog.open).toBe(false)
+})
+
+it('点击遮罩关闭指南，从内容区拖到遮罩时保持打开', () => {
+  const { dialog } = mount()
+  press('F1')
+  const content = dialog.querySelector('section')!
+  content.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+  dialog.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 20, clientY: 20 }))
+  expect(dialog.open).toBe(true)
+  dialog.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 20, clientY: 20 }))
+  dialog.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 20, clientY: 20 }))
+  expect(dialog.open).toBe(false)
+})
+
+it('文本输入中的问号交给表单，F1 随时打开指南并在关闭后还原焦点', () => {
+  const { container, dialog } = mount()
+  const field = container.appendChild(document.createElement('textarea'))
+  field.focus()
+  expect(press('?', { shiftKey: true }).defaultPrevented).toBe(false)
+  expect(dialog.open).toBe(false)
+  press('F1')
+  expect(dialog.open).toBe(true)
+  press('Escape')
+  expect(document.activeElement).toBe(field)
+})
+
+it('从参数说明打开指南时，Esc 只关闭上层指南', () => {
+  const { container, dialog } = mount()
+  const paramHelp = container.querySelector<HTMLButtonElement>('[data-param="dryMass"] button[aria-expanded]')!
+  const popup = container.querySelector<HTMLElement>('.lobby-help')!
+  paramHelp.click()
+  expect(popup.hidden).toBe(false)
+  press('F1')
+  expect(dialog.open).toBe(true)
+  press('Escape')
+  expect(dialog.open).toBe(false)
+  expect(popup.hidden).toBe(false)
+  expect(document.activeElement).toBe(popup)
+  press('Escape')
+  expect(popup.hidden).toBe(true)
+})

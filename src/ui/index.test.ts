@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type {
   ActuatorState,
   DerivedState,
@@ -168,6 +168,152 @@ function makeCallbacks(): UiCallbacks {
     onExportRun: vi.fn(),
   }
 }
+
+describe('HUD 显隐与快捷键', () => {
+  function mountHud() {
+    const container = document.body.appendChild(document.createElement('div'))
+    const callbacks = makeCallbacks()
+    const ui = createUi(container, defaultSimConfig(), callbacks)
+    onTestFinished(() => { ui.dispose(); container.remove() })
+    const root = container.querySelector<HTMLElement>('.ui-root')!
+    const menu = root.querySelector<HTMLDetailsElement>('.ui-top__hud')!
+    const check = (name: string) => menu.querySelector<HTMLInputElement>(`input[name="${name}"]`)!
+    const press = (key: string, init?: KeyboardEventInit) => {
+      const target = document.activeElement ?? window
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
+    }
+    return { root, menu, check, press, callbacks, ui }
+  }
+
+  it.each([
+    ['leftTelemetry', '.ui-overlay-left', 'g'],
+    ['bottomControls', '.ui-overlay-bottom', 'B'],
+    ['eventArc', '.ui-arcbar', 's'],
+    ['drawer', '.ui-drawer', 'E'],
+    ['topBar', '.ui-top', 't'],
+    ['backdrop', '.ui-backdrop', null],
+  ])('菜单可独立显隐 %s，且与对应快捷键同步', (module, selector, key) => {
+    const { root, menu, check, press } = mountHud()
+    const layer = root.querySelector<HTMLElement>(selector)!
+    const isHidden = () => module === 'drawer' ? layer.hasAttribute('inert') : layer.hidden
+    expect(menu.querySelector('summary')?.textContent).toBe('HUD')
+    menu.querySelector('summary')!.click()
+    expect(menu.open).toBe(true)
+    expect(check(module).checked).toBe(true)
+    check(module).click()
+    expect(isHidden()).toBe(true)
+    expect(check(module).checked).toBe(false)
+    expect(menu.querySelectorAll('input:checked')).toHaveLength(5)
+    if (key) press(key)
+    else check(module).click()
+    expect(isHidden()).toBe(false)
+    expect(check(module).checked).toBe(true)
+    if (key === 's' || key === 'E') {
+      expect(root.querySelector(`[aria-keyshortcuts="${key.toUpperCase()}"][aria-pressed]`)?.getAttribute('aria-pressed')).toBe('true')
+    }
+  })
+
+  it('H 即时隐藏所有叠层，淡出提示后再按 H 恢复先前各项显隐', () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const { root, ui, check, press } = mountHud()
+    const countdown = root.querySelector<HTMLElement>('.ui-countdown')!
+    press('g')
+    press('e')
+    check('backdrop').click()
+    ui.update(makeSnapshot({ countdownRemainingS: 4 }))
+
+    press('H')
+    const layers = [...root.querySelectorAll<HTMLElement>('.ui-simulation-layer, .ui-backdrop')]
+    expect(layers).toHaveLength(7)
+    expect(layers.every(layer => layer.hidden && layer.hasAttribute('inert'))).toBe(true)
+    expect(ui.viewportElement.hidden).toBe(false)
+    expect(ui.viewportElement.hasAttribute('inert')).toBe(false)
+    const hint = root.querySelector<HTMLElement>('.ui-clean-hint')!
+    expect(hint.textContent).toBe('纯净画面 · 按 H 恢复 HUD')
+    expect(hint.dataset.visible).toBe('true')
+    press('h', { repeat: true })
+    press('s')
+    press('e')
+    ui.update(makeSnapshot({ countdownRemainingS: 2 }))
+    expect(countdown.hidden && countdown.hasAttribute('inert')).toBe(true)
+
+    vi.advanceTimersByTime(2500)
+    expect(hint.dataset.visible).toBe('false')
+    press('h')
+    expect(check('leftTelemetry').checked).toBe(false)
+    expect(check('drawer').checked).toBe(false)
+    expect(check('backdrop').checked).toBe(false)
+    expect(check('eventArc').checked).toBe(true)
+    expect(root.querySelector<HTMLElement>('.ui-overlay-left')?.hidden).toBe(true)
+    expect(root.querySelector('.ui-drawer')?.hasAttribute('inert')).toBe(true)
+    expect(root.querySelector<HTMLElement>('.ui-backdrop')?.hidden).toBe(true)
+    expect(root.querySelector<HTMLElement>('.ui-top')?.hidden).toBe(false)
+    expect(root.querySelector<HTMLElement>('.ui-overlay-bottom')?.hidden).toBe(false)
+    expect(root.querySelector<HTMLElement>('.ui-arcbar')?.hidden).toBe(false)
+    expect(countdown.hidden || countdown.hasAttribute('inert')).toBe(false)
+  })
+
+  it('菜单可以启动纯净画面，单独关闭顶栏后也能用 H 找回入口', () => {
+    const { root, menu, check, press } = mountHud()
+    const top = root.querySelector<HTMLElement>('.ui-top')!
+    press('g')
+    press('s')
+    check('topBar').click()
+    expect(top.hidden).toBe(true)
+    press('h')
+    expect(top.hidden).toBe(false)
+    expect(check('leftTelemetry').checked).toBe(false)
+    expect(root.querySelector<HTMLElement>('.ui-arcbar')?.hidden).toBe(true)
+    expect(root.querySelector('.ui-drawer')?.hasAttribute('inert')).toBe(false)
+
+    menu.querySelector('summary')!.click()
+    menu.querySelector<HTMLButtonElement>('[aria-keyshortcuts="H"]')!.click()
+    expect(top.hidden).toBe(true)
+    expect(menu.open).toBe(false)
+    press('h')
+    expect(top.hidden).toBe(false)
+    expect(check('leftTelemetry').checked).toBe(false)
+  })
+
+  it('HUD 复选框聚焦时，Esc 收起菜单并把焦点还给 HUD 入口', () => {
+    const { menu, check, press } = mountHud()
+    const trigger = menu.querySelector('summary')!
+    trigger.click()
+    check('leftTelemetry').focus()
+    expect(menu.open).toBe(true)
+    press('Escape')
+    expect(menu.open).toBe(false)
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it.each(['input', 'textarea', 'select'])('%s 聚焦时保留输入并忽略字母快捷键', tag => {
+    const { root, menu, press, callbacks } = mountHud()
+    const field = root.appendChild(document.createElement(tag))
+    field.focus()
+    expect(document.activeElement).toBe(field)
+    for (const key of ['h', 'G', 'b', 'S', 'e', 'T', 'r', 'L']) press(key)
+    expect(menu.querySelectorAll('input:checked')).toHaveLength(6)
+    expect(root.querySelector<HTMLElement>('.ui-top')?.hidden).toBe(false)
+    expect(root.querySelector('.ui-decisionlog-modal--open')).toBeNull()
+    expect(callbacks.onReset).not.toHaveBeenCalled()
+  })
+
+  it('纯净画面期间仍支持飞行控制与全部七个机位', () => {
+    const { press, callbacks } = mountHud()
+    press('h')
+    press(' ')
+    press('ArrowRight')
+    press('R')
+    for (const key of '1234567') press(key)
+    expect(callbacks.onTogglePause).toHaveBeenCalledOnce()
+    expect(callbacks.onStep).toHaveBeenCalledOnce()
+    expect(callbacks.onReset).toHaveBeenCalledOnce()
+    expect(vi.mocked(callbacks.onCameraChange).mock.calls).toEqual([
+      ['CHASE'], ['ONBOARD'], ['PAD'], ['ORBIT'], ['SPLIT'], ['TOWER'], ['ENTRY'],
+    ])
+  })
+})
 
 describe('createUi', () => {
   it('构建出可挂载的视口元素，并把整页 DOM 装入容器', () => {

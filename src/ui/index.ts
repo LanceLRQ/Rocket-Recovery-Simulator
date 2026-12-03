@@ -34,6 +34,8 @@ import type { MonteCarloCallbacks } from './monteCarloPanel'
 import { createBackdrop } from './backdrop'
 import { createCameraBar } from './cameraBar'
 import { createDecisionLogModal, EXPORT_DEFS, type ExportKind } from './decisionLogModal'
+import { createHelpModal } from './helpModal'
+import { createHudVisibility, HUD_MODULES } from './hudVisibility'
 import { createHomeLobby, type HomeLobbyModel, type HomeLobbyOptions, type SolveStatus, type ViewPreferences } from './homeLobby'
 // 字体走本地包而非 Google Fonts CDN——离线可用，也不给页面加一次跨域请求。
 // 只导入用到的字重：Barlow Semi Condensed 400/500/600/700（正文/中标/粗标/顶栏），
@@ -101,7 +103,7 @@ export interface UiCallbacks {
 export type { ExportKind }
 
 type ViewMode = 'HOME' | 'SIMULATION'
-type UiHomeOptions = Omit<HomeLobbyOptions, 'callbacks'> & {
+type UiHomeOptions = Omit<HomeLobbyOptions, 'callbacks' | 'guideButton'> & {
   callbacks: Omit<HomeLobbyOptions['callbacks'], 'onNightModeChange' | 'onRenderQualityChange' | 'onCameraShakeChange'>
 }
 
@@ -155,13 +157,11 @@ export function createUi(
 
   const root = el('div', 'ui-root')
   let view: ViewMode = homeOptions ? 'HOME' : 'SIMULATION'
-  root.dataset.view = view
-  root.dataset.drawer = typeof window !== 'undefined' && window.innerWidth <= 900 ? 'closed' : 'open'
-  root.dataset.arc = 'open'
   container.appendChild(root)
 
   // ---- 全屏底层：3D 视口 + 材质底衬 ----
   const viewportElement = el('div', 'ui-viewport')
+  viewportElement.tabIndex = -1
   root.appendChild(viewportElement)
 
   const backdropCanvas = el('canvas', 'ui-backdrop')
@@ -262,15 +262,14 @@ export function createUi(
 
   const arcButton = el('button', 'ui-button')
   const drawerButton = el('button', 'ui-button')
-  for (const [button, label, key, pressed, toggle] of [
-    [arcButton, '事件轴', 'S', true, toggleArc],
-    [drawerButton, '抽屉', 'E', root.dataset.drawer === 'open', toggleDrawer],
+  for (const [button, label, key, module] of [
+    [arcButton, '事件轴', 'S', 'eventArc'],
+    [drawerButton, '抽屉', 'E', 'drawer'],
   ] as const) {
     button.type = 'button'
     button.textContent = `${label} ${key}`
     button.setAttribute('aria-keyshortcuts', key)
-    button.setAttribute('aria-pressed', String(pressed))
-    button.addEventListener('click', toggle)
+    button.addEventListener('click', () => hud.setVisible(module, !hud.isVisible(module)))
     actions.appendChild(button)
   }
 
@@ -278,7 +277,7 @@ export function createUi(
   monteCarloButton.type = 'button'
   monteCarloButton.textContent = '打靶'
   function openMonteCarlo(): void {
-    setDrawerOpen(true)
+    hud.setVisible('drawer', true)
     drawerPanel.openMonteCarlo()
   }
   monteCarloButton.addEventListener('click', openMonteCarlo)
@@ -301,6 +300,15 @@ export function createUi(
   }
   exportMenu.append(exportToggle, exportOptions)
   actions.appendChild(exportMenu)
+
+  const hud = createHudVisibility(window.innerWidth > 900, renderHud)
+  const help = createHelpModal()
+  actions.append(hud.menu, help.createTrigger('?', 'ui-button ui-top__help'))
+  root.append(hud.hint, help.element)
+  hud.trigger.addEventListener('click', () => { exportMenu.open = false })
+  root.addEventListener('click', event => {
+    if (hud.menu.open && !hud.menu.contains(event.target as Node)) hud.menu.open = false
+  })
 
   const countdown = el('div', 'ui-countdown')
   const countdownStatus = el('div', 'ui-countdown__announce')
@@ -396,7 +404,6 @@ export function createUi(
 
   // ---- 工程观测抽屉 ----
   const drawer = el('aside', 'ui-drawer')
-  drawer.toggleAttribute('inert', root.dataset.drawer === 'closed')
   root.appendChild(drawer)
 
   // ---- 决策日志弹层：挂在 .ui-root 下，**不能**挂进抽屉子树 ----
@@ -441,7 +448,7 @@ export function createUi(
     monteCarlo: callbacks.monteCarlo && {
       ...callbacks.monteCarlo,
       load(baseConfig, run) {
-        setDrawerOpen(false)
+        hud.setVisible('drawer', false)
         callbacks.monteCarlo?.load(baseConfig, run)
       },
     },
@@ -449,11 +456,11 @@ export function createUi(
   const drawerPanel = createDrawer(initialConfig, drawerCallbacks, {
     onExpandDecisionLog: () => decisionLogModal.open(),
   })
-  drawerPanel.setOpen(root.dataset.drawer === 'open')
   drawer.appendChild(drawerPanel.element)
 
   const home = homeOptions && createHomeLobby({
     ...homeOptions,
+    guideButton: help.createTrigger('操作指南 ?', 'lobby-preview__button'),
     callbacks: {
       ...homeOptions.callbacks,
       onNightModeChange,
@@ -464,54 +471,86 @@ export function createUi(
   if (home) root.append(home.element)
   setPreferences({})
 
-  const hud = [top, overlayLeft, overlayBottom, arcbar, drawer, countdown]
-  for (const layer of hud) layer.classList.add('ui-simulation-layer')
+  const hudLayers = { topBar: top, leftTelemetry: overlayLeft, bottomControls: overlayBottom, eventArc: arcbar, drawer, backdrop: backdropCanvas }
+  for (const layer of [top, overlayLeft, overlayBottom, arcbar, drawer, countdown]) layer.classList.add('ui-simulation-layer')
+
+  function renderHud(): void {
+    const atHome = view === 'HOME'
+    const focused = document.activeElement
+    root.dataset.cleanHud = String(hud.clean)
+    for (const [module] of HUD_MODULES) {
+      const layer = hudLayers[module]
+      const visible = module === 'backdrop' && atHome || hud.isVisible(module)
+      layer.hidden = module === 'drawer' ? hud.clean : !visible
+      layer.toggleAttribute('inert', !visible || atHome && module !== 'backdrop')
+    }
+
+    const drawerOpen = hud.isVisible('drawer')
+    const arcOpen = hud.isVisible('eventArc')
+    root.dataset.drawer = drawerOpen ? 'open' : 'closed'
+    root.dataset.arc = arcOpen ? 'open' : 'closed'
+    drawerButton.setAttribute('aria-pressed', String(drawerOpen))
+    arcButton.setAttribute('aria-pressed', String(arcOpen))
+    drawerPanel.setOpen(drawerOpen && !atHome)
+    eventArc.setCollapsed(!arcOpen)
+
+    countdown.hidden = hud.clean
+    countdown.toggleAttribute('inert', atHome || hud.clean || countdown.dataset.active !== 'true' || skip.hasAttribute('hidden'))
+    if (top.hidden || atHome) {
+      hud.menu.open = false
+      exportMenu.open = false
+    }
+    if (!atHome && focused instanceof HTMLElement && root.contains(focused) && focused.closest('[inert]')) {
+      const fallback = top.hidden ? viewportElement : drawer.contains(focused) ? drawerButton : hud.trigger
+      fallback.focus({ preventScroll: true })
+    }
+  }
 
   function setView(next: ViewMode, focus = true): void {
+    if (next !== view) help.close()
     view = next
     root.dataset.view = view
     const atHome = view === 'HOME'
     home?.setActive(atHome)
-    for (const layer of hud) layer.toggleAttribute('inert', atHome || layer === drawer && root.dataset.drawer === 'closed' || layer === countdown)
     if (atHome) {
       alarmToast.textContent = ''
       dismissSummary()
       decisionLogModal.close()
-      exportMenu.open = false
       countdown.dataset.active = 'false'
-      if (focus) home?.focus()
-    } else if (focus) back.focus({ preventScroll: true })
+    }
+    if (atHome && hud.clean) hud.setClean(false)
+    else renderHud()
+    if (focus) {
+      if (atHome) home?.focus()
+      else (top.hidden || back.hidden ? viewportElement : back).focus({ preventScroll: true })
+    }
   }
 
-  function toggleDrawer(): void {
-    setDrawerOpen(root.dataset.drawer !== 'open')
-  }
-
-  function setDrawerOpen(open: boolean): void {
-    root.dataset.drawer = open ? 'open' : 'closed'
-    if (!open && drawer.contains(document.activeElement)) drawerButton.focus()
-    drawer.toggleAttribute('inert', !open || view === 'HOME')
-    drawerButton.setAttribute('aria-pressed', String(open))
-    drawerPanel.setOpen(open)
-  }
-
-  function toggleArc(): void {
-    const open = root.dataset.arc !== 'open'
-    root.dataset.arc = open ? 'open' : 'closed'
-    eventArc.setCollapsed(!open)
-    arcButton.setAttribute('aria-pressed', String(open))
-  }
-
-  // 快捷键：Space 播放/暂停 · → 单步 · R 重跑 · E 抽屉 · S 弧条 · 1~5 切机位。
-  // 输入框聚焦时不响应，避免和参数编辑器里的 <input>/<select> 打架。
   function isTypingTarget(target: EventTarget | null): boolean {
-    if (!(target instanceof HTMLElement)) return false
-    const tag = target.tagName
-    return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA'
+    return target instanceof HTMLElement && (target.matches('input, select, textarea') || target.isContentEditable)
+  }
+
+  function onHelpKeyDown(event: KeyboardEvent): void {
+    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+    if (help.element.open && event.key === 'Escape') {
+      // 只关闭最上层的指南，避免参数说明或决策日志同时消失。
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      help.close()
+      return
+    }
+    const question = event.key === '?' || (event.shiftKey && (event.key === '/' || event.code === 'Slash'))
+    if (event.key !== 'F1' && (!question || isTypingTarget(event.target))) return
+    event.preventDefault()
+    if (event.repeat) return
+    if (help.element.open) help.close()
+    else help.open()
   }
 
   function onKeyDown(event: KeyboardEvent): void {
-    if (view !== 'SIMULATION' || event.defaultPrevented || isTypingTarget(event.target)) return
+    if (view !== 'SIMULATION' || help.element.open || event.defaultPrevented || event.isComposing ||
+      event.ctrlKey || event.metaKey || event.altKey ||
+      (event.key !== 'Escape' && isTypingTarget(event.target))) return
     if (summaryDialog.open) {
       if (event.key === 'Escape') dismissSummary()
       return
@@ -520,6 +559,10 @@ export function createUi(
     // 否则用户正读着日志按个空格，仿真就被放出去跑了。ESC 由弹层自己监听处理。
     if (decisionLogModal.isOpen()) {
       if (event.key === 'l' || event.key === 'L') decisionLogModal.close()
+      return
+    }
+    if (hud.handleShortcut(event.key.toUpperCase(), event.repeat)) {
+      event.preventDefault()
       return
     }
     switch (event.key) {
@@ -535,23 +578,18 @@ export function createUi(
       case 'R':
         callbacks.onReset()
         break
-      case 'e':
-      case 'E':
-        toggleDrawer()
-        break
-      case 's':
-      case 'S':
-        toggleArc()
-        break
       case 'Escape':
-        if (exportMenu.open) {
+        if (hud.menu.open) {
+          hud.menu.open = false
+          hud.trigger.focus()
+        } else if (exportMenu.open) {
           exportMenu.open = false
           exportToggle.focus()
         }
         break
       case 'l':
       case 'L':
-        decisionLogModal.open()
+        if (!hud.clean) decisionLogModal.open()
         break
       default: {
         const cameraKeyMode = CAMERA_KEY_MODES[event.key]
@@ -560,6 +598,7 @@ export function createUi(
       }
     }
   }
+  window.addEventListener('keydown', onHelpKeyDown, true)
   window.addEventListener('keydown', onKeyDown)
 
   // 底衬只依赖容器尺寸，与仿真快照无关，窗口 resize 时重绘即可，不必逐帧重画。
@@ -575,7 +614,7 @@ export function createUi(
     const countingDown = (snapshot.countdownRemainingS ?? 0) > 0
     const remaining = snapshot.countdownRemainingS
     countdown.dataset.active = String(remaining !== undefined)
-    countdown.toggleAttribute('inert', !countingDown)
+    countdown.toggleAttribute('inert', !countingDown || hud.clean)
     skip.hidden = !countingDown
     if (remaining !== undefined) {
       const time = `T-00:${String(Math.ceil(remaining)).padStart(2, '0')}`
@@ -622,8 +661,11 @@ export function createUi(
   }
 
   function dispose(): void {
+    window.removeEventListener('keydown', onHelpKeyDown, true)
     window.removeEventListener('keydown', onKeyDown)
     window.removeEventListener('resize', onResize)
+    help.close()
+    hud.dispose()
     backdrop.dispose()
     readouts.dispose()
     eventArc.dispose()

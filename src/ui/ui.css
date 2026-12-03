@@ -44,7 +44,6 @@ body {
   /* ---- 尺寸 ---- */
   --drawer-w: 344px;
   --arc-h: 190px; /* 弧条展开高度 */
-  --arc-h-collapsed: 52px;
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
 
   position: relative;
@@ -98,6 +97,13 @@ body {
   opacity: 0;
   pointer-events: none;
 }
+
+.ui-root > :is(.ui-simulation-layer, .ui-backdrop)[hidden],
+.ui-root[data-clean-hud='true'] > .home-lobby {
+  display: none;
+}
+
+.ui-viewport:focus-visible { outline: none; }
 
 /* 网格 + 扫描线 + 颗粒都画在这张 canvas 里（backdrop.ts），纯装饰、
    不接收交互，绝不能挡住视口下方的点击/拖拽（若有）。 */
@@ -206,16 +212,20 @@ body {
   white-space: nowrap;
 }
 
+.ui-top__help { min-width: 28px; }
+
 .ui-top__actions select,
-.ui-top__export summary {
+.ui-top__actions summary {
   cursor: pointer;
 }
 
-.ui-top__export {
+.ui-top__export,
+.ui-top__hud {
   position: relative;
 }
 
-.ui-top__export-options {
+.ui-top__export-options,
+.ui-top__hud-options {
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
@@ -225,6 +235,40 @@ body {
   background: rgb(8, 10, 14);
   border: 1px solid var(--hair);
 }
+
+.ui-top__hud-options {
+  min-width: max-content;
+  gap: 2px;
+  padding: 6px;
+  font: 500 13px/1.4 var(--font-display);
+}
+
+.ui-top__hud-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding-inline: 4px;
+  cursor: pointer;
+}
+
+.ui-top__hud-options input { margin: 0; accent-color: var(--alert); }
+
+.ui-clean-hint {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(14px, env(safe-area-inset-bottom));
+  z-index: 33;
+  padding: 3px 8px;
+  background: rgb(8 10 14 / 0.38);
+  color: var(--ink-2);
+  font: 500 12px/1.4 var(--font-display);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 300ms var(--ease);
+}
+
+.ui-clean-hint[data-visible='true'] { opacity: 0.8; transition-duration: 0s; }
 
 /* ---- 原状态条：现在挂在顶栏里，视觉重做，逻辑（含终局横幅）不动 ---- */
 
@@ -337,7 +381,7 @@ body {
 }
 
 .ui-root[data-arc='closed'] .ui-overlay-bottom {
-  bottom: calc(var(--arc-h-collapsed) + 16px);
+  bottom: 16px;
 }
 
 /* ---- 传输控制栏：方形基座按键，无卡片 ---- */
@@ -442,10 +486,6 @@ body {
   transition: height 320ms var(--ease), right 300ms var(--ease);
 }
 
-.ui-root[data-arc='closed'] .ui-arcbar {
-  height: var(--arc-h-collapsed);
-}
-
 /* ============================================================
    工程抽屉（D）
    ============================================================ */
@@ -542,6 +582,7 @@ body {
   }
 
   .ui-top__actions {
+    position: relative;
     margin-left: 0;
   }
 
@@ -549,6 +590,8 @@ body {
     left: 0;
     right: auto;
   }
+
+  .ui-top__hud { position: static; }
 
   .ui-root :is(.ui-top__actions, .ui-overlay-bottom) .ui-button {
     padding-inline: 7px;

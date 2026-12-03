@@ -48,6 +48,7 @@ interface LobbyVehicle {
 export interface HomeLobbyOptions {
   model: HomeLobbyModel
   vehicles: readonly LobbyVehicle[]
+  guideButton?: HTMLButtonElement
   callbacks: {
     onMissionChange(mission: MissionId): void
     onConfigChange(patch: Partial<SimConfig>): void
@@ -77,7 +78,7 @@ function button(className: string, label: string, onClick: () => void): HTMLButt
   return node
 }
 
-export function createHomeLobby({ model, vehicles, callbacks }: HomeLobbyOptions) {
+export function createHomeLobby({ model, vehicles, guideButton, callbacks }: HomeLobbyOptions) {
   const id = `lobby-${++nextLobbyId}`
   const element = el('section', 'home-lobby')
   element.setAttribute('aria-label', '任务大厅')
@@ -98,7 +99,10 @@ export function createHomeLobby({ model, vehicles, callbacks }: HomeLobbyOptions
   quality.add(new Option('流畅优先', 'balanced'))
   quality.addEventListener('change', () => callbacks.onRenderQualityChange(quality.value as RenderQuality))
   preview.append(light, quality, shake)
-  masthead.append(title, el('p', 'lobby-subtitle', '火箭回收三维仿真系统'), site, preview)
+  const mastheadActions = el('div', 'lobby-masthead__actions')
+  mastheadActions.append(preview)
+  if (guideButton) mastheadActions.append(guideButton)
+  masthead.append(title, el('p', 'lobby-subtitle', '火箭回收三维仿真系统'), site, mastheadActions)
 
   const dock = el('nav', 'lobby-dock')
   dock.setAttribute('aria-label', '选择载具')

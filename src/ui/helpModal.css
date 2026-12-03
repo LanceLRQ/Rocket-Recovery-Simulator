@@ -1,0 +1,93 @@
+.ui-help-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  width: min(920px, calc(100% - 24px));
+  height: fit-content;
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--hair);
+  background: #101722;
+  color: var(--ink);
+  font: 400 14px/1.55 var(--font-display);
+}
+
+.ui-help-modal[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.ui-help-modal:modal { overscroll-behavior: contain; }
+.ui-help-modal::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgb(3 6 11 / 0.72);
+}
+
+.ui-help-modal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px clamp(14px, 3vw, 28px);
+  border-bottom: 1px solid var(--hair);
+}
+
+.ui-help-modal__header h2 { margin: 0; font-size: 24px; line-height: 1.2; }
+.ui-help-modal__header button { min-height: 32px; }
+
+.ui-help-modal__body {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 22px 28px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 18px clamp(14px, 3vw, 28px) 24px;
+  color: var(--ink-2);
+}
+
+.ui-help-modal .ui-help-modal__body:focus-visible { outline-offset: -3px; }
+.ui-help-modal h3 {
+  margin: 0 0 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--hair);
+  color: var(--ink);
+  font-size: 18px;
+  line-height: 1.3;
+}
+
+.ui-help-modal h4 { margin: 10px 0 4px; color: var(--ink); font-size: 14px; }
+.ui-help-modal p { margin: 0 0 7px; }
+.ui-help-modal ol { margin: 0; padding-left: 1.5em; }
+.ui-help-modal li + li { margin-top: 7px; }
+.ui-help-modal li::marker { color: var(--ink-3); font-family: var(--font-mono); }
+.ui-help-modal strong { color: var(--ink); }
+
+.ui-help-modal kbd {
+  display: inline-block;
+  padding-inline: 4px;
+  border: 1px solid var(--hair);
+  color: var(--ink);
+  font: 500 11px/1.5 var(--font-mono);
+}
+
+.ui-help-modal code { color: var(--ink-3); font: 400 11px var(--font-mono); }
+.ui-help-modal__keys {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 0;
+}
+
+.ui-help-modal dd { margin: 0; }
+.ui-help-modal__camera-keys { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.ui-help-modal__details { margin: 0 0 8px; }
+.ui-help-modal__details dt { font-weight: 600; color: var(--ink); }
+.ui-help-modal__details dd + dt { margin-top: 5px; }
+
+@media (max-width: 640px) {
+  .ui-help-modal__body { grid-template-columns: minmax(0, 1fr); }
+}
