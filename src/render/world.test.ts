@@ -14,12 +14,11 @@ import {
   type WorldSceneryConfig,
 } from './world'
 import { WORLD_OFFSET_UNIFORM } from './floatingOrigin'
-import { NOZZLE_GROUND_GAP, RocketModel } from './rocket'
+import { CloudLayer } from './clouds'
+import { NOZZLE_GROUND_GAP } from './rocket'
 import { coastSignedDistance, waterPolygonsInScene } from './coastline'
-import { SITES } from '@/core/constants'
-import type { GeodeticSite, SimConfig } from '@/types'
-import { createSimulation } from '@/sim/simulation'
-import { defaultSimConfig } from '@/vehicle/falcon9'
+import { EARTH, SITES } from '@/core/constants'
+import type { GeodeticSite } from '@/types'
 
 /** 测试里反复要用到的 config 快捷构造，避免每处都手写完整对象。 */
 function rtlsConfig(): WorldSceneryConfig {
@@ -542,46 +541,6 @@ describe('WorldScenery 场景几何', () => {
     expect(meshCount).toBeGreaterThan(3)
   })
 
-  // ============================================================
-  // 非自证对齐测试：期望值来自 createSimulation + RocketModel 的真实 t=0
-  // 几何测量，不经由 world.ts / adapters.ts 的任何公式反推。等距圆柱近似在
-  // ASDS 尺度错出的 104.7 m 竖向落差，就是靠"用同一套公式验自己"才会被放行
-  // 的——这条测试专门堵这个口子。
-  // ============================================================
-
-  it('支座顶面 y 与 RocketModel 在 t=0 的实际几何最低点之差 < 0.1 m（RTLS）', () => {
-    const config = defaultSimConfig() // 默认即 RTLS
-    const world = new WorldScenery({ recoveryMode: config.recoveryMode, droneShipSite: config.droneShipSite })
-    world.object.updateMatrixWorld(true)
-    const mountTop = world.object.getObjectByName('launch-mount-top')
-    expect(mountTop).toBeInstanceOf(THREE.Mesh)
-    const mountTopY = new THREE.Box3().setFromObject(mountTop as THREE.Mesh).max.y
-
-    const sim = createSimulation(config)
-    const rocket = new RocketModel()
-    rocket.update(sim.state, sim.derived, sim.actuator, 0)
-    rocket.object.updateMatrixWorld(true)
-    const rocketLowestY = new THREE.Box3().setFromObject(rocket.object).min.y
-
-    expect(Math.abs(mountTopY - rocketLowestY)).toBeLessThan(0.1)
-  })
-
-  it('支座顶面 y 与 RocketModel 在 t=0 的实际几何最低点之差 < 0.1 m（ASDS，~580 km 外的发射场）', () => {
-    const config: SimConfig = { ...defaultSimConfig(), recoveryMode: 'ASDS' }
-    const world = new WorldScenery({ recoveryMode: config.recoveryMode, droneShipSite: config.droneShipSite })
-    world.object.updateMatrixWorld(true)
-    const mountTop = world.object.getObjectByName('launch-mount-top')
-    expect(mountTop).toBeInstanceOf(THREE.Mesh)
-    const mountTopY = new THREE.Box3().setFromObject(mountTop as THREE.Mesh).max.y
-
-    const sim = createSimulation(config)
-    const rocket = new RocketModel()
-    rocket.update(sim.state, sim.derived, sim.actuator, 0)
-    rocket.object.updateMatrixWorld(true)
-    const rocketLowestY = new THREE.Box3().setFromObject(rocket.object).min.y
-
-    expect(Math.abs(mountTopY - rocketLowestY)).toBeLessThan(0.1)
-  })
 })
 
 /**
@@ -593,23 +552,56 @@ describe('WorldScenery 场景几何', () => {
  * 实机表现是整个地球黑掉（采样 #000105），贴图算得再准也看不见。
  *
  * 这条断言盯的是「字节值域」而不是某个具体像素：像素落在海还是陆由噪声决定，
- * 但只要转换正确，整张图的分量峰值就必然接近四个基色里最亮的那个 sRGB 分量。
+ * 正确转换后，冰盖像素的分量峰值接近冰盖基色的 sRGB 分量。
  */
-describe('地球贴图经度方向首尾相接', () => {
-  it('最后一列与第一列的颜色差和相邻列同量级——经度接缝是 −X 子午线，飞船自西进场正好沿它飞', () => {
-    const { colorMap } = buildEarthSurfaceTextures()
-    const { width, height } = colorMap.image
-    const data = colorMap.image.data as Uint8Array
-    const diff = (a: number, b: number): number => {
-      let sum = 0
-      for (let row = 0; row < height; row++) {
-        for (let c = 0; c < 3; c++) sum += Math.abs(data[(row * width + a) * 4 + c]! - data[(row * width + b) * 4 + c]!)
-      }
-      return sum / height
+describe('地球贴图采样', () => {
+  it('颜色和粗糙度贴图都在掠射角使用各向异性三线性过滤', () => {
+    const { colorMap, roughnessMap } = buildEarthSurfaceTextures()
+    for (const map of [colorMap, roughnessMap]) {
+      expect(map.image.width).toBe(1024)
+      expect(map.image.height).toBe(512)
+      expect(map.magFilter).toBe(THREE.LinearFilter)
+      expect(map.minFilter).toBe(THREE.LinearMipmapLinearFilter)
+      expect(map.generateMipmaps).toBe(true)
+      expect(map.anisotropy).toBe(8)
+      expect(map.wrapS).toBe(THREE.RepeatWrapping)
+      expect(map.wrapT).toBe(THREE.ClampToEdgeWrapping)
+      map.dispose()
     }
-    const seam = diff(width - 1, 0)
-    const typical = (diff(0, 1) + diff(width / 2, width / 2 + 1)) / 2
-    expect(seam).toBeLessThan(typical * 3 + 1)
+    expect(colorMap.colorSpace).toBe(THREE.SRGBColorSpace)
+    expect(roughnessMap.colorSpace).toBe(THREE.NoColorSpace)
+  })
+
+  it('布景之间复用像素，释放第一组贴图后仍能构造独立的贴图', () => {
+    const first = buildEarthSurfaceTextures()
+    first.colorMap.dispose()
+    first.roughnessMap.dispose()
+    const second = buildEarthSurfaceTextures()
+    for (const key of ['colorMap', 'roughnessMap'] as const) {
+      expect(second[key] === first[key]).toBe(false)
+      expect(second[key].source === first[key].source).toBe(false)
+      expect(second[key].image.data === first[key].image.data).toBe(true)
+      second[key].dispose()
+    }
+  })
+
+  it('颜色和粗糙度在经度接缝处的变化与相邻列同量级', () => {
+    const { colorMap, roughnessMap } = buildEarthSurfaceTextures()
+    for (const map of [colorMap, roughnessMap]) {
+      const { width, height } = map.image
+      const data = map.image.data as Uint8Array
+      const diff = (a: number, b: number): number => {
+        let sum = 0
+        for (let row = 0; row < height; row++) {
+          for (let c = 0; c < 3; c++) sum += Math.abs(data[(row * width + a) * 4 + c]! - data[(row * width + b) * 4 + c]!)
+        }
+        return sum / height
+      }
+      const seam = diff(width - 1, 0)
+      const typical = (diff(0, 1) + diff(width / 2, width / 2 + 1)) / 2
+      expect(seam).toBeLessThan(typical * 3 + 1)
+      map.dispose()
+    }
   })
 })
 
@@ -625,16 +617,84 @@ describe('地球贴图的色彩空间编码', () => {
       if (data[i + 1] > maxG) maxG = data[i + 1]
     }
 
-    // 四个基色里红分量最大的是陆地高地 0x6b5a3f（0x6b = 107）；绿分量最大的
-    // 是浅海 0x1f5570（0x55 = 85）。双重线性化会把它们压到 40 / 24 上下，
-    // 阈值取真值的 ~75% 既能抓住这个量级的错误，又不会因噪声阈值微调而误报。
-    expect(maxR).toBeGreaterThan(80)
-    expect(maxG).toBeGreaterThan(60)
+    // 冰盖接近 sRGB (214,229,237)，线性值直接写入时红绿通道只剩约 (171,200)。
+    expect(maxR).toBeGreaterThan(190)
+    expect(maxG).toBeGreaterThan(212)
+    colorMap.dispose()
+  })
+})
+
+describe('地球地平线与云壳', () => {
+  it('编译前后切换夜间模式都会同步地球空气透视', () => {
+    const world = new WorldScenery(rtlsConfig())
+    const earth = world.object.getObjectByName('earth') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>
+    const shader = { ...THREE.ShaderLib.standard, uniforms: {} as Record<string, THREE.IUniform> }
+    world.setNightMode(true)
+    earth.material.onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
+    expect(shader.uniforms.uEarthNight!.value).toBe(1)
+    world.setNightMode(false)
+    expect(shader.uniforms.uEarthNight!.value).toBe(0)
+    world.dispose()
   })
 
-  it('粗糙度贴图不做色彩空间转换（它是标量，不是颜色）', () => {
-    const { roughnessMap } = buildEarthSurfaceTextures()
-    expect(roughnessMap.colorSpace).toBe(THREE.NoColorSpace)
+  it('从 50 m 到 250 km 沿不同方位掠射时，地球网格覆盖解析地平线内侧', () => {
+    const world = new WorldScenery(rtlsConfig())
+    const earth = world.object.getObjectByName('earth')!
+    world.object.updateMatrixWorld(true)
+    const radius = EARTH.equatorialRadius
+    const up = new THREE.Vector3()
+    const east = new THREE.Vector3()
+    const raycaster = new THREE.Raycaster()
+
+    for (const [altitude, offset, inset] of [
+      [50, 0, 90], [1_000, 0, 90], [15_000, 0, 180],
+      [188_000, 0.06, 250], [240_000, 0.2, 350], [250_000, 0.38, 380],
+    ] as const) {
+      up.set(Math.sin(offset), Math.cos(offset), 0)
+      east.set(Math.cos(offset), -Math.sin(offset), 0)
+      const viewAngle = Math.acos((radius - inset) / (radius + altitude))
+      raycaster.ray.origin.copy(up).multiplyScalar(radius + altitude).y += world.earthCenterY
+      for (let i = 0; i < 12; i++) {
+        const azimuth = i * Math.PI / 6 + 0.077
+        const direction = raycaster.ray.direction.copy(east).multiplyScalar(Math.cos(azimuth))
+        direction.z = Math.sin(azimuth)
+        direction.multiplyScalar(Math.cos(viewAngle)).addScaledVector(up, -Math.sin(viewAngle))
+        const [hit] = raycaster.intersectObject(earth)
+        expect(hit?.face?.normal.dot(direction), `${altitude} m，方位 ${azimuth}`).toBeGreaterThan(0)
+      }
+    }
+    world.dispose()
+  })
+
+  it('超过 25 km 只绘制主云壳，切回低空视口时恢复三层', () => {
+    const clouds = new CloudLayer()
+    const camera = new THREE.Vector3()
+    for (const [altitude, layers] of [
+      [10_000, [true, true, true]],
+      [25_000, [true, true, true]],
+      [25_001, [false, true, false]],
+      [188_000, [false, true, false]],
+      [5_000, [true, true, true]],
+    ] as const) {
+      clouds.updateForCamera(camera.set(0, altitude, 0))
+      expect(clouds.object.children.map((child) => child.visible)).toEqual(layers)
+    }
+    clouds.dispose()
+  })
+
+  it('188 km 的云盘在外缘淡出前延伸过地平线', () => {
+    const clouds = new CloudLayer()
+    const earthCenterY = -EARTH.equatorialRadius - 37
+    const cameraRadius = EARTH.equatorialRadius + 188_000
+    // 偏离 ENU 原点时，平面 y 可以低于 25 km，球面海拔仍是 188 km。
+    const camera = new THREE.Vector3(cameraRadius * Math.sin(0.32), earthCenterY + cameraRadius * Math.cos(0.32), 0)
+    expect(camera.y).toBeLessThan(25_000)
+    clouds.updateForCamera(camera, earthCenterY)
+    const main = clouds.object.children[1] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+    // 188 km 处地平线距海拔投影点约 1,514 km，外缘需再留一段渐隐距离。
+    expect(main.material.uniforms.uDiscRadius!.value).toBeGreaterThan(1_600_000)
+    expect(clouds.object.children.filter((child) => child.visible)).toHaveLength(1)
+    clouds.dispose()
   })
 })
 

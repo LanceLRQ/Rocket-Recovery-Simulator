@@ -23,6 +23,7 @@ export const ATMOSPHERE_SCALE_HEIGHT_M = 8_500
 const GROUND_ZENITH: SkyColor = { r: 0.3, g: 0.5, b: 0.85 }
 const GROUND_HORIZON: SkyColor = { r: 0.72, g: 0.8, b: 0.88 }
 const SPACE_COLOR: SkyColor = { r: 0.01, g: 0.01, b: 0.02 }
+export const SKY_SPACE_COLOR = new THREE.Color().setRGB(SPACE_COLOR.r, SPACE_COLOR.g, SPACE_COLOR.b, THREE.SRGBColorSpace)
 
 function lerpColor(a: SkyColor, b: SkyColor, t: number): SkyColor {
   return { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t }
@@ -89,16 +90,8 @@ void main() {
 }
 `
 
-export const SKY_FRAGMENT_SHADER = /* glsl */ `
-varying vec3 vViewDir;
-uniform vec3 uCameraRelativeToEarth;
-uniform float uAltitude;
-uniform vec3 uSpaceColor;
-uniform float uMaxLuminance;
-uniform float uNight;
-uniform vec3 uSunDirection;
-uniform vec3 uSunDiskColor;
-
+/** 地球掠射边缘与天空使用同一套散射积分和亮度曲线。 */
+export const ATMOSPHERE_SCATTER_GLSL = /* glsl */ `
 // 使用 km 及 km⁻¹，视线和光照方向都在世界坐标系中。
 const float EARTH_RADIUS = ${EARTH.equatorialRadius / 1000};
 const float ATMOSPHERE_RADIUS = EARTH_RADIUS + 110.0;
@@ -108,10 +101,18 @@ const vec3 RAYLEIGH_SCATTERING = vec3(0.0058, 0.0135, 0.0331);
 const vec3 RAYLEIGH_EXTINCTION = (RAYLEIGH_SCATTERING + 0.015) * 0.5;
 const float MIE_SCATTERING = 0.014;
 const float MIE_EXTINCTION = 0.018;
-const vec3 LUMINANCE_WEIGHTS = vec3(0.2126, 0.7152, 0.0722);
+
+float rayleighPhaseAt(float sunCos) {
+  return 0.0596831 * (1.0 + sunCos * sunCos); // 3 / (16π)
+}
+
+vec3 atmosphereLight(vec3 radiance, float maxLuminance, float night) {
+  vec3 nightTint = mix(vec3(1.0), vec3(0.012, 0.02, 0.045), night);
+  return maxLuminance * (1.0 - exp(-26.0 * radiance)) * nightTint;
+}
 
 vec3 scatterAtmosphere(
-  vec3 origin, float radius, vec3 viewDir, float sunCos,
+  vec3 origin, float radius, vec3 viewDir, vec3 sunDirection, float sunCos,
   out vec3 viewTransmittance, out bool hitsEarth
 ) {
   float closestT = -dot(origin, viewDir);
@@ -132,7 +133,7 @@ vec3 scatterAtmosphere(
   }
   if (endT <= startT) return vec3(0.0);
 
-  float rayleighPhase = 0.0596831 * (1.0 + sunCos * sunCos); // 3 / (16π)
+  float rayleighPhase = rayleighPhaseAt(sunCos);
   const float g = 0.76;
   float miePhase = 0.0795775 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * sunCos, 1.5);
 
@@ -140,7 +141,7 @@ vec3 scatterAtmosphere(
   float nearestT = clamp(closestT, startT, endT);
   float cursor = -sqrt(nearestT - startT);
   float stepSize = (sqrt(endT - nearestT) - cursor) / float(SAMPLE_COUNT);
-  float sunAlongOrigin = dot(origin, uSunDirection);
+  float sunAlongOrigin = dot(origin, sunDirection);
   vec3 radiance = vec3(0.0);
   for (int i = 0; i < SAMPLE_COUNT; ++i) {
     float next = cursor + stepSize;
@@ -168,6 +169,19 @@ vec3 scatterAtmosphere(
   }
   return radiance;
 }
+`
+
+export const SKY_FRAGMENT_SHADER = /* glsl */ `
+varying vec3 vViewDir;
+uniform vec3 uCameraRelativeToEarth;
+uniform float uAltitude;
+uniform vec3 uSpaceColor;
+uniform float uMaxLuminance;
+uniform float uNight;
+uniform vec3 uSunDirection;
+uniform vec3 uSunDiskColor;
+${ATMOSPHERE_SCATTER_GLSL}
+const vec3 LUMINANCE_WEIGHTS = vec3(0.2126, 0.7152, 0.0722);
 
 float hash(vec3 p) {
   p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
@@ -186,9 +200,8 @@ void main() {
 
   vec3 transmittance;
   bool hitsEarth;
-  vec3 radiance = scatterAtmosphere(origin, radius, viewDir, sunCos, transmittance, hitsEarth);
-  vec3 nightTint = mix(vec3(1.0), vec3(0.012, 0.02, 0.045), uNight);
-  vec3 linearColor = uSpaceColor + uMaxLuminance * (1.0 - exp(-26.0 * radiance)) * nightTint;
+  vec3 radiance = scatterAtmosphere(origin, radius, viewDir, uSunDirection, sunCos, transmittance, hitsEarth);
+  vec3 linearColor = uSpaceColor + atmosphereLight(radiance, uMaxLuminance, uNight);
 
   float starFade = smoothstep(${STAR_FADE_START_M}.0, ${STAR_FADE_END_M}.0, uAltitude);
   if (starFade > 0.0 || uNight > 0.0) {
@@ -226,7 +239,7 @@ export class SkyAtmosphere {
     uCameraRelativeToEarth: { value: this.cameraRelativeToEarth },
     uProjectionInverse: { value: new THREE.Matrix4() },
     uAltitude: { value: 0 },
-    uSpaceColor: { value: new THREE.Color().setRGB(SPACE_COLOR.r, SPACE_COLOR.g, SPACE_COLOR.b, THREE.SRGBColorSpace) },
+    uSpaceColor: { value: SKY_SPACE_COLOR },
     uMaxLuminance: { value: SKY_MAX_LUMINANCE },
     uNight: { value: 0 },
     uSunDirection: { value: SUN_DIRECTION.clone() },

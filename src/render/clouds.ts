@@ -3,10 +3,8 @@
  * 密度场——中层覆盖最广、上下两层收窄，侧看时云团中间鼓、上下收，近似积云的
  * 穹顶外形，不用真正的体积光线步进。
  *
- * 网格是一张跟随相机水平移动的极坐标圆盘（内密外疏），顶点着色器按顶点的世界
- * 水平坐标把它压到地球同心球面上：y = h − d²/(S + √(S² − d²))，S = R + h。这是
- * √(S² − d²) − R 的等价改写，避开两个 6.4e6 量级的数相减（float32 下直接相减
- * 误差到米级）。密度场按世界坐标采样，圆盘随相机走、云不跟着走。
+ * 片元按视线与同心球壳的交点采样云场，按星下点切平面上的距离渐隐。相机越高，
+ * 云盘覆盖越远，积云逐渐混入大尺度天气云带。
  *
  * 地面云影：陆地/海面着色器沿太阳方向把像素投到中层高度，查同一个密度场压暗
  * 漫反射（`cloudShadowChunk`）。共享的 uniform 对象（噪声贴图、风漂移、太阳方向）
@@ -20,10 +18,14 @@ import { SUN_DIRECTION } from './sky'
 import { tileableNoiseTexture } from './textures'
 
 const LAYER_ALTITUDES_M = [1900, 2150, 2400] as const
+const MAIN_LAYER = 1
 /** 一张噪声贴图铺满的地面尺寸 (m)：R 通道周期 4 → 云团主尺度 ~4 km，A 通道 ~500 m 细节。 */
 const CLOUD_TILE_M = 16_000
-/** 圆盘半径 (m)：200 km 高空看到的地平线远在 1600 km 外，云只铺到 600 km，外圈淡出。 */
-const CLOUD_DISC_RADIUS_M = 600_000
+const CLOUD_WEATHER_TILE_M = 1_800_000
+const CLOUD_MIN_RADIUS_M = 600_000
+const CLOUD_WEATHER_START_M = 15_000
+const CLOUD_WEATHER_END_M = 100_000
+const CLOUD_DETAIL_CUTOFF_M = 25_000
 /** 风：西南风 8 m/s（积云日的典型低层风速），云与地面云影一起漂。 */
 const WIND_M_S = new THREE.Vector2(6, -5.3)
 
@@ -33,6 +35,7 @@ export const CLOUD_UNIFORMS = {
   /** 风漂移（噪声贴图坐标），update() 按仿真时间推进，暂停时云也停 */
   uCloudDrift: { value: new THREE.Vector2() },
   uCloudSunDirection: { value: SUN_DIRECTION.clone() },
+  uCloudWeatherBlend: { value: 0 },
   /** 地面云影强度：白天 0.45（云影处直射光少一半左右），夜间 0 */
   uCloudShadowStrength: { value: 0.45 },
 }
@@ -45,7 +48,12 @@ export const CLOUD_DENSITY_GLSL = /* glsl */ `
 uniform sampler2D uCloudNoise;
 uniform vec2 uCloudDrift;
 uniform vec3 uCloudSunDirection;
+uniform float uCloudWeatherBlend;
 uniform float uCloudShadowStrength;
+
+vec4 cloudBandLimit(vec4 cyclesPerPixel) {
+  return 1.0 - smoothstep(0.15, 0.65, cyclesPerPixel);
+}
 
 float cloudNoise(vec2 xz) {
   vec2 p = xz / ${CLOUD_TILE_M.toFixed(1)} + uCloudDrift;
@@ -54,7 +62,9 @@ float cloudNoise(vec2 xz) {
   vec2 q = mat2(0.8, 0.6, -0.6, 0.8) * p;
   vec4 a = texture2D(uCloudNoise, p);
   vec4 b = texture2D(uCloudNoise, q * 1.7 + 0.31);
-  return a.r * 0.5 + b.g * 0.28 + a.b * 0.14 + b.a * 0.08;
+  // 各向异性过滤仍会保留掠射方向的高频对比。按每像素覆盖的周期数逐档去除。
+  vec4 detail = cloudBandLimit(length(fwidth(p)) * vec4(4.0, 13.6, 16.0, 54.4));
+  return 0.5 + dot((vec4(a.r, b.g, a.b, b.a) - 0.5) * detail, vec4(0.5, 0.28, 0.14, 0.08));
 }
 
 float cloudLayerDensity(float n, float layer) {
@@ -69,103 +79,118 @@ float cloudLayerDensity(float n, float layer) {
  */
 export function cloudShadowChunk(worldPositionVar: string): string {
   return `
-{
-  float cloudRise = ${LAYER_ALTITUDES_M[1].toFixed(1)} - ${worldPositionVar}.y;
+if (uCloudShadowStrength > 0.0 && uCloudWeatherBlend < 1.0) {
+  float cloudRise = ${LAYER_ALTITUDES_M[MAIN_LAYER].toFixed(1)} - ${worldPositionVar}.y;
   vec2 cloudXZ = ${worldPositionVar}.xz + uCloudSunDirection.xz / max(uCloudSunDirection.y, 0.05) * cloudRise;
   float cloudShade = cloudLayerDensity(cloudNoise(cloudXZ), 1.0);
-  diffuseColor.rgb *= 1.0 - uCloudShadowStrength * cloudShade;
+  diffuseColor.rgb *= 1.0 - uCloudShadowStrength * (1.0 - uCloudWeatherBlend) * cloudShade;
 }
 `
 }
 
 const CLOUD_VERTEX_SHADER = /* glsl */ `
-#include <common>
-#include <logdepthbuf_pars_vertex>
-uniform float uAltitude;
-uniform float uEarthRadius;
-uniform vec3 uWorldOffset;
-varying vec3 vWorldPosition;
+varying vec3 vViewRay;
 
 void main() {
-  vec4 world = modelMatrix * vec4(position, 1.0);
-  vec2 globalXZ = world.xz + uWorldOffset.xz;
-  float d2 = dot(globalXZ, globalXZ);
-  float shell = uEarthRadius + uAltitude;
-  world.y = uAltitude - d2 / (shell + sqrt(max(shell * shell - d2, 0.0))) - uWorldOffset.y;
-  vWorldPosition = world.xyz + uWorldOffset;
-  gl_Position = projectionMatrix * viewMatrix * world;
-  #include <logdepthbuf_vertex>
+  vViewRay = (inverse(projectionMatrix) * vec4(position.xy, 0.0, 1.0)).xyz;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
 }
 `
 
 const CLOUD_FRAGMENT_SHADER = /* glsl */ `
 #include <common>
-#include <logdepthbuf_pars_fragment>
 ${CLOUD_DENSITY_GLSL}
-uniform vec3 uWorldOffset;
+#ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+uniform float logDepthBufFC;
+#else
+uniform mat4 projectionMatrix;
+#endif
 uniform float uLayer;
+uniform float uAltitude;
+uniform float uLayerOpacity;
+uniform float uCameraAltitude;
+uniform vec3 uCameraRelativeToEarth;
+uniform float uDiscRadius;
 uniform float uLight;
 uniform vec3 uLightColor;
 uniform vec3 uHazeColor;
-uniform vec2 uDiscCenter;
-uniform float uDiscRadius;
-varying vec3 vWorldPosition;
+varying vec3 vViewRay;
+
+// 用较粗的风场扭曲并拉长云带，四档周期覆盖约 30–500 km。
+vec2 weatherCloud(vec2 xz, vec2 sunXZ) {
+  vec2 p = (xz + uCloudDrift * ${CLOUD_TILE_M.toFixed(1)}) / ${CLOUD_WEATHER_TILE_M.toFixed(1)};
+  vec2 flow = texture2D(uCloudNoise, p * 0.53 + vec2(0.39, 0.71)).rg - 0.5;
+  mat2 rotate = mat2(0.82, 0.57, -0.57, 0.82);
+  vec2 stretch = vec2(0.82, 1.85);
+  vec2 q = (rotate * (p + flow * 0.44)) * stretch;
+  vec4 weights = vec4(0.41, 0.32, 0.19, 0.08)
+    * cloudBandLimit(length(fwidth(q)) * vec4(4.0, 8.0, 16.0, 32.0));
+  float n = 0.5 + dot(texture2D(uCloudNoise, q) - 0.5, weights);
+  vec2 lightOffset = (rotate * sunXZ) * stretch * (32000.0 / ${CLOUD_WEATHER_TILE_M.toFixed(1)});
+  float towardSun = 0.5 + dot(texture2D(uCloudNoise, q + lightOffset) - 0.5, weights);
+  return vec2(smoothstep(0.46, 0.70, n), clamp((towardSun - n) * 3.0 + 0.5, 0.0, 1.0));
+}
 
 void main() {
-  #include <logdepthbuf_fragment>
-  float n = cloudNoise(vWorldPosition.xz);
-  float density = cloudLayerDensity(n, uLayer);
-  if (density < 0.01) discard;
+  // 使用球心相对的 km 坐标，并用稳定的近根公式处理贴近云层时的差值。
+  const float earthRadius = ${EARTH.equatorialRadius / 1000};
+  vec3 viewRay = normalize(vViewRay);
+  vec3 viewDir = transformDirectionByInverseViewMatrix(viewRay, viewMatrix);
+  vec3 eye = uCameraRelativeToEarth;
+  float cameraRadius = earthRadius + 0.001 * uCameraAltitude;
+  float shell = earthRadius + 0.001 * uAltitude;
+  float closestT = -dot(eye, viewDir);
+  float impact = length(cross(eye, viewDir));
+  float halfChord = sqrt(max(0.0, (shell - impact) * (shell + impact)));
+  float radiusDelta = 0.001 * (uCameraAltitude - uAltitude) * (cameraRadius + shell);
+  bool inside = radiusDelta < 0.0;
+  float nearT = radiusDelta / max(closestT + halfChord, 0.001);
+  float farT = closestT >= 0.0 ? closestT + halfChord : -radiusDelta / max(halfChord - closestT, 0.001);
+  float distanceKm = clamp(inside ? farT : nearT, 0.0, cameraRadius + shell);
+  vec3 cloudPoint = eye + viewDir * distanceKm;
+  vec2 xz = cloudPoint.xz * 1000.0;
+  vec2 sunXZ = normalize(uCloudSunDirection.xz);
+  vec2 field = vec2(0.0);
+  // 每次绘制共用同一混合系数，低空和 100 km 以上各自只采样所需的云场。
+  if (uCloudWeatherBlend < 1.0) {
+    float n = cloudNoise(xz);
+    float towardSun = cloudNoise(xz + sunXZ * 400.0);
+    field = vec2(cloudLayerDensity(n, uLayer), clamp((towardSun - n) * 4.0 + 0.5, 0.0, 1.0));
+  }
+  if (uCloudWeatherBlend > 0.0 && uLayer == ${MAIN_LAYER.toFixed(1)}) {
+    field = mix(field, weatherCloud(xz, sunXZ), uCloudWeatherBlend);
+  }
+  // 导数和纹理采样结束后再剔除未命中球壳和没有云的像素。
+  if (impact >= shell || (!inside && closestT <= 0.0) || field.x * uLayerOpacity <= 0.0) discard;
 
-  // 迎光面亮、背光面暗：朝太阳方向偏 400 m 再查一次，那边云越厚这里越暗
-  float towardSun = cloudNoise(vWorldPosition.xz + normalize(uCloudSunDirection.xz) * 400.0);
-  float selfShadow = clamp((towardSun - n) * 4.0 + 0.5, 0.0, 1.0);
-  // 云底灰、云顶白（下层接收到的阳光被上层挡掉一部分）
-  float height = uLayer * 0.5;
-  vec3 lit = mix(vec3(0.62, 0.65, 0.72), vec3(0.97, 0.96, 0.94), height * 0.6 + (1.0 - selfShadow) * 0.4);
-  vec3 color = lit * uLightColor * uLight;
+  float dist = distanceKm * 1000.0;
+  vec3 up = normalize(cloudPoint);
+  float sunElevation = dot(up, uCloudSunDirection);
+  float sunlight = mix(0.16, 1.0, smoothstep(-0.06, 0.45, sunElevation));
+  float lit = mix(uLayer * 0.5, 1.0, uCloudWeatherBlend) * 0.6 + (1.0 - field.y) * 0.4;
+  vec3 color = mix(vec3(0.40, 0.46, 0.57), vec3(0.91, 0.92, 0.94), lit) * uLightColor * (uLight * sunlight);
+  float viewCos = -dot(up, viewDir);
+  float airMass = min(dist / 90000.0, 0.19 / (abs(viewCos) + 0.07));
+  float towardSun = max(dot(viewDir, uCloudSunDirection), 0.0);
+  vec3 haze = uHazeColor * mix(0.55, 1.0, sunlight) * mix(vec3(0.71, 0.83, 1.0), vec3(1.0), towardSun);
+  color = mix(color, haze, 1.0 - exp(-airMass));
 
-  float dist = length(cameraPosition + uWorldOffset - vWorldPosition);
-  // 空气透视：远处的云融进地平线的天色
-  color = mix(color, uHazeColor, 1.0 - exp(-dist / 90000.0));
-
-  float alpha = density * 0.55;
-  // 圆盘外圈淡出；穿云时贴着相机的云片淡掉，免得整屏糊一块白
-  alpha *= 1.0 - smoothstep(0.55 * uDiscRadius, uDiscRadius, length(vWorldPosition.xz - uDiscCenter));
+  float alpha = field.x * mix(0.55, 0.80, uCloudWeatherBlend) * uLayerOpacity;
+  // 云沿切线和圆盘外缘淡入大气。
+  alpha *= mix(1.0, smoothstep(0.015, 0.10, abs(viewCos)), smoothstep(5000.0, 40000.0, dist));
+  float discDistance = 1000.0 * length(cross(cloudPoint, eye / cameraRadius));
+  alpha *= 1.0 - smoothstep(0.82 * uDiscRadius, uDiscRadius, discDistance);
   alpha *= smoothstep(60.0, 400.0, dist);
+
+  #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+    gl_FragDepth = log2(1.0 - viewRay.z * dist) * logDepthBufFC * 0.5;
+  #else
+    vec4 cloudClip = projectionMatrix * vec4(viewRay * dist, 1.0);
+    gl_FragDepth = 0.5 + 0.5 * cloudClip.z / cloudClip.w;
+  #endif
   gl_FragColor = vec4(color, alpha);
 }
 `
-
-/** 极坐标圆盘：环半径按几何级数增长，中心 150 m 一格、外圈 ~30 km 一格。 */
-function buildDiscGeometry(): THREE.BufferGeometry {
-  const segments = 96
-  const radii = [0]
-  for (let r = 150; r < CLOUD_DISC_RADIUS_M; r *= 1.12) radii.push(r)
-  radii.push(CLOUD_DISC_RADIUS_M)
-
-  const positions: number[] = []
-  for (const r of radii) {
-    for (let s = 0; s < segments; s++) {
-      const a = (s / segments) * Math.PI * 2
-      positions.push(r * Math.cos(a), 0, r * Math.sin(a))
-    }
-  }
-  const index: number[] = []
-  for (let ring = 0; ring < radii.length - 1; ring++) {
-    for (let s = 0; s < segments; s++) {
-      const a = ring * segments + s
-      const b = ring * segments + ((s + 1) % segments)
-      const c = a + segments
-      const d = b + segments
-      index.push(a, c, b, b, c, d)
-    }
-  }
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  geometry.setIndex(index)
-  return geometry
-}
 
 // 白天的天色（地平线色转线性）与夜间的暗蓝：云的空气透视往这里收
 const DAY_HAZE = new THREE.Color().setRGB(0.72, 0.8, 0.88, THREE.SRGBColorSpace)
@@ -176,11 +201,15 @@ const NIGHT_LIGHT = new THREE.Color(0xa9bfff)
 export class CloudLayer {
   readonly object = new THREE.Group()
 
-  private readonly geometry: THREE.BufferGeometry
-  private readonly layers: { mesh: THREE.Mesh; material: THREE.ShaderMaterial; altitude: number }[] = []
+  private readonly geometry = new THREE.BufferGeometry().setAttribute(
+    'position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3),
+  )
+  private readonly layers: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[] = []
+  private readonly cameraRelativeToEarth = { value: new THREE.Vector3(0, EARTH.equatorialRadius / 1000, 0) }
+  private readonly discRadius = { value: CLOUD_MIN_RADIUS_M }
+  private readonly cameraAltitude = { value: 0 }
 
   constructor() {
-    this.geometry = buildDiscGeometry()
     LAYER_ALTITUDES_M.forEach((altitude, layer) => {
       const material = new THREE.ShaderMaterial({
         vertexShader: CLOUD_VERTEX_SHADER,
@@ -188,24 +217,24 @@ export class CloudLayer {
         uniforms: {
           ...CLOUD_UNIFORMS,
           uAltitude: { value: altitude },
-          uEarthRadius: { value: EARTH.equatorialRadius },
           uLayer: { value: layer },
+          uLayerOpacity: { value: 1 },
+          uCameraAltitude: this.cameraAltitude,
+          uCameraRelativeToEarth: this.cameraRelativeToEarth,
           uLight: { value: 1 },
           uLightColor: { value: DAY_LIGHT.clone() },
           uHazeColor: { value: DAY_HAZE.clone() },
-          uDiscCenter: { value: new THREE.Vector2() },
-          uDiscRadius: { value: CLOUD_DISC_RADIUS_M },
+          uDiscRadius: this.discRadius,
         },
         transparent: true,
         depthWrite: false,
-        side: THREE.DoubleSide,
       })
       const mesh = new THREE.Mesh(this.geometry, material)
       mesh.name = 'cloud-layer'
-      // 顶点在着色器里重新落位，几何包围盒不代表实际位置
+      // 屏幕三角形的像素测试由云壳交点决定。
       mesh.frustumCulled = false
       this.object.add(mesh)
-      this.layers.push({ mesh, material, altitude })
+      this.layers.push(mesh)
     })
   }
 
@@ -215,17 +244,27 @@ export class CloudLayer {
   }
 
   /**
-   * 每个视口渲染前调用：圆盘移到相机正下方；三层按相机高度排绘制顺序（远的先画），
-   * 并整体排在其他半透明物体（尾焰、粒子）之前——相机与箭体同在云的一侧时
-   * （起飞、着陆）尾焰才会正确地叠在云前面。
+   * 每个视口使用自己的球面高度与地平线。远处云层先画，三层都排在尾焰前。
    */
-  updateForCamera(cameraPosition: THREE.Vector3): void {
-    for (const { mesh, material, altitude } of this.layers) {
-      mesh.position.set(cameraPosition.x, 0, cameraPosition.z)
-      ;(material.uniforms.uDiscCenter!.value as THREE.Vector2).set(cameraPosition.x, cameraPosition.z)
-      const below = cameraPosition.y < altitude
-      // 相机在下方：高层先画；在上方：低层先画
-      mesh.renderOrder = -10 + (below ? -altitude : altitude) / 1000
+  updateForCamera(cameraPosition: THREE.Vector3, earthCenterY = -EARTH.equatorialRadius): void {
+    const radius = EARTH.equatorialRadius
+    const eye = this.cameraRelativeToEarth.value.copy(cameraPosition)
+    eye.y -= earthCenterY
+    const cameraRadius = eye.length()
+    eye.multiplyScalar(0.001)
+    const altitude = cameraRadius - radius
+    this.cameraAltitude.value = altitude
+
+    const horizon = radius * Math.sqrt(Math.max(0, 1 - (radius / cameraRadius) ** 2))
+    this.discRadius.value = THREE.MathUtils.clamp(horizon * 1.2, CLOUD_MIN_RADIUS_M, radius * 0.98)
+    const { smoothstep } = THREE.MathUtils
+    CLOUD_UNIFORMS.uCloudWeatherBlend.value = smoothstep(altitude, CLOUD_WEATHER_START_M, CLOUD_WEATHER_END_M)
+    const detailedOpacity = 1 - smoothstep(altitude, CLOUD_WEATHER_START_M, CLOUD_DETAIL_CUTOFF_M)
+    for (let i = 0; i < this.layers.length; i++) {
+      const mesh = this.layers[i]!
+      mesh.visible = i === MAIN_LAYER || altitude <= CLOUD_DETAIL_CUTOFF_M
+      mesh.material.uniforms.uLayerOpacity!.value = i === MAIN_LAYER ? 1 : detailedOpacity
+      mesh.renderOrder = -10 - Math.abs(altitude - LAYER_ALTITUDES_M[i]!) / 1000
     }
   }
 

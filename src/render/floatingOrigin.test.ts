@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import * as THREE from 'three'
+import { EARTH } from '@/core/constants'
 import { FloatingOrigin, WORLD_OFFSET_UNIFORM } from './floatingOrigin'
 import { CloudLayer, CLOUD_UNIFORMS } from './clouds'
 import { StarshipModel } from './starship'
@@ -66,16 +67,25 @@ it('逐视口独立偏移，退出或异常时恢复全局坐标与 uniform', ()
 })
 
 
-it('云曲率、密度、视点距离使用同一份世界偏移，投影只使用相对位置', () => {
+it('云壳使用球心相对的相机位置，视口浮动原点不改变交点坐标', () => {
   const clouds = new CloudLayer()
+  const scene = new THREE.Scene()
+  scene.add(clouds.object)
+  const origin = new FloatingOrigin(scene)
+  const camera = new THREE.PerspectiveCamera()
+  camera.position.set(550_000, 180_000, -12_000)
+  const earthCenterY = -EARTH.equatorialRadius - 37
+  clouds.updateForCamera(camera.position, earthCenterY)
+
   const material = (clouds.object.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material
   expect(CLOUD_UNIFORMS.uWorldOffset).toBe(WORLD_OFFSET_UNIFORM)
-  expect(material.uniforms.uWorldOffset).toBe(WORLD_OFFSET_UNIFORM)
-  expect(material.vertexShader).toContain('world.xz + uWorldOffset.xz')
-  expect(material.vertexShader).toContain('- uWorldOffset.y')
-  expect(material.vertexShader).toContain('vWorldPosition = world.xyz + uWorldOffset')
-  expect(material.vertexShader).toContain('gl_Position = projectionMatrix * viewMatrix * world;')
-  expect(material.fragmentShader).toContain('cameraPosition + uWorldOffset - vWorldPosition')
+  const expected = new THREE.Vector3(550, (180_000 - earthCenterY) / 1000, -12)
+  const eye = material.uniforms.uCameraRelativeToEarth!.value as THREE.Vector3
+  expect(eye.distanceTo(expected)).toBeLessThan(1e-9)
+  origin.render(camera, true, () => {
+    expect(camera.position.length()).toBe(0)
+    expect(eye.distanceTo(expected)).toBeLessThan(1e-9)
+  })
   clouds.dispose()
 })
 

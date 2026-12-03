@@ -50,8 +50,7 @@ export interface Renderer {
    * 布景随配置重建：`recoveryMode` 或 `droneShipSite` 变化时，`WorldScenery`
    * 必须整体换掉——否则 ASDS 下画面仍是构造时那一份 RTLS 布景（陆地色块/
    * LC-39A 建筑群/RTLS 着陆坪），而箭体 ENU 原点已经切到驳船，两者对不上。
-   * 两个字段都没变时直接返回、不重建——地球程序化贴图生成不便宜，不能每次
-   * 参数面板改动都重来一次。
+   * 两个字段都没变时直接返回，避免重建场站网格和 GPU 贴图。
    */
   applyConfig(config: SimConfig): void
   /** 夜间模式（docs/12 S9b）：关掉太阳、天空转夜空，场景靠发动机光与场站灯照明。 */
@@ -104,9 +103,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   applyShadowFlags(rocket.object)
   applyShadowFlags(world.object)
 
-  // 记录布景当前依据的两个字段，applyConfig 靠它判断"要不要重建"——地球
-  // 程序化贴图生成不便宜，不能每次面板改动都重来一次（见 Renderer.applyConfig
-  // 的接口注释）。
+  // 记录当前布景的配置，applyConfig 据此判断是否需要重建。
   let nightMode = false
   let appliedRecoveryMode = config.recoveryMode
   let appliedDroneShipSite = config.droneShipSite
@@ -174,6 +171,13 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   /** render() 热路径复用的相机世界坐标暂存。 */
   const cameraWorldPosition = new THREE.Vector3()
 
+  function updateAtmosphere(camera: THREE.Camera): void {
+    // 分屏视口的海拔可以差几十公里，天空和云场必须在当前视口绘制前同步。
+    sky.update(camera, setup.vehicle === 'STARSHIP', world.earthCenterY)
+    camera.getWorldPosition(cameraWorldPosition)
+    clouds.updateForCamera(cameraWorldPosition, world.earthCenterY)
+  }
+
   function warmupScene(): void {
     const { renderer, scene } = sceneContext
     const active = cameraRig.getActiveCameras()[0]
@@ -201,7 +205,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
         }
       })
       if (particles.liveCount === 0) geometry.instanceCount = 1
-      sky.update(active.camera, setup.vehicle === 'STARSHIP', world.earthCenterY)
+      updateAtmosphere(active.camera)
       renderer.compile(scene, active.camera)
       postprocessing.renderViewport(0, active.camera, active.viewport)
     } finally {
@@ -226,15 +230,10 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     // 箭体几何中心：阴影窗口的焦点。返回的是 RocketModel 内部复用的暂存向量，只读。
     const focus = rocket.getBodyPosition()
     active.forEach(({ camera, viewport }, index) => {
-      // 天空按当前相机各更新一次：分屏时两个相机高度可能差很多（例如 PAD
-      // 机位在地面、ORBIT 机位跟着箭体飞到几十公里高空），共用一份 uniform
-      // 会让其中一个视口的天空错成另一台相机的高度。
-      sky.update(camera, setup.vehicle === 'STARSHIP', world.earthCenterY)
+      updateAtmosphere(camera)
       // 阴影窗口同理按当前相机的观察距离各摆一次：three 每次 render 都会重画
       // 阴影贴图（shadowMap.autoUpdate），分屏两个视口各自得到匹配自己距离的窗口，
       // 不多花一次阴影绘制。
-      camera.getWorldPosition(cameraWorldPosition)
-      clouds.updateForCamera(cameraWorldPosition)
       if (sceneContext.sun.castShadow) {
         sceneContext.shadowRig.update(focus, cameraWorldPosition.distanceTo(focus))
       }
@@ -421,8 +420,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
 /**
  * `GeodeticSite | null` 的值相等比较——`SimConfig.droneShipSite` 每次
  * `onSolveDroneShipPlacement` 解算都会产出一个新对象，即使坐标相同，引用
- * 相等判断（`===`）也永远为假，会导致布景每次面板互动都误判"变了"而重建
- * （地球贴图生成不便宜，见 applyConfig 注释）。
+ * 相等判断（`===`）也永远为假，会导致布景每次面板互动都误判"变了"而重建。
  */
 function geodeticSiteEquals(a: GeodeticSite | null, b: GeodeticSite | null): boolean {
   if (a === b) return true

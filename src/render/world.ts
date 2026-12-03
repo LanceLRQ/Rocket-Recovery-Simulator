@@ -19,18 +19,12 @@ import { buildDroneShip } from './droneShip'
 import { OCEAN_WAVES_GLSL, oceanNormalChunk } from './ocean'
 import { applySiteNightMode } from './siteLighting'
 import { CLOUD_DENSITY_GLSL, CLOUD_UNIFORMS, cloudShadowChunk } from './clouds'
+import { WORLD_OFFSET_UNIFORM } from './floatingOrigin'
+import { ATMOSPHERE_SCATTER_GLSL, SKY_MAX_LUMINANCE, SKY_SPACE_COLOR, SUN_DIRECTION } from './sky'
 import { tileableFbm } from './textures'
 
 /**
- * 地球网格整体下沉量 (m)：球半径取 `R − 本值`，球心不动（辉光壳与之同心，见 sky.ts）。
- *
- * 球体是 96×96 的折面，**北极顶点恰好落在 ENU 原点（着陆点）**。折面只会低于真实
- * 球面（弦在弧下方），唯独顶点处与真实球面重合——而 RTLS 着陆区的地面画在
- * y = −3（E56：触地判据参考面是海平面），极点顶点 y = 0 反而高出地面 3 m，扇形
- * 三角面在着陆点周围约 190 m 内捅穿陆地色块，环境反射一开就显出一圈放射状的
- * "楔形光带"（实机截图）。陆地/海面色块按真实球面下沉，最低处也只比真实球面
- * 低 4 m（驳船干舷），整球下沉 20 m 就保证任何折面都压在色块之下；从太空看
- * 20 m 不可辨。
+ * 地球背景球与大气同心，半径下沉 20 m，让真实球面上的陆地和驳船海面色块盖住它。
  */
 const EARTH_MESH_SINK_M = 20
 
@@ -51,18 +45,17 @@ const LAND_PATCH_RADIUS = 30_000
 const LAND_PATCH_RINGS = 24
 const LAND_PATCH_SEGMENTS = 96
 
-function smoothstep(t: number): number {
-  return t * t * (3 - 2 * t)
-}
-
 // ============================================================
 // 配色（地球材质与陆地色块共用「深海」色，边缘渐隐时对接不留缝）
 // ============================================================
 
 const EARTH_OCEAN_DEEP_COLOR = new THREE.Color(0x0a2f4a)
-const EARTH_OCEAN_SHALLOW_COLOR = new THREE.Color(0x1f5570)
+const EARTH_OCEAN_SHALLOW_COLOR = new THREE.Color(0x247484)
 const EARTH_LAND_LOW_COLOR = new THREE.Color(0x3a4d2c)
-const EARTH_LAND_HIGH_COLOR = new THREE.Color(0x6b5a3f)
+const EARTH_LAND_PLAIN_COLOR = new THREE.Color(0x687d47)
+const EARTH_LAND_HIGH_COLOR = new THREE.Color(0x887967)
+const EARTH_DESERT_COLOR = new THREE.Color(0xc3a169)
+const EARTH_ICE_COLOR = new THREE.Color(0xd6e5ed)
 
 const LAND_COLOR_SAND = new THREE.Color(0xc2b280)
 const LAND_COLOR_VEGETATION = new THREE.Color(0x4a5f3a)
@@ -159,6 +152,7 @@ export class WorldScenery {
 
   /** 海浪时间（仿真秒），岸线海域与驳船海面共用同一个 uniform 对象。 */
   private readonly oceanTime = { value: 0 }
+  private readonly earthNight = { value: 0 }
 
   /** 星舰基地的可动机构（滑车、夹臂、加注臂），卡纳维拉尔角布景为 null */
   private readonly starbase: Starbase | null = null
@@ -181,32 +175,18 @@ export class WorldScenery {
     this.disposables.push({ geometry, material, textures })
   }
 
-  /**
-   * 地球球体材质：不用外部贴图（离线可用、无版权问题），CPU 侧按 UV（对应经纬度）
-   * 生成一张海陆分布的 DataTexture + 一张同源的粗糙度 DataTexture。低频噪声超过
-   * 阈值判为陆地，阈值以下按噪声值在浅海/深海间过渡；粗糙度海面低、陆地高，
-   * 呈现出海面更亮、陆地更暗哑的视觉分层。
-   *
-   * `fog: false`——场景雾（scene.ts 的 FogExp2，密度按箭体轨迹 0~140 km 尺度
-   * 整定）套用在跨度 6378 km 的地球上时，公式 `1-exp(-(density·dist)²)` 在
-   * 300 km 距离就已经 96% 雾遮蔽（实算：30 km→3.2%，140 km→50.6%，300 km→
-   * 96.1%）——地球表面除了正对相机脚下那一小块，几乎全被替换成纯雾色，贴图
-   * 再准也会被整片糊掉（实机像素采样证实：140 km 高空看地球是均匀的
-   * #7e8fa8，没有任何贴图痕迹）。这不是新问题，只是原来雾色接近黑
-   * （0x0a0f1a）时地球被吞掉后正好糊进黑背景，不易察觉。让服务近景大气透视
-   * 的雾去处理一个跨地球直径的物体，量级差两个数量级，关掉雾是这个物体唯一
-   * 讲得通的处理方式。陆地色块（半径仅 30 km，雾遮蔽 3.2%，量级和雾的整定
-   * 尺度一致）保持吃雾，不受影响。
-   */
   private buildEarth(): void {
-    const geometry = new THREE.SphereGeometry(EARTH.equatorialRadius - EARTH_MESH_SINK_M, 96, 96)
+    const geometry = buildEarthGeometry()
     const { colorMap, roughnessMap } = buildEarthSurfaceTextures()
     const material = new THREE.MeshStandardMaterial({
       map: colorMap,
       roughnessMap,
       metalness: 0.1,
       roughness: 1, // 实际逐像素粗糙度由 roughnessMap 决定，这里的标量只是它的乘数基准
-      fog: false,
+      fog: false, // 地球使用球面空气透视，场景雾按近景设施的尺度整定。
+      // 离屏驱动会漏绘靠近相机且跨视口边缘的细长正面。背面覆盖同一轮廓，
+      // 且投影更稳定。片元按射线的近交点恢复地表纹理、法线和深度。
+      side: THREE.BackSide,
     })
     // 直射高光软上限 s/(1 + s/k)：朝太阳方向掠射看海时，GGX 耀斑是 Bloom 阈值的几十
     // 上百倍，这颗背景球上的耀斑一铺就是四分之一个画面，被 Bloom 晕成一整片白纱
@@ -214,14 +194,91 @@ export class WorldScenery {
     // 由中心向外渐暗的耀斑形状、整体压在阈值以下。近景海面（陆地色块、驳船海面）
     // 不受影响，浪尖碎光照旧。
     material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <lights_fragment_end>',
-        `#include <lights_fragment_end>\nreflectedLight.directSpecular /= 1.0 + reflectedLight.directSpecular / ${EARTH_SPECULAR_KNEE.toFixed(2)};`,
-      )
+      shader.uniforms.uEarthNight = this.earthNight
+      shader.uniforms.uEarthCenterY = { value: this.earthCenterY }
+      shader.uniforms.uEarthSunDirection = { value: SUN_DIRECTION }
+      shader.uniforms.uEarthSpaceColor = { value: SKY_SPACE_COLOR }
+      shader.uniforms.uWorldOffset = WORLD_OFFSET_UNIFORM
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+          uniform float uEarthNight;
+          uniform float uEarthCenterY;
+          uniform vec3 uEarthSunDirection;
+          uniform vec3 uEarthSpaceColor;
+          uniform vec3 uWorldOffset;
+          uniform mat4 projectionMatrix;
+          ${ATMOSPHERE_SCATTER_GLSL}
+        `)
+        .replace('#include <logdepthbuf_fragment>', `
+          vec3 viewRay = normalize(vViewPosition);
+          vec3 towardCamera = transformDirectionByInverseViewMatrix(viewRay, viewMatrix);
+          vec3 eye = (cameraPosition + uWorldOffset - vec3(0.0, uEarthCenterY, 0.0)) * 0.001;
+          float eyeRadius = length(eye);
+          const float surfaceRadius = EARTH_RADIUS - ${EARTH_MESH_SINK_M / 1000};
+          float impact = length(cross(eye, towardCamera));
+          float halfChord = sqrt(max(0.0, (surfaceRadius - impact) * (surfaceRadius + impact)));
+          float distanceKm = (eyeRadius - surfaceRadius) * (eyeRadius + surfaceRadius)
+            / (dot(eye, towardCamera) + halfChord);
+          vec3 surfaceNormal = normalize(eye - distanceKm * towardCamera);
+          vec3 surfaceViewPosition = viewRay * (1000.0 * distanceKm);
+          #define vViewPosition surfaceViewPosition
+
+          #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+            gl_FragDepth = log2(1.0 + surfaceViewPosition.z) * logDepthBufFC * 0.5;
+          #else
+            vec4 surfaceClip = projectionMatrix * vec4(-surfaceViewPosition, 1.0);
+            gl_FragDepth = 0.5 + 0.5 * surfaceClip.z / surfaceClip.w;
+          #endif
+
+          vec2 earthUv = vec2(atan(surfaceNormal.z, -surfaceNormal.x) * RECIPROCAL_PI2,
+            0.5 + asin(clamp(surfaceNormal.y, -1.0, 1.0)) * RECIPROCAL_PI);
+          vec2 earthUvDx = dFdx(earthUv);
+          vec2 earthUvDy = dFdy(earthUv);
+          // 经度跨接缝时取周期内的梯度，避免一列像素误选整球最低分辨率的 mip。
+          earthUvDx.x -= round(earthUvDx.x);
+          earthUvDy.x -= round(earthUvDy.x);
+        `)
+        .replace('#include <map_fragment>', 'diffuseColor *= textureGrad(map, earthUv, earthUvDx, earthUvDy);')
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * textureGrad(roughnessMap, earthUv, earthUvDx, earthUvDy).g;')
+        .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+          normal = mat3(viewMatrix) * surfaceNormal;
+          nonPerturbedNormal = normal;
+        `)
+        .replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>\nreflectedLight.directSpecular /= 1.0 + reflectedLight.directSpecular / ${EARTH_SPECULAR_KNEE.toFixed(2)};`,
+        )
+        .replace('#include <opaque_fragment>', `
+          float viewCos = max(dot(surfaceNormal, towardCamera), 0.0);
+          float sunCos = -dot(towardCamera, uEarthSunDirection);
+          float sunElevation = dot(surfaceNormal, uEarthSunDirection);
+
+          // 曲率限制掠射光程。短距离用实走光程，长距离渐近于大气柱深度。
+          float airLength = SCALE_HEIGHTS.x / (viewCos + sqrt(2.0 * SCALE_HEIGHTS.x / EARTH_RADIUS));
+          float column = airLength * (1.0 - exp(-distanceKm / airLength));
+          vec3 transmission = exp(-RAYLEIGH_EXTINCTION * column);
+          float sunlight = smoothstep(-0.035, 0.12, sunElevation) * exp(-0.10 / (max(sunElevation, 0.0) + 0.07));
+          vec3 earthRadiance = (1.0 - transmission) * (RAYLEIGH_SCATTERING / RAYLEIGH_EXTINCTION)
+            * (rayleighPhaseAt(sunCos) * sunlight);
+          outgoingLight = outgoingLight * transmission + atmosphereLight(earthRadiance, ${SKY_MAX_LUMINANCE}, uEarthNight);
+
+          float limbWeight = (1.0 - smoothstep(0.025, 0.13, viewCos)) * smoothstep(2.0, 24.0, distanceKm);
+          if (limbWeight > 0.0) {
+            float radius = max(eyeRadius, EARTH_RADIUS);
+            vec3 transmittance;
+            bool hitsEarth;
+            vec3 limb = scatterAtmosphere(eye * (radius / eyeRadius), radius, -towardCamera,
+              uEarthSunDirection, sunCos, transmittance, hitsEarth);
+            outgoingLight = mix(outgoingLight, uEarthSpaceColor + atmosphereLight(limb, ${SKY_MAX_LUMINANCE}, uEarthNight), limbWeight);
+          }
+          float surfaceLuminance = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
+          outgoingLight *= min(1.0, 0.95 / max(surfaceLuminance, 1e-4)); // 线性 HDR，低于 Bloom 阈值 1.0。
+          #include <opaque_fragment>
+        `)
     }
     const mesh = new THREE.Mesh(geometry, material)
     mesh.name = 'earth'
-    mesh.position.y = this.earthCenterY
+    mesh.position.y = this.earthCenterY + EARTH.equatorialRadius
     this.object.add(mesh)
     this.track(geometry, material, [colorMap, roughnessMap])
   }
@@ -427,8 +484,9 @@ export class WorldScenery {
     this.starbase?.setMechanism(state)
   }
 
-  /** 场站灯头与泛光灯切到昼/夜参数（见 siteLighting.ts）。 */
+  /** 场站灯光与地球空气透视共用昼夜状态。 */
   setNightMode(night: boolean): void {
+    this.earthNight.value = night ? 1 : 0
     applySiteNightMode(this.object, night)
   }
 
@@ -690,101 +748,134 @@ function buildLandPatchGeometry(
 }
 
 /**
- * 地球材质用贴图的分辨率。
- *
- * 128×64 实测不够：箭体飞到 130 km 时地球已占满半个视口，一个纹素横跨几百
- * 公里，海陆交界被放大成肉眼可见的锯齿直线段。512×256 后单个纹素约 78 km，
- * 在本项目的最远观察距离下落到像素级以下。构造是一次性的（约 13 万像素 ×
- * 4 倍频噪声，实测个位数毫秒），不进渲染循环，不值得为此牺牲观感。
+ * 用 SphereGeometry 的闭合拓扑，在 ENU 上方加密纬线。掠射时每一段弦都要贴近
+ * 解析球面，尤其是低空相机正对的极点附近。顶点直接写成相对海平面的坐标，避免
+ * 在 GPU 上让 6378 km 量级的平移与顶点坐标相消，再计算近地深度。
  */
-const EARTH_TEXTURE_WIDTH = 512
-const EARTH_TEXTURE_HEIGHT = 256
+function buildEarthGeometry(): THREE.SphereGeometry {
+  const radius = EARTH.equatorialRadius - EARTH_MESH_SINK_M
+  const widthSegments = 256
+  const heightSegments = 192
+  const geometry = new THREE.SphereGeometry(radius, widthSegments, heightSegments)
+  const position = geometry.getAttribute('position')
+  const normal = geometry.getAttribute('normal')
+  const uv = geometry.getAttribute('uv')
 
-/** 海陆交界的过渡带宽度，以噪声值为单位（噪声值域 [0,1]，见 landContrast 的实测分布）。 */
-const LAND_SHORE_BLEND = 0.06
+  for (let row = 0; row <= heightSegments; row++) {
+    const angle = Math.PI * row / heightSegments
+    const theta = angle - 0.65 * Math.sin(angle)
+    const radial = row === 0 || row === heightSegments ? 0 : Math.sin(theta)
+    const up = Math.cos(theta)
+    const y = -EARTH_MESH_SINK_M - 2 * radius * Math.sin(theta / 2) ** 2
+    for (let col = 0; col <= widthSegments; col++) {
+      const phi = 2 * Math.PI * (col % widthSegments) / widthSegments
+      const x = -Math.cos(phi) * radial
+      const z = Math.sin(phi) * radial
+      const i = row * (widthSegments + 1) + col
+      position.setXYZ(i, radius * x, y, radius * z)
+      normal.setXYZ(i, x, up, z)
+      uv.setY(i, 1 - theta / Math.PI)
+    }
+  }
+  return geometry
+}
 
-/**
- * 生成地球的海陆分布贴图（颜色 + 粗糙度）。按纹理 UV（u~经度、v~纬度）采样低频
- * fbm 噪声，超过阈值判为陆地；阈值以下按噪声值在浅海/深海间过渡。粗糙度海面低
- * （更亮、更有光泽）、陆地高（哑光），是"roughness 分层"的来源。
- *
- * 不依赖任何外部图片资源——纯 CPU 生成的 DataTexture，离线可用、无版权问题。
- */
-export function buildEarthSurfaceTextures(): {
-  colorMap: THREE.DataTexture
-  roughnessMap: THREE.DataTexture
-} {
+const EARTH_TEXTURE_WIDTH = 1024
+const EARTH_TEXTURE_HEIGHT = 512
+let earthSurfacePixels: ReturnType<typeof generateEarthSurfacePixels> | undefined
+
+/** 生成同源的颜色和粗糙度像素，低频地貌在经度方向平铺。 */
+function generateEarthSurfacePixels() {
   const width = EARTH_TEXTURE_WIDTH
   const height = EARTH_TEXTURE_HEIGHT
-  const colorData = new Uint8Array(width * height * 4)
-  const roughnessData = new Uint8Array(width * height * 4)
-  // 复用同一个对象接收 getRGB 的输出，避免每像素分配（128×64 = 8192 次）
-  const srgbComponents = { r: 0, g: 0, b: 0 }
+  const color = new Uint8Array(width * height * 4)
+  const roughness = new Uint8Array(width * height * 4)
+  const sea = new THREE.Color()
+  const land = new THREE.Color()
+  const srgb = { r: 0, g: 0, b: 0 }
+  const { smoothstep, lerp } = THREE.MathUtils
 
-  const landThreshold = 0.6
-  // 低频：整张贴图上只呈现几处大陆块，不是碎花噪点。经度方向必须首尾相接：球体
-  // 北极在场景原点，经度接缝是 −X 方向的一条子午线，飞船自西进场的再入航迹正好
-  // 沿它飞（docs/13），不可平铺的噪声会在地球上画出一条笔直的色块分界。
-  // 种子 41：陆地约占 21%、噪声峰值 0.88，高地色能出现（种子 23 只有 7%、峰值 0.68）。
-  const noisePeriod = 2
+  // UV 极点是 ENU 上轴。把地理极点向正北倾斜，卡纳维拉尔角附近落在中纬度。
+  const referenceLatitude = THREE.MathUtils.degToRad(SITES.launchPad.latitude)
+  const sinLatitude = Math.sin(referenceLatitude)
+  const cosLatitude = Math.cos(referenceLatitude)
+  const longitudeSin = new Float64Array(width)
+  const longitudeCos = new Float64Array(width)
+  for (let col = 0; col < width; col++) {
+    const phi = 2 * Math.PI * (col + 0.5) / width
+    longitudeSin[col] = Math.sin(phi)
+    longitudeCos[col] = Math.cos(phi)
+  }
 
   for (let row = 0; row < height; row++) {
-    const v = row / (height - 1)
+    const v = (row + 0.5) / height
+    const theta = (1 - v) * Math.PI
+    const radial = Math.sin(theta)
+    const axial = Math.cos(theta) * sinLatitude
+    // UV 两极的所有经线汇合，在极点收敛到同一颜色。
+    const poleBlend = smoothstep(radial, 0, 0.075)
+    const localCoast = smoothstep(v, 0.89, 0.965)
     for (let col = 0; col < width; col++) {
-      const u = col / width
-      const n = tileableFbm(u, v, noisePeriod, 4, 41)
+      const u = (col + 0.5) / width
+      const latitude = Math.abs(axial - radial * longitudeSin[col]! * cosLatitude)
+      const detail = lerp(0.5, tileableFbm(u, v, 24, 4, 113), poleBlend)
+      const aridity = lerp(0.5, tileableFbm(u, v, 6, 2, 79), poleBlend)
+      const continents = lerp(0.43, tileableFbm(u + (aridity - 0.5) * 0.08, v, 3, 5, 41), poleBlend)
+      // 近站点只保留西侧大片陆地与东侧大西洋的方向关系，近景岸线由陆地色块负责。
+      const west = radial * longitudeCos[col]!
+      const coastalPlain = lerp(0.42, 0.69, smoothstep(west + (detail - 0.5) * 0.035, 0.01, 0.055))
+      const elevation = lerp(continents, coastalPlain, localCoast) + (detail - 0.5) * 0.10
+      const shelf = smoothstep(elevation, 0.44, 0.58)
+      const inland = smoothstep(elevation, 0.57, 0.67)
+      const landness = smoothstep(elevation, 0.566, 0.604)
+      const ridge = 1 - Math.abs(2 * detail - 1)
+      const highland = smoothstep(elevation + 0.08 * ridge, 0.71, 0.87)
 
-      // 海陆不做硬阈值切分：`n > landThreshold` 这样的二值判据会让交界严格
-      // 落在纹素边界上，球放大后就是一条条锯齿直线段（实机在 130 km 高度
-      // 清晰可见）。改成在阈值两侧留一段过渡带，交界处自然过渡成浅海。
-      const landness = smoothstep(
-        Math.min(1, Math.max(0, (n - landThreshold + LAND_SHORE_BLEND / 2) / LAND_SHORE_BLEND)),
-      )
-      const oceanDepth = Math.min(1, Math.max(0, (landThreshold - n) / landThreshold))
-      const seaColor = EARTH_OCEAN_SHALLOW_COLOR.clone().lerp(EARTH_OCEAN_DEEP_COLOR, oceanDepth)
-      const landElevation = Math.min(1, Math.max(0, (n - landThreshold) / (1 - landThreshold)))
-      const landColor = EARTH_LAND_LOW_COLOR.clone().lerp(EARTH_LAND_HIGH_COLOR, landElevation)
+      const dryBelt = smoothstep(latitude, 0.20, 0.37) * (1 - smoothstep(latitude, 0.53, 0.72))
+      const desert = dryBelt * smoothstep(aridity, 0.42, 0.66)
+      const ice = smoothstep(latitude + (detail - 0.5) * 0.08, 0.88, 0.97)
 
-      const color = seaColor.lerp(landColor, landness)
-      // 海面比陆地光滑、陆地暗哑，按同一个 landness 连续过渡，免得粗糙度在交界处
-      // 跳变、又造出一圈新的硬边。海面粗糙度不按近看的水面给：这颗球只在几十公里
-      // 外被看到，一个像素盖住几百米海面，像素内的浪把耀斑摊开（同 ocean.ts 的
-      // footprint 粗糙度）。耀斑亮度另由 buildEarth 的直射高光上限压住。
-      const roughness = (0.3 + 0.08 * oceanDepth) * (1 - landness) + 0.95 * landness
+      sea.copy(EARTH_OCEAN_DEEP_COLOR).lerp(EARTH_OCEAN_SHALLOW_COLOR, shelf)
+      land.copy(EARTH_LAND_PLAIN_COLOR).lerp(EARTH_LAND_LOW_COLOR, inland * (0.35 + 0.65 * detail))
+        .lerp(EARTH_LAND_HIGH_COLOR, highland).lerp(EARTH_DESERT_COLOR, desert)
+      sea.lerp(land, landness).lerp(EARTH_ICE_COLOR, ice * (0.9 + 0.1 * detail))
+      // THREE.Color 的分量在线性空间，颜色贴图的字节按 sRGB 编码。
+      sea.getRGB(srgb, THREE.SRGBColorSpace)
 
-      const idx = (row * width + col) * 4
-      // 必须显式取 sRGB 分量再写字节，不能直接用 color.r/g/b。
-      //
-      // three r152 起 ColorManagement 默认开启，`new THREE.Color(0x0a2f4a)` 把
-      // 十六进制按 sRGB 解释并**转成线性**存进 .r/.g/.b。直接 `color.r * 255`
-      // 写出的是线性值的字节；而下面又把这张贴图标成 SRGBColorSpace，采样时
-      // GPU 会再线性化一遍——同一段数据被线性化两次。深海色 0x0a2f4a 的 sRGB
-      // 字节本应是 (10,47,74)，双重线性化后写成 (1,7,18)，采样得到的 albedo
-      // 比正确值暗约 11 倍，整个地球直接黑掉（实机采样 #000105）。
-      color.getRGB(srgbComponents, THREE.SRGBColorSpace)
-      colorData[idx] = Math.round(srgbComponents.r * 255)
-      colorData[idx + 1] = Math.round(srgbComponents.g * 255)
-      colorData[idx + 2] = Math.round(srgbComponents.b * 255)
-      colorData[idx + 3] = 255
-
-      const roughnessByte = Math.round(roughness * 255)
-      roughnessData[idx] = roughnessByte
-      roughnessData[idx + 1] = roughnessByte
-      roughnessData[idx + 2] = roughnessByte
-      roughnessData[idx + 3] = 255
+      const i = (row * width + col) * 4
+      color[i] = Math.round(srgb.r * 255)
+      color[i + 1] = Math.round(srgb.g * 255)
+      color[i + 2] = Math.round(srgb.b * 255)
+      color[i + 3] = 255
+      const seaRoughness = lerp(0.34, 0.28, shelf)
+      const landRoughness = lerp(0.84, 0.97, Math.max(highland, desert))
+      const roughnessByte = Math.round(lerp(lerp(seaRoughness, landRoughness, landness), 0.92, ice) * 255)
+      roughness[i] = roughnessByte
+      roughness[i + 1] = roughnessByte
+      roughness[i + 2] = roughnessByte
+      roughness[i + 3] = 255
     }
   }
 
-  const colorMap = new THREE.DataTexture(colorData, width, height, THREE.RGBAFormat)
-  colorMap.colorSpace = THREE.SRGBColorSpace
-  colorMap.wrapS = THREE.RepeatWrapping
-  colorMap.wrapT = THREE.ClampToEdgeWrapping
-  colorMap.needsUpdate = true
+  return { color, roughness }
+}
 
-  const roughnessMap = new THREE.DataTexture(roughnessData, width, height, THREE.RGBAFormat)
-  roughnessMap.wrapS = THREE.RepeatWrapping
-  roughnessMap.wrapT = THREE.ClampToEdgeWrapping
-  roughnessMap.needsUpdate = true
+export function buildEarthSurfaceTextures(): { colorMap: THREE.DataTexture; roughnessMap: THREE.DataTexture } {
+  // 缓存像素，贴图和 GPU 资源仍由每个布景单独持有。
+  const { color, roughness } = (earthSurfacePixels ??= generateEarthSurfacePixels())
+  const colorMap = new THREE.DataTexture(color, EARTH_TEXTURE_WIDTH, EARTH_TEXTURE_HEIGHT, THREE.RGBAFormat)
+  const roughnessMap = new THREE.DataTexture(roughness, EARTH_TEXTURE_WIDTH, EARTH_TEXTURE_HEIGHT, THREE.RGBAFormat)
+  colorMap.colorSpace = THREE.SRGBColorSpace
+  roughnessMap.colorSpace = THREE.NoColorSpace
+  for (const map of [colorMap, roughnessMap]) {
+    map.wrapS = THREE.RepeatWrapping
+    map.wrapT = THREE.ClampToEdgeWrapping
+    map.magFilter = THREE.LinearFilter
+    map.minFilter = THREE.LinearMipmapLinearFilter
+    map.generateMipmaps = true
+    map.anisotropy = 8
+    map.needsUpdate = true
+  }
 
   return { colorMap, roughnessMap }
 }
