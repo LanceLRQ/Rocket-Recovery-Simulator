@@ -1,0 +1,50 @@
+import { bi, toggleLocale, type BilingualText } from '@/i18n'
+
+const translations = new WeakMap<Element, Map<string | undefined, BilingualText>>()
+
+function writeCopy(node: Element, text: BilingualText, attribute?: string): void {
+  const copy = bi(...text)
+  if (attribute === undefined) node.textContent = copy
+  else node.setAttribute(attribute, copy)
+}
+
+/** Keep localized labels on their original nodes when the language changes. */
+export function bindLocale(node: Element, text: BilingualText, attribute?: string): void {
+  let copy = translations.get(node)
+  if (!copy) {
+    copy = new Map()
+    translations.set(node, copy)
+    node.setAttribute('data-localized', '')
+  }
+  copy.set(attribute, text)
+  writeCopy(node, text, attribute)
+}
+
+export function refreshLocalized(root: Element): void {
+  for (const node of [root, ...root.querySelectorAll('[data-localized]')]) {
+    for (const [attribute, text] of translations.get(node) ?? []) writeCopy(node, text, attribute)
+  }
+}
+
+export function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string | BilingualText,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag)
+  if (className) node.className = className
+  if (typeof text === 'string') node.textContent = text
+  else if (text !== undefined) bindLocale(node, text)
+  return node
+}
+
+export function createLanguageToggle(): HTMLButtonElement {
+  const button = el('button', 'ui-button ui-lang-toggle', ['EN', '中文'])
+  button.type = 'button'
+  const action = ['Switch to English', '切换为中文'] as const
+  bindLocale(button, action, 'title')
+  bindLocale(button, action, 'aria-label')
+  bindLocale(button, ['en', 'zh-CN'], 'lang')
+  button.addEventListener('click', toggleLocale)
+  return button
+}

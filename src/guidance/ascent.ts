@@ -342,10 +342,10 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
 
     // ---- 姿态指令：三段分别给出期望的推力方向（BODY +X 轴指向） ----
     let thrustDirEci: Vec3
-    let attitudeNote: string
+    let attitudeNote: readonly [zh: string, en: string]
     if (state.phase === 'LIFTOFF') {
       thrustDirEci = localUpAt(state.r)
-      attitudeNote = '竖直上升，姿态锁定'
+      attitudeNote = ['竖直上升，姿态锁定', 'Vertical ascent, attitude locked']
     } else if (state.phase === 'PITCH_KICK') {
       const up = localUpAt(state.r)
       const heading = launchHeadingAt(state.r, ctx.config.launchAzimuth)
@@ -355,13 +355,13 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
       // 从竖直方向朝发射方位角偏置 Δθ_kick，给引力转弯提供初始扰动。这是方位角
       // 唯一的注入点——此后引力转弯沿相对气流速度方向飞，方位由这次扰动确定并保持。
       thrustDirEci = V.normalize(V.add(V.scale(up, Math.cos(kick)), V.scale(heading, Math.sin(kick))))
-      attitudeNote =
-        `Pitch Kick，俯仰偏置 ${(kick * (180 / Math.PI)).toFixed(1)}°，` +
-        `方位角 ${((ctx.config.launchAzimuth * 180) / Math.PI).toFixed(1)}°`
+      const pitch = (kick * (180 / Math.PI)).toFixed(1)
+      const azimuth = ((ctx.config.launchAzimuth * 180) / Math.PI).toFixed(1)
+      attitudeNote = [`Pitch Kick，俯仰偏置 ${pitch}°，方位角 ${azimuth}°`, `Pitch kick, pitch offset ${pitch}°, azimuth ${azimuth}°`]
     } else {
       const vAir = velocityRelativeToAir(state)
       thrustDirEci = V.length(vAir) > 1e-6 ? V.normalize(vAir) : localUpAt(state.r)
-      attitudeNote = '引力转弯，推力沿相对气流速度方向'
+      attitudeNote = ['引力转弯，推力沿相对气流速度方向', 'Gravity turn, thrust aligned with air-relative velocity']
     }
     const qCmd = Q.fromVectors(V.create(1, 0, 0), thrustDirEci)
 
@@ -390,11 +390,12 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
     // ---- MECO 预算（信息性，供仿真/状态机层据此触发阶段切换；见报告契约问题） ----
     const budgetResult = mecoBudget(derived)
 
-    const reason = `[${state.phase}] ${attitudeNote}，节流 ${(throttle * 100).toFixed(0)}%（${
-      saturated.length > 0 ? saturated.join('/') : '未饱和'
-    }），q̄=${derived.dynamicPressure.toFixed(0)}Pa（预测峰值 ${peakQ.toFixed(0)}Pa），回收预算 ${budgetResult.budget.toFixed(
-      0,
-    )}kg / 剩余 ${derived.mass.toFixed(0)}kg`
+    const saturation = saturated.join('/')
+    const throttlePct = (throttle * 100).toFixed(0)
+    const pressurePa = derived.dynamicPressure.toFixed(0)
+    const peakPa = peakQ.toFixed(0)
+    const budgetKg = budgetResult.budget.toFixed(0)
+    const massKg = derived.mass.toFixed(0)
 
     const debug: GuidanceDebug = {
       tGo: NaN,
@@ -405,7 +406,10 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
       impactPointError: NaN,
       saturated,
       iterations: 0,
-      reason,
+      reason: `[${state.phase}] ${attitudeNote[0]}，节流 ${throttlePct}%（${saturation || '未饱和'}），` +
+        `q̄=${pressurePa}Pa（预测峰值 ${peakPa}Pa），回收预算 ${budgetKg}kg / 剩余 ${massKg}kg`,
+      reasonEn: `[${state.phase}] ${attitudeNote[1]}, throttle ${throttlePct}% (${saturation || 'within limits'}), ` +
+        `q̄=${pressurePa} Pa (predicted peak ${peakPa} Pa), recovery budget ${budgetKg} kg / remaining ${massKg} kg`,
     }
 
     return {

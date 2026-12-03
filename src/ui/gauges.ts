@@ -17,6 +17,9 @@ function fmt(value: number, digits: number): string {
   return value.toFixed(digits)
 }
 
+import type { BilingualText } from '@/i18n'
+import { el } from './localizedDom'
+
 export interface TickScale {
   element: HTMLElement
   /** 超出 [min,max] 时指针夹到端点；alert=true 时指针转橙。 */
@@ -26,19 +29,13 @@ export interface TickScale {
 }
 
 export interface TickScaleOptions {
-  label: string
+  label: string | BilingualText
   min: number
   max: number
   unit?: string
   /** 节流下限一类可由用户改的限值；undefined/null 表示不画限值区。 */
   limit?: number | null
   limitLabel?: string
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag)
-  if (className) node.className = className
-  return node
 }
 
 /** 把 value 映射到 [0,100] 的轨道百分比，超界夹紧；NaN 时退回轨道中点，
@@ -57,7 +54,7 @@ export function createTickScale(opts: TickScaleOptions): TickScale {
   const element = el('div', 'ui-gauge')
 
   const header = el('div', 'ui-gauge__header')
-  header.appendChild(Object.assign(el('span', 'ui-gauge__label'), { textContent: label }))
+  header.appendChild(el('span', 'ui-gauge__label', label))
   const valueEl = el('span', 'ui-gauge__value')
   valueEl.textContent = PLACEHOLDER
   header.appendChild(valueEl)

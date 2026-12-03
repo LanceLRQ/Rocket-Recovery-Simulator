@@ -1,4 +1,5 @@
 /** 工程观测抽屉按可见 Tab 转发快照，并保留各面板的 DOM。 */
+import { bi } from '@/i18n'
 import type { SimConfig } from '@/types'
 import type { CameraMode } from '@/render'
 import { vehicleSpec } from '@/vehicle/spec'
@@ -13,6 +14,7 @@ import { createMonteCarloPanel } from './monteCarloPanel'
 import { createViewSettings } from './paramEditor'
 import type { ViewPreferences } from './homeLobby'
 import { createAttitudePanel, createTelemetryPanel, el } from './panels'
+import { bindLocale } from './localizedDom'
 import './drawer.css'
 
 export interface DrawerHooks {
@@ -27,14 +29,15 @@ export interface DrawerPanel {
   applyConfig(config: SimConfig): void
   setPreferences(preferences: ViewPreferences): void
   setCameraMode(mode: CameraMode): void
+  refreshLocale(): void
   dispose(): void
 }
 
 const TABS = [
-  { id: 'power', number: '01', label: '动力与燃料' },
-  { id: 'guidance', number: '02', label: '遥测与算法' },
-  { id: 'charts', number: '03', label: '飞行图表' },
-  { id: 'timeline', number: '04', label: '时间线与打靶' },
+  { id: 'power', number: '01', label: ['动力与燃料', 'Propulsion'] },
+  { id: 'guidance', number: '02', label: ['遥测与算法', 'Telemetry'] },
+  { id: 'charts', number: '03', label: ['飞行图表', 'Charts'] },
+  { id: 'timeline', number: '04', label: ['时间线与打靶', 'Timeline & MC'] },
 ] as const
 
 type TabId = typeof TABS[number]['id']
@@ -48,7 +51,7 @@ export function createDrawer(
   const element = el('div', 'ui-drawer__panel')
   const tabsBar = el('div', 'ui-drawer__tabs')
   tabsBar.setAttribute('role', 'tablist')
-  tabsBar.setAttribute('aria-label', '工程观测')
+  bindLocale(tabsBar, ['工程观测', 'Engineering'], 'aria-label')
   const panes = el('div', 'ui-drawer__panes')
   element.append(tabsBar, panes)
 
@@ -120,8 +123,8 @@ export function createDrawer(
 
   const charts = createChartsPanel()
   const telemetryExport = el('section', 'ui-panel ui-drawer__telemetry-export')
-  const exportTitle = el('h2', 'ui-panel__title', '飞行遥测导出')
-  const exportCounts = el('div', 'ui-drawer__export-counts', '采样 0 · 决策 0')
+  const exportTitle = el('h2', 'ui-panel__title', ['飞行遥测导出', 'Flight Telemetry Export'])
+  const exportCounts = el('div', 'ui-drawer__export-counts', ['采样 0 · 决策 0', 'Samples 0 · Decisions 0'])
   const exportActions = el('div', 'ui-drawer__export-actions')
   for (const { kind, label } of EXPORT_DEFS) {
     const button = el('button', 'ui-button', label)
@@ -155,7 +158,7 @@ export function createDrawer(
         decisionLog.update(snapshot.telemetry.decisions())
         break
       case 'charts': {
-        const counts = `采样 ${snapshot.telemetry.totalRecorded()} · 决策 ${snapshot.telemetry.totalDecisionsRecorded()}`
+        const counts = `${bi('采样', 'Samples')} ${snapshot.telemetry.totalRecorded()} · ${bi('决策', 'Decisions')} ${snapshot.telemetry.totalDecisionsRecorded()}`
         if (exportCounts.textContent !== counts) exportCounts.textContent = counts
         charts.update(snapshot.telemetry, snapshot.config.landingEngineCount, spec, force)
         break
@@ -189,6 +192,11 @@ export function createDrawer(
     },
     setCameraMode: viewSettings.setCameraMode,
     setPreferences: viewSettings.setPreferences,
+    refreshLocale() {
+      alarms.refreshLocale()
+      monteCarloPanel.refreshLocale()
+      if (activeTab === 'charts') refresh(true)
+    },
     dispose() {
       charts.dispose()
       monteCarloPanel.dispose()

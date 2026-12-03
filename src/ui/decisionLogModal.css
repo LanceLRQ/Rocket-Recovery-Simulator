@@ -40,6 +40,7 @@
   display: flex;
   flex: 0 0 auto;
   align-items: baseline;
+  flex-wrap: wrap;
   gap: 14px;
   padding: 14px 18px 12px;
   border-bottom: 1px solid var(--hair-2);
@@ -60,7 +61,6 @@
 .ui-root .ui-decisionlog-modal__close {
   width: 26px;
   height: 26px;
-  margin-left: auto;
   border: 1px solid var(--hair);
   font: 600 var(--fs-md) / 1 var(--font-display);
   color: var(--ink-2);

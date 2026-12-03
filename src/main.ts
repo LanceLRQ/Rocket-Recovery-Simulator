@@ -1,6 +1,7 @@
 /** 装配层管理任务草稿、视图与飞行播放，并把仿真快照交给 UI 和渲染器。 */
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { readViewLocation, viewHash, type AppView } from '@/app/viewState'
+import type { BilingualText } from '@/i18n'
 import { createSimulation } from '@/sim/simulation'
 import { AlarmClock } from '@/sim/alarmClock'
 import { LaunchCountdown } from '@/sim/launchCountdown'
@@ -21,6 +22,7 @@ import { createRenderer, type CameraMode, type Renderer, type RenderQuality } fr
 import { createUi } from '@/ui'
 import { STEP_SECONDS } from '@/ui/controlBar'
 import type { LobbySolver } from '@/ui/homeLobby'
+import { workerErrorText } from '@/ui/workerError'
 import { missionConfig, missionOf } from '@/vehicle/missions'
 import type { MissionId, SimConfig, Vec3 } from '@/types'
 
@@ -36,7 +38,7 @@ simulation.setPaused(true)
 const alarmClock = new AlarmClock()
 alarmClock.presetAlarmsForMission(missionOf(config))
 let initialFuel = { mProp: simulation.state.mProp, mRcs: simulation.state.mRcs }
-let alarmToast: { text: string; expiresMs: number } | undefined
+let alarmToast: { text: BilingualText; expiresMs: number } | undefined
 let countdown = new LaunchCountdown(config.vehicle)
 const workerClient = new WorkerClient()
 let solveRequestId: number | undefined
@@ -125,9 +127,10 @@ function placementDistance(m: number): string {
 
 async function runPlacement<T extends LobbySolver>(action: T, apply: (result: WorkerResult<T>) => void): Promise<void> {
   if (view !== 'HOME' || solveRequestId !== undefined) return
-  ui.setSolveStatus({ busy: true, message: '解算中…' })
+  ui.setSolveStatus({ busy: true, message: ['解算中…', 'Solving…'] })
   const job = workerClient.request(action, config, (iteration, residual) => {
-    ui.setSolveStatus({ busy: true, message: `第 ${iteration} 次迭代 · 残差 ${placementDistance(residual)}` })
+    const distance = placementDistance(residual)
+    ui.setSolveStatus({ busy: true, message: [`第 ${iteration} 次迭代 · 残差 ${distance}`, `Iteration ${iteration} · Residual ${distance}`] })
   })
   solveRequestId = job.requestId
   try {
@@ -138,7 +141,7 @@ async function runPlacement<T extends LobbySolver>(action: T, apply: (result: Wo
   } catch (error) {
     if (solveRequestId !== job.requestId) return
     solveRequestId = undefined
-    ui.setSolveStatus({ busy: false, message: error instanceof Error ? error.message : '解算失败' })
+    ui.setSolveStatus({ busy: false, message: workerErrorText(error, ['解算失败', 'Solve Failed']) })
   }
 }
 
@@ -147,16 +150,21 @@ function solvePlacement(action: LobbySolver): void {
     void runPlacement(action, result => {
       updateDraft({ ...config, droneShipSite: result.site })
       const coordinates = `${result.site.latitude.toFixed(3)}°, ${result.site.longitude.toFixed(3)}°`
-      const state = result.converged ? '已收敛' : result.stalled ? '已达残差地板' : '未收敛，已应用最优位置'
-      ui.setSolveStatus({ busy: false, message: `${coordinates} · ${state} ${placementDistance(result.residual)}` })
+      const [zh, en] = result.converged ? ['已收敛', 'Converged'] : result.stalled
+        ? ['已达残差地板', 'Residual floor reached'] : ['未收敛，已应用最优位置', 'Best location applied without convergence']
+      const distance = placementDistance(result.residual)
+      ui.setSolveStatus({ busy: false, message: [`${coordinates} · ${zh} ${distance}`, `${coordinates} · ${en} ${distance}`] })
     })
   } else {
     void runPlacement(action, result => {
       updateDraft({ ...config, entryInterface: result.entryInterface })
-      const state = result.converged ? '已收敛' : result.stalled ? '停滞，已应用最优解' : '达到迭代上限，已应用最优解'
+      const [zh, en] = result.converged ? ['已收敛', 'Converged'] : result.stalled
+        ? ['停滞，已应用最优解', 'Solver stalled, best solution applied'] : ['达到迭代上限，已应用最优解', 'Iteration limit reached, best solution applied']
+      const distance = placementDistance(result.residual)
+      const duration = (result.elapsedMs / 1000).toFixed(1)
       ui.setSolveStatus({
         busy: false,
-        message: `${state} · 残差 ${placementDistance(result.residual)} · ${(result.elapsedMs / 1000).toFixed(1)} s`,
+        message: [`${zh} · 残差 ${distance} · ${duration} s`, `${en} · Residual ${distance} · ${duration} s`],
       })
     })
   }
@@ -170,7 +178,10 @@ const ui = createUi(app, config, {
     if (view === 'SIMULATION') simulation.updateConfig({ timeScale })
   },
   alarms: {
-    add(timeS, label) { alarmClock.addAlarm(timeS, label || '自定义节点') },
+    add(timeS, label) {
+      if (label) alarmClock.addAlarm(timeS, label)
+      else alarmClock.addAlarm(timeS, '自定义节点', 'Custom Alarm')
+    },
     toggle(id) { alarmClock.toggleAlarm(id) },
     remove(id) { alarmClock.removeAlarm(id) },
     restore() { alarmClock.presetAlarmsForMission(missionOf(config)) },
@@ -339,7 +350,10 @@ function frame(nowMs: number): void {
         const alarm = alarmClock.checkAlarmTrigger(prevTimeS, simulation.state.t, simulation.config.timeScale)
         if (alarm) {
           simulation.updateConfig({ timeScale: 1 })
-          alarmToast = { text: `到达闹钟节点：${alarm.label}（已自动降回 1×）`, expiresMs: nowMs + 3000 }
+          alarmToast = {
+            text: [`到达闹钟节点：${alarm.label}（已自动降回 1×）`, `Alarm reached: ${alarm.labelEn ?? alarm.label} (speed returned to 1×)`],
+            expiresMs: nowMs + 3000,
+          }
         }
       }
     }

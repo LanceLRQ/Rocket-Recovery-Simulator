@@ -253,7 +253,8 @@ export function createLandingFlip(ctx: GuidanceContext) {
         alphaCmdEci: profile.alphaEci, aCmd: V.zero(), engineCount: 3, throttle: ctx.config.throttleMin,
         debug: { tGo: prediction.duration - elapsed, zem: NaN, zev: NaN,
           ignitionAltitude: prediction.altitude, ignitionMargin: NaN, impactPointError: NaN,
-          saturated: [], iterations: prediction.iterations, flipPrediction: prediction, reason: '三台海平面发动机五次翻转' } }
+          saturated: [], iterations: prediction.iterations, flipPrediction: prediction, reason: '三台海平面发动机五次翻转',
+          reasonEn: 'Quintic flip with three sea-level engines' } }
     }
     const cmd = catchBurn.compute(state, derived)
     // 以翻转终姿态运输到推力方向，防止通用fromVectors参考带来额外滚转。

@@ -1,10 +1,11 @@
 import { SITES } from '@/core/constants'
 import { DEG } from '@/core/math'
+import { bi, type BilingualText } from '@/i18n'
 import type { CameraMode } from '@/render'
 import type { MissionId, SimConfig, VehicleId } from '@/types'
 import { missionOf } from '@/vehicle/missions'
 import { vehicleSpec } from '@/vehicle/spec'
-import { PARAM_HELP, type ParameterId } from './paramHelp'
+import { parameterHelp, type ParameterId } from './paramHelp'
 
 type FieldId = Exclude<ParameterId, 'recoveryMode'>
 
@@ -12,6 +13,12 @@ const ENVIRONMENT = ['thrustScale', 'windEnabled', 'windSpeed', 'windEstimateSca
 const ATTITUDE = ['attitudeKp', 'attitudeKd'] as const
 const ASCENT = ['pitchKickAngle', 'gravityTurnTrigger'] as const
 const CATCH = ['catchSwitchSpeed', 'catchDivertOffset'] as const
+const MISSION_GROUP = ['任务与载具', 'Mission & Vehicle'] as const
+const ENVIRONMENT_GROUP = ['环境与扰动', 'Environment & Disturbances'] as const
+const GUIDANCE_GROUP = ['高级制导整定', 'Advanced Guidance Tuning'] as const
+const DIRECTIONS: readonly BilingualText[] = [
+  ['北', 'N'], ['东北', 'NE'], ['东', 'E'], ['东南', 'SE'], ['南', 'S'], ['西南', 'SW'], ['西', 'W'], ['西北', 'NW'],
+]
 
 interface MissionProfile {
   id: MissionId
@@ -34,66 +41,84 @@ interface MissionModule {
   defaultCamera: Exclude<CameraMode, 'SHOWCASE'>
 }
 
+type MissionDefinition = Omit<MissionModule, 'specs' | 'badge' | 'site' | 'profiles' | 'parameterGroups'> & {
+  site: Omit<MissionModule['site'], 'description'> & { description: BilingualText }
+  profiles: readonly (Omit<MissionProfile, 'label' | 'recovery' | 'target'> & {
+    label: BilingualText; recovery: BilingualText; target: BilingualText
+  })[]
+  parameterGroups: readonly { title: BilingualText; fields: readonly FieldId[]; advanced?: boolean }[]
+}
+
 function makeModule(
-  metadata: Omit<MissionModule, 'specs' | 'badge'>,
-  engines: string,
-  propellant: string,
+  { title, site, profiles, parameterGroups, ...metadata }: MissionDefinition,
+  engines: BilingualText,
+  propellant: BilingualText,
 ): MissionModule {
   const spec = vehicleSpec(metadata.vehicle)
   const { ascent, landingLow, landingHigh } = spec.engineUsage
   const thrust = (count: number) => (spec.engine.thrustSeaLevel * count / 1e6).toFixed(2)
+  const engineCount = metadata.vehicle === 'STARSHIP' ? spec.engineLayout.reduce((sum, ring) => sum + ring.count, 0) : ascent
   return {
     ...metadata,
-    badge: `${spec.length} m · ${metadata.vehicle === 'STARSHIP' ? spec.engineLayout.reduce((sum, ring) => sum + ring.count, 0) : ascent} 台`,
-    specs: [
-      { label: '高度 / 直径', value: `${spec.length} / ${spec.diameter} m${spec.totalLength === spec.length ? '' : ` · 全栈 ${spec.totalLength} m`}` },
-      { label: '发动机 / 推进剂', value: `${engines} · ${propellant}` },
-      { label: metadata.vehicle === 'STARSHIP' ? '海平面标称推力' : '标称起飞推力', value: `${thrust(ascent)} MN` },
-      { label: '标称着陆推力', value: `${thrust(landingLow)}–${thrust(landingHigh)} MN` },
-    ],
+    get title() { return bi(title, metadata.code) },
+    get site() { return { ...site, description: bi(...site.description) } },
+    get profiles() {
+      return profiles.map(profile => ({ ...profile, label: bi(...profile.label), recovery: bi(...profile.recovery), target: bi(...profile.target) }))
+    },
+    get parameterGroups() { return parameterGroups.map(group => ({ ...group, title: bi(...group.title) })) },
+    get badge() { return `${spec.length} m · ${engineCount}${bi(' 台', ' engines')}` },
+    get specs() {
+      return [
+        { label: bi('高度 / 直径', 'Height / Diameter'), value: `${spec.length} / ${spec.diameter} m${spec.totalLength === spec.length ? '' : ` · ${bi('全栈', 'Full stack')} ${spec.totalLength} m`}` },
+        { label: bi('发动机 / 推进剂', 'Engines / Propellant'), value: `${bi(...engines)} · ${bi(...propellant)}` },
+        { label: metadata.vehicle === 'STARSHIP' ? bi('海平面标称推力', 'Nominal Sea-level Thrust') : bi('标称起飞推力', 'Nominal Liftoff Thrust'), value: `${thrust(ascent)} MN` },
+        { label: bi('标称着陆推力', 'Nominal Landing Thrust'), value: `${thrust(landingLow)}–${thrust(landingHigh)} MN` },
+      ]
+    },
   }
 }
 
-const STARBASE = { ...SITES.starbase, name: 'Starbase', description: '美国得克萨斯州 · OLP-2 发射工位' }
+const STARBASE = { ...SITES.starbase, name: 'Starbase', description: ['美国得克萨斯州 · OLP-2 发射工位', 'Texas, USA · OLP-2 Launch Mount'] } as const
+const TOWER_CATCH = ['塔臂捕获', 'Tower Catch'] as const
 
 export const MISSION_MODULES = {
   FALCON9: makeModule({
     vehicle: 'FALCON9', title: '猎鹰 9 号', code: 'Falcon 9',
-    site: { ...SITES.launchPad, description: '肯尼迪航天中心 · LC-39A 发射工位' },
+    site: { ...SITES.launchPad, description: ['肯尼迪航天中心 · LC-39A 发射工位', 'Kennedy Space Center · LC-39A Launch Pad'] },
     profiles: [
-      { id: 'F9_RTLS', label: 'RTLS 返场着陆', recovery: '返场着陆', target: '卡纳维拉尔角 LZ-1 着陆区' },
-      { id: 'F9_ASDS', label: 'ASDS 海上驳船', recovery: '驳船着陆', target: '大西洋下程 · 海上无人驳船', extraFields: ['solveDroneShipSite'] },
+      { id: 'F9_RTLS', label: ['RTLS 返场着陆', 'RTLS'], recovery: ['返场着陆', 'Return to Launch Site'], target: ['卡纳维拉尔角 LZ-1 着陆区', 'Landing Zone 1, Cape Canaveral'] },
+      { id: 'F9_ASDS', label: ['ASDS 海上驳船', 'ASDS'], recovery: ['驳船着陆', 'Drone Ship Landing'], target: ['大西洋下程 · 海上无人驳船', 'Atlantic downrange · Autonomous drone ship'], extraFields: ['solveDroneShipSite'] },
     ],
     silhouette: 'M24 2Q30 7 30 17V27L28 31V65L31 69V77L28 80V94H20V80L17 77V69L20 65V31L18 27V17Q18 7 24 2Z M20 83L14 92H20ZM28 83L34 92H28Z M20 94L19 98H29L28 94Z',
     parameterGroups: [
-      { title: '任务与载具', fields: ['landingEngineCount', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
-      { title: '环境与扰动', fields: ENVIRONMENT },
-      { title: '高级制导整定', fields: [...ASCENT, ...ATTITUDE], advanced: true },
+      { title: MISSION_GROUP, fields: ['landingEngineCount', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
+      { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
+      { title: GUIDANCE_GROUP, fields: [...ASCENT, ...ATTITUDE], advanced: true },
     ],
     defaultCamera: 'PAD',
-  }, '9 台 Merlin 1D', '液氧 / RP-1'),
+  }, ['9 台 Merlin 1D', '9 Merlin 1D'], ['液氧 / RP-1', 'LOX / RP-1']),
   SUPER_HEAVY: makeModule({
     vehicle: 'SUPER_HEAVY', title: '超重助推器', code: 'Super Heavy', site: STARBASE,
-    profiles: [{ id: 'SH_CATCH', label: '塔臂捕获', recovery: '塔臂捕获', target: 'Starbase OLP-2 · 助推器捕获塔' }],
+    profiles: [{ id: 'SH_CATCH', label: TOWER_CATCH, recovery: TOWER_CATCH, target: ['Starbase OLP-2 · 助推器捕获塔', 'Starbase OLP-2 · Booster Catch Tower'] }],
     silhouette: 'M16 4H32V13H38V18H32V80L34 92L37 96V99H11V96L14 92L16 80V18H10V13H16Z M16 24H13V78H16Z M32 24H35V78H32Z',
     parameterGroups: [
-      { title: '任务与载具', fields: ['launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
-      { title: '环境与扰动', fields: ENVIRONMENT },
-      { title: '高级制导整定', fields: [...CATCH, ...ASCENT, ...ATTITUDE], advanced: true },
+      { title: MISSION_GROUP, fields: ['launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
+      { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
+      { title: GUIDANCE_GROUP, fields: [...CATCH, ...ASCENT, ...ATTITUDE], advanced: true },
     ],
     defaultCamera: 'CHASE',
-  }, '33 台 Raptor', '液氧 / 液甲烷'),
+  }, ['33 台 Raptor', '33 Raptor'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
   STARSHIP: makeModule({
-    vehicle: 'STARSHIP', title: '星舰飞船', code: 'Starship', site: STARBASE,
-    profiles: [{ id: 'SHIP_CATCH', label: '再入 · 塔臂捕获', recovery: '塔臂捕获', target: '从 EI 接入再入 · Starbase OLP-2 捕获' }],
+    vehicle: 'STARSHIP', title: '星舰上面级', code: 'Starship', site: STARBASE,
+    profiles: [{ id: 'SHIP_CATCH', label: ['再入 · 塔臂捕获', 'Entry · Tower Catch'], recovery: TOWER_CATCH, target: ['从 EI 接入再入 · Starbase OLP-2 捕获', 'Entry Interface · Starbase OLP-2 Capture'] }],
     silhouette: 'M24 2Q33 10 33 23L39 34L33 40V65L44 87L43 94L33 91V95L35 99H13L15 95V91L5 94L4 87L15 65V40L9 34L15 23Q15 10 24 2Z',
     parameterGroups: [
-      { title: '任务与载具', fields: ['dryMass', 'initialPropellantMass', 'throttleMin', 'entryAltitude', 'entrySpeed', 'entryFlightPathAngle', 'entryHeading', 'solveEntryInterface'] },
-      { title: '环境与扰动', fields: ['atmosphereDensityScale', ...ENVIRONMENT] },
-      { title: '高级制导整定', fields: [...CATCH, ...ATTITUDE], advanced: true },
+      { title: MISSION_GROUP, fields: ['dryMass', 'initialPropellantMass', 'throttleMin', 'entryAltitude', 'entrySpeed', 'entryFlightPathAngle', 'entryHeading', 'solveEntryInterface'] },
+      { title: ENVIRONMENT_GROUP, fields: ['atmosphereDensityScale', ...ENVIRONMENT] },
+      { title: GUIDANCE_GROUP, fields: [...CATCH, ...ATTITUDE], advanced: true },
     ],
     defaultCamera: 'ENTRY',
-  }, '3 台 Raptor + 3 台真空型', '液氧 / 液甲烷'),
+  }, ['3 台 Raptor + 3 台真空型', '3 Raptor + 3 vacuum Raptor'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
 } satisfies Record<VehicleId, MissionModule>
 
 type NumberKey = 'throttleMin' | 'thrustScale' | 'windSpeed' | 'windEstimateScale' | 'catchSwitchSpeed' | 'catchDivertOffset' |
@@ -148,31 +173,30 @@ const ENTRY_FIELDS = {
 
 function describeDroneSite(config: SimConfig): string {
   const site = config.droneShipSite
-  if (!site) return '固定默认位置'
+  if (!site) return bi('固定默认位置', 'Fixed Default Position')
   const isDefault = site.latitude === SITES.droneShipSolved.latitude && site.longitude === SITES.droneShipSolved.longitude
-  return `${site.latitude.toFixed(3)}°, ${site.longitude.toFixed(3)}°${isDefault ? ' · 预置解' : ''}`
+  return `${site.latitude.toFixed(3)}°, ${site.longitude.toFixed(3)}°${isDefault ? bi(' · 预置解', ' · Preset solution') : ''}`
 }
 
-function fieldControl(id: FieldId, config: SimConfig) {
-  const label = PARAM_HELP[id].title
+function fieldControl(id: FieldId, config: SimConfig, label: string) {
   switch (id) {
     case 'solveDroneShipSite':
     case 'solveEntryInterface':
       return {
         kind: 'solve' as const, label, action: id,
-        button: id === 'solveDroneShipSite' ? '按弹道解算位置' : '重新解算 EI',
-        display: id === 'solveDroneShipSite' ? describeDroneSite(config) : '交接点地面投影 · 容差 50 km',
+        button: id === 'solveDroneShipSite' ? bi('按弹道解算位置', 'Compute Drone Ship Position') : bi('重新解算 EI', 'Recompute EI'),
+        display: id === 'solveDroneShipSite' ? describeDroneSite(config) : bi('交接点地面投影 · 容差 50 km', 'Handoff ground projection · 50 km tolerance'),
       }
     case 'landingEngineCount':
       return {
-        kind: 'select' as const, label, value: config[id], display: `${config[id]} 台`,
-        options: [{ value: 1, label: '1 台 · 中心机' }, { value: 3, label: '3 台 · 末段转单台' }],
+        kind: 'select' as const, label, value: config[id], display: `${config[id]}${bi(' 台', config[id] === 1 ? ' engine' : ' engines')}`,
+        options: [{ value: 1, label: bi('1 台 · 中心机', '1 · Center engine') }, { value: 3, label: bi('3 台 · 末段转单台', '3 · Step down to 1') }],
         patch: (value: number): Partial<SimConfig> => ({ landingEngineCount: value === 3 ? 3 : 1 }),
       }
     case 'windEnabled':
     case 'j2Enabled':
       return {
-        kind: 'toggle' as const, label, value: config[id], display: config[id] ? '开启' : '关闭',
+        kind: 'toggle' as const, label, value: config[id], display: config[id] ? bi('开启', 'On') : bi('关闭', 'Off'),
         patch: (value: boolean): Partial<SimConfig> => ({ [id]: value }),
       }
     case 'initialPropellantMass': {
@@ -204,9 +228,10 @@ function fieldControl(id: FieldId, config: SimConfig) {
     case 'pitchKickAngle':
     case 'gravityTurnTrigger':
       return numberField(label, config[id] / DEG, 'range', RANGES[id], value => ({ [id]: value * DEG }),
-        id === 'launchAzimuth' ? value => `${Math.round(value)}° ${['北', '东北', '东', '东南', '南', '西南', '西', '西北'][Math.round(value / 45) % 8]}` : undefined)
+        id === 'launchAzimuth' ? value => `${Math.round(value)}° ${bi(...DIRECTIONS[Math.round(value / 45) % 8])}` : undefined)
     case 'catchSwitchSpeed':
-      return numberField(config.vehicle === 'STARSHIP' ? '3 → 1 台切换速度' : '13 → 3 台切换速度', config[id], 'range', RANGES[id], value => ({ [id]: value }))
+      return numberField(`${config.vehicle === 'STARSHIP' ? '3 → 1' : '13 → 3'}${bi(' 台切换速度', ' Engine Step-down Speed')}`,
+        config[id], 'range', RANGES[id], value => ({ [id]: value }))
     case 'throttleMin':
     case 'atmosphereDensityScale':
       return numberField(label, config[id] ?? 1, 'range', RANGES[id], value => ({ [id]: value }),
@@ -222,13 +247,17 @@ export function missionLobbyModel(config: SimConfig) {
   const mission = missionOf(config)
   const profile = module.profiles.find(profile => profile.id === mission)!
   return {
-    vehicle: config.vehicle, mission, recoveryHelp: PARAM_HELP.recoveryMode,
-    groups: module.parameterGroups.map((group, index) => ({
-      title: group.title,
-      advanced: group.advanced,
-      fields: [...group.fields, ...(index === 0 ? profile.extraFields ?? [] : [])].map(id => ({
-        id, help: PARAM_HELP[id], ...fieldControl(id, config),
-      })),
-    })),
+    vehicle: config.vehicle, mission,
+    get recoveryHelp() { return parameterHelp('recoveryMode') },
+    get groups() {
+      return module.parameterGroups.map((group, index) => ({
+        title: group.title,
+        advanced: group.advanced,
+        fields: [...group.fields, ...(index === 0 ? profile.extraFields ?? [] : [])].map(id => {
+          const help = parameterHelp(id)
+          return { id, help, ...fieldControl(id, config, help.title) }
+        }),
+      }))
+    },
   }
 }

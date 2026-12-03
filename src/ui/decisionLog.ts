@@ -7,7 +7,8 @@
  */
 
 import type { DecisionEntry } from '@/sim/telemetry'
-import { PHASE_COLORS, PHASE_LABELS } from './panels'
+import { el } from './localizedDom'
+import { PHASE_COLORS, PHASE_LABELS, PHASE_LABELS_EN } from './panels'
 
 export interface DecisionLogPanel {
   element: HTMLElement
@@ -27,17 +28,13 @@ export function createDecisionLogPanel(options?: DecisionLogPanelOptions): Decis
   element.className = 'ui-panel ui-decisionlog'
 
   const details = document.createElement('details')
-  const title = document.createElement('summary')
-  title.className = 'ui-panel__title'
-  title.textContent = '阶段决策日志'
+  const title = el('summary', 'ui-panel__title', ['阶段决策日志', 'Phase Decision Log'])
   details.append(title)
   element.append(details)
 
   if (options?.onExpand) {
-    const expandButton = document.createElement('button')
+    const expandButton = el('button', 'ui-button ui-decisionlog__expand', ['全屏展开', 'Expand Log'])
     expandButton.type = 'button'
-    expandButton.className = 'ui-button ui-decisionlog__expand'
-    expandButton.textContent = '全屏展开'
     expandButton.addEventListener('click', () => options.onExpand!())
     element.append(expandButton)
   }
@@ -64,16 +61,11 @@ export function createDecisionLogPanel(options?: DecisionLogPanelOptions): Decis
     row.classList.toggle('ui-decisionlog__entry--saturated', entry.hasSaturation)
     row.style.setProperty('--phase-color', PHASE_COLORS[entry.phase] ?? '#888')
 
-    const header = document.createElement('div')
-    header.className = 'ui-decisionlog__phase'
-    header.textContent = PHASE_LABELS[entry.phase] ?? entry.phase
+    const header = el('div', 'ui-decisionlog__phase', [PHASE_LABELS[entry.phase], PHASE_LABELS_EN[entry.phase]])
     row.appendChild(header)
 
-    for (const line of entry.lines) {
-      const lineEl = document.createElement('div')
-      lineEl.className = 'ui-decisionlog__line'
-      lineEl.textContent = line
-      row.appendChild(lineEl)
+    for (const [index, line] of entry.lines.entries()) {
+      row.appendChild(el('div', 'ui-decisionlog__line', [line, entry.linesEn?.[index] ?? line]))
     }
 
     return row

@@ -33,6 +33,7 @@ export interface DecisionEntry {
   debug: GuidanceDebug
   /** 预格式化的展示文本，每元素一行 */
   lines: string[]
+  linesEn?: string[]
   /** 本条是否含饱和标记，UI 可据此高亮 */
   hasSaturation: boolean
 }
@@ -189,28 +190,34 @@ export function formatDecision(
   if (Number.isFinite(debug.zev)) head.push(`ZEV=${debug.zev.toFixed(1)}m/s`)
 
   const detail: string[] = []
+  const detailEn: string[] = []
   if (engineCount > 0) {
-    const satText = debug.saturated.length > 0 ? debug.saturated.join('/') : '未饱和'
-    detail.push(`节流 ${(throttle * 100).toFixed(0)}% (${satText})`)
+    const saturation = debug.saturated.join('/')
+    const percent = (throttle * 100).toFixed(0)
+    detail.push(`节流 ${percent}% (${saturation || '未饱和'})`)
+    detailEn.push(`Throttle ${percent}% (${saturation || 'within limits'})`)
   } else {
     detail.push('发动机关闭')
+    detailEn.push('Engines off')
   }
   if (Number.isFinite(debug.ignitionMargin)) {
-    detail.push(`预测触地速度 ${formatSigned(debug.ignitionMargin, 1)} m/s`)
+    const speed = formatSigned(debug.ignitionMargin, 1)
+    detail.push(`预测触地速度 ${speed} m/s`)
+    detailEn.push(`Predicted touchdown speed ${speed} m/s`)
   }
   if (Number.isFinite(debug.impactPointError)) {
-    detail.push(`落点误差 ${debug.impactPointError.toFixed(0)}m`)
+    const error = debug.impactPointError.toFixed(0)
+    detail.push(`落点误差 ${error}m`)
+    detailEn.push(`Landing error ${error} m`)
   }
 
-  const lines: string[] = [head.join('  ')]
-  if (detail.length > 0) lines.push(`          ${detail.join('  ')}`)
-  lines.push(`          → ${debug.reason}`)
-
+  const heading = head.join('  ')
   return {
     t,
     phase,
     debug,
-    lines,
+    lines: [heading, `          ${detail.join('  ')}`, `          → ${debug.reason}`],
+    linesEn: [heading, `          ${detailEn.join('  ')}`, `          → ${debug.reasonEn ?? debug.reason}`],
     hasSaturation: debug.saturated.length > 0,
   }
 }

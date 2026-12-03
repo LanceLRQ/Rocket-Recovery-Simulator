@@ -23,6 +23,7 @@ export function computeOpenEntry(state: VehicleState, derived: DerivedState, ban
   return {
     phase: state.phase, aCmd: V.zero(), qCmd: entryAttitude(state, derived, bank, aoaOffset), engineCount: 0, throttle: 0,
     debug: { tGo: NaN, zem: NaN, zev: NaN, ignitionMargin: NaN, ignitionAltitude: NaN,
-      impactPointError: NaN, saturated: [], iterations: 0, reason: '开环再入：零倾侧，Mach 攻角 70°→60°；后段未实现' },
+      impactPointError: NaN, saturated: [], iterations: 0, reason: '开环再入：零倾侧，Mach 攻角 70°→60°；后段未实现',
+      reasonEn: 'Open-loop entry: zero bank, Mach-scheduled angle of attack from 70° to 60°. Later stages are unavailable' },
   }
 }

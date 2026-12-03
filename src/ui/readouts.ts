@@ -8,9 +8,11 @@
  */
 
 import { clamp } from '@/core/math'
+import type { BilingualText } from '@/i18n'
 import type { DerivedState, GuidanceCommand, VehicleState } from '@/types'
 import type { TelemetryView } from '@/sim/telemetry'
 import { formatNumber } from './panels'
+import { el } from './localizedDom'
 import './readouts.css'
 
 export interface ReadoutsPanel {
@@ -23,17 +25,6 @@ export interface ReadoutsPanel {
     telemetry: TelemetryView,
   ): void
   dispose(): void
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag)
-  if (className) node.className = className
-  if (text !== undefined) node.textContent = text
-  return node
 }
 
 // ============================================================
@@ -78,7 +69,7 @@ interface GuidanceRow {
   value: HTMLElement
 }
 
-function createGuidanceRow(label: string, unit: string): GuidanceRow {
+function createGuidanceRow(label: string | BilingualText, unit: string): GuidanceRow {
   const row = el('div', 'ui-guidance__row')
   row.appendChild(el('span', 'ui-guidance__label', label))
   const value = el('span', 'ui-guidance__value', '—')
@@ -96,7 +87,7 @@ interface Sparkline {
   canvas: HTMLCanvasElement
 }
 
-function createSparkline(label: string): Sparkline {
+function createSparkline(label: BilingualText): Sparkline {
   const wrap = el('div', 'ui-sparkline')
   wrap.appendChild(el('span', 'ui-sparkline__label', label))
   const canvas = el('canvas', 'ui-sparkline__canvas')
@@ -174,7 +165,7 @@ export function createReadouts(): ReadoutsPanel {
   const tGo = createGuidanceRow('t_go', 's')
   const zem = createGuidanceRow('ZEM', 'm')
   const zev = createGuidanceRow('ZEV', 'm/s')
-  const margin = createGuidanceRow('减速余量', 'm/s')
+  const margin = createGuidanceRow(['减速余量', 'Burn Margin'], 'm/s')
   guidance.appendChild(tGo.row)
   guidance.appendChild(zem.row)
   guidance.appendChild(zev.row)
@@ -183,9 +174,9 @@ export function createReadouts(): ReadoutsPanel {
 
   // ---- 左浮层：3 条剖面 sparkline ----
   const sparklines = el('div', 'ui-sparklines')
-  const altitudeSpark = createSparkline('高度')
-  const speedSpark = createSparkline('速度')
-  const propellantSpark = createSparkline('推进剂')
+  const altitudeSpark = createSparkline(['高度', 'Altitude'])
+  const speedSpark = createSparkline(['速度', 'Speed'])
+  const propellantSpark = createSparkline(['推进剂', 'Propellant'])
   sparklines.appendChild(altitudeSpark.wrap)
   sparklines.appendChild(speedSpark.wrap)
   sparklines.appendChild(propellantSpark.wrap)

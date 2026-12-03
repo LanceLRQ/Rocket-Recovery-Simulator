@@ -19,6 +19,7 @@ import type {
   VehicleState,
 } from '@/types'
 import { PHASES } from '@/types'
+import { bi, onLocaleChange, type BilingualText } from '@/i18n'
 import type { CameraMode, RenderQuality } from '@/render'
 import type { TimelineAlarm } from '@/sim/alarmClock'
 import type { TelemetryView } from '@/sim/telemetry'
@@ -38,6 +39,7 @@ import { createDecisionLogModal, EXPORT_DEFS, type ExportKind } from './decision
 import { createHelpModal } from './helpModal'
 import { createHudVisibility, HUD_MODULES } from './hudVisibility'
 import { createHomeLobby, type HomeLobbyModel, type HomeLobbyOptions, type SolveStatus, type ViewPreferences } from './homeLobby'
+import { bindLocale, createLanguageToggle, el, refreshLocalized } from './localizedDom'
 // 字体走本地包而非 Google Fonts CDN——离线可用，也不给页面加一次跨域请求。
 // 只导入用到的字重：Barlow Semi Condensed 400/500/600/700（正文/中标/粗标/顶栏），
 // JetBrains Mono 400/500（数值/单位）。
@@ -65,7 +67,7 @@ export interface UiSnapshot {
   /** 本次运行起始装载量 (kg)，用于计算当前余量比例。 */
   initialFuel: Readonly<Pick<VehicleState, 'mProp' | 'mRcs'>>
   alarms: readonly Readonly<TimelineAlarm>[]
-  alarmToast?: string
+  alarmToast?: string | BilingualText
   /**
    * 仿真当前实际生效的配置。
    *
@@ -136,12 +138,6 @@ const TASK_NAMES: Record<SimConfig['vehicle'], string> = {
 const SEQUENCE_PHASES: readonly Phase[] = PHASES.filter((phase) => phase !== 'FAILED')
 const SEQUENCE_TOTAL = SEQUENCE_PHASES.length
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag)
-  if (className) node.className = className
-  return node
-}
-
 /**
  * 构建 UI。
  *
@@ -158,6 +154,8 @@ export function createUi(
 
   const root = el('div', 'ui-root')
   let view: ViewMode = homeOptions ? 'HOME' : 'SIMULATION'
+  let currentConfig = initialConfig
+  let lastSnapshot: UiSnapshot | undefined
   container.appendChild(root)
 
   // ---- 全屏底层：3D 视口 + 材质底衬 ----
@@ -179,7 +177,7 @@ export function createUi(
 
   const back = el('button', 'ui-button ui-top__return')
   back.type = 'button'
-  back.textContent = '← 返回大厅'
+  bindLocale(back, ['← 返回大厅', '← Lobby'])
   back.addEventListener('click', () => callbacks.onReturnHome?.())
   back.hidden = !homeOptions
   top.append(back)
@@ -206,7 +204,7 @@ export function createUi(
 
   const toolsMenu = el('details', 'ui-top__tools')
   const toolsTrigger = el('summary', 'ui-button')
-  toolsTrigger.textContent = '工具 ▾'
+  bindLocale(toolsTrigger, ['工具 ▾', 'Tools ▾'])
   const toolsOptions = el('div', 'ui-top__tools-options')
   toolsMenu.append(toolsTrigger, toolsOptions)
 
@@ -217,21 +215,23 @@ export function createUi(
 
   const summaryButton = el('button', 'ui-button ui-top__summary')
   summaryButton.type = 'button'
-  summaryButton.textContent = '参数摘要'
+  bindLocale(summaryButton, ['参数摘要', 'Parameters'])
   summaryButton.setAttribute('aria-haspopup', 'dialog')
   summaryButton.hidden = !homeOptions
   toolsOptions.append(summaryButton)
 
   const summaryDialog = el('dialog', 'ui-param-summary')
-  summaryDialog.setAttribute('aria-label', '本次运行参数摘要')
+  bindLocale(summaryDialog, ['本次运行参数摘要', 'Run Parameters'], 'aria-label')
   const summaryHeader = el('header', 'ui-param-summary__header')
   const summaryTitle = el('h2')
-  summaryTitle.textContent = '参数摘要'
+  bindLocale(summaryTitle, ['参数摘要', 'Parameters'])
   const closeSummary = el('button', 'ui-button')
   closeSummary.type = 'button'
-  closeSummary.textContent = '关闭'
+  bindLocale(closeSummary, ['关闭', 'Close'])
   closeSummary.autofocus = true
-  summaryHeader.append(summaryTitle, closeSummary)
+  const summaryActions = el('div', 'ui-dialog-actions')
+  summaryActions.append(closeSummary, createLanguageToggle())
+  summaryHeader.append(summaryTitle, summaryActions)
   const summaryBody = el('div', 'ui-param-summary__body')
   summaryDialog.append(summaryHeader, summaryBody)
   root.append(summaryDialog)
@@ -245,13 +245,12 @@ export function createUi(
   }
 
   closeSummary.addEventListener('click', dismissSummary)
-  summaryButton.addEventListener('click', () => {
-    if (!summaryModel || summaryDialog.open) return
+  function renderSummary(): void {
+    if (!summaryModel) return
     const { vehicle, mission, groups } = summaryModel
     const module = homeOptions?.vehicles.find(item => item.vehicle === vehicle)
     const profile = module?.profiles.find(profile => profile.id === mission)
     if (!module || !profile) return
-    dismissTools()
     const missionName = el('p', 'ui-param-summary__mission')
     missionName.textContent = `${module.code} · ${profile.label}`
     summaryBody.replaceChildren(missionName)
@@ -262,13 +261,18 @@ export function createUi(
       for (const field of group.fields) {
         if (field.kind === 'solve' && field.action === 'solveEntryInterface') continue
         const label = el('dt')
-        label.textContent = field.kind === 'solve' ? '驳船位置' : field.label
+        label.textContent = field.kind === 'solve' ? bi('驳船位置', 'Drone Ship Position') : field.label
         const value = el('dd')
         value.textContent = field.display
         rows.append(label, value)
       }
       summaryBody.append(title, rows)
     }
+  }
+  summaryButton.addEventListener('click', () => {
+    if (!summaryModel || summaryDialog.open) return
+    dismissTools()
+    renderSummary()
     if (typeof summaryDialog.showModal === 'function') summaryDialog.showModal()
     else { summaryDialog.setAttribute('open', ''); closeSummary.focus() }
   })
@@ -276,11 +280,11 @@ export function createUi(
   const arcButton = el('button', 'ui-button')
   const drawerButton = el('button', 'ui-button')
   for (const [button, label, key, module] of [
-    [arcButton, '事件轴', 'S', 'eventArc'],
-    [drawerButton, '抽屉', 'E', 'drawer'],
+    [arcButton, ['事件轴(S)', 'Timeline(S)'], 'S', 'eventArc'],
+    [drawerButton, ['抽屉(E)', 'Drawer(E)'], 'E', 'drawer'],
   ] as const) {
     button.type = 'button'
-    button.textContent = `${label}(${key})`
+    bindLocale(button, label)
     button.setAttribute('aria-keyshortcuts', key)
     button.addEventListener('click', () => {
       if (module === 'eventArc') dismissTools()
@@ -292,7 +296,7 @@ export function createUi(
 
   const monteCarloButton = el('button', 'ui-button')
   monteCarloButton.type = 'button'
-  monteCarloButton.textContent = '打靶'
+  bindLocale(monteCarloButton, ['打靶', 'Monte Carlo'])
   function openMonteCarlo(): void {
     hud.setVisible('drawer', true)
     drawerPanel.openMonteCarlo()
@@ -305,9 +309,8 @@ export function createUi(
 
   const exportOptions = el('div', 'ui-top__export-options')
   for (const { kind, label } of EXPORT_DEFS) {
-    const button = el('button', 'ui-button')
+    const button = el('button', 'ui-button', label)
     button.type = 'button'
-    button.textContent = label
     button.addEventListener('click', () => {
       dismissTools()
       callbacks.onExportRun(kind)
@@ -318,7 +321,7 @@ export function createUi(
 
   const hud = createHudVisibility(window.innerWidth > 900, renderHud)
   const help = createHelpModal()
-  actions.append(hud.menu, help.createTrigger('?', 'ui-button ui-top__help'))
+  actions.append(hud.menu, createLanguageToggle(), help.createTrigger('?', 'ui-button ui-top__help'))
   root.append(hud.hint, help.element)
 
   const countdown = el('div', 'ui-countdown')
@@ -328,7 +331,7 @@ export function createUi(
   const countdownStage = el('span', 'ui-countdown__stage')
   const skip = el('button', 'ui-button ui-countdown__skip')
   skip.type = 'button'
-  skip.textContent = '跳过倒计时'
+  bindLocale(skip, ['跳过倒计时', 'Skip Countdown'])
   skip.addEventListener('click', () => {
     callbacks.onSkipCountdown?.()
     countdown.toggleAttribute('inert', true)
@@ -351,7 +354,7 @@ export function createUi(
   function setLeftCollapsed(collapsed: boolean): void {
     overlayLeft.dataset.collapsed = String(collapsed)
     leftToggle.setAttribute('aria-expanded', String(!collapsed))
-    leftToggle.textContent = collapsed ? '制导遥测 ▸' : '制导遥测 ▾'
+    bindLocale(leftToggle, collapsed ? ['制导遥测 ▸', 'Guidance ▸'] : ['制导遥测 ▾', 'Guidance ▾'])
     readouts.leftElement.hidden = collapsed
   }
   leftToggle.addEventListener('click', () => setLeftCollapsed(!readouts.leftElement.hidden))
@@ -375,6 +378,7 @@ export function createUi(
   const menus = [hud.menu, toolsMenu, controlBar.menu, cameraBar.menu]
   function closeOutsideMenus(event: MouseEvent): void {
     if (!(event.target instanceof Node)) return
+    if (event.target instanceof Element && event.target.closest('.ui-lang-toggle')) return
     for (const menu of menus) {
       if (menu.open && !menu.contains(event.target)) menu.open = false
     }
@@ -486,7 +490,7 @@ export function createUi(
 
   const home = homeOptions && createHomeLobby({
     ...homeOptions,
-    guideButton: help.createTrigger('操作指南 ?', 'lobby-preview__button'),
+    guideButton: help.createTrigger(['操作指南 ?', 'Guide ?'], 'lobby-preview__button'),
     callbacks: {
       ...homeOptions.callbacks,
       onNightModeChange,
@@ -639,7 +643,9 @@ export function createUi(
 
   function update(snapshot: UiSnapshot): void {
     if (view === 'HOME') return
-    const toast = snapshot.alarmToast ?? ''
+    lastSnapshot = snapshot
+    const message = snapshot.alarmToast ?? ''
+    const toast = typeof message === 'string' ? message : bi(...message)
     if (alarmToast.textContent !== toast) alarmToast.textContent = toast
     const countingDown = (snapshot.countdownRemainingS ?? 0) > 0
     const remaining = snapshot.countdownRemainingS
@@ -649,8 +655,9 @@ export function createUi(
     if (remaining !== undefined) {
       const time = `T-00:${String(Math.ceil(remaining)).padStart(2, '0')}`
       const stage = snapshot.config.vehicle === 'STARSHIP'
-        ? remaining === 0 ? '开始再入' : '再入界面接入'
-        : remaining === 0 ? '释放起飞' : remaining > 3 ? '压紧臂锁定' : '主发动机点火建压'
+        ? remaining === 0 ? bi('开始再入', 'Entry Start') : bi('再入界面接入', 'Entry Interface')
+        : remaining === 0 ? bi('释放起飞', 'Release for Liftoff') : remaining > 3
+          ? bi('压紧臂锁定', 'Hold-down Arms Locked') : bi('主发动机点火建压', 'Main Engine Ignition & Pressure Rise')
       if (countdownClock.textContent !== time) countdownClock.textContent = time
       if (countdownStage.textContent !== stage) countdownStage.textContent = stage
     }
@@ -692,6 +699,7 @@ export function createUi(
   }
 
   function dispose(): void {
+    unsubscribeLocale()
     document.removeEventListener('click', closeOutsideMenus)
     window.removeEventListener('keydown', onHelpKeyDown, true)
     window.removeEventListener('keydown', onKeyDown)
@@ -707,17 +715,33 @@ export function createUi(
     container.innerHTML = ''
   }
 
-  function applyConfig(config: SimConfig, model?: HomeLobbyModel): void {
-    const module = homeOptions?.vehicles.find(vehicle => vehicle.vehicle === config.vehicle)
-    const profile = module?.profiles.find(profile => profile.id === model?.mission)
-    taskName.textContent = module && profile ? `${module.code.toUpperCase()} · ${profile.label}` : TASK_NAMES[config.vehicle]
+  function renderTaskName(): void {
+    const module = homeOptions?.vehicles.find(vehicle => vehicle.vehicle === currentConfig.vehicle)
+    const profile = module?.profiles.find(profile => profile.id === summaryModel?.mission)
+    taskName.textContent = module && profile ? `${module.code.toUpperCase()} · ${profile.label}` : TASK_NAMES[currentConfig.vehicle]
     taskName.title = taskName.textContent
-    drawerPanel.applyConfig(config)
+  }
+
+  function applyConfig(config: SimConfig, model?: HomeLobbyModel): void {
+    currentConfig = config
     if (model) { summaryModel = model; home?.update(model) }
+    renderTaskName()
+    drawerPanel.applyConfig(config)
   }
 
   applyConfig(initialConfig, summaryModel)
   setView(view, false)
+  const unsubscribeLocale = onLocaleChange(() => {
+    refreshLocalized(root)
+    home?.refreshLocale()
+    help.refreshLocale()
+    hud.refreshLocale()
+    cameraBar.setMode(cameraMode)
+    renderTaskName()
+    if (summaryDialog.open) renderSummary()
+    drawerPanel.refreshLocale()
+    if (lastSnapshot) update(lastSnapshot)
+  })
 
   return {
     viewportElement,

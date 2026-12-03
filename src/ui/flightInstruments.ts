@@ -2,6 +2,7 @@ import { clamp, RAD } from '@/core/math'
 import type { ActuatorState, DerivedState, VehicleId } from '@/types'
 import { vehicleSpec } from '@/vehicle/spec'
 import { formatNumber } from './panels'
+import { bindLocale } from './localizedDom'
 import './flightInstruments.css'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -16,7 +17,7 @@ export function createFlightInstruments() {
   const element = document.createElement('div')
   element.className = 'ui-broadcast-instruments'
   element.innerHTML = `
-    <div class="ui-broadcast-engine" role="group" aria-label="发动机点火">
+    <div class="ui-broadcast-engine" role="group">
       <svg viewBox="0 0 100 100" aria-hidden="true">
         <circle class="ui-broadcast-engine__bezel" cx="50" cy="50" r="46" />
         <circle class="ui-broadcast-engine__throttle" cx="50" cy="50" r="46" pathLength="100"
@@ -25,7 +26,7 @@ export function createFlightInstruments() {
       </svg>
       <span class="ui-broadcast-engine__count">—</span>
     </div>
-    <div class="ui-broadcast-attitude" role="group" aria-label="箭体俯仰角">
+    <div class="ui-broadcast-attitude" role="group">
       <svg viewBox="0 0 100 100" aria-hidden="true">
         <circle class="ui-broadcast-attitude__bezel" cx="50" cy="50" r="46" />
         <ellipse class="ui-broadcast-attitude__wire" cx="50" cy="50" rx="46" ry="13" />
@@ -42,6 +43,8 @@ export function createFlightInstruments() {
     </div>`
 
   const engine = element.querySelector('.ui-broadcast-engine')!
+  bindLocale(engine, ['发动机点火', 'Engine Firing'], 'aria-label')
+  bindLocale(element.querySelector('.ui-broadcast-attitude')!, ['箭体俯仰角', 'Vehicle Pitch'], 'aria-label')
   const layout = engine.querySelector('.ui-broadcast-engine__layout')!
   const throttleArc = engine.querySelector('.ui-broadcast-engine__throttle')!
   const count = engine.querySelector('.ui-broadcast-engine__count')!

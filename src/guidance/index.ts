@@ -8,6 +8,7 @@
  */
 
 import type { DerivedState, GuidanceCommand, GuidanceDebug, Phase, Quat, VehicleState } from '@/types'
+import type { BilingualText } from '@/i18n'
 import { EARTH } from '@/core/constants'
 import { Q, V } from '@/core/math'
 import { vehicleSpec } from '@/vehicle/spec'
@@ -30,7 +31,7 @@ export interface Guidance {
   flipAltitude?: () => number
 }
 
-function idleDebug(reason: string): GuidanceDebug {
+function idleDebug([reason, reasonEn]: BilingualText): GuidanceDebug {
   return {
     tGo: NaN,
     zem: NaN,
@@ -40,7 +41,7 @@ function idleDebug(reason: string): GuidanceDebug {
     impactPointError: NaN,
     saturated: [],
     iterations: 0,
-    reason,
+    reason, reasonEn,
   }
 }
 
@@ -78,25 +79,29 @@ function coastCommand(state: VehicleState, derived: DerivedState, ctx: GuidanceC
   )
 
   if (vEntry === null || V.length(vEntry) < 1e-3) {
-    return idleCommand(state.phase, state, '惯性滑行，再入交接点不可预报，暂按当前速度反向保持')
+    return idleCommand(state.phase, state, ['惯性滑行，再入交接点不可预报，暂按当前速度反向保持',
+      'Coasting retrograde based on current velocity because the entry handoff cannot be predicted'])
   }
 
   const thrustDirEnu = V.negate(V.normalize(vEntry))
+  const entrySpeed = V.length(vEntry).toFixed(0)
+  const pointingError = ((V.angleBetween(Q.rotate(state.q, V.create(1, 0, 0)),
+    ctx.frames.enuVectorToEci(thrustDirEnu, ctx.targetSite, state.t)) * 180) / Math.PI).toFixed(0)
   return {
     phase: state.phase,
     aCmd: V.zero(),
     qCmd: attitudeFromEnuThrustDirection(thrustDirEnu, ctx.targetSite, state.t, ctx.frames),
     engineCount: 0,
     throttle: 0,
-    debug: idleDebug(
-      `惯性滑行，提前摆到再入姿态（交接点速度 ${V.length(vEntry).toFixed(0)}m/s，` +
-        `当前姿态误差 ${((V.angleBetween(Q.rotate(state.q, V.create(1, 0, 0)), ctx.frames.enuVectorToEci(thrustDirEnu, ctx.targetSite, state.t)) * 180) / Math.PI).toFixed(0)}°）`,
-    ),
+    debug: idleDebug([
+      `惯性滑行，提前摆到再入姿态（交接点速度 ${entrySpeed}m/s，当前姿态误差 ${pointingError}°）`,
+      `Coasting and pointing for entry (handoff speed ${entrySpeed} m/s, current attitude error ${pointingError}°)`,
+    ]),
   }
 }
 
 /** 无发动机指令、只维持姿态的过渡阶段共用输出。 */
-function idleCommand(phase: Phase, state: VehicleState, reason: string): GuidanceCommand {
+function idleCommand(phase: Phase, state: VehicleState, reason: BilingualText): GuidanceCommand {
   return {
     phase,
     aCmd: V.zero(),
@@ -129,7 +134,10 @@ function flipCommand(state: VehicleState, engineCount: number, throttleMin: numb
     qCmd: retrogradeAttitude(state),
     engineCount,
     throttle: throttleMin,
-    debug: idleDebug(`翻转机动：${engineCount} 台机低节流点火，TVC 提供翻转力矩，箭底转向速度矢量`),
+    debug: idleDebug([
+      `翻转机动：${engineCount} 台机低节流点火，TVC 提供翻转力矩，箭底转向速度矢量`,
+      `Flip maneuver: ${engineCount} engines at low throttle. TVC rotates the base toward the velocity vector`,
+    ]),
   }
 }
 
@@ -141,7 +149,7 @@ function flipCommand(state: VehicleState, engineCount: number, throttleMin: numb
  * 里点火推离，助推器必须保持顺向直到上面级离开。留着中心 3 台是为了 TVC 有力矩
  * 守住姿态，也是真实超重的做法。
  */
-function hotStagingCommand(state: VehicleState, engineCount: number, throttleMin: number, reason: string): GuidanceCommand {
+function hotStagingCommand(state: VehicleState, engineCount: number, throttleMin: number, reason: BilingualText): GuidanceCommand {
   const transportVelocity = V.cross(V.create(0, 0, EARTH.rotationRate), state.r)
   const vAir = V.sub(state.v, transportVelocity)
   const prograde = V.length(vAir) > 1e-3 ? V.normalize(vAir) : V.normalize(state.r)
@@ -177,7 +185,8 @@ export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidanc
       }
       return state.phase === 'HYPERSONIC_ENTRY' ? (closedEntry?.compute(state, derived) ?? computeOpenEntry(state, derived))
         : state.phase === 'LANDING_FLIP' || state.phase === 'LANDING_BURN' ? landingFlip!.compute(state, derived)
-        : { phase: state.phase, qCmd: state.q, aCmd: V.zero(), engineCount: 0, throttle: 0, debug: idleDebug('飞船已结束动力下降') }
+        : { phase: state.phase, qCmd: state.q, aCmd: V.zero(), engineCount: 0, throttle: 0,
+          debug: idleDebug(['飞船已结束动力下降', 'Starship has finished powered descent']) }
     }
     switch (state.phase) {
       case 'LIFTOFF':
@@ -187,7 +196,7 @@ export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidanc
 
       case 'BOOSTBACK':
         return ctx.config.recoveryMode === 'ASDS'
-          ? idleCommand(state.phase, state, 'ASDS 剖面跳过返场燃烧')
+          ? idleCommand(state.phase, state, ['ASDS 剖面跳过返场燃烧', 'ASDS profile skips the boostback burn'])
           : boostback.compute(state, derived)
 
       case 'ENTRY_BURN':
@@ -204,18 +213,24 @@ export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidanc
       case 'BELLY_FLOP':
       case 'LANDING_FLIP':
       case 'PRELAUNCH':
-        return idleCommand(state.phase, state, '待发射，箭体锁定竖直')
+        return idleCommand(state.phase, state, ['待发射，箭体锁定竖直', 'Launch standby, vehicle held upright'])
 
       case 'MECO':
         return hotStaging
-          ? hotStagingCommand(state, spec.engineUsage.flip, ctx.config.throttleMin, '主关机：外环与中环关机，中心台保持节流下限守住顺向姿态')
-          : idleCommand(state.phase, state, '一级关机，等待级间分离')
+          ? hotStagingCommand(state, spec.engineUsage.flip, ctx.config.throttleMin, [
+            '主关机：外环与中环关机，中心台保持节流下限守住顺向姿态',
+            'Main engine cutoff: outer and middle rings shut down. Center engines hold prograde at minimum throttle',
+          ])
+          : idleCommand(state.phase, state, ['一级关机，等待级间分离', 'Booster engines off, awaiting stage separation'])
 
       case 'HOT_STAGING':
-        return hotStagingCommand(state, spec.engineUsage.flip, ctx.config.throttleMin, '热分离：飞船在箭体相连时点火推离，助推器保持顺向')
+        return hotStagingCommand(state, spec.engineUsage.flip, ctx.config.throttleMin, [
+          '热分离：飞船在箭体相连时点火推离，助推器保持顺向',
+          'Hot staging: Starship ignites before separation while the booster holds prograde',
+        ])
 
       case 'SEPARATION':
-        return idleCommand(state.phase, state, '级间分离，栅格翼展开')
+        return idleCommand(state.phase, state, ['级间分离，栅格翼展开', 'Stages separated, grid fins deploying'])
 
       case 'FLIP':
         return flipCommand(state, spec.engineUsage.flip, ctx.config.throttleMin)
@@ -224,22 +239,22 @@ export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidanc
         return coastCommand(state, derived, ctx)
 
       case 'TOUCHDOWN':
-        return idleCommand(state.phase, state, '已触地')
+        return idleCommand(state.phase, state, ['已触地', 'Touchdown'])
 
       case 'CATCH':
         // 箭体姿态由夹臂约束，在惯性系中随塔架一起自转。
         return {
-          ...idleCommand(state.phase, state, '夹臂已锁止，关机并完成液压缓冲'),
+          ...idleCommand(state.phase, state, ['夹臂已锁止，关机并完成液压缓冲', 'Catch arms locked, engines off, hydraulic damping complete']),
           qCmd: state.q,
           omegaCmdEci: V.create(0, 0, EARTH.rotationRate),
         }
 
       case 'FAILED':
-        return idleCommand(state.phase, state, '飞行失败')
+        return idleCommand(state.phase, state, ['飞行失败', 'Flight failed'])
 
       default: {
         const exhaustive: never = state.phase
-        return idleCommand(exhaustive, state, '未知阶段')
+        return idleCommand(exhaustive, state, ['未知阶段', 'Unknown phase'])
       }
     }
   }

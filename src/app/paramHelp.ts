@@ -1,3 +1,5 @@
+import { getLocale } from '@/i18n'
+
 export interface ParameterHelp {
   title: string
   summary: string
@@ -185,3 +187,185 @@ export const PARAM_HELP = {
 } satisfies Record<string, ParameterHelp>
 
 export type ParameterId = keyof typeof PARAM_HELP
+
+const PARAM_HELP_EN = {
+  recoveryMode: {
+    title: 'Recovery Mode',
+    summary: 'Sets the recovery target and the terminal guidance sequence. Switching profiles loads the configuration for that mission.',
+    effectUp: 'ASDS lands downrange on a drone ship and avoids a long boostback burn. Place the ship along the predicted trajectory.',
+    effectDown: 'RTLS uses a boostback burn to return to LZ-1. A soft landing depends on position, speed, and tilt at touchdown.',
+    nominal: 'Falcon 9 defaults to RTLS. Super Heavy and Starship use the catch tower at Starbase.',
+  },
+  landingEngineCount: {
+    title: 'Landing Engine Count',
+    summary: 'Selects the engines used for the Falcon 9 landing burn. Three-engine burns switch to the center engine for the final approach.',
+    effectUp: 'Three engines can shorten the braking window. Switch timing and minimum total thrust affect terminal control margin.',
+    effectDown: 'One engine has a lower thrust floor and typically needs to begin braking higher up.',
+    nominal: 'Falcon 9 defaults to the center engine only.',
+  },
+  launchAzimuth: {
+    title: 'Launch Azimuth',
+    summary: 'The initial flight heading, measured clockwise from true north. The pitch kick steers the vehicle toward this heading.',
+    effectUp: 'Rotates the ascent trajectory clockwise and changes the predicted separation location and downrange recovery area.',
+    effectDown: 'Rotates the ascent trajectory counterclockwise and changes the crossrange correction needed to return.',
+    nominal: 'Falcon 9 uses 90° (east). Super Heavy uses 97° (slightly south of east).',
+  },
+  payloadMass: {
+    title: 'Payload Mass',
+    summary: 'Mass carried by the booster during ascent and released with the upper stage at separation.',
+    effectUp: 'Lowers ascent thrust-to-weight ratio and reduces the speed gained for the same propellant, which may tighten recovery margins.',
+    effectDown: 'Increases acceleration at the same thrust and can change the time and downrange position at separation.',
+    nominal: 'Starts at the nominal value for the mission. Restore Defaults reloads it.',
+  },
+  dryMass: {
+    title: 'Dry Mass',
+    summary: 'Mass of the recovered vehicle without main propellant. It determines motion, thrust-to-weight ratio, and rotational inertia.',
+    effectUp: 'Reduces braking at the same thrust. The burn may start earlier and use more landing propellant.',
+    effectDown: 'Increases acceleration at the same thrust and raises the thrust-to-weight ratio at minimum throttle.',
+    nominal: 'Falcon 9 booster 25.6 t, Super Heavy 250 t, Starship 120 t.',
+  },
+  initialPropellantMass: {
+    title: 'Landing Propellant',
+    summary: 'Landing propellant carried by Starship at entry interface. Engine operation consumes it during the run.',
+    effectUp: 'Leaves more margin for the flip, braking, and terminal corrections while increasing initial mass and shifting the center of mass.',
+    effectDown: 'Lowers entry mass. The terminal burn or hover may end early if propellant runs out.',
+    nominal: 'Entry missions default to 20 t, with a range of 0–20 t.',
+  },
+  entryAltitude: {
+    title: 'EI Altitude',
+    summary: 'Initial altitude above sea level at entry interface. Together with speed and flight path angle, it sets the entry starting point.',
+    effectUp: 'Starts higher in thinner air and usually lengthens the path to significant deceleration.',
+    effectDown: 'Starts aerodynamic braking and heating earlier and may shorten the time available to establish the entry attitude.',
+    nominal: 'Preset entry altitude is 120 km.',
+  },
+  entrySpeed: {
+    title: 'EI Inertial Speed',
+    summary: 'Initial speed in the Earth-centered inertial frame. Air-relative speed also accounts for Earth rotation and wind.',
+    effectUp: 'Raises initial kinetic energy and usually increases heat load and braking distance.',
+    effectDown: 'Lowers kinetic energy and can shorten braking distance. Handoff may occur uprange of the target.',
+    nominal: 'Preset inertial speed is 7,800 m/s.',
+  },
+  entryFlightPathAngle: {
+    title: 'EI Flight Path Angle',
+    summary: 'Angle between the initial velocity vector and the local horizontal. Negative values indicate descent.',
+    effectUp: 'Moving toward zero makes entry shallower and usually extends range. A very shallow entry can exit the dense atmosphere.',
+    effectDown: 'More negative angles make descent steeper, usually shortening the range and raising peak loads.',
+    nominal: 'The preset is −1°. Recompute EI can realign the handoff point.',
+  },
+  entryHeading: {
+    title: 'EI Heading',
+    summary: 'Azimuth of the horizontal component of initial velocity, measured clockwise from true north.',
+    effectUp: 'Rotates the initial track clockwise and changes its crossrange offset from Starbase at handoff.',
+    effectDown: 'Rotates the initial track counterclockwise and changes the lateral maneuvering required during entry.',
+    nominal: 'Preset heading is 90° (east).',
+  },
+  atmosphereDensityScale: {
+    title: 'Atmospheric Density Offset',
+    summary: 'Scales atmospheric density and pressure together to test how entry guidance responds to changing conditions.',
+    effectUp: 'Denser air generally increases dynamic pressure, drag, deceleration, and heating at the same speed.',
+    effectDown: 'Thinner air typically delays braking and can shift the handoff point downrange.',
+    nominal: 'The default offset is 0% (scale 1.00). Range is −10% to +10%.',
+  },
+  throttleMin: {
+    title: 'Minimum Throttle',
+    summary: 'The lowest throttle setting allowed for each running engine.',
+    effectUp: 'Raises minimum thrust, making it more likely that guidance requests less thrust than the engine can provide near the ground.',
+    effectDown: 'Allows gentler terminal braking. The outcome also depends on ignition timing and available thrust.',
+    nominal: 'All missions default to 40%.',
+  },
+  thrustScale: {
+    title: 'Thrust Scale',
+    summary: 'Dimensionless multiplier on nominal engine thrust for comparing variations in engine performance.',
+    effectUp: 'Produces more thrust at the same throttle, changing separation conditions and landing burn margin.',
+    effectDown: 'Produces less thrust at the same throttle and may require a longer burn near full throttle.',
+    nominal: 'The default is 1.00. A value of 0.95 is 5% below nominal.',
+  },
+  windSpeed: {
+    title: 'Surface Wind Speed',
+    summary: 'Reference surface speed for the wind profile. When enabled, wind varies with altitude and changes the relative airflow.',
+    effectUp: 'Usually increases lateral drift and attitude disturbances, using more of the margin for terminal corrections.',
+    effectDown: 'Reduces wind drift and brings the trajectory closer to the no-wind baseline.',
+    nominal: 'Defaults to 0 m/s and applies when wind is enabled.',
+  },
+  windEnabled: {
+    title: 'Enable Wind Disturbance',
+    summary: 'Toggles the physical wind and the wind profile used by guidance so you can compare wind and no-wind recoveries.',
+    effectUp: 'Generates an altitude-dependent wind disturbance from the reference surface wind speed.',
+    effectDown: 'Sets both the physical wind and the wind used by guidance to zero.',
+    nominal: 'Disabled on nominal missions.',
+  },
+  windEstimateScale: {
+    title: 'Guidance Wind Estimate Scale',
+    summary: 'Ratio of the predicted wind speed to the actual wind, used to simulate prelaunch wind-estimate errors.',
+    effectUp: 'Above 1, guidance overestimates the wind and may overcorrect crossrange.',
+    effectDown: 'Below 1, guidance underestimates the wind. At 0, it predicts still air while the vehicle still experiences the actual wind.',
+    nominal: 'At the default of 1.00, the guidance wind profile matches the physical wind.',
+  },
+  j2Enabled: {
+    title: 'Enable J2 Perturbation',
+    summary: 'Adds the second zonal gravity term caused by Earth’s equatorial bulge.',
+    effectUp: 'Adjusts the direction and magnitude of gravity with latitude. The effect accumulates over long trajectories.',
+    effectDown: 'Uses central gravity for comparison against the baseline trajectory.',
+    nominal: 'Disabled on nominal missions.',
+  },
+  catchSwitchSpeed: {
+    title: 'Catch Burn Step-down Speed',
+    summary: 'Speed at which the catch landing burn steps down from its high engine count to its low engine count.',
+    effectUp: 'Steps down earlier during braking, allowing more time for smooth low-thrust guidance and less time at high thrust.',
+    effectDown: 'Keeps the higher engine count longer and can leave less time for precise lateral translation and capture.',
+    nominal: 'Defaults to 60 m/s. Super Heavy steps down from 13 to 3 engines and Starship from 3 to 1.',
+  },
+  catchDivertOffset: {
+    title: 'Catch Divert Offset',
+    summary: 'Initially targets a point away from the tower, then diverts laterally between the arms on final approach.',
+    effectUp: 'Keeps the early trajectory farther from the tower and requires a longer terminal divert.',
+    effectDown: 'Shortens the approach toward the tower. Setting 0 m disables this divert.',
+    nominal: 'Tower catch missions default to 25 m.',
+  },
+  pitchKickAngle: {
+    title: 'Pitch Kick Offset',
+    summary: 'Commands an early tilt away from vertical to set the velocity direction before the gravity turn.',
+    effectUp: 'Builds horizontal speed faster and flattens ascent, which may lower the separation altitude.',
+    effectDown: 'Keeps the vehicle closer to vertical. The gravity turn may begin at the timeout if its trigger angle is never reached.',
+    nominal: 'Falcon 9 uses 10° and Super Heavy uses 18°.',
+  },
+  gravityTurnTrigger: {
+    title: 'Gravity Turn Trigger Angle',
+    summary: 'Angle from local vertical of the ground-relative velocity at which the pitch kick transitions to the gravity turn.',
+    effectUp: 'Extends the pitch kick. If the trigger angle is unreachable, the transition waits for the timeout.',
+    effectDown: 'Starts the gravity turn earlier and changes altitude and velocity direction at separation.',
+    nominal: 'Falcon 9 and Super Heavy both use 10°.',
+  },
+  attitudeKp: {
+    title: 'Attitude Proportional Gain Kp',
+    summary: 'Default attitude control gain on angle error. Phases with specific scheduled gains keep their own values.',
+    effectUp: 'Commands more corrective torque for the same error. It can converge faster with more overshoot or saturation.',
+    effectDown: 'Softens corrections and can increase tracking lag or reduce disturbance rejection.',
+    nominal: 'The default gain is 3.0.',
+  },
+  attitudeKd: {
+    title: 'Attitude Derivative Gain Kd',
+    summary: 'Default attitude damping gain on angular velocity. Phase-specific scheduled values take precedence.',
+    effectUp: 'Damps angular rates and oscillation more strongly. Too much damping can slow turns.',
+    effectDown: 'Reduces damping and frees the vehicle to turn, increasing the risk of overshoot and oscillation.',
+    nominal: 'The default gain is 4.0.',
+  },
+  solveDroneShipSite: {
+    title: 'Drone Ship Placement',
+    summary: 'Moves the drone ship along the current ASDS trajectory to bring predicted touchdown close to the deck. Returns the best coordinates and residual.',
+    effectUp: 'Changes that extend range push the best location farther offshore. Azimuth and wind also affect crossrange.',
+    effectDown: 'When range decreases, recomputing usually moves the target closer to the launch site.',
+    nominal: 'The default configuration includes a preset solution. Recompute after changing mass, thrust, or the environment.',
+  },
+  solveEntryInterface: {
+    title: 'Offline EI Solver',
+    summary: 'Searches Starship entry conditions for a Mach 3 handoff near 30 km whose ground projection is close to the target.',
+    effectUp: 'A larger residual leaves more crossrange and downrange correction to the closed-loop guidance after handoff.',
+    effectDown: 'A smaller residual brings handoff closer to the target. Braking and capture still follow.',
+    nominal: 'The handoff projection tolerance is 50 km. The default mission uses a precomputed EI.',
+  },
+} satisfies Record<ParameterId, ParameterHelp>
+
+export function parameterHelp(id: ParameterId): ParameterHelp {
+  return (getLocale() === 'en' ? PARAM_HELP_EN : PARAM_HELP)[id]
+}

@@ -172,6 +172,9 @@ export function createClosedEntry(ctx: GuidanceContext, sharedCache?: EntryAeroC
     applied += clamp(bank - applied, -ENTRY_BANK_RATE * dt, ENTRY_BANK_RATE * dt)
     appliedAoa += clamp(targetAoa - appliedAoa, -ENTRY_AOA_RATE * dt, ENTRY_AOA_RATE * dt)
     const command = computeOpenEntry(state, derived, applied, appliedAoa)
+    const bankDegrees = (applied / DEG).toFixed(1)
+    const aoaDegrees = Math.abs(appliedAoa) > .05 * DEG ? (appliedAoa / DEG).toFixed(1) : ''
+    const errorMeters = error.toFixed(0)
     return {
       ...command,
       debug: {
@@ -181,7 +184,8 @@ export function createClosedEntry(ctx: GuidanceContext, sharedCache?: EntryAeroC
         saturated: reachable ? [] : ['entry_range_short'],
         impactPointError: error,
         iterations,
-        reason: `再入预测校正：倾侧 ${(applied / DEG).toFixed(1)}°${Math.abs(appliedAoa) > .05 * DEG ? `，攻角偏置 ${(appliedAoa / DEG).toFixed(1)}°` : ''}，预测翻转入口误差 ${error.toFixed(0)}m`,
+        reason: `再入预测校正：倾侧 ${bankDegrees}°${aoaDegrees ? `，攻角偏置 ${aoaDegrees}°` : ''}，预测翻转入口误差 ${errorMeters}m`,
+        reasonEn: `Entry prediction correction: bank ${bankDegrees}°${aoaDegrees ? `, angle-of-attack offset ${aoaDegrees}°` : ''}, predicted flip entry error ${errorMeters} m`,
       },
     }
   }

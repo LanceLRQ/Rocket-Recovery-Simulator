@@ -1,10 +1,13 @@
+import { bi } from '@/i18n'
+import { bindLocale, el } from './localizedDom'
+
 export const HUD_MODULES = [
-  ['topBar', '顶栏', 'T'],
-  ['leftTelemetry', '左侧制导浮层', 'G'],
-  ['bottomControls', '底部控制', 'B'],
-  ['eventArc', '底部转播带', 'S'],
-  ['drawer', '右侧工程抽屉', 'E'],
-  ['backdrop', '网格与扫描线', null],
+  ['topBar', ['顶栏', 'Top Bar'], 'T'],
+  ['leftTelemetry', ['左侧制导浮层', 'Guidance Overlay'], 'G'],
+  ['bottomControls', ['底部控制', 'Flight Controls'], 'B'],
+  ['eventArc', ['底部转播带', 'Flight Instruments'], 'S'],
+  ['drawer', ['右侧工程抽屉', 'Engineering Drawer'], 'E'],
+  ['backdrop', ['网格与扫描线', 'Grid and Scanlines'], null],
 ] as const
 
 type HudModule = typeof HUD_MODULES[number][0]
@@ -21,7 +24,7 @@ export function createHudVisibility(drawerOpen: boolean, onChange: () => void) {
   const cleanButton = document.createElement('button')
   cleanButton.type = 'button'
   cleanButton.className = 'ui-button'
-  cleanButton.textContent = '一键纯净画面(H)'
+  bindLocale(cleanButton, ['一键纯净画面(H)', 'Clean View(H)'])
   cleanButton.setAttribute('aria-keyshortcuts', 'H')
   cleanButton.addEventListener('click', toggleClean)
   options.append(cleanButton)
@@ -36,7 +39,8 @@ export function createHudVisibility(drawerOpen: boolean, onChange: () => void) {
     check.checked = module !== 'drawer' || drawerOpen
     if (key) check.setAttribute('aria-keyshortcuts', key)
     check.addEventListener('change', onChange)
-    row.append(check, key ? `${label}(${key})` : label)
+    const [zh, en] = label
+    row.append(check, el('span', undefined, key ? [`${zh}(${key})`, `${en}(${key})`] : label))
     options.append(row)
     checks.set(module, check)
   }
@@ -47,6 +51,10 @@ export function createHudVisibility(drawerOpen: boolean, onChange: () => void) {
   let hintTimer: number | undefined
   // 录屏只覆盖实际可见性，各复选框始终保留用户的选择。
   let clean = false
+
+  function refreshLocale(): void {
+    hint.textContent = clean ? bi('纯净画面 · 按 H 恢复 HUD', 'Clean View · Press H to restore HUD') : ''
+  }
 
   function isVisible(module: HudModule): boolean {
     return !clean && checks.get(module)!.checked
@@ -62,7 +70,7 @@ export function createHudVisibility(drawerOpen: boolean, onChange: () => void) {
   function setClean(next: boolean): void {
     clean = next
     window.clearTimeout(hintTimer)
-    hint.textContent = clean ? '纯净画面 · 按 H 恢复 HUD' : ''
+    refreshLocale()
     hint.dataset.visible = String(clean)
     if (clean) {
       hintTimer = window.setTimeout(() => { hint.dataset.visible = 'false' }, 2200)
@@ -87,7 +95,7 @@ export function createHudVisibility(drawerOpen: boolean, onChange: () => void) {
   }
 
   return {
-    menu, trigger, hint, get clean() { return clean }, isVisible, setVisible, setClean, handleShortcut,
+    menu, trigger, hint, get clean() { return clean }, isVisible, setVisible, setClean, handleShortcut, refreshLocale,
     dispose() { window.clearTimeout(hintTimer) },
   }
 }

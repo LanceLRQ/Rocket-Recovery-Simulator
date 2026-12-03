@@ -312,11 +312,9 @@ export function createEntryGuidance(ctx: GuidanceContext): EntryGuidance {
     if (solved.peakDynamicPressure > PEAK_Q_LIMIT) saturated.push('dynamic_pressure_limit')
 
     const vTarget = targetVelocity(ctx.config.recoveryMode)
-    const reason = burning
-      ? `再入减速燃烧 ${solved.tBurn.toFixed(1)}s（目标 40km 处速度 ${vTarget}m/s），预测峰值动压 ${(
-          solved.peakDynamicPressure / 1000
-        ).toFixed(1)}kPa${saturated.length > 0 ? `（${saturated.join('/')}）` : ''}`
-      : `当前速度已满足 40km 处限速要求，无需点火`
+    const burn = solved.tBurn.toFixed(1)
+    const peakPressure = (solved.peakDynamicPressure / 1000).toFixed(1)
+    const saturation = saturated.join('/')
 
     const debug: GuidanceDebug = {
       tGo: NaN,
@@ -327,7 +325,12 @@ export function createEntryGuidance(ctx: GuidanceContext): EntryGuidance {
       impactPointError: NaN,
       saturated,
       iterations: solved.iterations,
-      reason,
+      reason: burning
+        ? `再入减速燃烧 ${burn}s（目标 40km 处速度 ${vTarget}m/s），预测峰值动压 ${peakPressure}kPa${saturation ? `（${saturation}）` : ''}`
+        : '当前速度已满足 40km 处限速要求，无需点火',
+      reasonEn: burning
+        ? `Entry burn ${burn} s (target ${vTarget} m/s at 40 km), predicted peak dynamic pressure ${peakPressure} kPa${saturation ? ` (${saturation})` : ''}`
+        : 'Speed is already within the 40 km limit, so no burn is needed',
     }
 
     return {

@@ -1296,7 +1296,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     if (cutOff || shouldCutOff(altitude, vertical.verticalSpeed, gravityMag, floorMargin)) {
       cutOff = true
       const ballistic = ballisticTouchdownSpeed(altitude, vertical.verticalSpeed, gravityMag)
-      const reason = `触地关机：最低油门也会在空中停住，自由落体触地速度 ${ballistic.toFixed(2)} m/s`
+      const touchdownSpeed = ballistic.toFixed(2)
       return {
         phase: state.phase,
         aCmd: V.zero(),
@@ -1314,7 +1314,8 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
           impactPointError: NaN,
           saturated: ['engine_cutoff'],
           iterations: 0,
-          reason,
+          reason: `触地关机：最低油门也会在空中停住，自由落体触地速度 ${touchdownSpeed} m/s`,
+          reasonEn: `Touchdown cutoff: even minimum throttle would arrest descent above ground. Ballistic touchdown speed ${touchdownSpeed} m/s`,
         },
       }
     }
@@ -1449,7 +1450,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     // 不能混用：装配层的点火判据与 aeroDescent 报出的裕度必须是同一条曲线。
     const criterionMargin = ignitionMargin(derived)
 
-    const reason = buildReason({
+    const reasons = buildReason({
       terminalMode,
       altitude,
       tGo: tGoOut,
@@ -1473,7 +1474,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       impactPointError: NaN,
       saturated,
       iterations: tGoIterations,
-      reason,
+      ...reasons,
     }
 
     return {
@@ -1501,25 +1502,37 @@ function buildReason(info: {
   throttle: number
   saturated: string[]
   ignitionMargin: number
-}): string {
-  const satText = info.saturated.length > 0 ? `饱和于 ${info.saturated.join('/')}` : '未饱和'
+}): Pick<GuidanceDebug, 'reason' | 'reasonEn'> {
+  const saturation = info.saturated.join('/')
+  const satText = saturation ? `饱和于 ${saturation}` : '未饱和'
+  const satTextEn = saturation ? `saturated at ${saturation}` : 'within limits'
   const throttlePct = (info.throttle * 100).toFixed(0)
   // 本函数只服务燃烧中的阶段（LANDING_BURN / LEG_DEPLOY），所以措辞是"减速余量"
   // 而不是"点火余量"，也不再提点火高度——点火早已发生，那个量在这里没有意义。
   // ignitionMargin 的口径不变（同 `predictTouchdownVelocity`）：负值表示照当前
   // 状态立即全推力烧下去仍有富余，正值表示已经来不及、会撞得太快。
-  const marginText = Number.isFinite(info.ignitionMargin)
-    ? info.ignitionMargin >= 0
-      ? `减速已不足，预测触地速度 +${info.ignitionMargin.toFixed(1)} m/s`
-      : `减速余量 ${info.ignitionMargin.toFixed(1)} m/s`
-    : '减速余量不可解（燃料耗尽或超时）'
+  const margin = Number.isFinite(info.ignitionMargin) ? info.ignitionMargin.toFixed(1) : undefined
+  const [marginText, marginTextEn] = margin === undefined
+    ? ['减速余量不可解（燃料耗尽或超时）', 'Burn margin unavailable (out of propellant or timed out)']
+    : info.ignitionMargin >= 0
+      ? [`减速已不足，预测触地速度 +${margin} m/s`, `Insufficient braking, predicted touchdown speed +${margin} m/s`]
+      : [`减速余量 ${margin} m/s`, `Burn margin ${margin} m/s`]
 
   if (info.terminalMode) {
-    return `高度 ${info.altitude.toFixed(1)}m，进入终端模式抑制横向机动，节流 ${throttlePct}%（${satText}），${marginText}`
+    const altitude = info.altitude.toFixed(1)
+    return {
+      reason: `高度 ${altitude}m，进入终端模式抑制横向机动，节流 ${throttlePct}%（${satText}），${marginText}`,
+      reasonEn: `Altitude ${altitude} m. Terminal guidance limits lateral motion, throttle ${throttlePct}% (${satTextEn}), ${marginTextEn}`,
+    }
   }
-  const convergenceNote =
-    Number.isFinite(info.ignitionMargin) && Math.abs(info.ignitionMargin) < 3
-      ? '收敛良好，保持当前推力剖面'
-      : '持续修正'
-  return `t_go=${info.tGo.toFixed(1)}s，ZEM=${info.zem.toFixed(1)}m，ZEV=${info.zev.toFixed(1)}m/s，节流 ${throttlePct}%（${satText}），${marginText} → ${convergenceNote}`
+  const converged = margin !== undefined && Math.abs(info.ignitionMargin) < 3
+  const tGo = info.tGo.toFixed(1)
+  const zem = info.zem.toFixed(1)
+  const zev = info.zev.toFixed(1)
+  return {
+    reason: `t_go=${tGo}s，ZEM=${zem}m，ZEV=${zev}m/s，节流 ${throttlePct}%（${satText}），${marginText} → ` +
+      (converged ? '收敛良好，保持当前推力剖面' : '持续修正'),
+    reasonEn: `t_go=${tGo} s, ZEM=${zem} m, ZEV=${zev} m/s, throttle ${throttlePct}% (${satTextEn}), ${marginTextEn} → ` +
+      (converged ? 'Converging well, holding current thrust profile' : 'Continuing corrections'),
+  }
 }

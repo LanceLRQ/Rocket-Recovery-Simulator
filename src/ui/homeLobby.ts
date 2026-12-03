@@ -1,5 +1,7 @@
+import { bi, type BilingualText } from '@/i18n'
 import type { RenderQuality } from '@/render'
 import type { MissionId, SimConfig, VehicleId } from '@/types'
+import { bindLocale, createLanguageToggle, el } from './localizedDom'
 import './homeLobby.css'
 
 interface HelpText {
@@ -17,7 +19,7 @@ export interface ViewPreferences {
 }
 
 export type LobbySolver = 'solveDroneShipSite' | 'solveEntryInterface'
-export interface SolveStatus { busy: boolean; message: string }
+export interface SolveStatus { busy: boolean; message: string | BilingualText }
 
 type LobbyField = { id: string; label: string; help: HelpText; display: string } & (
   | { kind: 'number' | 'range'; value: number; min?: number; max?: number; step: number; unit?: string;
@@ -64,14 +66,7 @@ export interface HomeLobbyOptions {
 
 let nextLobbyId = 0
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag)
-  if (className) node.className = className
-  if (text !== undefined) node.textContent = text
-  return node
-}
-
-function button(className: string, label: string, onClick: () => void): HTMLButtonElement {
+function button(className: string, label: string | BilingualText, onClick: () => void): HTMLButtonElement {
   const node = el('button', className, label)
   node.type = 'button'
   node.addEventListener('click', onClick)
@@ -81,7 +76,7 @@ function button(className: string, label: string, onClick: () => void): HTMLButt
 export function createHomeLobby({ model, vehicles, guideButton, callbacks }: HomeLobbyOptions) {
   const id = `lobby-${++nextLobbyId}`
   const element = el('section', 'home-lobby')
-  element.setAttribute('aria-label', '任务大厅')
+  bindLocale(element, ['任务大厅', 'Mission Lobby'], 'aria-label')
 
   const masthead = el('header', 'lobby-masthead')
   const title = el('h1', 'lobby-title')
@@ -89,24 +84,29 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
   const site = el('p', 'lobby-site')
   const preview = el('div', 'lobby-preview')
   preview.setAttribute('role', 'group')
-  preview.setAttribute('aria-label', '场景预览设置')
-  const light = button('lobby-preview__button', '白天', () => callbacks.onNightModeChange(light.getAttribute('aria-pressed') !== 'true'))
-  const shake = button('lobby-preview__button', '镜头微震', () => callbacks.onCameraShakeChange(shake.getAttribute('aria-pressed') !== 'true'))
-  light.setAttribute('aria-label', '夜间光照')
+  bindLocale(preview, ['场景预览设置', 'Scene Preview Settings'], 'aria-label')
+  const light = button('lobby-preview__button', bi('白天', 'Day'), () => callbacks.onNightModeChange(light.getAttribute('aria-pressed') !== 'true'))
+  const shake = button('lobby-preview__button', ['镜头微震', 'Camera Shake'], () => callbacks.onCameraShakeChange(shake.getAttribute('aria-pressed') !== 'true'))
+  bindLocale(light, ['夜间光照', 'Night Mode'], 'aria-label')
   const quality = el('select', 'lobby-preview__select')
-  quality.setAttribute('aria-label', '渲染画质')
-  quality.add(new Option('高画质', 'high'))
-  quality.add(new Option('流畅优先', 'balanced'))
+  bindLocale(quality, ['渲染画质', 'Quality'], 'aria-label')
+  const high = el('option', undefined, ['高画质', 'High Quality'])
+  high.value = 'high'
+  const balanced = el('option', undefined, ['流畅优先', 'Balanced'])
+  balanced.value = 'balanced'
+  quality.append(high, balanced)
   quality.addEventListener('change', () => callbacks.onRenderQualityChange(quality.value as RenderQuality))
   preview.append(light, quality, shake)
   const mastheadActions = el('div', 'lobby-masthead__actions')
   mastheadActions.append(preview)
   if (guideButton) mastheadActions.append(guideButton)
-  masthead.append(title, el('p', 'lobby-subtitle', '火箭回收三维仿真系统'), site, mastheadActions)
+  const languageToggle = createLanguageToggle()
+  mastheadActions.append(languageToggle)
+  masthead.append(title, el('p', 'lobby-subtitle', ['火箭回收三维仿真系统', 'Rocket Recovery Simulator']), site, mastheadActions)
 
   const dock = el('nav', 'lobby-dock')
-  dock.setAttribute('aria-label', '选择载具')
-  const vehicleButtons = new Map<VehicleId, HTMLButtonElement>()
+  bindLocale(dock, ['选择载具', 'Select a Vehicle'], 'aria-label')
+  const vehicleButtons = new Map<VehicleId, { item: HTMLButtonElement; name: HTMLElement; badge: HTMLElement }>()
   const lastProfile = new Map<VehicleId, MissionId>()
   for (const vehicle of vehicles) {
     const item = button('lobby-vehicle', '', () => callbacks.onMissionChange(lastProfile.get(vehicle.vehicle) ?? vehicle.profiles[0]!.id))
@@ -117,11 +117,12 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
     const path = document.createElementNS(svg.namespaceURI, 'path')
     path.setAttribute('d', vehicle.silhouette)
     svg.append(path)
-    const name = el('span', 'lobby-vehicle__name', vehicle.code)
-    item.setAttribute('aria-label', vehicle.code)
-    item.append(svg, name, el('span', 'lobby-vehicle__badge', vehicle.badge))
+    const name = el('span', 'lobby-vehicle__name', vehicle.title)
+    const badge = el('span', 'lobby-vehicle__badge', vehicle.badge)
+    item.setAttribute('aria-label', vehicle.title)
+    item.append(svg, name, badge)
     dock.append(item)
-    vehicleButtons.set(vehicle.vehicle, item)
+    vehicleButtons.set(vehicle.vehicle, { item, name, badge })
   }
 
   const setup = el('aside', 'lobby-setup')
@@ -130,10 +131,10 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
   const setupTitle = el('h2', 'lobby-setup__title')
   setupTitle.id = `${id}-title`
   setup.setAttribute('aria-labelledby', setupTitle.id)
-  const reset = button('lobby-text-button', '恢复默认', callbacks.onRestoreDefaults)
-  const collapse = button('lobby-text-button lobby-collapse', '收起整备', () => setCollapsed(true))
+  const reset = button('lobby-text-button', ['恢复默认', 'Restore Defaults'], callbacks.onRestoreDefaults)
+  const collapse = button('lobby-text-button lobby-collapse', ['收起整备', 'Collapse Setup'], () => setCollapsed(true))
   collapse.setAttribute('aria-controls', setup.id)
-  const expand = button('lobby-text-button lobby-expand', '展开整备', () => setCollapsed(false))
+  const expand = button('lobby-text-button lobby-expand', ['展开整备', 'Expand Setup'], () => setCollapsed(false))
   expand.setAttribute('aria-controls', setup.id)
   const heading = el('div', 'lobby-setup__heading')
   const headingTools = el('div', 'lobby-setup__tools')
@@ -148,9 +149,10 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
   scroll.append(specs, groups)
   setupHeader.append(heading, profileRow, siteDescription)
   const actions = el('footer', 'lobby-actions')
-  const launch = button('lobby-launch', '启动模拟', callbacks.onLaunch)
-  launch.append(document.createTextNode(' · '), el('span', undefined, 'LAUNCH'))
-  actions.append(launch, button('lobby-monte-carlo', '蒙特卡洛打靶', callbacks.onMonteCarlo))
+  const launch = button('lobby-launch', '', callbacks.onLaunch)
+  const launchPrefix = document.createTextNode(bi('启动模拟 · ', ''))
+  launch.append(launchPrefix, el('span', undefined, ['LAUNCH', 'Launch']))
+  actions.append(launch, button('lobby-monte-carlo', ['蒙特卡洛打靶', 'Monte Carlo'], callbacks.onMonteCarlo))
   setup.append(setupHeader, scroll, actions)
 
   const popup = el('aside', 'lobby-help')
@@ -162,11 +164,15 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
   popupTitle.id = `${id}-help-title`
   popup.setAttribute('aria-labelledby', popupTitle.id)
   const popupHeader = el('div', 'lobby-help__header')
-  const close = button('lobby-text-button', '关闭', () => closeHelp(true))
+  const close = button('lobby-text-button', ['关闭', 'Close'], () => closeHelp(true))
   popupHeader.append(popupTitle, close)
   const popupSummary = el('p')
   const popupDetails = el('dl')
-  const helpValues = ['增大 / 启用', '减小 / 关闭', '标称设置'].map(label => {
+  const helpValues = ([
+    ['增大 / 启用', 'Increase / Enable'],
+    ['减小 / 关闭', 'Decrease / Disable'],
+    ['标称设置', 'Nominal Settings'],
+  ] as const).map(label => {
     const value = el('dd')
     popupDetails.append(el('dt', undefined, label), value)
     return value
@@ -176,9 +182,11 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
 
   let helpTrigger: HTMLButtonElement | undefined
   let currentMission: MissionId | undefined
+  let currentModel = model
   let solveStatus: SolveStatus | null = null
   let updateSolveRow: (() => void) | undefined
-  const fieldSync = new Map<string, (field: LobbyField) => void>()
+  let refreshMissionCopy: ((next: HomeLobbyModel) => void) | undefined
+  const fieldSync = new Map<string, (field: LobbyField, localeOnly: boolean) => void>()
 
   function closeHelp(restoreFocus = false): void {
     if (!helpTrigger) return
@@ -199,29 +207,40 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
     popup.style.top = `${top}px`
   }
 
-  function helpButton(help: HelpText, label = help.title): HTMLButtonElement {
+  function helpButton(help: HelpText, label = help.title) {
+    function render(): void {
+      popupTitle.textContent = help.title
+      popupSummary.textContent = help.summary
+      for (const [index, value] of [help.effectUp, help.effectDown, help.nominal].entries()) helpValues[index]!.textContent = value
+      positionHelp()
+    }
+
     const trigger = button('lobby-help-button', '?', () => {
       if (trigger === helpTrigger) { closeHelp(true); return }
       closeHelp()
       helpTrigger = trigger
       trigger.setAttribute('aria-expanded', 'true')
-      popupTitle.textContent = help.title
-      popupSummary.textContent = help.summary
-      for (const [index, value] of [help.effectUp, help.effectDown, help.nominal].entries()) helpValues[index]!.textContent = value
       popup.hidden = false
-      positionHelp()
+      render()
       popup.focus({ preventScroll: true })
     })
-    trigger.setAttribute('aria-label', `${label}说明`)
     trigger.setAttribute('aria-expanded', 'false')
     trigger.setAttribute('aria-controls', popup.id)
     trigger.setAttribute('aria-haspopup', 'dialog')
-    return trigger
+    function update(next: HelpText, name = next.title): void {
+      help = next
+      trigger.setAttribute('aria-label', bi(`${name}说明`, `Help for ${name}`))
+      if (trigger === helpTrigger) render()
+    }
+    update(help, label)
+    return { trigger, update }
   }
 
   function onOutsideClick(event: MouseEvent): void {
     const target = event.target as Node
-    if (helpTrigger && !popup.contains(target) && !helpTrigger.contains(target)) closeHelp(popup.contains(document.activeElement))
+    if (helpTrigger && !popup.contains(target) && !helpTrigger.contains(target) && !languageToggle.contains(target)) {
+      closeHelp(popup.contains(document.activeElement))
+    }
   }
 
   function onEscape(event: KeyboardEvent): void {
@@ -245,9 +264,20 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
     const controlId = `${id}-${field.id}`
     label.htmlFor = controlId
     const heading = el('div', 'lobby-field__heading')
-    heading.append(label, helpButton(field.help, field.label))
+    const help = helpButton(field.help, field.label)
+    heading.append(label, help.trigger)
     row.append(heading)
     parent.append(row)
+
+    function sync(render: (next: LobbyField, localeOnly: boolean) => void): void {
+      fieldSync.set(field.id, (next, localeOnly) => {
+        if (localeOnly) {
+          label.textContent = next.label
+          help.update(next.help, next.label)
+        }
+        render(next, localeOnly)
+      })
+    }
 
     if (field.kind === 'solve') {
       const solve = button('lobby-solve', field.button, () => callbacks.onSolve(field.action))
@@ -260,9 +290,15 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
       let idleStatus = field.display
       updateSolveRow = () => {
         solve.disabled = solveStatus?.busy ?? false
-        status.textContent = solveStatus?.message ?? idleStatus
+        const message = solveStatus?.message ?? idleStatus
+        status.textContent = typeof message === 'string' ? message : bi(...message)
       }
-      fieldSync.set(field.id, next => { idleStatus = next.display; updateSolveRow?.() })
+      sync(next => {
+        if (next.kind !== 'solve') return
+        solve.textContent = next.button
+        idleStatus = next.display
+        updateSolveRow?.()
+      })
       return
     }
 
@@ -273,7 +309,12 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
       for (const option of field.options) select.add(new Option(option.label, String(option.value)))
       select.addEventListener('change', () => callbacks.onConfigChange(current.patch(Number(select.value))))
       row.append(select)
-      fieldSync.set(field.id, next => { if (next.kind === 'select') { current = next; select.value = String(next.value) } })
+      sync((next, localeOnly) => {
+        if (next.kind !== 'select') return
+        current = next
+        if (localeOnly) next.options.forEach((option, i) => { select.options[i].text = option.label })
+        else select.value = String(next.value)
+      })
       return
     }
 
@@ -284,7 +325,12 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
       input.type = 'checkbox'
       let current = field
       input.addEventListener('change', () => callbacks.onConfigChange(current.patch(input.checked)))
-      fieldSync.set(field.id, next => { if (next.kind === 'toggle') { current = next; input.checked = next.value } })
+      sync((next, localeOnly) => {
+        if (next.kind === 'toggle') {
+          current = next
+          if (!localeOnly) input.checked = next.value
+        }
+      })
       return
     }
 
@@ -298,10 +344,7 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
     if (field.kind === 'range') {
       row.append(readout)
       input.addEventListener('input', () => { readout.textContent = current.format(input.valueAsNumber) })
-    } else if (field.unit) {
-      row.append(el('span', 'lobby-field__unit', field.unit))
-      input.setAttribute('aria-label', `${field.label} (${field.unit})`)
-    }
+    } else if (field.unit) row.append(el('span', 'lobby-field__unit', field.unit))
     input.addEventListener('change', () => {
       const value = input.valueAsNumber
       if (!Number.isFinite(value) || input.validity.rangeUnderflow || input.validity.rangeOverflow) {
@@ -310,17 +353,21 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
       }
       callbacks.onConfigChange(current.patch(value))
     })
-    fieldSync.set(field.id, next => {
+    sync((next, localeOnly) => {
       if (next.kind !== 'number' && next.kind !== 'range') return
       current = next
-      input.value = String(next.value)
+      if (!localeOnly) input.value = String(next.value)
+      if (next.kind === 'number' && next.unit) input.setAttribute('aria-label', `${next.label} (${next.unit})`)
       input.disabled = next.disabled
-      readout.textContent = next.display
+      readout.textContent = next.kind === 'range' && localeOnly ? next.format(input.valueAsNumber) : next.display
     })
   }
 
-  function update(next: HomeLobbyModel): void {
-    if (currentMission !== next.mission) {
+  function update(next: HomeLobbyModel, localeOnly = false): void {
+    currentModel = next
+    const nextGroups = next.groups
+    const missionChanged = currentMission !== next.mission
+    if (missionChanged) {
       const focusWasProfile = profileRow.contains(document.activeElement)
       closeHelp()
       currentMission = next.mission
@@ -328,41 +375,58 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
       updateSolveRow = undefined
       fieldSync.clear()
       lastProfile.set(next.vehicle, next.mission)
-      for (const [vehicle, item] of vehicleButtons) item.setAttribute('aria-pressed', String(vehicle === next.vehicle))
+      for (const [vehicle, { item }] of vehicleButtons) item.setAttribute('aria-pressed', String(vehicle === next.vehicle))
       const vehicle = vehicles.find(vehicle => vehicle.vehicle === next.vehicle)!
-      const profile = vehicle.profiles.find(profile => profile.id === next.mission)!
-      const { latitude, longitude, name, description } = vehicle.site
+      const profiles = vehicle.profiles
+      const { latitude, longitude, name } = vehicle.site
       site.textContent = `${name} · ${Math.abs(latitude).toFixed(3)}°${latitude < 0 ? 'S' : 'N'} ${Math.abs(longitude).toFixed(3)}°${longitude < 0 ? 'W' : 'E'}`
-      setupTitle.textContent = vehicle.title
-      siteDescription.textContent = `${description} → ${profile.target}`
       profileRow.replaceChildren()
-      if (vehicle.profiles.length === 1) {
-        profileRow.append(el('span', 'lobby-profile__badge', profile.label))
-      } else {
-        for (const option of vehicle.profiles) {
-          const choice = button('lobby-profile__choice', option.label, () => callbacks.onMissionChange(option.id))
+      const profileLabels = profiles.map(option => {
+        const choice = profiles.length === 1 ? el('span', 'lobby-profile__badge')
+          : button('lobby-profile__choice', '', () => callbacks.onMissionChange(option.id))
+        if (choice instanceof HTMLButtonElement) {
           choice.dataset.mission = option.id
           choice.setAttribute('aria-pressed', String(option.id === next.mission))
-          profileRow.append(choice)
-          if (focusWasProfile && option.id === next.mission) choice.focus({ preventScroll: true })
         }
-      }
-      profileRow.append(helpButton(next.recoveryHelp))
-      specs.replaceChildren(...vehicle.specs.map(spec => {
-        const row = el('div')
-        row.append(el('dt', undefined, spec.label), el('dd', undefined, spec.value))
-        return row
-      }))
+        profileRow.append(choice)
+        if (focusWasProfile && option.id === next.mission && choice instanceof HTMLButtonElement) choice.focus({ preventScroll: true })
+        return choice
+      })
+      const recoveryHelp = helpButton(next.recoveryHelp)
+      profileRow.append(recoveryHelp.trigger)
+
       groups.replaceChildren()
-      for (const group of next.groups) {
+      const groupTitles = nextGroups.map(group => {
         const block = el(group.advanced ? 'details' : 'section', 'lobby-group')
-        block.append(el(group.advanced ? 'summary' : 'h3', 'lobby-group__title', group.title))
+        const title = el(group.advanced ? 'summary' : 'h3', 'lobby-group__title')
+        block.append(title)
         for (const field of group.fields) addField(block, field)
         groups.append(block)
-      }
+        return title
+      })
       scroll.scrollTop = 0
+      refreshMissionCopy = model => {
+        const localizedProfiles = vehicle.profiles
+        const profile = localizedProfiles.find(profile => profile.id === model.mission)!
+        setupTitle.textContent = vehicle.title
+        siteDescription.textContent = `${vehicle.site.description} → ${profile.target}`
+        localizedProfiles.forEach((option, i) => { profileLabels[i].textContent = option.label })
+        recoveryHelp.update(model.recoveryHelp)
+        specs.replaceChildren(...vehicle.specs.map(spec => {
+          const row = el('div')
+          row.append(el('dt', undefined, spec.label), el('dd', undefined, spec.value))
+          return row
+        }))
+        model.groups.forEach((group, i) => { groupTitles[i].textContent = group.title })
+      }
     }
-    for (const group of next.groups) for (const field of group.fields) fieldSync.get(field.id)?.(field)
+    if (missionChanged || localeOnly) refreshMissionCopy?.(next)
+    for (const group of nextGroups) for (const field of group.fields) fieldSync.get(field.id)?.(field, localeOnly)
+  }
+
+  function updateLighting(night: boolean): void {
+    light.textContent = night ? bi('夜间', 'Night') : bi('白天', 'Day')
+    light.setAttribute('aria-pressed', String(night))
   }
 
   document.addEventListener('click', onOutsideClick)
@@ -375,6 +439,17 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
   return {
     element,
     update,
+    refreshLocale() {
+      launchPrefix.data = bi('启动模拟 · ', '')
+      updateLighting(light.getAttribute('aria-pressed') === 'true')
+      for (const vehicle of vehicles) {
+        const { item, name, badge } = vehicleButtons.get(vehicle.vehicle)!
+        item.setAttribute('aria-label', vehicle.title)
+        name.textContent = vehicle.title
+        badge.textContent = vehicle.badge
+      }
+      update(currentModel, true)
+    },
     setActive(active: boolean) {
       element.dataset.active = String(active)
       element.toggleAttribute('inert', !active)
@@ -382,8 +457,7 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
     },
     focus() { (expand.hidden ? launch : expand).focus({ preventScroll: true }) },
     setPreferences(preferences: ViewPreferences) {
-      light.textContent = preferences.night ? '夜间' : '白天'
-      light.setAttribute('aria-pressed', String(preferences.night))
+      updateLighting(preferences.night)
       shake.setAttribute('aria-pressed', String(preferences.shake))
       quality.value = preferences.quality
     },
@@ -392,6 +466,7 @@ export function createHomeLobby({ model, vehicles, guideButton, callbacks }: Hom
       document.removeEventListener('click', onOutsideClick)
       document.removeEventListener('keydown', onEscape)
       window.removeEventListener('resize', positionHelp)
+      scroll.removeEventListener('scroll', positionHelp)
     },
   }
 }

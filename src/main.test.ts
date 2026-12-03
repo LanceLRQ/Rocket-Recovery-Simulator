@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { Renderer } from '@/render'
 import { computeMonteCarloSummary, type MonteCarloProgress, type MonteCarloRunResult } from '@/sim/monteCarlo'
 import { missionConfig } from '@/vehicle/missions'
@@ -69,6 +69,47 @@ function renderFrame(elapsedMs = 0): Parameters<Renderer['update']> {
 
 const get = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
 const selectedSpeed = () => get('.ui-button--scale.ui-button--active')?.textContent
+
+it('飞行中切换语言保留倒计时、飞行时间和已打开的决策日志', async () => {
+  history.replaceState(null, '', '#sim/F9_RTLS')
+  await import('./main')
+  const { resetLocaleForTests } = await import('@/i18n')
+  onTestFinished(resetLocaleForTests)
+  renderFrame()
+  const play = get<HTMLButtonElement>('.ui-controlbar__play')
+  play.click()
+  renderFrame()
+  const [, , , remaining] = renderFrame(2400)
+  expect(remaining).toBeCloseTo(2.6)
+  const stage = get('.ui-countdown__stage')
+  expect(stage.textContent).toBe('主发动机点火建压')
+
+  get<HTMLButtonElement>('.ui-top .ui-lang-toggle').click()
+  expect(stage.textContent).toBe('Main Engine Ignition & Pressure Rise')
+  expect(play.textContent).toBe('Cancel')
+  expect(renderFrame(100)[3]).toBeCloseTo(2.5)
+  get<HTMLButtonElement>('.ui-countdown__skip').click()
+  renderFrame()
+  for (let frame = 0; frame < 4; frame++) renderFrame(100)
+  const [before] = renderFrame(100)
+  expect(before.t).toBeCloseTo(0.5)
+  const trajectoryResets = preview.resetTrajectory.mock.calls.length
+  const cameraChanges = preview.setCameraMode.mock.calls.length
+
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l' }))
+  const log = get('.ui-decisionlog-modal')
+  const entry = get('.ui-decisionlog-modal__entry')
+  expect(entry.textContent).toContain('recovery budget')
+  get<HTMLButtonElement>('.ui-decisionlog-modal .ui-lang-toggle').click()
+  expect(log.classList.contains('ui-decisionlog-modal--open')).toBe(true)
+  expect(get('.ui-decisionlog-modal__entry')).toBe(entry)
+  expect(entry.textContent).toContain('回收预算')
+  expect(play.textContent).toBe('⏸ 暂停')
+  expect(renderFrame(100)[0].t).toBeCloseTo(before.t + 0.1)
+  expect(location.hash).toBe('#sim/F9_RTLS')
+  expect(preview.resetTrajectory).toHaveBeenCalledTimes(trajectoryResets)
+  expect(preview.setCameraMode).toHaveBeenCalledTimes(cameraChanges)
+})
 
 it('大厅待机，启动自动建压；地面倒计时按墙钟，节点闹钟仍让 16× 降回 1×', async () => {
   await import('./main')

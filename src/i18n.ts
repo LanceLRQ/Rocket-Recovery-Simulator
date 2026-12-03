@@ -1,0 +1,69 @@
+export type Locale = 'zh' | 'en'
+export type BilingualText = readonly [zh: string, en: string]
+
+const STORAGE_KEY = 'landing-sim-locale'
+const listeners = new Set<(locale: Locale) => void>()
+
+function storedLocale(): Locale {
+  if (typeof window === 'undefined') return 'zh'
+  try {
+    return window.localStorage.getItem(STORAGE_KEY) === 'en' ? 'en' : 'zh'
+  } catch {
+    return 'zh'
+  }
+}
+
+let currentLocale = storedLocale()
+
+export function getLocale(): Locale {
+  return currentLocale
+}
+
+export function bi(zh: string, en: string): string {
+  return currentLocale === 'en' ? en : zh
+}
+
+function syncDocument(): void {
+  if (typeof document === 'undefined') return
+  document.documentElement.lang = bi('zh-CN', 'en')
+  document.title = bi('ORBITAL RECOVERY · 火箭回收三维仿真系统', 'ORBITAL RECOVERY · Rocket Recovery Simulator')
+}
+
+syncDocument()
+
+function persist(locale: Locale | null): void {
+  if (typeof window === 'undefined') return
+  try {
+    if (locale === null) window.localStorage.removeItem(STORAGE_KEY)
+    else window.localStorage.setItem(STORAGE_KEY, locale)
+  } catch {
+    // The current page still switches when storage is unavailable.
+  }
+}
+
+function applyLocale(locale: Locale, preference: Locale | null): void {
+  const changed = locale !== currentLocale
+  currentLocale = locale
+  persist(preference)
+  syncDocument()
+  if (changed) for (const listener of listeners) listener(locale)
+}
+
+export function setLocale(locale: Locale): void {
+  applyLocale(locale, locale)
+}
+
+export function toggleLocale(): Locale {
+  const next = currentLocale === 'zh' ? 'en' : 'zh'
+  setLocale(next)
+  return next
+}
+
+export function onLocaleChange(listener: (locale: Locale) => void): () => void {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+export function resetLocaleForTests(): void {
+  applyLocale('zh', null)
+}

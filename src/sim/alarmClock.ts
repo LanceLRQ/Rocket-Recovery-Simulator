@@ -1,24 +1,26 @@
 import { MISSION_MILESTONE_TIMES } from '@/core/missionMilestones'
+import type { BilingualText } from '@/i18n'
 import { PHASES, type MissionId, type Phase } from '@/types'
 
 export interface TimelineAlarm {
   readonly id: string
   readonly timeS: number
   readonly label: string
+  readonly labelEn?: string
   enabled: boolean
   triggered: boolean
 }
 
-const PRESET_LABELS: Partial<Record<Phase, string>> = {
-  MECO: '主机关机',
-  HOT_STAGING: '热分离',
-  BOOSTBACK: '返场点火',
-  ENTRY_BURN: '再入点火',
-  BELLY_FLOP: '腹部下落',
-  LANDING_FLIP: '着陆翻转',
-  LANDING_BURN: '着陆点火',
-  TOUCHDOWN: '着陆',
-  CATCH: '塔臂捕获',
+const PRESET_LABELS: Partial<Record<Phase, BilingualText>> = {
+  MECO: ['主机关机', 'Main Engine Cutoff'],
+  HOT_STAGING: ['热分离', 'Hot Staging'],
+  BOOSTBACK: ['返场点火', 'Boostback Burn'],
+  ENTRY_BURN: ['再入点火', 'Entry Burn'],
+  BELLY_FLOP: ['腹部下落', 'Belly Flop'],
+  LANDING_FLIP: ['着陆翻转', 'Landing Flip'],
+  LANDING_BURN: ['着陆点火', 'Landing Burn'],
+  TOUCHDOWN: ['着陆', 'Touchdown'],
+  CATCH: ['塔臂捕获', 'Tower Catch'],
 }
 
 export class AlarmClock {
@@ -27,9 +29,9 @@ export class AlarmClock {
 
   get alarms(): readonly TimelineAlarm[] { return this.entries }
 
-  addAlarm(timeS: number, label: string): TimelineAlarm {
+  addAlarm(timeS: number, label: string, labelEn?: string): TimelineAlarm {
     if (!Number.isFinite(timeS) || timeS < 0) throw new RangeError('闹钟时间必须是非负有限数值')
-    const alarm = { id: String(this.nextId++), timeS, label, enabled: true, triggered: false }
+    const alarm = { id: String(this.nextId++), timeS, label, labelEn, enabled: true, triggered: false }
     this.entries.push(alarm)
     this.entries.sort((a, b) => a.timeS - b.timeS)
     return alarm
@@ -56,7 +58,7 @@ export class AlarmClock {
     for (const phase of PHASES) {
       const timeS = times[phase]
       const label = PRESET_LABELS[phase]
-      if (timeS !== undefined && label !== undefined) this.addAlarm(timeS, label)
+      if (timeS !== undefined && label !== undefined) this.addAlarm(timeS, ...label)
     }
     return this.alarms
   }

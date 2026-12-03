@@ -10,6 +10,7 @@
  */
 
 import type { FlightEvent, Phase, RecoveryMode, VehicleId } from '@/types'
+import { bi } from '@/i18n'
 import { formatMissionClock } from '@/core/missionClock'
 export { formatClock } from '@/core/missionClock'
 import { arcPhasesFor, mergeTimeline, type ArcNode } from './nominalTimeline'
@@ -294,7 +295,7 @@ export function createEventArc(): EventArcPanel {
       : `T-00:${String(Math.ceil(countdownRemainingS)).padStart(2, '0')}`
     clockTask.textContent = currentTaskLabel(arcNodes, t)
     catchStatus.textContent = vehicle === 'STARSHIP' && arcNodes.some(n => n.phase === 'CATCH' && n.t === null)
-      ? '捕获时间待验证' : ''
+      ? bi('捕获时间待验证', 'Catch time pending') : ''
   }
 
   function update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number): void {

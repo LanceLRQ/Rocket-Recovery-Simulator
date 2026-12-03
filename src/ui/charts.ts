@@ -8,10 +8,12 @@
  */
 
 import type { FlightEvent, TelemetrySample } from '@/types'
+import { bi, type BilingualText } from '@/i18n'
 import type { TelemetryView } from '@/sim/telemetry'
 import type { VehicleSpec } from '@/vehicle/spec'
 import { G0 } from '@/core/constants'
 import { PHASE_COLORS } from './panels'
+import { el, refreshLocalized } from './localizedDom'
 
 export interface ChartsPanel {
   element: HTMLElement
@@ -129,12 +131,10 @@ interface MiniChart {
   canvas: HTMLCanvasElement
 }
 
-function createMiniChart(title: string): MiniChart {
+function createMiniChart(title: BilingualText): MiniChart {
   const wrap = document.createElement('div')
   wrap.className = 'ui-chart'
-  const titleEl = document.createElement('div')
-  titleEl.className = 'ui-chart__title'
-  titleEl.textContent = title
+  const titleEl = el('div', 'ui-chart__title', title)
   wrap.appendChild(titleEl)
   const canvas = document.createElement('canvas')
   canvas.className = 'ui-chart__canvas'
@@ -227,21 +227,19 @@ export function createChartsPanel(): ChartsPanel {
   const element = document.createElement('section')
   element.className = 'ui-panel ui-charts'
 
-  const title = document.createElement('h2')
-  title.className = 'ui-panel__title'
-  title.textContent = '核心曲线'
+  const title = el('h2', 'ui-panel__title', ['核心曲线', 'Flight Charts'])
   element.appendChild(title)
 
   const grid = document.createElement('div')
   grid.className = 'ui-charts__grid'
   element.appendChild(grid)
 
-  const altitudeChart = createMiniChart('高度剖面 (h - t)')
-  const speedAltitudeChart = createMiniChart('速度—高度 · 自杀点火包线')
-  const throttleChart = createMiniChart('节流历史')
-  const dynamicPressureChart = createMiniChart('动压 q̄')
-  const heatFluxChart = createMiniChart('驻点热流（kW/m²，仅遥测）')
-  const gLoadChart = createMiniChart('非引力过载（g）')
+  const altitudeChart = createMiniChart(['高度剖面 (h - t)', 'Altitude vs. Time'])
+  const speedAltitudeChart = createMiniChart(['速度—高度 · 自杀点火包线', 'Speed vs. Altitude · Suicide Burn Envelope'])
+  const throttleChart = createMiniChart(['节流历史', 'Throttle History'])
+  const dynamicPressureChart = createMiniChart(['动压 q̄', 'Dynamic Pressure q̄'])
+  const heatFluxChart = createMiniChart(['驻点热流（kW/m²，仅遥测）', 'Stagnation Heat Flux (kW/m², telemetry only)'])
+  const gLoadChart = createMiniChart(['非引力过载（g）', 'Non-gravitational Load (g)'])
 
   grid.appendChild(altitudeChart.wrap)
   grid.appendChild(speedAltitudeChart.wrap)
@@ -250,9 +248,7 @@ export function createChartsPanel(): ChartsPanel {
 
   const entry = document.createElement('details')
   entry.className = 'ui-charts__entry'
-  const entryTitle = document.createElement('summary')
-  entryTitle.className = 'ui-panel__title'
-  entryTitle.textContent = '星舰再入曲线'
+  const entryTitle = el('summary', 'ui-panel__title', ['星舰再入曲线', 'Starship Entry Charts'])
   const entryGrid = document.createElement('div')
   entryGrid.className = 'ui-charts__grid'
   entryGrid.append(heatFluxChart.wrap, gLoadChart.wrap)
@@ -441,7 +437,7 @@ export function createChartsPanel(): ChartsPanel {
     ctx.fillStyle = '#ff8a1e'
     ctx.font = '11px monospace'
     ctx.textAlign = 'right'
-    ctx.fillText(`峰值 ${peak.toFixed(2)} ${field === 'heatFlux' ? 'kW/m²' : 'g'} · ${samples[peakIndex]!.t.toFixed(1)}s`, plotLeft + plotWidth, plotTop + 9)
+    ctx.fillText(`${bi('峰值', 'Peak')} ${peak.toFixed(2)} ${field === 'heatFlux' ? 'kW/m²' : 'g'} · ${samples[peakIndex]!.t.toFixed(1)}s`, plotLeft + plotWidth, plotTop + 9)
     ctx.beginPath()
     ctx.arc(scaleX(samples[peakIndex]!.t), scaleY(peak), 2.5, 0, Math.PI * 2)
     ctx.fill()
@@ -451,7 +447,10 @@ export function createChartsPanel(): ChartsPanel {
 
   function update(view: TelemetryView, landingEngineCount: 1 | 3, spec: VehicleSpec, force = false): void {
     const isShip = spec.id === 'STARSHIP'
-    if (isShip && !entry.parentElement) element.append(entry)
+    if (isShip && !entry.parentElement) {
+      refreshLocalized(entry)
+      element.append(entry)
+    }
     if (!isShip && entry.parentElement) entry.remove()
     force ||= redrawEntry
     redrawEntry = false

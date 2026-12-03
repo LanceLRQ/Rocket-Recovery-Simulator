@@ -315,6 +315,8 @@ export interface GuidanceDebug {
   iterations: number
   /** 人类可读的决策理由，直接显示在决策日志面板 */
   reason: string
+  /** English text for replaying the same decision in either locale. */
+  reasonEn?: string
 }
 
 // ============================================================

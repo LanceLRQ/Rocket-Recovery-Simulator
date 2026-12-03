@@ -9,7 +9,9 @@
  * 的文案完全由每帧传入的 status 决定。
  */
 
+import { bi, type BilingualText } from '@/i18n'
 import type { UiCallbacks } from './index'
+import { el } from './localizedDom'
 
 /** 单步一次推进的仿真时间。取 0.5 s：看得见姿态变化，又不会一步跨过一个阶段切换。 */
 export const STEP_SECONDS = 0.5
@@ -37,18 +39,7 @@ export interface ControlBarPanel {
   update(status: ControlBarStatus): void
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag)
-  if (className) node.className = className
-  if (text !== undefined) node.textContent = text
-  return node
-}
-
-function button(className: string, text: string): HTMLButtonElement {
+function button(className: string, text: string | BilingualText): HTMLButtonElement {
   const node = el('button', className, text)
   node.type = 'button'
   return node
@@ -58,17 +49,17 @@ export function createControlBar(callbacks: UiCallbacks): ControlBarPanel {
   const element = el('div', 'ui-controlbar')
 
   // data-hint 供样式显示键位，aria-keyshortcuts 为辅助技术保留同一提示。
-  const playButton = button('ui-button ui-button--primary ui-controlbar__play', '▶ 开始')
+  const playButton = button('ui-button ui-button--primary ui-controlbar__play', ['▶ 开始', '▶ Launch'])
   playButton.dataset.hint = 'SPACE'
   playButton.setAttribute('aria-keyshortcuts', 'Space')
   playButton.addEventListener('click', () => callbacks.onTogglePause())
 
-  const stepButton = button('ui-button', `单步 +${STEP_SECONDS}s`)
+  const stepButton = button('ui-button', [`单步 +${STEP_SECONDS}s`, `Step +${STEP_SECONDS}s`])
   stepButton.dataset.hint = '→'
   stepButton.setAttribute('aria-keyshortcuts', 'ArrowRight')
   stepButton.addEventListener('click', () => callbacks.onStep())
 
-  const resetButton = button('ui-button', '重跑')
+  const resetButton = button('ui-button', ['重跑', 'Reset'])
   resetButton.dataset.hint = 'R'
   resetButton.setAttribute('aria-keyshortcuts', 'R')
   resetButton.addEventListener('click', () => callbacks.onReset())
@@ -78,7 +69,7 @@ export function createControlBar(callbacks: UiCallbacks): ControlBarPanel {
   element.appendChild(resetButton)
 
   const menu = el('details', 'ui-popover ui-controlbar__scale-menu')
-  const trigger = el('summary', 'ui-button ui-controlbar__scale-trigger', '倍速 1× ▾')
+  const trigger = el('summary', 'ui-button ui-controlbar__scale-trigger', ['倍速 1× ▾', 'Speed 1× ▾'])
   const scaleGroup = el('div', 'ui-popover__options ui-controlbar__scales')
   const scaleButtons = TIME_SCALES.map((scale) => {
     const node = button('ui-button ui-button--scale', `${scale}×`)
@@ -95,11 +86,12 @@ export function createControlBar(callbacks: UiCallbacks): ControlBarPanel {
 
   function update(status: ControlBarStatus): void {
     if (status.stopped) {
-      playButton.textContent = '已结束'
+      playButton.textContent = bi('已结束', 'Ended')
       playButton.disabled = true
     } else {
       playButton.disabled = false
-      playButton.textContent = status.countingDown ? '取消倒计时' : !status.paused ? '⏸ 暂停' : status.atStart ? '▶ 开始' : '▶ 继续'
+      playButton.textContent = status.countingDown ? bi('取消倒计时', 'Cancel') : !status.paused ? bi('⏸ 暂停', '⏸ Pause')
+        : status.atStart ? bi('▶ 开始', '▶ Launch') : bi('▶ 继续', '▶ Resume')
     }
     playButton.classList.toggle('ui-button--active', status.paused && !status.countingDown && !status.stopped)
 
@@ -107,7 +99,7 @@ export function createControlBar(callbacks: UiCallbacks): ControlBarPanel {
     // 用户无从判断到底是自己点的还是仿真跑的。
     stepButton.disabled = !status.paused || !!status.countingDown || status.stopped
 
-    const scaleText = `倍速 ${status.timeScale}× ▾`
+    const scaleText = `${bi('倍速', 'Speed')} ${status.timeScale}× ▾`
     if (trigger.textContent !== scaleText) trigger.textContent = scaleText
     for (const { scale, node } of scaleButtons) {
       const active = Math.abs(status.timeScale - scale) < 1e-9

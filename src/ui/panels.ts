@@ -15,11 +15,15 @@ import type {
   VehicleId,
 } from '@/types'
 import type { StopReason } from '@/sim/simulation'
+import { bi, type BilingualText } from '@/i18n'
 import { RAD } from '@/core/math'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import type { VehicleSpec } from '@/vehicle/spec'
 import { createTickScale } from './gauges'
+import { bindLocale, el } from './localizedDom'
 import './readouts.css'
+
+export { el } from './localizedDom'
 
 const PLACEHOLDER = '—'
 
@@ -62,6 +66,33 @@ export const PHASE_LABELS: Record<Phase, string> = {
   FAILED: '失败',
 }
 
+export const PHASE_LABELS_EN: Record<Phase, string> = {
+  HYPERSONIC_ENTRY: 'Hypersonic Entry',
+  BELLY_FLOP: 'Belly Flop',
+  LANDING_FLIP: 'Landing Flip',
+  PRELAUNCH: 'Standby',
+  LIFTOFF: 'Liftoff',
+  PITCH_KICK: 'Pitch Kick',
+  GRAVITY_TURN: 'Gravity Turn',
+  MECO: 'Main Engine Cutoff',
+  HOT_STAGING: 'Hot Staging',
+  SEPARATION: 'Stage Separation',
+  FLIP: 'Flip Maneuver',
+  BOOSTBACK: 'Boostback Burn',
+  COAST: 'Coast',
+  ENTRY_BURN: 'Entry Burn',
+  AERO_DESCENT: 'Aerodynamic Descent',
+  LANDING_BURN: 'Landing Burn',
+  LEG_DEPLOY: 'Leg Deployment',
+  TOUCHDOWN: 'Touchdown',
+  CATCH: 'Tower Catch',
+  FAILED: 'Failed',
+}
+
+export function phaseLabel(phase: Phase): string {
+  return bi(PHASE_LABELS[phase], PHASE_LABELS_EN[phase]) ?? phase
+}
+
 /**
  * 阶段配色，供决策日志着色、图表阶段分界线共用。
  *
@@ -93,46 +124,35 @@ export const PHASE_COLORS: Record<Phase, string> = {
   FAILED: '#ff8a1e',
 }
 
-const VERDICT_LABELS: Record<FlightVerdict, string> = {
-  SUCCESS: '成功着陆',
-  HARD_LANDING: '硬着陆',
-  CRASH: '坠毁',
-  MISSED_TARGET: '偏离目标',
-  TIPPED_OVER: '倾覆',
-  OUT_OF_FUEL: '推进剂耗尽',
-  CAUGHT: '塔臂捕获成功',
-  HARD_CATCH: '硬捕获',
-  MISSED_ARMS: '未夹住',
-  ARM_STRIKE: '撞上夹臂',
-  TOWER_STRIKE: '撞塔',
+export const VERDICT_LABELS: Record<FlightVerdict, BilingualText> = {
+  SUCCESS: ['成功着陆', 'Successful Landing'],
+  HARD_LANDING: ['硬着陆', 'Hard Landing'],
+  CRASH: ['坠毁', 'Crash'],
+  MISSED_TARGET: ['偏离目标', 'Missed Target'],
+  TIPPED_OVER: ['倾覆', 'Tip-over'],
+  OUT_OF_FUEL: ['推进剂耗尽', 'Out of Propellant'],
+  CAUGHT: ['塔臂捕获成功', 'Successful Tower Catch'],
+  HARD_CATCH: ['硬捕获', 'Hard Catch'],
+  MISSED_ARMS: ['未夹住', 'Missed Arms'],
+  ARM_STRIKE: ['撞上夹臂', 'Arm Strike'],
+  TOWER_STRIKE: ['撞塔', 'Tower Strike'],
 }
 
-const RECOVERY_LABELS: Record<RecoveryMode, string> = {
-  RTLS: '返场着陆 (RTLS)',
-  ASDS: '海上驳船 (ASDS)',
-  TOWER_CATCH: '塔臂捕获',
+const RECOVERY_LABELS: Record<RecoveryMode, BilingualText> = {
+  RTLS: ['返场着陆 (RTLS)', 'Return to Launch Site (RTLS)'],
+  ASDS: ['海上驳船 (ASDS)', 'Drone Ship (ASDS)'],
+  TOWER_CATCH: ['塔臂捕获', 'Tower Catch'],
 }
 
-const STOP_REASON_LABELS: Record<Exclude<StopReason, null>, string> = {
-  TOUCHDOWN: '已触地',
-  CATCH: '已捕获',
-  FAILED: '任务失败',
-  NUMERICAL: '数值发散',
-}
-
-export function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag)
-  if (className) node.className = className
-  if (text !== undefined) node.textContent = text
-  return node
+const STOP_REASON_LABELS: Record<Exclude<StopReason, null>, BilingualText> = {
+  TOUCHDOWN: ['已触地', 'Touchdown'],
+  CATCH: ['已捕获', 'Captured'],
+  FAILED: ['任务失败', 'Mission Failed'],
+  NUMERICAL: ['数值发散', 'Numerical Divergence'],
 }
 
 /** 构建一行 "标签 / 值 / 单位" 结构，返回可复用的值节点引用，避免逐帧重建。 */
-function valueRow(parent: HTMLElement, label: string, unit = ''): HTMLElement {
+function valueRow(parent: HTMLElement, label: BilingualText, unit = ''): HTMLElement {
   const line = el('div', 'ui-row')
   line.appendChild(el('span', 'ui-row__label', label))
   const value = el('span', 'ui-row__value', PLACEHOLDER)
@@ -142,7 +162,7 @@ function valueRow(parent: HTMLElement, label: string, unit = ''): HTMLElement {
   return value
 }
 
-export function section(title: string): { element: HTMLElement; body: HTMLElement } {
+export function section(title: string | BilingualText): { element: HTMLElement; body: HTMLElement } {
   const element = el('section', 'ui-panel')
   element.appendChild(el('h2', 'ui-panel__title', title))
   const body = el('div', 'ui-panel__body')
@@ -155,12 +175,12 @@ export function section(title: string): { element: HTMLElement; body: HTMLElemen
 // ============================================================
 
 export function createTelemetryPanel() {
-  const { element, body } = section('飞行遥测')
+  const { element, body } = section(['飞行遥测', 'Flight Telemetry'])
   body.classList.add('ui-observations')
-  const altitude = valueRow(body, '高度', 'm')
-  const speed = valueRow(body, '对地速度', 'm/s')
-  const verticalSpeed = valueRow(body, '垂直速度', 'm/s')
-  const dynamicPressure = valueRow(body, '动压 q', 'kPa')
+  const altitude = valueRow(body, ['高度', 'Altitude'], 'm')
+  const speed = valueRow(body, ['对地速度', 'Ground Speed'], 'm/s')
+  const verticalSpeed = valueRow(body, ['垂直速度', 'Vertical Speed'], 'm/s')
+  const dynamicPressure = valueRow(body, ['动压 q', 'Dynamic Pressure q'], 'kPa')
 
   function update(derived: DerivedState): void {
     altitude.textContent = formatNumber(derived.altitude, 0)
@@ -173,22 +193,22 @@ export function createTelemetryPanel() {
 }
 
 export function createAttitudePanel() {
-  const { element, body } = section('姿态与气动面')
-  const pitch = createTickScale({ label: '俯仰', min: -90, max: 90, unit: '°' })
-  const aoa = createTickScale({ label: '攻角', min: -20, max: 20, unit: '°' })
+  const { element, body } = section(['姿态与气动面', 'Attitude & Control Surfaces'])
+  const pitch = createTickScale({ label: ['俯仰', 'Pitch'], min: -90, max: 90, unit: '°' })
+  const aoa = createTickScale({ label: ['攻角', 'Angle of Attack'], min: -20, max: 20, unit: '°' })
   body.append(pitch.element, aoa.element)
 
   const angles = el('div', 'ui-observations')
-  const yaw = valueRow(angles, '偏航', '°')
-  const roll = valueRow(angles, '滚转', '°')
+  const yaw = valueRow(angles, ['偏航', 'Yaw'], '°')
+  const roll = valueRow(angles, ['滚转', 'Roll'], '°')
   body.append(angles)
 
   const gear = el('div', 'ui-attitude__surfaces')
-  const legs = valueRow(gear, '着陆腿', '%')
-  const fins = valueRow(gear, '栅格翼展开', '%')
-  const finAngles = valueRow(gear, '栅格翼偏角', '°')
-  const flaps = valueRow(gear, '襟翼偏角', '°')
-  flaps.title = '前左 / 前右 / 后左 / 后右'
+  const legs = valueRow(gear, ['着陆腿', 'Landing Legs'], '%')
+  const fins = valueRow(gear, ['栅格翼展开', 'Grid Fin Deployment'], '%')
+  const finAngles = valueRow(gear, ['栅格翼偏角', 'Grid Fin Deflection'], '°')
+  const flaps = valueRow(gear, ['襟翼偏角', 'Flap Deflection'], '°')
+  bindLocale(flaps, ['前左 / 前右 / 后左 / 后右', 'Front left / Front right / Rear left / Rear right'], 'title')
   body.append(gear)
 
   function update(derived: DerivedState, actuator: ActuatorState, spec: VehicleSpec = FALCON9_SPEC): void {
@@ -234,7 +254,7 @@ export function createStatusBar(): StatusBarPanel {
 
   const phase = el('span', 'ui-statusbar__phase', PLACEHOLDER)
   const recoveryMode = el('span', 'ui-statusbar__recovery', PLACEHOLDER)
-  const pausedBadge = el('span', 'ui-statusbar__badge ui-statusbar__badge--paused', '已暂停')
+  const pausedBadge = el('span', 'ui-statusbar__badge ui-statusbar__badge--paused', ['已暂停', 'Paused'])
   pausedBadge.style.display = 'none'
   const stopBadge = el('span', 'ui-statusbar__badge ui-statusbar__badge--stop')
   stopBadge.style.display = 'none'
@@ -253,15 +273,17 @@ export function createStatusBar(): StatusBarPanel {
   element.appendChild(verdictBanner)
 
   function update(data: StatusBarUpdate): void {
-    phase.textContent = `阶段：${PHASE_LABELS[data.phase] ?? data.phase}`
-    recoveryMode.textContent = RECOVERY_LABELS[data.recoveryMode] ?? data.recoveryMode
+    phase.textContent = `${bi('阶段：', 'Phase: ')}${phaseLabel(data.phase)}`
+    recoveryMode.textContent = bi(...RECOVERY_LABELS[data.recoveryMode])
     // 加载后仿真默认暂停，此时写"已暂停"会读成"有人把它停下了"。分开表述：
     // 还没动过的叫"待发射"，动过之后停下的才叫"已暂停"。
-    pausedBadge.textContent = data.atStart ? (data.vehicle === 'STARSHIP' ? '待再入' : '待发射') : '已暂停'
+    pausedBadge.textContent = data.atStart
+      ? data.vehicle === 'STARSHIP' ? bi('待再入', 'Entry Standby') : bi('待发射', 'Standby')
+      : bi('已暂停', 'Paused')
     pausedBadge.style.display = data.paused ? '' : 'none'
 
     if (data.stopReason && data.stopReason !== 'TOUCHDOWN' && data.stopReason !== 'CATCH') {
-      stopBadge.textContent = STOP_REASON_LABELS[data.stopReason]
+      stopBadge.textContent = bi(...STOP_REASON_LABELS[data.stopReason])
       stopBadge.style.display = ''
     } else {
       stopBadge.style.display = 'none'
@@ -272,23 +294,21 @@ export function createStatusBar(): StatusBarPanel {
       verdictBanner.style.display = ''
       verdictBanner.classList.toggle('ui-verdict--success', isSuccess)
       verdictBanner.classList.toggle('ui-verdict--fail', !isSuccess)
-      verdictTitle.textContent = VERDICT_LABELS[data.outcome.verdict] ?? data.outcome.verdict
+      verdictTitle.textContent = bi(...VERDICT_LABELS[data.outcome.verdict])
       const offset = data.outcome.catchOffset
       // 塔臂捕获的偏差按夹臂的两个方向分开报：闭合轴 ±1.5 m、沿臂 ±4 m 两条判据宽窄
       // 不同，合成一个"落点偏差"看不出卡在哪一边（docs/13 §7.8）
-      verdictDetail.textContent =
+      const detail =
         offset !== undefined
-          ? `到达竖速 ${formatNumber(data.outcome.verticalSpeed, 1)} m/s · ` +
-            `横速 ${formatNumber(data.outcome.horizontalSpeed, 1)} m/s · ` +
-            `闭合轴偏差 ${formatNumber(offset.closing, 2)} m · ` +
-            `沿臂偏差 ${formatNumber(offset.alongArm, 2)} m · ` +
-            `倾角 ${formatDegrees(data.outcome.tiltAngle, 1)}° · ` +
-            `剩余推进剂 ${formatNumber(data.outcome.propellantRemaining, 0)} kg`
-          : `触地垂速 ${formatNumber(data.outcome.verticalSpeed, 1)} m/s · ` +
-            `触地水平速度 ${formatNumber(data.outcome.horizontalSpeed, 1)} m/s · ` +
-            `落点偏差 ${formatNumber(data.outcome.targetMiss, 1)} m · ` +
-            `倾角 ${formatDegrees(data.outcome.tiltAngle, 1)}° · ` +
-            `剩余推进剂 ${formatNumber(data.outcome.propellantRemaining, 0)} kg`
+          ? `${bi('到达竖速', 'Vertical Arrival Speed')} ${formatNumber(data.outcome.verticalSpeed, 1)} m/s · ` +
+            `${bi('横速', 'Horizontal Speed')} ${formatNumber(data.outcome.horizontalSpeed, 1)} m/s · ` +
+            `${bi('闭合轴偏差', 'Closing-axis Error')} ${formatNumber(offset.closing, 2)} m · ` +
+            `${bi('沿臂偏差', 'Along-arm Error')} ${formatNumber(offset.alongArm, 2)} m`
+          : `${bi('触地垂速', 'Vertical Touchdown Speed')} ${formatNumber(data.outcome.verticalSpeed, 1)} m/s · ` +
+            `${bi('触地水平速度', 'Horizontal Touchdown Speed')} ${formatNumber(data.outcome.horizontalSpeed, 1)} m/s · ` +
+            `${bi('落点偏差', 'Landing Error')} ${formatNumber(data.outcome.targetMiss, 1)} m`
+      verdictDetail.textContent = detail + ` · ${bi('倾角', 'Tilt')} ${formatDegrees(data.outcome.tiltAngle, 1)}° · ` +
+        `${bi('剩余推进剂', 'Propellant Remaining')} ${formatNumber(data.outcome.propellantRemaining, 0)} kg`
     } else {
       verdictBanner.style.display = 'none'
     }

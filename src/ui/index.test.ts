@@ -10,6 +10,7 @@ import type {
   VehicleState,
 } from '@/types'
 import type { DecisionEntry, TelemetryView } from '@/sim/telemetry'
+import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { defaultSimConfig } from '@/vehicle/falcon9'
 import { starshipCatchConfig } from '@/vehicle/starship'
 import { createUi, type UiCallbacks, type UiSnapshot } from './index'
@@ -168,6 +169,114 @@ function makeCallbacks(): UiCallbacks {
     onExportRun: vi.fn(),
   }
 }
+
+it('大厅与模拟器即时切换语言，保留整备输入、打开的指南和飞行快照', async () => {
+  const container = document.body.appendChild(document.createElement('div'))
+  const config = defaultSimConfig()
+  const callbacks = makeCallbacks()
+  const ui = createUi(container, config, callbacks, {
+    model: missionLobbyModel(config),
+    vehicles: Object.values(MISSION_MODULES),
+    callbacks: {
+      onMissionChange: vi.fn(), onConfigChange: vi.fn(), onRestoreDefaults: vi.fn(),
+      onLaunch: vi.fn(), onMonteCarlo: vi.fn(), onSolve: vi.fn(),
+    },
+  })
+  onTestFinished(() => { ui.dispose(); container.remove() })
+  const find = <T extends HTMLElement = HTMLElement>(selector: string) => container.querySelector<T>(selector)!
+  const lobbyToggle = find<HTMLButtonElement>('.home-lobby .ui-lang-toggle')
+  expect(lobbyToggle?.textContent).toBe('EN')
+  const { setLocale, resetLocaleForTests } = await import('@/i18n')
+  onTestFinished(resetLocaleForTests)
+
+  const mass = find<HTMLInputElement>('[data-param="dryMass"] input')
+  mass.value = '21000'
+  find<HTMLButtonElement>('[data-param="dryMass"] button').click()
+  const parameterHelp = find('.lobby-help')
+  expect(parameterHelp.textContent).toContain('干质量')
+  const advanced = find<HTMLDetailsElement>('.lobby-group[open], details.lobby-group')
+  advanced.open = true
+  expect(lobbyToggle.title).toBe('Switch to English')
+  lobbyToggle.click()
+  expect(lobbyToggle.textContent).toBe('中文')
+  expect(lobbyToggle.getAttribute('aria-label')).toBe('切换为中文')
+  expect(document.documentElement.lang).toBe('en')
+  expect(document.title).toContain('Rocket Recovery Simulator')
+  expect(find('.lobby-setup__title').textContent).toBe('Falcon 9')
+  expect(find('[data-mission="F9_RTLS"]').textContent).toBe('RTLS')
+  expect(find('[data-param="dryMass"] label').textContent).toBe('Dry Mass')
+  expect(find('[data-param="dryMass"] input')).toBe(mass)
+  expect(mass.value).toBe('21000')
+  expect(advanced.open).toBe(true)
+  expect(parameterHelp.hidden).toBe(false)
+  expect(parameterHelp.textContent).toContain('Dry Mass')
+
+  ui.setView('SIMULATION')
+  ui.setCameraMode('ORBIT')
+  ui.update(makeSnapshot({ paused: true }))
+  const topToggle = find<HTMLButtonElement>('.ui-top .ui-lang-toggle')
+  const play = find<HTMLButtonElement>('.ui-controlbar__play')
+  expect(find('.ui-top__return').textContent).toBe('← Lobby')
+  expect(find('.ui-statusbar__phase').textContent).toContain('Gravity Turn')
+  expect(play.textContent).toBe('▶ Resume')
+  expect(find('.ui-camerabar').textContent).toContain('Orbit')
+  expect(find('[role="tab"]').textContent).toBe('01 Propulsion')
+  expect(find('.ui-enginediagram').textContent).toContain('Total Thrust')
+  const helpButton = find<HTMLButtonElement>('.ui-top__help')
+  helpButton.click()
+  const guide = find<HTMLDialogElement>('.ui-help-modal')
+  expect(guide.open).toBe(true)
+  expect(guide.querySelector('h2')?.textContent).toBe('Guide')
+  guide.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
+  expect(guide.open).toBe(true)
+  expect(guide.querySelector('h2')?.textContent).toBe('操作指南')
+  guide.querySelector('button')!.click()
+
+  topToggle.click()
+  expect(play.textContent).toBe('▶ Resume')
+  topToggle.click()
+  expect(find('.ui-statusbar__phase').textContent).toContain('重力转弯')
+  expect(play.textContent).toBe('▶ 继续')
+  expect(find('.ui-camerabar').textContent).toContain('环绕')
+  expect(find('[role="tab"]').textContent).toBe('01 动力与燃料')
+  expect(callbacks.onCameraChange).not.toHaveBeenCalled()
+  expect(callbacks.onTogglePause).not.toHaveBeenCalled()
+  expect(callbacks.onReset).not.toHaveBeenCalled()
+
+  ui.dispose()
+  setLocale('en')
+  expect(topToggle.textContent).toBe('EN')
+})
+
+it('打开的工具菜单和参数摘要切换语言后保持原样', async () => {
+  const { resetLocaleForTests } = await import('@/i18n')
+  const container = document.createElement('div')
+  const config = starshipCatchConfig()
+  const ui = createUi(container, config, makeCallbacks(), {
+    model: missionLobbyModel(config),
+    vehicles: Object.values(MISSION_MODULES),
+    callbacks: {
+      onMissionChange: vi.fn(), onConfigChange: vi.fn(), onRestoreDefaults: vi.fn(),
+      onLaunch: vi.fn(), onMonteCarlo: vi.fn(), onSolve: vi.fn(),
+    },
+  })
+  onTestFinished(() => { ui.dispose(); resetLocaleForTests() })
+  ui.setView('SIMULATION')
+  const tools = container.querySelector<HTMLDetailsElement>('.ui-top__tools')!
+  tools.open = true
+  container.querySelector<HTMLButtonElement>('.ui-top .ui-lang-toggle')!.click()
+  expect(tools.open).toBe(true)
+  expect(tools.textContent).toContain('Export Decision Log')
+  tools.querySelector<HTMLButtonElement>('.ui-top__summary')!.click()
+
+  const summary = container.querySelector<HTMLDialogElement>('.ui-param-summary')!
+  expect(summary.open).toBe(true)
+  expect(summary.textContent).toContain('EI Altitude')
+  expect(summary.querySelector('.ui-param-summary__body')!.textContent).not.toMatch(/\p{Script=Han}/u)
+  summary.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
+  expect(summary.open).toBe(true)
+  expect(summary.textContent).toContain('EI 高度')
+})
 
 describe('HUD 显隐与快捷键', () => {
   function mountHud() {

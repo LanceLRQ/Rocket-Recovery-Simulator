@@ -121,7 +121,8 @@ export function createBellyFlop(ctx: GuidanceContext, flipAltitude: () => number
       debug: { projection, tGo: NaN, zem: NaN, zev: NaN, ignitionMargin: NaN, ignitionAltitude: NaN,
         impactPointError: error, saturated: reachable ? [] : ['belly_range_unreachable'], iterations,
         entryPrediction: { bank, targetBank, along, cross, steps, reachable },
-        reason: `腹部下落：攻角${(alpha / DEG).toFixed(1)}°，倾侧${(bank / DEG).toFixed(1)}°` } }
+        reason: `腹部下落：攻角${(alpha / DEG).toFixed(1)}°，倾侧${(bank / DEG).toFixed(1)}°`,
+        reasonEn: `Belly flop: angle of attack ${(alpha / DEG).toFixed(1)}°, bank ${(bank / DEG).toFixed(1)}°` } }
   }
   // 在 compute 更新 previous 与 next 之前查询。本次外环跨过腹降预测后的半秒才运行翻转预报。
   function isFlipPredictionTick(t: number) {

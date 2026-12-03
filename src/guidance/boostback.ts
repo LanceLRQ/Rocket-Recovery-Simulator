@@ -380,14 +380,10 @@ export function createBoostbackGuidance(ctx: GuidanceContext): BoostbackGuidance
     const qCmd = attitudeFromEnuThrustDirection(dir, ctx.targetSite, state.t, ctx.frames)
 
     const converged = residual < CONVERGE_THRESHOLD
-    const reason = burnComplete
-      ? `返场燃烧完成，落点误差 ${residual.toFixed(0)}m，转入滑行`
-      : `θ_bb=${(solution.thetaBb * (180 / Math.PI)).toFixed(1)}°，ψ_bb=${(
-          solution.psiBb *
-          (180 / Math.PI)
-        ).toFixed(1)}°，剩余燃烧 ${solution.tBurn.toFixed(1)}s，落点误差 ${residual.toFixed(
-          0,
-        )}m（${converged ? '已收敛' : '迭代中'}）`
+    const pitch = (solution.thetaBb * (180 / Math.PI)).toFixed(1)
+    const yaw = (solution.psiBb * (180 / Math.PI)).toFixed(1)
+    const burn = solution.tBurn.toFixed(1)
+    const error = residual.toFixed(0)
 
     const debug: GuidanceDebug = {
       projection: {
@@ -405,7 +401,10 @@ export function createBoostbackGuidance(ctx: GuidanceContext): BoostbackGuidance
       impactPointError: residual,
       saturated: [],
       iterations,
-      reason,
+      reason: burnComplete ? `返场燃烧完成，落点误差 ${error}m，转入滑行`
+        : `θ_bb=${pitch}°，ψ_bb=${yaw}°，剩余燃烧 ${burn}s，落点误差 ${error}m（${converged ? '已收敛' : '迭代中'}）`,
+      reasonEn: burnComplete ? `Boostback complete, landing error ${error} m, transitioning to coast`
+        : `θ_bb=${pitch}°, ψ_bb=${yaw}°, burn remaining ${burn} s, landing error ${error} m (${converged ? 'converged' : 'iterating'})`,
     }
 
     return {

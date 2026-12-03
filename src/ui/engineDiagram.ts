@@ -1,10 +1,12 @@
 import type { ActuatorState, VehicleState } from '@/types'
+import { bi, type BilingualText } from '@/i18n'
 import { RCS_DEADBAND_FRACTION } from '@/control/allocation'
 import { G0 } from '@/core/constants'
 import { clamp } from '@/core/math'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import { rcsMaxTorquePerAxis, type VehicleSpec } from '@/vehicle/spec'
 import { el, formatDegrees, formatNumber, section } from './panels'
+import { bindLocale } from './localizedDom'
 import './engineDiagram.css'
 
 const PLACEHOLDER = '—'
@@ -15,10 +17,10 @@ const PLACEHOLDER = '—'
  * 分量语义由 types.ts 的 VehicleState.w 锁定并全项目通用：
  * x = 滚转、y = 俯仰、z = 偏航。力矩类 Vec3（含 ActuatorState.rcsTorque）同此约定。
  */
-const RCS_AXES: ReadonlyArray<{ key: 'x' | 'y' | 'z'; label: string }> = [
-  { key: 'x', label: '滚转' },
-  { key: 'y', label: '俯仰' },
-  { key: 'z', label: '偏航' },
+const RCS_AXES: ReadonlyArray<{ key: 'x' | 'y' | 'z'; label: BilingualText }> = [
+  { key: 'x', label: ['滚转', 'Roll'] },
+  { key: 'y', label: ['俯仰', 'Pitch'] },
+  { key: 'z', label: ['偏航', 'Yaw'] },
 ]
 
 interface EngineReadings {
@@ -34,7 +36,7 @@ interface BarRefs {
 }
 
 /** 一行"标签 + 进度条 + 百分比"，汇总行与各台节流行共用同一结构。 */
-function throttleBar(parent: HTMLElement, label: string, summary = false): BarRefs {
+function throttleBar(parent: HTMLElement, label: string | BilingualText, summary = false): BarRefs {
   const row = el('div', summary ? 'ui-enginediagram__bar ui-enginediagram__bar--summary' : 'ui-enginediagram__bar')
   row.appendChild(el('span', 'ui-enginediagram__bar-label', label))
   const track = el('div', 'ui-enginediagram__bar-track')
@@ -60,7 +62,7 @@ function setThrottleBar(bar: BarRefs, pct: number): void {
  * 用双向条而不是"喷气中/关闭"一个布尔，是因为 rcsTorque 带方向和大小——
  * 翻转机动与滑行段里 RCS 是唯一的姿控手段，"往哪一边推、推多少"正是要看的东西。
  */
-function torqueAxis(parent: HTMLElement, label: string): BarRefs {
+function torqueAxis(parent: HTMLElement, label: BilingualText): BarRefs {
   const row = el('div', 'ui-enginediagram__axis')
   row.appendChild(el('span', 'ui-enginediagram__axis-label', label))
 
@@ -100,7 +102,7 @@ function setTorqueAxis(axis: BarRefs, torque: number, maxTorque: number): void {
   axis.value.textContent = `${kNm > 0 ? '+' : ''}${formatNumber(kNm, 1)}`
 }
 
-function fuelLevel(parent: HTMLElement, kind: 'main' | 'rcs', label: string, unit: string, divisor: number) {
+function fuelLevel(parent: HTMLElement, kind: 'main' | 'rcs', label: BilingualText, unit: string, divisor: number) {
   const level = el('div', 'ui-enginediagram__fuel')
   level.dataset.fuel = kind
   const header = el('div', 'ui-enginediagram__fuel-header')
@@ -123,7 +125,7 @@ function fuelLevel(parent: HTMLElement, kind: 'main' | 'rcs', label: string, uni
 }
 
 export function createEngineDiagramPanel() {
-  const { element: engine, body } = section('发动机工况')
+  const { element: engine, body } = section(['发动机工况', 'Propulsion'])
   const element = el('div', 'ui-enginediagram')
   element.append(engine)
 
@@ -133,7 +135,7 @@ export function createEngineDiagramPanel() {
 
   const legend = el('div', 'ui-enginediagram__legend')
   const engineType = el('span', 'ui-enginediagram__type')
-  legend.append(engineType, el('span', undefined, '● 点火'), el('span', undefined, '○ 关闭'))
+  legend.append(engineType, el('span', undefined, ['● 点火', '● Firing']), el('span', undefined, ['○ 关闭', '○ Off']))
   body.append(legend)
 
   const countText = el('div', 'ui-enginediagram__count', PLACEHOLDER)
@@ -141,14 +143,14 @@ export function createEngineDiagramPanel() {
   const stats = el('div', 'ui-enginediagram__stats')
   const thrust = el('strong', 'ui-enginediagram__stat-value', PLACEHOLDER)
   const twr = el('strong', 'ui-enginediagram__stat-value', PLACEHOLDER)
-  for (const [label, value] of [['总推力', thrust], ['推重比 TWR', twr]] as const) {
+  for (const [label, value] of [[['总推力', 'Total Thrust'], thrust], [['推重比 TWR', 'TWR'], twr]] as const) {
     const stat = el('div', 'ui-enginediagram__stat')
     stat.append(el('span', undefined, label), value)
     stats.append(stat)
   }
   body.append(stats)
 
-  const totalBar = throttleBar(body, '总节流', true)
+  const totalBar = throttleBar(body, ['总节流', 'Throttle'], true)
   const gimbal = el('div', 'ui-enginediagram__gimbal')
   const gimbalLabel = el('span')
   const gimbalValue = el('span', 'ui-enginediagram__gimbal-value')
@@ -164,8 +166,8 @@ export function createEngineDiagramPanel() {
   // thrust = engineCount × thrustSeaLevel × throttle × thrustScale，
   // 只有一条全局节流通道，ActuatorState 也不携带逐台节流值。这里如果
   // 不说明，界面看起来像是真的测得了 9 条独立节流曲线，会误导判读。
-  const SUMMARY_TEXT = '各台节流（统一节流）'
-  summary.textContent = `▸ ${SUMMARY_TEXT}`
+  const SUMMARY_TEXT = ['各台节流（统一节流）', 'Per-engine Throttle (Shared Setting)'] as const
+  bindLocale(summary, [`▸ ${SUMMARY_TEXT[0]}`, `▸ ${SUMMARY_TEXT[1]}`])
   summary.setAttribute('aria-expanded', 'false')
   details.appendChild(summary)
   // 不用原生默认动作直接驱动：<details> 的 toggle 事件按 HTML 规范是异步排队
@@ -180,7 +182,8 @@ export function createEngineDiagramPanel() {
     summary.setAttribute('aria-expanded', String(details.open))
     // 三角要跟着翻：默认的展开标记已被 CSS 关掉（见 engineDiagram.css），
     // 前缀字符是这里唯一的展开态视觉反馈，不翻的话展开与折叠长得一模一样。
-    summary.textContent = `${details.open ? '▾' : '▸'} ${SUMMARY_TEXT}`
+    const prefix = details.open ? '▾' : '▸'
+    bindLocale(summary, [`${prefix} ${SUMMARY_TEXT[0]}`, `${prefix} ${SUMMARY_TEXT[1]}`])
   })
 
   const list = el('div', 'ui-enginediagram__list')
@@ -214,23 +217,26 @@ export function createEngineDiagramPanel() {
         light.style.top = `${50 + radius * Math.sin(angle)}%`
         matrix.append(light)
         engineLights.push(light)
-        const kind = spec.id === 'STARSHIP' ? (movable ? ' 海平面' : ' 真空') : ''
-        engineBars.push(throttleBar(list, `M${index + 1}${kind}`))
+        const label = `M${index + 1}`
+        engineBars.push(throttleBar(list, spec.id !== 'STARSHIP' ? label
+          : movable ? [`${label} 海平面`, `${label} Sea Level`] : [`${label} 真空`, `${label} Vacuum`]))
       }
     }
-    engineType.textContent = spec.id === 'FALCON9' ? '梅林 1D' : spec.id === 'SUPER_HEAVY' ? '猛禽 · 三环' : '猛禽 · 海平面 / 真空'
-    gimbalLabel.textContent = spec.id === 'FALCON9' ? '中心机 TVC' : spec.id === 'SUPER_HEAVY' ? '内、中环 TVC' : '内环 TVC'
+    bindLocale(engineType, spec.id === 'FALCON9' ? ['梅林 1D', 'Merlin 1D']
+      : spec.id === 'SUPER_HEAVY' ? ['猛禽 · 三环', 'Raptor · Three Rings'] : ['猛禽 · 海平面 / 真空', 'Raptor · Sea Level / Vacuum'])
+    bindLocale(gimbalLabel, spec.id === 'FALCON9' ? ['中心机 TVC', 'Center Engine TVC']
+      : spec.id === 'SUPER_HEAVY' ? ['内、中环 TVC', 'Inner & Middle Ring TVC'] : ['内环 TVC', 'Inner Ring TVC'])
     layoutFor = spec.id
   }
   rebuildLayout(FALCON9_SPEC)
 
-  const fuel = section('推进剂余量')
+  const fuel = section(['推进剂余量', 'Propellant'])
   element.append(fuel.element)
-  const mainFuel = fuelLevel(fuel.body, 'main', '主推进剂 · LOX / 燃料', 't', 1000)
-  const rcsFuel = fuelLevel(fuel.body, 'rcs', 'RCS 冷气', 'kg', 1)
+  const mainFuel = fuelLevel(fuel.body, 'main', ['主推进剂 · LOX / 燃料', 'Main Propellant · LOX / Fuel'], 't', 1000)
+  const rcsFuel = fuelLevel(fuel.body, 'rcs', ['RCS 冷气', 'RCS Cold Gas'], 'kg', 1)
   const rcsSection = el('div', 'ui-enginediagram__rcs')
   const rcsHeader = el('div', 'ui-enginediagram__rcs-header')
-  rcsHeader.appendChild(el('span', 'ui-enginediagram__rcs-title', 'RCS 姿控 · kN·m'))
+  rcsHeader.appendChild(el('span', 'ui-enginediagram__rcs-title', ['RCS 姿控 · kN·m', 'RCS Torque · kN·m']))
   const rcsStatus = el('span', 'ui-enginediagram__rcs-status')
   rcsHeader.appendChild(rcsStatus)
   rcsSection.appendChild(rcsHeader)
@@ -242,8 +248,8 @@ export function createEngineDiagramPanel() {
     if (layoutFor !== spec.id) rebuildLayout(spec)
     const firing = actuator.enginesFiring
     countText.textContent = spec.id === 'STARSHIP'
-      ? `点火 ${firing} / 6 台（可用海平面机 3 台）`
-      : `点火 ${firing} / ${spec.engine.count} 台`
+      ? bi(`点火 ${firing} / 6 台（可用海平面机 3 台）`, `Firing ${firing} / 6 engines (3 sea-level engines available)`)
+      : bi(`点火 ${firing} / ${spec.engine.count} 台`, `Firing ${firing} / ${spec.engine.count} engines`)
     const throttlePct = actuator.throttleActual * 100
     setThrottleBar(totalBar, throttlePct)
     matrix.style.setProperty('--engine-throttle', String(Number.isFinite(throttlePct) ? clamp(actuator.throttleActual, 0, 1) : 0))
@@ -251,7 +257,7 @@ export function createEngineDiagramPanel() {
     const limit = spec.engine.gimbalMax
     matrix.style.setProperty('--tvc-pitch', `${Number.isFinite(gimbalPitch) ? -3 * clamp(gimbalPitch / limit, -1, 1) : 0}px`)
     matrix.style.setProperty('--tvc-yaw', `${Number.isFinite(gimbalYaw) ? 3 * clamp(gimbalYaw / limit, -1, 1) : 0}px`)
-    gimbalValue.textContent = `俯仰 ${formatDegrees(gimbalPitch, 2)}° · 偏航 ${formatDegrees(gimbalYaw, 2)}°`
+    gimbalValue.textContent = `${bi('俯仰', 'Pitch')} ${formatDegrees(gimbalPitch, 2)}° · ${bi('偏航', 'Yaw')} ${formatDegrees(gimbalYaw, 2)}°`
 
     engineLights.forEach((light, index) => {
       // 猎鹰 3 机点火由中心机加一对正对称外机；其他工况均按环序。
@@ -268,7 +274,7 @@ export function createEngineDiagramPanel() {
       mainFuel(current.mProp, initialFuel.mProp)
       rcsFuel(current.mRcs, initialFuel.mRcs)
     }
-    rcsStatus.textContent = actuator.rcsFiring ? '● 喷气中' : '○ 关闭'
+    rcsStatus.textContent = actuator.rcsFiring ? bi('● 喷气中', '● Firing') : bi('○ 关闭', '○ Off')
     rcsStatus.classList.toggle('ui-enginediagram__rcs-status--on', actuator.rcsFiring)
     for (const axis of rcsAxes) {
       setTorqueAxis(axis.refs, actuator.rcsTorque[axis.key], rcsMaxTorquePerAxis(spec))

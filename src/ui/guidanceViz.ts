@@ -1,25 +1,27 @@
 import type { GuidanceDebug } from '@/types'
+import { bi, type BilingualText } from '@/i18n'
 import { clamp } from '@/core/math'
+import { bindLocale } from './localizedDom'
 import { el, formatDegrees, formatNumber, section } from './panels'
 import './guidanceViz.css'
 
-const PROJECTION_LABELS = {
-  impact: '预测落点',
-  zem: 'ZEM 水平投影',
-  flip: '翻转入口预报',
-  capture: '捕获面零控外推',
-} as const
+const PROJECTION_LABELS: Record<NonNullable<GuidanceDebug['projection']>['kind'], BilingualText> = {
+  impact: ['预测落点', 'Predicted Landing Point'],
+  zem: ['ZEM 水平投影', 'Horizontal ZEM'],
+  flip: ['翻转入口预报', 'Predicted Flip Entry'],
+  capture: ['捕获面零控外推', 'Zero-control Catch Projection'],
+}
 
 function reading(value: number, unit: string): string {
   return Number.isFinite(value) ? `${formatNumber(value, 1)} ${unit}` : '—'
 }
 
-function metric(parent: HTMLElement, title: string, unit: string, scale: number) {
+function metric(parent: HTMLElement, title: string | BilingualText, unit: string, scale: number) {
   const row = el('div', 'ui-guidance__metric')
   const label = el('span', 'ui-guidance__label', title)
   const value = el('span', 'ui-guidance__value', '—')
   const track = el('div', 'ui-guidance__track')
-  track.title = `满量程 ${scale} ${unit}`
+  bindLocale(track, [`满量程 ${scale} ${unit}`, `Full scale ${scale} ${unit}`], 'title')
   const fill = el('div', 'ui-guidance__fill')
   track.append(fill)
   row.append(label, value, track)
@@ -31,7 +33,7 @@ function metric(parent: HTMLElement, title: string, unit: string, scale: number)
 }
 
 export function createGuidanceViz() {
-  const { element, body } = section('制导观测')
+  const { element, body } = section(['制导观测', 'Guidance Diagnostics'])
   element.classList.add('ui-guidance')
   const radar = el('figure', 'ui-guidance__radar')
   radar.innerHTML = `<svg viewBox="0 0 160 160" aria-hidden="true">
@@ -49,10 +51,10 @@ export function createGuidanceViz() {
   const line = vector.querySelector('line')!
   const point = vector.querySelector('circle')!
   const caption = el('figcaption', 'ui-guidance__caption')
-  const source = el('span', 'ui-guidance__label', '落点 / ZEM')
+  const source = el('span', 'ui-guidance__label', ['落点 / ZEM', 'Landing Point / ZEM'])
   const distance = el('strong', 'ui-guidance__distance', '—')
   const coordinates = el('span', 'ui-guidance__coordinates')
-  const status = el('span', 'ui-guidance__status', '暂无预报')
+  const status = el('span', 'ui-guidance__status', ['暂无预报', 'No Prediction'])
   const extent = el('span', 'ui-guidance__extent')
   caption.append(source, distance, coordinates, status, extent)
   radar.append(caption)
@@ -67,13 +69,14 @@ export function createGuidanceViz() {
   const marginTrack = el('div', 'ui-guidance__track ui-guidance__track--signed')
   const marginFill = el('div', 'ui-guidance__margin-fill')
   const marginScale = el('div', 'ui-guidance__margin-scale')
-  marginScale.append(el('span', undefined, '−100 准备'), el('span', undefined, '0 点火参考'), el('span', undefined, '+100 偏晚'))
+  marginScale.append(el('span', undefined, ['−100 准备', '−100 Prepare']),
+    el('span', undefined, ['0 点火参考', '0 Ignition Reference']), el('span', undefined, ['+100 偏晚', '+100 Late']))
   marginTrack.append(marginFill)
-  margin.append(el('span', 'ui-guidance__label', '点火余量'), marginValue, marginTrack, marginScale)
+  margin.append(el('span', 'ui-guidance__label', ['点火余量', 'Ignition Margin']), marginValue, marginTrack, marginScale)
 
   const entry = el('div', 'ui-guidance__entry')
   entry.hidden = true
-  const heat = metric(entry, '驻点热流', 'kW/m²', 1000)
+  const heat = metric(entry, ['驻点热流', 'Stagnation Heat Flux'], 'kW/m²', 1000)
   const aero = el('div', 'ui-guidance__aero')
   entry.append(aero)
   body.append(radar, metrics, margin, entry)
@@ -92,20 +95,20 @@ export function createGuidanceViz() {
       point.setAttribute('cx', cx)
       point.setAttribute('cy', cy)
       vector.removeAttribute('visibility')
-      source.textContent = PROJECTION_LABELS[projection.kind]
+      source.textContent = bi(...PROJECTION_LABELS[projection.kind])
       distance.textContent = reading(horizontal, 'm')
       coordinates.textContent = `E ${formatNumber(x, 1)} · N ${formatNumber(y, 1)} m`
-      extent.textContent = `外圈 ${formatNumber(range, 0)} m`
+      extent.textContent = `${bi('外圈', 'Outer ring')} ${formatNumber(range, 0)} m`
       const mode = projection.kind === 'zem' ? 't_go ' : ''
       status.textContent = projection.converged === undefined
-        ? '预报更新中'
-        : `${mode}${projection.converged ? '已收敛' : '尚未收敛'}`
+        ? bi('预报更新中', 'Updating Prediction')
+        : `${mode}${projection.converged ? bi('已收敛', 'Converged') : bi('尚未收敛', 'Awaiting Convergence')}`
     } else {
       vector.setAttribute('visibility', 'hidden')
-      source.textContent = '落点 / ZEM'
+      source.textContent = bi('落点 / ZEM', 'Landing Point / ZEM')
       distance.textContent = '—'
       coordinates.textContent = extent.textContent = ''
-      status.textContent = '暂无预报'
+      status.textContent = bi('暂无预报', 'No Prediction')
     }
     status.toggleAttribute('data-converged', projection?.converged === true && Number.isFinite(horizontal))
 
@@ -123,8 +126,9 @@ export function createGuidanceViz() {
       heat(heatFlux / 1000)
       const prediction = debug.entryPrediction
       aero.textContent = prediction
-        ? `气动控制 · ${prediction.reachable ? '范围内' : '受限'} · 倾侧 ${formatDegrees(prediction.bank)}° → ${formatDegrees(prediction.targetBank)}°`
-        : '气动控制 · 未启用'
+        ? `${bi('气动控制', 'Aerodynamic Control')} · ${prediction.reachable ? bi('范围内', 'In Range') : bi('受限', 'Limited')} · ` +
+          `${bi('倾侧', 'Bank')} ${formatDegrees(prediction.bank)}° → ${formatDegrees(prediction.targetBank)}°`
+        : bi('气动控制 · 未启用', 'Aerodynamic Control · Inactive')
     }
   }
 

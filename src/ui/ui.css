@@ -215,6 +215,20 @@ body {
 
 .ui-top__help { min-width: 28px; }
 
+.ui-root .ui-lang-toggle {
+  min-inline-size: 36px;
+  min-block-size: 28px;
+  white-space: nowrap;
+}
+
+.ui-dialog-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: auto;
+}
+
 .ui-top summary,
 .ui-popover > summary {
   display: grid;
@@ -638,6 +652,11 @@ body {
   .ui-root .ui-controlbar__play {
     min-width: 56px;
   }
+}
+
+@media (max-width: 420px) {
+  .ui-top { flex-wrap: wrap; }
+  .ui-top__mission { flex: 1 1 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {

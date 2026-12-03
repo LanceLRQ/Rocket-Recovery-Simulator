@@ -192,7 +192,7 @@ export function createCatchBurnGuidance(ctx: GuidanceContext, options: CatchBurn
 
     // ---- 竖直：要的向上加速度 ----
     let accelUp: number
-    let profileNote: string
+    let profileNote: readonly [zh: string, en: string]
     if (lowStage) {
       // 参考减速度不能低于节流下限本身给出的减速度：轻箭体烧到末段时 3 台节流下限推重比
       // 升到 1.3 以上，按固定 3 m/s² 的剖面会被最低推力刹停在捕获面上方
@@ -220,19 +220,28 @@ export function createCatchBurnGuidance(ctx: GuidanceContext, options: CatchBurn
       if (!coasting && floorStop < h - COAST_ENTER_CLEARANCE) coasting = true
       else if (coasting && descent >= vRef) coasting = false
       if (coasting) {
+        const altitude = (h - floorStop).toFixed(0)
+        const reference = vRef.toFixed(1)
         return coastCommand(
           state,
           derived,
-          `低档熄火滑行：节流下限会在捕获面上方 ${(h - floorStop).toFixed(0)} m 停住，等下降率追上参考 ${vRef.toFixed(1)} m/s`,
+          [
+            `低档熄火滑行：节流下限会在捕获面上方 ${altitude} m 停住，等下降率追上参考 ${reference} m/s`,
+            `Low-thrust coast: minimum throttle would stop descent ${altitude} m above the catch plane. Waiting for descent rate to reach ${reference} m/s`,
+          ],
         )
       }
       accelUp = g + decelRef + VERTICAL_RATE_GAIN * (descent - vRef)
-      profileNote = `低档 ${lowCount} 台缓降，下降率 ${descent.toFixed(1)} / 参考 ${vRef.toFixed(1)} m/s`
+      const rate = descent.toFixed(1)
+      const reference = vRef.toFixed(1)
+      profileNote = [`低档 ${lowCount} 台缓降，下降率 ${rate} / 参考 ${reference} m/s`,
+        `Low-thrust descent on ${lowCount} engines, descent rate ${rate} / reference ${reference} m/s`]
     } else {
       const room = h - switchHeight
       const decel = room > 1 ? (descent ** 2 - switchSpeed ** 2) / (2 * room) : Number.POSITIVE_INFINITY
       accelUp = g + Math.max(decel, 0)
-      profileNote = `高档 ${highCount} 台减速，${room.toFixed(0)} m 内降到 ${switchSpeed} m/s`
+      profileNote = [`高档 ${highCount} 台减速，${room.toFixed(0)} m 内降到 ${switchSpeed} m/s`,
+        `High-thrust braking on ${highCount} engines, slowing to ${switchSpeed} m/s over ${room.toFixed(0)} m`]
     }
 
     // 剩余时间按两段剖面算：高档段匀减速到切换速度，低档段以参考减速度降到到达速度。
@@ -317,15 +326,18 @@ export function createCatchBurnGuidance(ctx: GuidanceContext, options: CatchBurn
         impactPointError: miss,
         saturated,
         iterations: 0,
-        reason: `${profileNote}，距捕获面 ${h.toFixed(0)} m，横向偏差 ${miss.toFixed(1)} m，节流 ${(throttle * 100).toFixed(0)}%${
+        reason: `${profileNote[0]}，距捕获面 ${h.toFixed(0)} m，横向偏差 ${miss.toFixed(1)} m，节流 ${(throttle * 100).toFixed(0)}%${
           saturated.length > 0 ? `（${saturated.join('/')}）` : ''
+        }`,
+        reasonEn: `${profileNote[1]}, ${h.toFixed(0)} m to catch plane, lateral error ${miss.toFixed(1)} m, throttle ${(throttle * 100).toFixed(0)}%${
+          saturated.length > 0 ? ` (${saturated.join('/')})` : ''
         }`,
       },
     }
   }
 
   /** 熄火滑行：发动机关、箭体扶正竖直 */
-  function coastCommand(state: VehicleState, derived: DerivedState, reason: string): GuidanceCommand {
+  function coastCommand(state: VehicleState, derived: DerivedState, [reason, reasonEn]: readonly [string, string]): GuidanceCommand {
     const miss = Math.hypot(derived.enuPosition.x, derived.enuPosition.y)
     return {
       phase: state.phase,
@@ -342,7 +354,7 @@ export function createCatchBurnGuidance(ctx: GuidanceContext, options: CatchBurn
         impactPointError: miss,
         saturated: ['engine_cutoff'],
         iterations: 0,
-        reason,
+        reason, reasonEn,
       },
     }
   }

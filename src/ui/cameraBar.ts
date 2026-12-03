@@ -3,6 +3,8 @@
  */
 
 import type { CameraMode } from '@/render'
+import { bi, type BilingualText } from '@/i18n'
+import { el } from './localizedDom'
 import './cameraBar.css'
 
 export interface CameraBarPanel {
@@ -13,32 +15,21 @@ export interface CameraBarPanel {
 }
 
 /** 机位按键顺序与文案；hint 对应 ui/index.ts 的数字快捷键。 */
-const CAMERA_BUTTONS: ReadonlyArray<{ mode: CameraMode; label: string; hint: string }> = [
-  { mode: 'CHASE', label: '跟随', hint: '1' },
-  { mode: 'ONBOARD', label: '箭载', hint: '2' },
-  { mode: 'PAD', label: '地面', hint: '3' },
-  { mode: 'ORBIT', label: '环绕', hint: '4' },
-  { mode: 'SPLIT', label: '分屏', hint: '5' },
+export const CAMERA_BUTTONS: ReadonlyArray<{ mode: Exclude<CameraMode, 'SHOWCASE'>; label: BilingualText; hint: string }> = [
+  { mode: 'CHASE', label: ['跟随', 'Chase'], hint: '1' },
+  { mode: 'ONBOARD', label: ['箭载', 'Onboard'], hint: '2' },
+  { mode: 'PAD', label: ['地面', 'Pad'], hint: '3' },
+  { mode: 'ORBIT', label: ['环绕', 'Orbit'], hint: '4' },
+  { mode: 'SPLIT', label: ['分屏', 'Split'], hint: '5' },
   // 星舰基地的塔顶机位；没有塔的布景（卡纳维拉尔角）选它回落到地面机位
-  { mode: 'TOWER', label: '塔顶', hint: '6' },
-  { mode: 'ENTRY', label: '再入', hint: '7' },
+  { mode: 'TOWER', label: ['塔顶', 'Tower'], hint: '6' },
+  { mode: 'ENTRY', label: ['再入', 'Entry'], hint: '7' },
 ]
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag)
-  if (className) node.className = className
-  if (text !== undefined) node.textContent = text
-  return node
-}
 
 export function createCameraBar(onSelect: (mode: CameraMode) => void): CameraBarPanel {
   const element = el('div', 'ui-camerabar')
   const menu = el('details', 'ui-popover ui-camerabar__menu')
-  const trigger = el('summary', 'ui-button ui-camerabar__trigger', '机位 ▾')
+  const trigger = el('summary', 'ui-button ui-camerabar__trigger')
   const options = el('div', 'ui-popover__options ui-camerabar__options')
 
   const buttons = new Map<CameraMode, HTMLButtonElement>()
@@ -66,7 +57,8 @@ export function createCameraBar(onSelect: (mode: CameraMode) => void): CameraBar
       button.setAttribute('aria-pressed', String(m === mode))
     }
     const selected = buttons.get(mode)
-    trigger.textContent = selected ? `机位 · ${selected.textContent} ▾` : '机位 ▾'
+    const label = bi('机位', 'Cam')
+    trigger.textContent = selected ? `${label} · ${selected.textContent} ▾` : `${label} ▾`
   }
 
   return { element, menu, setMode }

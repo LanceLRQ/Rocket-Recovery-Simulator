@@ -1,4 +1,6 @@
+import { bi } from '@/i18n'
 import type { TimelineAlarm } from '@/sim/alarmClock'
+import { bindLocale } from './localizedDom'
 import { el } from './panels'
 import './alarmPanel.css'
 
@@ -9,6 +11,8 @@ export interface AlarmCallbacks {
   restore(): void
 }
 
+const TIME_ERROR = ['请输入分:秒或非负秒数，例如 2:09 或 129。', 'Enter minutes:seconds or non-negative seconds, such as 2:09 or 129.'] as const
+
 function formatAlarmTime(timeS: number): string {
   const minutes = String(Math.floor(timeS / 60)).padStart(2, '0')
   const seconds = String(Math.floor(timeS % 60)).padStart(2, '0')
@@ -18,8 +22,8 @@ function formatAlarmTime(timeS: number): string {
 export function createAlarmPanel(callbacks?: AlarmCallbacks) {
   const element = el('section', 'ui-panel ui-alarm')
   const header = el('header', 'ui-alarm__header')
-  const title = el('h2', 'ui-panel__title', '时间线闹钟')
-  const restore = el('button', 'ui-button ui-alarm__restore', '恢复任务预设节点')
+  const title = el('h2', 'ui-panel__title', ['时间线闹钟', 'Timeline Alarms'])
+  const restore = el('button', 'ui-button ui-alarm__restore', ['恢复任务预设节点', 'Restore Mission Presets'])
   restore.type = 'button'
   restore.disabled = !callbacks
   restore.addEventListener('click', () => callbacks?.restore())
@@ -27,19 +31,19 @@ export function createAlarmPanel(callbacks?: AlarmCallbacks) {
 
   const list = el('ul', 'ui-alarm__list')
   list.setAttribute('role', 'list')
-  const empty = el('p', 'ui-alarm__empty', '暂无节点')
+  const empty = el('p', 'ui-alarm__empty', ['暂无节点', 'No alarms'])
   const form = el('form', 'ui-alarm__form')
   const time = el('input', 'ui-field__text')
   time.name = 'time'
   time.autocomplete = 'off'
   time.required = true
-  time.placeholder = '分:秒或秒数'
-  time.setAttribute('aria-label', '闹钟时间（分:秒或秒数）')
+  bindLocale(time, ['分:秒或秒数', 'min:sec or seconds'], 'placeholder')
+  bindLocale(time, ['闹钟时间（分:秒或秒数）', 'Alarm time (min:sec or seconds)'], 'aria-label')
   const label = el('input', 'ui-field__text')
   label.name = 'label'
-  label.placeholder = '名称（可选）'
-  label.setAttribute('aria-label', '闹钟名称（可选）')
-  const add = el('button', 'ui-button', '添加')
+  bindLocale(label, ['名称（可选）', 'Name (optional)'], 'placeholder')
+  bindLocale(label, ['闹钟名称（可选）', 'Alarm name (optional)'], 'aria-label')
+  const add = el('button', 'ui-button', ['添加', 'Add'])
   add.type = 'submit'
   time.disabled = label.disabled = add.disabled = !callbacks
   form.append(time, label, add)
@@ -52,7 +56,7 @@ export function createAlarmPanel(callbacks?: AlarmCallbacks) {
     const pair = /^(\d+):([0-5]?\d(?:\.\d+)?)$/.exec(value)
     const seconds = pair ? Number(pair[1]) * 60 + Number(pair[2])
       : /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : NaN
-    time.setCustomValidity(Number.isFinite(seconds) ? '' : '请输入分:秒或非负秒数，例如 2:09 或 129。')
+    time.setCustomValidity(Number.isFinite(seconds) ? '' : bi(...TIME_ERROR))
     if (!time.reportValidity() || !callbacks) return
     callbacks.add(seconds, label.value.trim())
     form.reset()
@@ -63,17 +67,18 @@ export function createAlarmPanel(callbacks?: AlarmCallbacks) {
     const item = el('li', 'ui-alarm__row')
     const when = formatAlarmTime(alarm.timeS)
     const timeCell = el('span', 'ui-alarm__time', when)
-    const name = el('span', 'ui-alarm__name', alarm.label)
+    const labelEn = alarm.labelEn ?? alarm.label
+    const name = el('span', 'ui-alarm__name', [alarm.label, labelEn])
     const status = el('span', 'ui-alarm__status')
     const toggle = el('input', 'ui-alarm__toggle')
     toggle.type = 'checkbox'
     toggle.setAttribute('role', 'switch')
-    toggle.setAttribute('aria-label', `启用 ${when} ${alarm.label}`)
+    bindLocale(toggle, [`启用 ${when} ${alarm.label}`, `Enable ${when} ${labelEn}`], 'aria-label')
     toggle.disabled = !callbacks
     toggle.addEventListener('change', () => callbacks?.toggle(alarm.id))
-    const remove = el('button', 'ui-button ui-alarm__remove', '删除')
+    const remove = el('button', 'ui-button ui-alarm__remove', ['删除', 'Remove'])
     remove.type = 'button'
-    remove.setAttribute('aria-label', `删除 ${when} ${alarm.label}`)
+    bindLocale(remove, [`删除 ${when} ${alarm.label}`, `Remove ${when} ${labelEn}`], 'aria-label')
     remove.disabled = !callbacks
     remove.addEventListener('click', () => {
       callbacks?.remove(alarm.id)
@@ -102,7 +107,8 @@ export function createAlarmPanel(callbacks?: AlarmCallbacks) {
       }
       const current = list.children.item(index)
       if (row.item !== current) list.insertBefore(row.item, current)
-      const text = alarm.triggered ? '已触发' : !alarm.enabled ? '已停用' : elapsedS > alarm.timeS ? '已错过' : '等待中'
+      const text = alarm.triggered ? bi('已触发', 'Triggered') : !alarm.enabled ? bi('已停用', 'Disabled')
+        : elapsedS > alarm.timeS ? bi('已错过', 'Missed') : bi('等待中', 'Pending')
       if (row.status.textContent !== text) row.status.textContent = text
       row.item.toggleAttribute('data-triggered', alarm.triggered)
       row.toggle.checked = alarm.enabled
@@ -110,5 +116,10 @@ export function createAlarmPanel(callbacks?: AlarmCallbacks) {
     empty.hidden = alarms.length > 0
   }
 
-  return { element, update }
+  return {
+    element, update,
+    refreshLocale() {
+      if (time.validity.customError) time.setCustomValidity(bi(...TIME_ERROR))
+    },
+  }
 }

@@ -1,9 +1,13 @@
 import { RECOVERY_GEOMETRY, TOWER } from '@/core/constants'
+import { bi, type BilingualText } from '@/i18n'
 import type { SimConfig } from '@/types'
 import type {
   MonteCarloProgress, MonteCarloRequest, MonteCarloResult, MonteCarloRunResult, MonteCarloSummary,
 } from '@/sim/monteCarlo'
 import { missionOf } from '@/vehicle/missions'
+import { bindLocale, el } from './localizedDom'
+import { VERDICT_LABELS } from './panels'
+import { workerErrorText } from './workerError'
 import './monteCarloPanel.css'
 
 type BatchSettings = Omit<MonteCarloRequest, 'baseConfig'>
@@ -22,11 +26,11 @@ export interface MonteCarloCallbacks {
 
 const COLORS = { SUCCESS: '#63e5e4', CAUGHT: '#ffffff', HARD_LANDING: '#ff8a1e', failure: '#ff777f' }
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag)
-  if (className) node.className = className
-  if (text !== undefined) node.textContent = text
-  return node
+const BATCH_VERDICTS: Record<MonteCarloRunResult['verdict'], BilingualText> = {
+  ...VERDICT_LABELS,
+  FAILED: ['任务失败', 'Mission Failed'],
+  NUMERICAL: ['数值发散', 'Numerical Divergence'],
+  TIMEOUT: ['超时', 'Timeout'],
 }
 
 function metric(value: number | null | undefined, unit: string, digits = 2): string {
@@ -34,9 +38,11 @@ function metric(value: number | null | undefined, unit: string, digits = 2): str
 }
 
 function describeRun(run: MonteCarloRunResult): string {
-  return `落点 ${metric(run.radialErrorM, ' m')}（E ${metric(run.eastErrorM, ' m')}，N ${metric(run.northErrorM, ' m')}）\n`
-    + `垂速 ${metric(run.verticalSpeed, ' m/s')} · 水平速 ${metric(run.horizontalSpeed, ' m/s')} · 倾角 ${metric(run.tiltDeg, '°')}\n`
-    + `风速 ${metric(run.windSpeed, ' m/s')} · 方位 ${run.windDirectionDeg}°`
+  const east = metric(run.eastErrorM, ' m')
+  const north = metric(run.northErrorM, ' m')
+  return `${bi('落点', 'Landing Error')} ${metric(run.radialErrorM, ' m')}${bi(`（E ${east}，N ${north}）`, ` (E ${east}, N ${north})`)}\n`
+    + `${bi('垂速', 'Vertical Speed')} ${metric(run.verticalSpeed, ' m/s')} · ${bi('水平速', 'Horizontal Speed')} ${metric(run.horizontalSpeed, ' m/s')} · ${bi('倾角', 'Tilt')} ${metric(run.tiltDeg, '°')}\n`
+    + `${bi('风速', 'Wind Speed')} ${metric(run.windSpeed, ' m/s')} · ${bi('方位', 'Bearing')} ${run.windDirectionDeg}°`
 }
 
 function drawScatter(
@@ -157,14 +163,14 @@ let panelCount = 0
 
 export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?: MonteCarloCallbacks) {
   const element = el('section', 'ui-monte-carlo')
-  element.append(el('h2', 'ui-panel__title', '蒙特卡洛打靶'))
+  element.append(el('h2', 'ui-panel__title', ['蒙特卡洛打靶', 'Monte Carlo']))
   const id = `monte-carlo-${++panelCount}`
   const form = el('form')
   const fields = el('fieldset', 'ui-monte-carlo__fields')
   form.append(fields)
   element.append(form)
 
-  function field<T extends HTMLInputElement | HTMLSelectElement>(control: T, name: string, label: string): T {
+  function field<T extends HTMLInputElement | HTMLSelectElement>(control: T, name: string, label: BilingualText): T {
     control.id = `${id}-${name}`
     control.name = name
     const wrap = el('div')
@@ -175,7 +181,7 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
     return control
   }
 
-  function number(name: string, label: string, value: string, step: string, max?: string): HTMLInputElement {
+  function number(name: string, label: BilingualText, value: string, step: string, max?: string): HTMLInputElement {
     const input = el('input', 'ui-field__number')
     input.type = 'number'
     input.required = true
@@ -186,37 +192,37 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
     return field(input, name, label)
   }
 
-  const samples = field(el('select', 'ui-field__select'), 'samples', '样本数')
+  const samples = field(el('select', 'ui-field__select'), 'samples', ['样本数', 'Sample Count'])
   for (const count of [10, 20, 50, 100]) samples.add(new Option(String(count), String(count)))
   samples.value = '20'
-  const seed = number('seed', '随机种子', '42', '1', '4294967295')
-  const wind = number('windSpeedSigmaMs', '风速 σ (m/s)', '2', 'any')
-  const dry = number('dryMassSigmaPct', '干重 σ (%)', '1', 'any')
-  const propellant = number('propellantSigmaPct', '推进剂 σ (%)', '1', 'any')
-  const propellantNote = el('span', 'ui-monte-carlo__note', '推进剂扰动仅适用星舰')
+  const seed = number('seed', ['随机种子', 'Random Seed'], '42', '1', '4294967295')
+  const wind = number('windSpeedSigmaMs', ['风速 σ (m/s)', 'Wind Speed σ (m/s)'], '2', 'any')
+  const dry = number('dryMassSigmaPct', ['干重 σ (%)', 'Dry Mass σ (%)'], '1', 'any')
+  const propellant = number('propellantSigmaPct', ['推进剂 σ (%)', 'Propellant σ (%)'], '1', 'any')
+  const propellantNote = el('span', 'ui-monte-carlo__note', ['推进剂扰动仅适用星舰', 'Propellant variation applies to Starship only'])
   propellantNote.id = `${id}-propellant-note`
   propellant.setAttribute('aria-describedby', propellantNote.id)
   fields.append(propellantNote)
 
-  function button(text: string): HTMLButtonElement {
+  function button(text: BilingualText): HTMLButtonElement {
     const control = el('button', 'ui-button', text)
     control.type = 'button'
     return control
   }
   const actions = el('div', 'ui-monte-carlo__actions')
-  const start = button('开始打靶')
+  const start = button(['开始打靶', 'Run Batch'])
   start.type = 'submit'
   start.classList.add('ui-button--primary')
-  const cancel = button('取消')
-  const csv = button('导出 CSV')
-  const json = button('导出 JSON')
+  const cancel = button(['取消', 'Cancel'])
+  const csv = button(['导出 CSV', 'Export CSV'])
+  const json = button(['导出 JSON', 'Export JSON'])
   actions.append(start, cancel, csv, json)
   form.append(actions)
 
   const progress = el('progress')
   progress.value = 0
   progress.max = 20
-  progress.setAttribute('aria-label', '打靶进度')
+  bindLocale(progress, ['打靶进度', 'Batch Progress'], 'aria-label')
   const progressRow = el('div', 'ui-monte-carlo__progress')
   const count = el('span', undefined, '0 / 20')
   const status = el('span')
@@ -224,21 +230,23 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
   progressRow.append(progress, count, status)
   element.append(progressRow)
 
-  const plotTitle = el('h2', 'ui-panel__title', '落点散点')
+  const plotCopy = ['落点散点', 'Landing Scatter'] as const
+  const plotTitle = el('h2', 'ui-panel__title', plotCopy)
   const canvas = el('canvas', 'ui-monte-carlo__plot')
   canvas.setAttribute('role', 'img')
-  canvas.setAttribute('aria-label', '目标点为原点的东向 E 和北向 N 落点图，单发数据可用下拉列表查看')
+  bindLocale(canvas, ['目标点为原点的东向 E 和北向 N 落点图，单发数据可用下拉列表查看',
+    'Landing locations east and north of the target. Use the list to inspect an individual run.'], 'aria-label')
   const legend = el('div', 'ui-monte-carlo__legend')
   for (const [symbol, label, color] of [
-    ['●', 'SUCCESS', COLORS.SUCCESS], ['●', 'CAUGHT', COLORS.CAUGHT],
-    ['●', 'HARD_LANDING', COLORS.HARD_LANDING], ['×', '其他终局', COLORS.failure],
-    ['┄', 'CEP50', '#fff'], ['○', '95% 椭圆', COLORS.SUCCESS],
-  ]) {
+    ['●', BATCH_VERDICTS.SUCCESS, COLORS.SUCCESS], ['●', BATCH_VERDICTS.CAUGHT, COLORS.CAUGHT],
+    ['●', BATCH_VERDICTS.HARD_LANDING, COLORS.HARD_LANDING], ['×', ['其他终局', 'Other Outcomes'], COLORS.failure],
+    ['┄', 'CEP50', '#fff'], ['○', ['95% 椭圆', '95% Ellipse'], COLORS.SUCCESS],
+  ] as const) {
     const item = el('span')
     const mark = el('span', undefined, symbol)
     mark.style.color = color
     mark.setAttribute('aria-hidden', 'true')
-    item.append(mark, ` ${label}`)
+    item.append(mark, ' ', el('span', undefined, label))
     legend.append(item)
   }
   element.append(plotTitle, canvas, legend)
@@ -246,16 +254,18 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
   const select = el('select', 'ui-field__select')
   select.name = 'run'
   select.id = `${id}-run`
-  select.add(new Option('选择样本', ''))
+  const runPrompt = el('option', undefined, ['选择样本', 'Select a Run'])
+  runPrompt.value = ''
+  select.add(runPrompt)
   select.disabled = true
-  const selectLabel = el('label', 'ui-field__label', '单发结果')
+  const selectLabel = el('label', 'ui-field__label', ['单发结果', 'Individual Run'])
   selectLabel.htmlFor = select.id
   const details = el('p', 'ui-monte-carlo__details')
-  const load = button('载入该发复现')
+  const load = button(['载入该发复现', 'Replay Selected Run'])
   load.disabled = true
   element.append(selectLabel, select, details, load)
 
-  const statTitle = el('h2', 'ui-panel__title', '打靶统计')
+  const statTitle = el('h2', 'ui-panel__title', ['打靶统计', 'Batch Statistics'])
   const stats = el('dl', 'ui-monte-carlo__stats')
   const verdicts = el('ul', 'ui-monte-carlo__verdicts')
   element.append(statTitle, stats, verdicts)
@@ -266,6 +276,7 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
   let runs: readonly MonteCarloRunResult[] = []
   let summary: MonteCarloSummary | undefined
   let selected: MonteCarloRunResult | undefined
+  let hovered: MonteCarloRunResult | undefined
   let visible = false
   let plotted: ReturnType<typeof drawScatter> = []
 
@@ -293,21 +304,25 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
 
   function updateStats(): void {
     const ellipse95 = summary?.ellipse95
-    const rows = [
-      ['成功率', metric(summary && summary.successRate * 100, '%', 1)],
+    const rows: [string | BilingualText, string][] = [
+      [['成功率', 'Success Rate'], metric(summary && summary.successRate * 100, '%', 1)],
       ['CEP50', metric(summary?.cep50, ' m')],
       ['CEP90', metric(summary?.cep90, ' m')],
       ['CEP95', metric(summary?.cep95, ' m')],
-      ['95% 椭圆半轴', ellipse95 ? `${metric(ellipse95.semiMajor, '')} × ${metric(ellipse95.semiMinor, ' m')}` : '—'],
-      ['垂速 P95', metric(summary?.verticalSpeedP95, ' m/s')],
-      ['水平速 P95', metric(summary?.horizontalSpeedP95, ' m/s')],
-      ['倾角 P95', metric(summary?.tiltDegP95, '°')],
-      ['平均余料', metric(summary?.meanPropellantKg, ' kg', 1)],
+      [['95% 椭圆半轴', '95% Ellipse Semi-axes'], ellipse95 ? `${metric(ellipse95.semiMajor, '')} × ${metric(ellipse95.semiMinor, ' m')}` : '—'],
+      [['垂速 P95', 'Vertical Speed P95'], metric(summary?.verticalSpeedP95, ' m/s')],
+      [['水平速 P95', 'Horizontal Speed P95'], metric(summary?.horizontalSpeedP95, ' m/s')],
+      [['倾角 P95', 'Tilt P95'], metric(summary?.tiltDegP95, '°')],
+      [['平均余料', 'Mean Propellant Remaining'], metric(summary?.meanPropellantKg, ' kg', 1)],
     ]
     stats.replaceChildren(...rows.flatMap(([label, value]) => [el('dt', undefined, label), el('dd', undefined, value)]))
-    verdicts.replaceChildren(...Object.entries(summary?.verdictCounts ?? {})
-      .filter(([, value]) => value > 0)
-      .map(([verdict, value]) => el('li', undefined, `${verdict} ${value}`)))
+    const counts = summary?.verdictCounts
+    verdicts.replaceChildren(...(Object.keys(BATCH_VERDICTS) as MonteCarloRunResult['verdict'][])
+      .filter(verdict => (counts?.[verdict] ?? 0) > 0)
+      .map(verdict => {
+        const [zh, en] = BATCH_VERDICTS[verdict]
+        return el('li', undefined, [`${zh} ${counts![verdict]}`, `${en} ${counts![verdict]}`])
+      }))
   }
 
   function showRun(run: MonteCarloRunResult | undefined): void {
@@ -336,10 +351,11 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
     const run = hit(event)
     if (run) showRun(run)
   })
-  canvas.addEventListener('mousemove', event => {
-    const run = hit(event)
-    canvas.title = run ? `#${run.index} · ${run.verdict}\n${describeRun(run)}` : ''
-  })
+  function renderTooltip(): void {
+    canvas.title = hovered ? `#${hovered.index} · ${bi(...BATCH_VERDICTS[hovered.verdict])}\n${describeRun(hovered)}` : ''
+  }
+  canvas.addEventListener('mousemove', event => { hovered = hit(event); renderTooltip() })
+  canvas.addEventListener('mouseleave', () => { hovered = undefined; renderTooltip() })
   select.addEventListener('change', () => showRun(runs.find(run => String(run.index) === select.value)))
   load.addEventListener('click', () => {
     if (request && selected) callbacks?.load(request.baseConfig, selected)
@@ -372,7 +388,9 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
     progress.max = settings.samples
     progress.value = 0
     count.textContent = `0 / ${settings.samples}`
-    status.textContent = '运行中'
+    bindLocale(status, ['运行中', 'Running'])
+    hovered = undefined
+    renderTooltip()
     try {
       const started = callbacks.run(settings, update => {
         attempts.push(update.latestRun)
@@ -380,24 +398,28 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
         progress.value = update.completed
         count.textContent = `${update.completed} / ${update.total}`
         const { index, verdict } = update.latestRun
-        select.add(new Option(`#${index} · ${verdict}`, String(index)))
+        const [zh, en] = BATCH_VERDICTS[verdict]
+        const option = el('option', undefined, [`#${index} · ${zh}`, `#${index} · ${en}`])
+        option.value = String(index)
+        select.add(option)
         updateActions()
         updateStats()
         repaint()
       })
       job = started
       request = started.request
-      plotTitle.textContent = `落点散点 · ${missionOf(request.baseConfig)}`
+      const mission = missionOf(request.baseConfig)
+      bindLocale(plotTitle, [`${plotCopy[0]} · ${mission}`, `${plotCopy[1]} · ${mission}`])
       showRun(undefined)
       updateStats()
       result = await started.promise
-      status.textContent = '已完成'
+      bindLocale(status, ['已完成', 'Completed'])
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
         if (summary && request) result = { meta: { ...request, cancelled: true }, summary, runs }
-        status.textContent = '已取消'
+        bindLocale(status, ['已取消', 'Cancelled'])
       } else {
-        status.textContent = error instanceof Error ? error.message : '打靶失败'
+        bindLocale(status, workerErrorText(error, ['打靶失败', 'Batch Failed']))
       }
     } finally {
       job = undefined
@@ -409,6 +431,10 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
   updateStats()
   return {
     element, setVehicle,
+    refreshLocale() {
+      if (selected) details.textContent = describeRun(selected)
+      renderTooltip()
+    },
     setVisible(next: boolean) {
       if (visible === next) return
       visible = next
