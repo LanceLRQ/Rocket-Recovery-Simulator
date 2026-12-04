@@ -1,9 +1,10 @@
 {
-  "name": "landing-simulate",
+  "name": "rocket-recovery-simulator",
   "version": "0.1.0",
   "private": true,
+  "license": "GPL-3.0-only",
   "type": "module",
-  "description": "猎鹰 9 号一级回收模拟器 —— 6-DOF 动力学 + 五段闭环制导 + 3D 可视化",
+  "description": "Rocket Recovery Simulator — 6-DOF reusable rocket recovery physics, closed-loop GNC & 3D visualization",
   "packageManager": "pnpm@11.15.0",
   "engines": {
     "node": ">=20",

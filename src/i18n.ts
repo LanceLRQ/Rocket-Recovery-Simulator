@@ -31,7 +31,7 @@ export function bi(zh: string, en: string): string {
 function syncDocument(): void {
   if (typeof document === 'undefined') return
   document.documentElement.lang = bi('zh-CN', 'en')
-  document.title = bi('ORBITAL RECOVERY · 火箭回收三维仿真系统', 'ORBITAL RECOVERY · Rocket Recovery Simulator')
+  document.title = bi('ROCKET RECOVERY SIMULATOR · 火箭回收三维仿真系统', 'Rocket Recovery Simulator')
 }
 
 syncDocument()

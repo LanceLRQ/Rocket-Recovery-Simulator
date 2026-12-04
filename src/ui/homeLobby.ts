@@ -84,7 +84,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
 
   const masthead = el('header', 'lobby-masthead ui-topbar')
   const identity = el('div', 'lobby-masthead__identity')
-  const title = el('h1', 'lobby-title', 'ORBITAL RECOVERY')
+  const title = el('h1', 'lobby-title', 'ROCKET RECOVERY SIMULATOR')
   const site = el('p', 'lobby-site')
   identity.append(title, site)
   const preview = el('div', 'lobby-preview')

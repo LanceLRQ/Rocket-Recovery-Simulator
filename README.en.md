@@ -1,0 +1,144 @@
+# Rocket Recovery Simulator · 火箭回收三维仿真系统
+
+<p align="center">
+  <a href="./README.md">中文</a> · <strong>English</strong>
+</p>
+
+<p align="center">
+  <a href="./LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/License-GPLv3-blue.svg" /></a>
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178C6.svg" />
+  <img alt="Three.js" src="https://img.shields.io/badge/Three.js-WebGL2%20HDR-000000.svg" />
+  <img alt="Zero Framework" src="https://img.shields.io/badge/Frontend-Zero%20Framework-2ea44f.svg" />
+</p>
+
+A browser-based **6-DOF physics simulation and 3D visualization system for reusable rocket recovery**, covering **4 launch vehicles** and **6 end-to-end recovery missions**: **Falcon 9 Block 5**, **Super Heavy**, **Starship**, and **Zhuque-3 (ZQ-3)**.
+
+**It is about closed-loop guidance, not scripted animation.** Every trajectory is integrated in real time with 6-DOF variable-mass rigid-body dynamics, multi-phase closed-loop guidance and attitude control, actuator rate/saturation limits, and a live decision log that exposes *why* the guidance computer commands every maneuver at every cycle—zero scripts, zero keyframes.
+
+> [!WARNING]
+> **AI Generation & Simulation Disclaimer**: This simulator was built with AI assistance and generation throughout. All equations of motion, propulsion and aerodynamic models, guidance/control laws, and terrain elevations use engineering simplifications and numerical approximations based on public literature and reporting. **Simulation data do not represent real spaceflight environments, actual tracking/telemetry, or internal rocket design parameters. Use of any simulation algorithms, model parameters, or outputs from this project for real aerospace engineering design, commercial aerospace/engineering applications, safety assessment, or decisions is strictly prohibited. This project is solely for spaceflight education, algorithm demonstrations, and non-commercial technical discussion.** See [NOTICE.md](./NOTICE.md) for the full disclaimer and third-party trademark/livery IP notice.
+
+---
+
+## Quick Start
+
+```bash
+pnpm install
+pnpm dev          # Listens on 0.0.0.0:5180 by default (local & LAN access)
+```
+
+> Requirements: Node.js ≥ 20, pnpm ≥ 10 (`packageManager` is pinned to pnpm).
+
+Common commands:
+
+```bash
+pnpm dev          # Start dev server (http://localhost:5180)
+pnpm test         # Run full unit & trajectory test suite (Vitest)
+pnpm typecheck    # Strict TypeScript check
+pnpm build        # Typecheck + production bundle
+pnpm preview      # Preview production build
+```
+
+---
+
+## Supported Vehicles & Mission Profiles
+
+| Vehicle | Mission ID | Launch / Entry | Recovery Mode & Target | Highlights |
+|---|---|---|---|---|
+| **Falcon 9 Block 5** | `F9_RTLS` | LC-39A | Return to Launch Site (LZ-1) | 9× Merlin 1D, titanium grid fins, folding carbon-fiber landing legs, hoverslam landing |
+| **Falcon 9 Block 5** | `F9_ASDS` | LC-39A | Autonomous Spaceport Drone Ship | Downrange ocean recovery, automated barge placement, animated ocean waves & deck touchdown |
+| **Super Heavy** | `SH_CATCH` | Starbase Pad | Mechazilla Tower Catch | 33× Raptor (3/10/20 rings), V-truss hot-stage ring, serrated grid fins, chopstick catch criteria |
+| **Starship** | `SHIP_CATCH` | Entry Interface (EI) | Reentry → Belly Flop → Flip → Tower Catch | 3× RVac + 3× Raptor SL, 4 aero flaps, heat-flux/g-load monitoring, single-tower arm catch |
+| **Zhuque-3 (ZQ-3)** | `ZQ3_RTLS` | Jiuquan LC-96B | Return to Launch Site (Jiuquan Pad) | 9× TQ-12A methalox engines, stainless-steel hull, grid fins, faceted folding landing legs |
+| **Zhuque-3 (ZQ-3)** | `ZQ3_DOWNRANGE` | Jiuquan LC-96B | Downrange Land Recovery (Minqin Pad) | Gobi desert terrain, 60 m × 60 m concrete landing pad, downrange entry & landing gear deploy |
+
+---
+
+## Key Features
+
+### 1. Deterministic 6-DOF Physics & Multi-Phase Closed-Loop GNC
+
+- **Bitwise Reproducible**: No `Math.random()`, no wall-clock dependence—identical configurations produce bitwise-identical runs. Executed in a dedicated Web Worker with fixed-rate scheduling (200 Hz RK4 physics, 100 Hz control, 10 Hz guidance, 20 Hz telemetry; guidance steps up to physics rate below 20 m altitude).
+- **Hoverslam / Suicide Burn**: Because Falcon 9 and Zhuque-3 have a thrust-to-weight ratio greater than 1 even at minimum single-engine throttle, hovering is physically impossible. The guidance computer solves the unique ignition instant online via bisection and combines ZEM/ZEV optimal energy guidance, terminal throttle bisection, and touchdown cutoff.
+- **Five-Phase Closed-Loop Guidance**:
+  - **Ascent**: Gravity turn, Max-Q throttle bucket, axial g-limit, and backward MECO propellant budget planning
+  - **Boostback**: Impact-point prediction with secant solver for burn duration and azimuth
+  - **Entry**: 1D bisection for target entry velocity with peak dynamic-pressure protection (plus heating, g-load, and L/D flap trim for Starship)
+  - **Aero Descent**: Grid-fin / aero-flap trim feedforward and lateral miss-distance correction
+  - **Powered Landing / Tower Catch**: ZEM/ZEV optimal guidance, online ignition bisection, and touchdown / tower-arm capture logic
+- **Monte Carlo Dispersion & Telemetry Export**: Batch dispersion sweeps (wind, dry mass, thrust, entry dispersion) with landing scatter statistics and JSON/CSV telemetry export.
+
+### 2. 100% Procedural Three.js 3D Visualization
+
+- **Zero External 3D Assets or Textures**: Every rocket mesh, livery texture, launch complex, and landing zone is generated procedurally with Three.js `BufferGeometry` and Canvas textures.
+- **Detailed Vehicle Modeling**:
+  - Dedicated liveries and progressive reentry soot (including Falcon 9 leg-shadow masking and Zhuque-3 stainless/painted aft skirt details)
+  - Vehicle-specific grid fins, folding/deploying A-frame landing legs with telescoping struts, Merlin 1D / Raptor engine clusters, hot-stage ring, chines, heat-shield tiles, and aero flap hinge covers
+- **WebGL2 + HDR Post-Processing**: MSAA, Bloom, AgX tone mapping, focus-tracking sun shadows, custom shader Mach-diamond / vacuum-expanded plumes, launch steam & landing dust particles, multi-layer clouds, ocean wave normals, **5 camera modes** (Chase / Onboard / Tower / Orbit / Split), and **Day/Night mode**.
+
+### 3. Aerospace Broadcast UI (Bilingual ZH / EN)
+
+- **Full-Width Broadcast Footer**: Playback controls (Start / Pause / Single-Step +0.5s / Reset / `0.25×–4×` speed), centered SpaceX-style mission event arc, and camera selector.
+- **Right Telemetry Drawer (4 Tabs)**:
+  - **Propulsion & Fuel**: Live engine cluster diagram, thrust/TWR, throttle, propellant & RCS status
+  - **Guidance**: Active guidance phase, `t_go`, ZEM/ZEV magnitude, actuator saturation flags, and human-readable decision rationale
+  - **Flight Charts**: Altitude profile, throttle history, dynamic pressure, and velocity-altitude suicide-burn boundary plot
+  - **Timeline**: Nominal mission stages and event timestamps
+- **Live Parameter Editor & Decision Log**: Modify wind, dry mass, thrust scaling, throttle floor, or recovery mode mid-flight and observe the closed-loop response immediately; one-click Chinese/English UI switching.
+
+---
+
+## Architecture
+
+Strict one-way layered dependencies: `guidance/` and `control/` **never import `physics/`** (guidance relies solely on its own predictor, never ground-truth physics), and `render/` **never imports `physics/`, `guidance/`, or `sim/`**.
+
+```text
+src/
+├── core/       Math (vectors/quaternions/solvers) · RK4 integrator · constants · site definitions
+├── physics/    US1976 atmosphere · J2 gravity · aerodynamics · variable-mass rigid body · frames
+├── vehicle/    Vehicle specs · engines/gridfins/flaps/RCS/actuators · state machine · mission registry
+├── guidance/   Ascent · boostback · entry · aero descent · landing/catch · online trajectory predictor
+├── control/    Attitude control · control allocation (TVC / grid fins / flaps / RCS) · throttle
+├── sim/        Simulation runner · Web Worker · telemetry · Monte Carlo · tower arms · export
+├── render/     Three.js scene · procedural vehicle models & liveries · plumes/particles/world · cameras
+├── ui/         Broadcast HUD · event arc · drawer · engine diagram · charts · decision log · modals
+└── app/        Application bootstrap, routing & state coordination
+```
+
+Codebase scale: **127 source files (~34.4k LOC) + 98 test files (~20.4k LOC)**, TypeScript `strict`, zero frontend frameworks.
+
+---
+
+## Known Boundaries & Documentation
+
+- All physical, propulsion, and aerodynamic parameters are simplified engineering approximations from public sources; payload margins and extreme crosswind landing attitudes differ from real operational vehicles.
+- High-detail terrain modeling is focused around the launch complexes and landing zones; the rest of the globe uses procedural textures.
+- Detailed design specs, engineering notes, and verification reports live in [`docs/`](./docs/README.md) (primarily in Chinese):
+  - [docs/01–05](./docs/README.md): Vehicle parameters, flight profiles, GNC algorithms, and system architecture
+  - [docs/06-open-issues.md](./docs/06-open-issues.md): Engineering lessons learned and known boundaries
+  - [docs/12-render-modernization.md](./docs/12-render-modernization.md): Rendering pipeline and HDR visual design
+  - [docs/13-starship-tower-catch.md](./docs/13-starship-tower-catch.md): Super Heavy & Starship tower catch modeling and verification
+
+---
+
+## Contributing
+
+Contributions, issues, and technical discussions are warmly welcomed! Whether you want to add new reusable vehicles or recovery profiles, refine GNC guidance and control algorithms, improve procedural Three.js modeling and visuals, or expand tests and bilingual documentation, feel free to open a Pull Request:
+
+1. Fork the repository and create a feature branch (e.g. `feat/new-vehicle` or `fix/landing-guidance`)
+2. Respect the layered architecture boundaries (`guidance/` and `control/` must not import `physics/`; `render/` must not import `physics/`, `guidance/`, or `sim/`)
+3. Verify typechecks and tests pass before opening a PR:
+   ```bash
+   pnpm typecheck
+   pnpm test
+   ```
+4. Open a Pull Request describing your changes and verification results
+
+---
+
+## License, AI Disclaimer & Trademarks
+
+- **License**: The source code of this project is licensed under the [GNU General Public License v3.0 (GPL-3.0)](./LICENSE); derivative works must also be released under GPL-3.0.
+- **AI Assistance Disclosure**: This project was designed and built with AI assistance throughout (including Claude Opus 5.0, Claude Opus 5.5, GPT 6.2 Astra, GPT 6.2 Sol, and Gemini 4 Neon).
+- **Disclaimer & Prohibition on Commercial/Engineering Use of Algorithms**: Provided solely for spaceflight education, algorithm demonstrations, and non-commercial technical discussion. **Use of any simulation algorithms, model parameters, or outputs from this project for commercial aerospace/engineering applications, real aerospace engineering design, safety assessment, or decisions is strictly prohibited.**
+- **Trademarks & Liveries**: SpaceX, Falcon 9, Super Heavy, Starship, LandSpace (蓝箭航天), Zhuque-3 / ZQ-3, and all associated exterior designs, liveries, pad markings, and logos belong to their respective owners. This project has no official affiliation or endorsement from any of them. The GNU GPL-3.0 license covers only the original source code of this project and grants no trademark or commercial rights to third-party brands or liveries. See [NOTICE.md](./NOTICE.md) for details.

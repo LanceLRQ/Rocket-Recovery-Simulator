@@ -194,14 +194,16 @@ it('四个参考标签页切换对应外链，并在切换语言后保留选中�
   expect(tabs[3]!.tabIndex).toBe(-1)
 })
 
-it('GitHub 预留态展示 Octocat、GPL-3.0 徽标及双语状态', () => {
+it('GitHub 入口展示 Octocat、GPL-3.0 徽标、仓库外链及双语状态', () => {
   const { trigger, dialog } = mount()
   trigger('.home-lobby').click()
-  const card = dialog.querySelector('.ui-disclaimer-modal__github')!
+  const card = dialog.querySelector<HTMLAnchorElement>('a.ui-disclaimer-modal__github')!
   expect(card.querySelector('svg path')).not.toBeNull()
   expect(card.querySelector('.ui-disclaimer-modal__license')?.textContent).toBe('GPL-3.0')
-  expect(card.closest('a, button')).toBeNull()
-  expect(card.textContent).toContain('即将以 GNU GPL-3.0 协议开源 · GitHub 仓库入口预留')
+  expect(card.getAttribute('href')).toBe('https://github.com/LanceLRQ/Rocket-Recovery-Simulator')
+  expect(card.target).toBe('_blank')
+  expect(card.rel).toBe('noopener noreferrer')
+  expect(card.textContent).toContain('以 GNU GPL-3.0 协议开源 · 查看 GitHub 仓库')
   dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
-  expect(card.textContent).toContain('Open Source under GNU GPL-3.0 · GitHub Repository Coming Soon')
+  expect(card.textContent).toContain('Open Source under GNU GPL-3.0 · View GitHub Repository')
 })
