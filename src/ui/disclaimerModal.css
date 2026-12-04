@@ -12,8 +12,6 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   font-family: var(--font-body);
-  scrollbar-color: #53627a transparent;
-  scrollbar-width: thin;
 }
 
 .ui-disclaimer-modal h3 { font-family: var(--font-display); }

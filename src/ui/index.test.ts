@@ -16,6 +16,29 @@ import { defaultSimConfig } from '@/vehicle/falcon9'
 import { starshipCatchConfig } from '@/vehicle/starship'
 import { createUi, type UiCallbacks, type UiSnapshot } from './index'
 
+it('抽屉和独立弹窗共用暗色细滚动条，底部控制条仍隐藏滚动条', () => {
+  const css = readFileSync('src/ui/ui.css', 'utf8')
+  const root = css.match(/:root\s*\{([^}]*)}/)?.[1]
+  expect(root).toContain('color-scheme: dark;')
+  expect(root).toContain('--scrollbar-thumb: #435268;')
+  expect(root).toContain('--scrollbar-thumb-hover: #586c89;')
+  expect(root).toContain('--scrollbar-track: #111822;')
+  const scope = ':where(.ui-root, .ui-root *, .ui-info-modal, .ui-info-modal *)'
+  for (const [pseudo, declarations] of [
+    ['', ['scrollbar-width: thin;', 'scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);']],
+    ['::-webkit-scrollbar', ['width: 6px;', 'height: 6px;']],
+    ['::-webkit-scrollbar-track', ['background: var(--scrollbar-track);', 'border-radius: 999px;']],
+    ['::-webkit-scrollbar-thumb', ['background: var(--scrollbar-thumb);', 'border-radius: 999px;']],
+    ['::-webkit-scrollbar-thumb:hover', ['background: var(--scrollbar-thumb-hover);']],
+    ['::-webkit-scrollbar-corner', ['background: var(--scrollbar-track);']],
+  ] as const) {
+    const rule = css.split(`${scope}${pseudo} {`)[1]?.split('}')[0]
+    for (const declaration of declarations) expect(rule).toContain(declaration)
+  }
+  expect(css.match(/\.ui-overlay-bottom\s*\{([^}]*)}/)?.[1]).toContain('scrollbar-width: none;')
+  expect(css).toMatch(/\.ui-overlay-bottom::-webkit-scrollbar\s*\{\s*display: none;/)
+})
+
 it('飞船从 EI 起跑，顶部阶段仅计五段并且遥测采用 EI 时钟', () => {
   const root = document.createElement('div')
   const config = starshipCatchConfig()

@@ -1,9 +1,47 @@
 /* 电影广播 HUD 与液态空间磨砂工程抽屉，见 design-demos/dir-ba-fusion.html。 */
 
 :root {
+  color-scheme: dark;
+  --scrollbar-thumb: #435268;
+  --scrollbar-thumb-hover: #586c89;
+  --scrollbar-track: #111822;
   --font-display: "Chakra Petch", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "Space Mono", "JetBrains Mono", "Noto Sans SC", monospace;
   --font-body: "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+:where(.ui-root, .ui-root *, .ui-info-modal, .ui-info-modal *) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  :where(.ui-root, .ui-root *, .ui-info-modal, .ui-info-modal *) {
+    scrollbar-width: auto;
+  }
+
+  :where(.ui-root, .ui-root *, .ui-info-modal, .ui-info-modal *)::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  :where(.ui-root, .ui-root *, .ui-info-modal, .ui-info-modal *)::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+    border-radius: 999px;
+  }
+
+  :where(.ui-root, .ui-root *, .ui-info-modal, .ui-info-modal *)::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+  }
+
+  :where(.ui-root, .ui-root *, .ui-info-modal, .ui-info-modal *)::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+  }
+
+  :where(.ui-root, .ui-root *, .ui-info-modal, .ui-info-modal *)::-webkit-scrollbar-corner {
+    background: var(--scrollbar-track);
+  }
 }
 
 html,
