@@ -928,10 +928,15 @@ it.each(['CHASE', 'ORBIT'] as const)('%s 向地面拖拽时保持当地净空，
 
 describe('SHOWCASE 展示与起飞转场', () => {
   const target = makeCameraTarget({ position: new THREE.Vector3(0, 35, 0) })
+  function makeSeededRandom(values: readonly number[]): () => number {
+    let index = 0
+    return () => values[index++ % values.length]!
+  }
 
-  it('低机位把箭体向左构图，自动环绕在不同帧率下速度一致', () => {
+  it('将箭体向左构图，自动环绕与上下扫掠在不同帧率下路径一致', () => {
     function run(hz: number): THREE.Vector3 {
-      const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3(), () => 0)
+      const rng = makeSeededRandom([0.1, 0.5, 0.5, 0.2, 0.4, 0.2, 0.5, 0.5, 0.2])
+      const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3(), () => 0, rng)
       rig.resize(1280, 720)
       rig.setMode('SHOWCASE')
       rig.update(0, target)
@@ -939,22 +944,24 @@ describe('SHOWCASE 展示与起飞转场', () => {
       camera.updateMatrixWorld(true)
       expect(target.position.clone().project(camera).x).toBeLessThan(-0.15)
       expect(camera.position.y).toBeGreaterThanOrEqual(1.5)
-      expect(camera.position.y).toBeLessThan(target.position.y)
-      const initial = camera.position.clone().sub(target.position)
-      for (let frame = 0; frame < hz; frame++) rig.update(1 / hz, target)
+      const initialY = camera.position.y
+      // 起始在高位俯拍，推进一段时间后应向低位平滑扫掠
+      expect(initialY).toBeGreaterThan(target.position.y)
+      for (let frame = 0; frame < hz * 6; frame++) rig.update(1 / hz, target)
+      expect(camera.position.y).toBeLessThan(initialY - 20)
       const offset = camera.position.clone().sub(target.position)
-      expect(Math.abs(Math.atan2(offset.x, offset.z) - Math.atan2(initial.x, initial.z))).toBeCloseTo(0.08, 5)
       rig.dispose()
       return offset
     }
 
-    expect(run(30).distanceTo(run(144))).toBeLessThan(0.001)
+    expect(run(30).distanceTo(run(144))).toBeLessThan(0.01)
   })
 
-  it('鼠标视差幅度有限，拖拽可以绕箭体观察', () => {
+  it('鼠标移动视差不影响展示镜头，拖拽仍可绕箭体观察', () => {
     const dom = document.createElement('div')
     Object.assign(dom, { setPointerCapture: () => {} })
-    const rig = new CameraRig(dom, new THREE.Vector3(), new THREE.Vector3())
+    const rng = makeSeededRandom([0.1, 0.5, 0.5, 0.2, 0.4, 0.2, 0.5, 0.5, 0.2])
+    const rig = new CameraRig(dom, new THREE.Vector3(), new THREE.Vector3(), undefined, rng)
     rig.resize(1280, 720)
     rig.setMode('SHOWCASE')
     rig.update(0, target)
@@ -963,16 +970,15 @@ describe('SHOWCASE 展示与起飞转场', () => {
     dom.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, clientX: 100 }))
     rig.setShowcaseParallax(100, 100)
     rig.update(1, target)
-    const withParallax = camera.position.clone()
-    expect(withParallax.distanceTo(initial)).toBeGreaterThan(0.1)
-    expect(withParallax.distanceTo(initial)).toBeLessThan(12)
+    const afterParallax = camera.position.clone()
+    expect(afterParallax.distanceTo(initial)).toBeLessThan(1e-8)
     dom.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 220 }))
     rig.update(1, target)
-    expect(camera.position.distanceTo(withParallax)).toBeGreaterThan(25)
+    expect(camera.position.distanceTo(afterParallax)).toBeGreaterThan(25)
     rig.dispose()
   })
 
-  it('减少动态效果时视差和自动环绕停用，仍能手动拖拽', () => {
+  it('减少动态效果时自动环绕与俯仰扫掠停用，仍能手动拖拽', () => {
     const dom = document.createElement('div')
     Object.assign(dom, { setPointerCapture: () => {} })
     const rig = new CameraRig(dom, new THREE.Vector3(), new THREE.Vector3())
@@ -993,7 +999,8 @@ describe('SHOWCASE 展示与起飞转场', () => {
   })
 
   it('窄屏箭体构图在整备面板上方', () => {
-    const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3())
+    const rng = makeSeededRandom([0.1, 0.5, 0.5, 0.2, 0.4, 0.2, 0.5, 0.5, 0.2])
+    const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3(), undefined, rng)
     rig.resize(390, 844)
     rig.setMode('SHOWCASE')
     rig.update(0, target)

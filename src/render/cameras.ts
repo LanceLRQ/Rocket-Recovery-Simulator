@@ -469,6 +469,20 @@ const SHOWCASE_FOV = 42
 const SHOWCASE_YAW_RATE = 0.08
 const SHOWCASE_ELEVATION = -0.22
 const SHOWCASE_DAMPING_TAU = 0.18
+const SHOWCASE_NARROW_MIN_ELEVATION = -0.22
+const SHOWCASE_NARROW_MAX_ELEVATION = 0.34
+const SHOWCASE_BANDS = {
+  high: [0.46, 0.76],
+  mid: [0.04, 0.26],
+  low: [-0.25, -0.13],
+} as const
+
+type ShowcaseBand = keyof typeof SHOWCASE_BANDS
+
+function smootherstep(t: number): number {
+  const u = THREE.MathUtils.clamp(t, 0, 1)
+  return u * u * u * (u * (u * 6 - 15) + 10)
+}
 
 const NEAR_DEFAULT = 0.1
 const FAR_DEFAULT = 25_000_000
@@ -613,8 +627,16 @@ export class CameraRig {
   private showcaseAzimuthTarget = 0
   private showcaseElevation = SHOWCASE_ELEVATION
   private showcaseElevationTarget = SHOWCASE_ELEVATION
-  private readonly parallax = new THREE.Vector2()
-  private readonly parallaxTarget = new THREE.Vector2()
+  private showcaseZoom = 1
+  private showcaseBand: ShowcaseBand = 'high'
+  private showcaseLegFromElevation = SHOWCASE_ELEVATION
+  private showcaseLegToElevation = SHOWCASE_ELEVATION
+  private showcaseLegFromZoom = 1
+  private showcaseLegToZoom = 1
+  private showcaseLegDurationS = 9
+  private showcaseLegElapsedS = 0
+  private showcaseYawRate = SHOWCASE_YAW_RATE
+  private showcaseChoreographyInitialized = false
   private reducedMotion = false
 
   private readonly transitionFromPosition = new THREE.Vector3()
@@ -636,6 +658,7 @@ export class CameraRig {
     launchPadWorldPosition: THREE.Vector3,
     targetSiteWorldPosition: THREE.Vector3,
     private readonly surfaceHeightAt?: (x: number, z: number) => number,
+    private readonly random: () => number = Math.random,
   ) {
     this.domElement = domElement
     this.chaseCamera = new THREE.PerspectiveCamera(50, 1, NEAR_DEFAULT, FAR_DEFAULT)
@@ -721,7 +744,7 @@ export class CameraRig {
       this.onboardPitch = clampOnboardPitch(this.onboardPitch + dy * DRAG_ELEVATION_SENSITIVITY)
     } else if (this.mode === 'SHOWCASE') {
       this.showcaseAzimuthTarget -= dx * DRAG_AZIMUTH_SENSITIVITY
-      this.showcaseElevationTarget = THREE.MathUtils.clamp(this.showcaseElevationTarget + dy * DRAG_ELEVATION_SENSITIVITY, -0.6, 0.65)
+      this.showcaseElevationTarget = THREE.MathUtils.clamp(this.showcaseElevationTarget + dy * DRAG_ELEVATION_SENSITIVITY, -0.6, 0.78)
     } else {
       const orbit = this.mode === 'ENTRY' ? this.entryOrbit : this.chaseOrbit
       orbit.azimuth -= dx * DRAG_AZIMUTH_SENSITIVITY
@@ -730,12 +753,15 @@ export class CameraRig {
   }
 
   private readonly onPointerUp = (event: PointerEvent): void => {
-    if (event.pointerId === this.dragPointerId) this.dragPointerId = null
+    if (event.pointerId !== this.dragPointerId) return
+    this.dragPointerId = null
+    if (this.mode === 'SHOWCASE' && !this.reducedMotion) {
+      const band: ShowcaseBand = this.showcaseElevation > 0.35 ? 'high' : this.showcaseElevation < 0 ? 'low' : 'mid'
+      this.startShowcaseLeg(this.showcaseElevation, this.showcaseZoom, this.pickNextShowcaseBand(band))
+    }
   }
 
-  private readonly onPointerLeave = (): void => {
-    this.setShowcaseParallax(0, 0)
-  }
+  private readonly onPointerLeave = (): void => {}
 
   // 滚轮：CHASE/SPLIT/ENTRY 改跟随距离，ORBIT 改球半径，ONBOARD/PAD/TOWER 改 FOV。
   private readonly onWheel = (event: WheelEvent): void => {
@@ -812,6 +838,9 @@ export class CameraRig {
       case 'SHOWCASE':
         this.showcaseElevationTarget = SHOWCASE_ELEVATION
         this.showcaseAzimuthTarget = this.showcaseDefaultAzimuth
+        if (!this.reducedMotion) {
+          this.startShowcaseLeg(SHOWCASE_ELEVATION, 1, this.pickNextShowcaseBand('low'))
+        }
         break
       case 'TOWER':
         this.towerFov = this.towerDefaultFov
@@ -840,7 +869,7 @@ export class CameraRig {
     }
     this.dragPointerId = null
     if (this.mode !== 'SHOWCASE') this.transitionDurationS = 0
-    if (mode === 'SHOWCASE') this.setShowcaseParallax(0, 0)
+    if (mode === 'SHOWCASE') this.initShowcaseChoreography()
     this.mode = mode
     this.controls.enabled = mode === 'ORBIT'
     this.resize(this.fullViewport.width, this.fullViewport.height)
@@ -850,16 +879,14 @@ export class CameraRig {
     return this.mode
   }
 
-  setShowcaseParallax(nx: number, ny: number): void {
-    if (this.reducedMotion) return
-    this.parallaxTarget.set(THREE.MathUtils.clamp(nx, -1, 1), THREE.MathUtils.clamp(ny, -1, 1))
-  }
+  /** 首页展示镜头不再响应鼠标移动视差；保留空实现以兼容旧接口签名。 */
+  setShowcaseParallax(_nx: number, _ny: number): void {}
 
   setReducedMotion(reduced: boolean): void {
     this.reducedMotion = reduced
     if (!reduced) return
-    this.parallax.set(0, 0)
-    this.parallaxTarget.set(0, 0)
+    this.showcaseElevation = this.showcaseElevationTarget = SHOWCASE_ELEVATION
+    this.showcaseZoom = 1
     this.transitionDurationS = 0
     this.shakeStrength = 0
   }
@@ -895,11 +922,12 @@ export class CameraRig {
     this.padSite = null
     this.shakeStrength = 0
     this.showcaseReady = false
+    this.showcaseChoreographyInitialized = false
     this.showcaseAzimuth = this.showcaseAzimuthTarget = this.showcaseDefaultAzimuth
     this.showcaseElevation = this.showcaseElevationTarget = SHOWCASE_ELEVATION
-    this.parallax.set(0, 0)
-    this.parallaxTarget.set(0, 0)
+    this.showcaseZoom = 1
     this.transitionDurationS = 0
+    if (this.mode === 'SHOWCASE') this.initShowcaseChoreography()
   }
 
   /**
@@ -974,21 +1002,90 @@ export class CameraRig {
     return true
   }
 
+  private sampleBandElevation(band: ShowcaseBand): number {
+    const [min, max] = SHOWCASE_BANDS[band]
+    return min + this.random() * (max - min)
+  }
+
+  private pickNextShowcaseBand(current: ShowcaseBand): ShowcaseBand {
+    const r = this.random()
+    if (current === 'high') return r < 0.75 ? 'low' : 'mid'
+    if (current === 'low') return r < 0.75 ? 'high' : 'mid'
+    return r < 0.5 ? 'high' : 'low'
+  }
+
+  private startShowcaseLeg(fromElevation: number, fromZoom: number, nextBand: ShowcaseBand): void {
+    this.showcaseBand = nextBand
+    this.showcaseLegFromElevation = fromElevation
+    this.showcaseLegToElevation = this.sampleBandElevation(nextBand)
+    this.showcaseLegFromZoom = fromZoom
+    this.showcaseLegToZoom = 0.94 + this.random() * 0.14
+    this.showcaseLegDurationS = 8 + this.random() * 5
+    this.showcaseLegElapsedS = 0
+  }
+
+  private initShowcaseChoreography(): void {
+    this.showcaseChoreographyInitialized = true
+    if (this.reducedMotion) {
+      this.showcaseElevation = this.showcaseElevationTarget = SHOWCASE_ELEVATION
+      this.showcaseZoom = 1
+      return
+    }
+    const r = this.random()
+    const startBand: ShowcaseBand = r < 0.55 ? 'high' : r < 0.8 ? 'low' : 'mid'
+    const startElevation = this.sampleBandElevation(startBand)
+    const startZoom = 0.96 + this.random() * 0.08
+    const direction = this.random() < 0.5 ? 1 : -1
+    this.showcaseYawRate = direction * SHOWCASE_YAW_RATE * (0.85 + this.random() * 0.35)
+    this.showcaseElevation = this.showcaseElevationTarget = startElevation
+    this.showcaseZoom = startZoom
+    this.startShowcaseLeg(startElevation, startZoom, this.pickNextShowcaseBand(startBand))
+  }
+
   private updateShowcase(dt: number, target: CameraTarget): void {
-    const drift = !this.reducedMotion && this.dragPointerId === null ? SHOWCASE_YAW_RATE * dt : 0
-    this.showcaseAzimuthTarget += drift
-    this.showcaseAzimuth = dampAngleShortestPath(this.showcaseAzimuth + drift, this.showcaseAzimuthTarget, dt, SHOWCASE_DAMPING_TAU)
-    this.showcaseElevation = expDamp(this.showcaseElevation, this.showcaseElevationTarget, dt, SHOWCASE_DAMPING_TAU)
-    this.parallax.lerp(this.parallaxTarget, dampedSlerpFactor(dt, SHOWCASE_DAMPING_TAU))
+    if (!this.showcaseChoreographyInitialized) this.initShowcaseChoreography()
+
+    const autoMotion = !this.reducedMotion && this.dragPointerId === null
+    if (autoMotion) {
+      const drift = this.showcaseYawRate * dt
+      this.showcaseAzimuthTarget += drift
+      this.showcaseAzimuth = dampAngleShortestPath(this.showcaseAzimuth + drift, this.showcaseAzimuthTarget, dt, SHOWCASE_DAMPING_TAU)
+      if (dt > 0) {
+        let remaining = dt
+        while (remaining > 0) {
+          const left = this.showcaseLegDurationS - this.showcaseLegElapsedS
+          if (remaining < left) {
+            this.showcaseLegElapsedS += remaining
+            remaining = 0
+          } else {
+            remaining -= left
+            this.startShowcaseLeg(
+              this.showcaseLegToElevation,
+              this.showcaseLegToZoom,
+              this.pickNextShowcaseBand(this.showcaseBand),
+            )
+          }
+        }
+      }
+      const ease = smootherstep(this.showcaseLegElapsedS / this.showcaseLegDurationS)
+      this.showcaseElevation = THREE.MathUtils.lerp(this.showcaseLegFromElevation, this.showcaseLegToElevation, ease)
+      this.showcaseElevationTarget = this.showcaseElevation
+      this.showcaseZoom = THREE.MathUtils.lerp(this.showcaseLegFromZoom, this.showcaseLegToZoom, ease)
+    } else {
+      this.showcaseAzimuth = dampAngleShortestPath(this.showcaseAzimuth, this.showcaseAzimuthTarget, dt, SHOWCASE_DAMPING_TAU)
+      this.showcaseElevation = expDamp(this.showcaseElevation, this.showcaseElevationTarget, dt, SHOWCASE_DAMPING_TAU)
+    }
 
     const camera = this.showcaseCamera
     const center = target.showcaseCenter ?? target.position
     // 窄屏在画面下半部停靠整备面板，展示箭体取景随之上移、缩小。
     const narrow = this.fullViewport.width <= 820
     const frameScale = narrow ? Math.max(this.fullViewport.height <= 600 ? 3.5 : 2.7, 1.15 / camera.aspect) : Math.max(1, 0.85 / camera.aspect)
-    const distance = (target.showcaseSpanM ?? 70) * 1.7 * frameScale
-    const azimuth = this.showcaseAzimuth + this.parallax.x * 0.05
-    const elevation = this.showcaseElevation - this.parallax.y * 0.035
+    const distance = (target.showcaseSpanM ?? 70) * 1.7 * frameScale * (narrow ? 1 : this.showcaseZoom)
+    const azimuth = this.showcaseAzimuth
+    const elevation = narrow
+      ? THREE.MathUtils.clamp(this.showcaseElevation, SHOWCASE_NARROW_MIN_ELEVATION, SHOWCASE_NARROW_MAX_ELEVATION)
+      : this.showcaseElevation
     const horizontal = distance * Math.cos(elevation)
     const offset = this.scratchOffset.set(horizontal * Math.sin(azimuth), distance * Math.sin(elevation), horizontal * Math.cos(azimuth))
     camera.position.copy(center).add(offset)
