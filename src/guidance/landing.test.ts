@@ -423,6 +423,16 @@ describe('ZEM/ZEV 横向可行性闸门', () => {
     expect(result.gated).toBe(false)
     expect(result.aCmd.x).toBeCloseTo(-1.5, 6)
   })
+
+  it('网捕三机交接的合力在配额内时保留追点，其他任务仍使用原刹车裕度', () => {
+    const input = gateCase({ rLat: -140, vLat: 32, tGo: 5, vertical: 30, maxAccelAvail: 40 })
+    const approach = applyLateralFeasibilityGate({ ...input, trackHandoff: true })
+    expect(approach.gated).toBe(false)
+    expect(approach.aCmd.x).toBeCloseTo(8)
+    const legacy = applyLateralFeasibilityGate(input)
+    expect(legacy.gated).toBe(true)
+    expect(legacy.aCmd.x).toBeLessThan(0)
+  })
 })
 
 // ============================================================

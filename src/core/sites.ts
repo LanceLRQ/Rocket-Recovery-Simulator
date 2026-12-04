@@ -27,15 +27,15 @@ export const HAINAN_LC2: Site = {
 }
 
 export const LINGHANGZHE_SEED: Site = {
-  name: '领航者', latitude: 17.538, longitude: 112.89,
+  name: '领航者', latitude: 16.6908, longitude: 113.6854,
   elevation: 0, surfaceElevation: 0, biome: 'coastal', padShape: 'ship', padHalfSize: 25,
 }
 
-/** 标称无风弹道解算，第三次试飞在捕获面锁扣，偏差 0.450 m。 */
+/** 标称无风弹道解算，第二次试飞在捕获面锁扣，偏差 0.410 m。 */
 export const LINGHANGZHE_SOLVED: Site = {
   ...LINGHANGZHE_SEED,
-  latitude: 17.538006032462086,
-  longitude: 112.88999430170303,
+  latitude: 16.69080130590886,
+  longitude: 113.68540440458271,
 }
 
 export const MISSION_PROFILES: Readonly<Record<MissionId, Pick<SimConfig, 'vehicle' | 'recoveryMode' | 'launchSite' | 'targetSite'>>> = {

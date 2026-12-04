@@ -501,7 +501,7 @@ it('长征十号乙动态记录烟熏并随仿真快照锁爪，重跑重新堆�
   const launch = sample('PRELAUNCH')
   model.update(launch.state, launch.derived, launch.actuator, 0)
   const shot = sample('ENTRY_BURN', 26)
-  const actuator = { ...shot.actuator, enginesFiring: 2 as const, throttleActual: 0.9, hookDeployRatio: 1 }
+  const actuator = { ...shot.actuator, enginesFiring: 3 as const, throttleActual: 0.9, hookDeployRatio: 1 }
   model.update(shot.state, shot.derived, actuator, 2)
   model.update({ ...shot.state, t: 27 }, shot.derived, actuator, 1)
   expect(upper.position.y).toBeGreaterThan(39)
@@ -518,7 +518,7 @@ it('长征十号乙动态记录烟熏并随仿真快照锁爪，重跑重新堆�
   }
   model.update({ ...shot.state, phase: 'CATCH', t: 28 }, shot.derived, actuator, 1, locked)
   const jaws = model.object.getObjectsByProperty('name', 'cz10b-hook-claw')
-  expect(jaws.map(jaw => jaw.rotation.z)).toEqual([0.24, 0.24, 0.24, 0.24])
+  expect(jaws.map(jaw => jaw.rotation.z)).toEqual([0.16, 0.16, 0.16, 0.16])
   model.reset()
   expect(shader.uniforms.uCZ10BSoot!.value).toBe(0)
   expect(upper.position.y).toBeCloseTo(39)

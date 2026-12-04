@@ -170,6 +170,8 @@ export interface LateralGateInput {
   coneHalfAngleRad: number
   /** 可选：待抵消的横向扰动加速度（如横风气动加速度），优先与刹车项一并分配预算 */
   disturbanceLat?: { x: number; y: number }
+  /** 网捕三机段保留横向归中指令的合力方向。 */
+  trackHandoff?: boolean
 }
 
 export interface LateralGateResult {
@@ -227,9 +229,10 @@ export function applyLateralFeasibilityGate(input: LateralGateInput): LateralGat
   // 若合成需求本身在可用配额 cap 内，且当前横速距物理刹车极限仍有充分裕度
   // （t_stop = |v_lat|/cap <= 0.45·t_go），直接原样通过，避免误把反向 chase 清零
   // 导致过度刹车；一旦逼近刹车极限则切回"先刹车、后追点"防止高速冲过目标。
+  // 网捕三机段同时规划横向位置和交接速度，合力可执行时保留两项。
   const combined = V.add(brake, chase)
   const vLatMag = Math.hypot(input.v.x, input.v.y)
-  if (V.length(combined) <= cap + 1e-9 && vLatMag <= 0.45 * cap * input.tGo + 1e-9) {
+  if (V.length(combined) <= cap + 1e-9 && (input.trackHandoff || vLatMag <= 0.45 * cap * input.tGo + 1e-9)) {
     return { aCmd: V.create(combined.x, combined.y, vertical), gated: false }
   }
 
@@ -1234,7 +1237,8 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     const altitudeMsl = altitude + surfaceElevation
     const speed = V.length(v)
     const vertical = verticalKinematics(derived)
-    const engineCount = selectEngineCount(
+    // 完成三机到单机的交接后，下降率的小幅波动不应重启外侧发动机。
+    const engineCount = netMission && prevEngineCount === lowCount ? lowCount : selectEngineCount(
       ctx.config.landingEngineCount,
       singleEngineFlare ? vertical.verticalSpeed : speed,
       switchSpeed,
@@ -1382,12 +1386,10 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       if (singleEngineApproach) {
         // 单机最低推重比小于 1，用下降率闭环给横向修正和扶正留出时间。
         const speedSlope = 0.24
-        const targetContactSpeed = netMission ? 1.1 : TERMINAL_TARGET_TOUCHDOWN_SPEED
-        // 横向还在归中时，先把下降率收敛到龙门架上方的等待高度。
-        const offset = netMission ? 85 * clamp((Math.hypot(r.x + 1.5 * v.x, r.y + 1.5 * v.y) - 0.6) / 10, 0, 1) : 0
+        const targetContactSpeed = netMission ? 1.4 : TERMINAL_TARGET_TOUCHDOWN_SPEED
         const brakingSpeed = Math.sqrt(targetContactSpeed ** 2 + 2 * finalDecel * altitude)
-        const approachSpeed = targetContactSpeed + speedSlope * (netMission ? altitude - offset : altitude)
-        const targetSpeed = netMission ? Math.max(-5, Math.min(brakingSpeed, approachSpeed)) : Math.min(brakingSpeed, approachSpeed)
+        const approachSpeed = targetContactSpeed + speedSlope * altitude
+        const targetSpeed = Math.min(brakingSpeed, approachSpeed)
         const targetDecel = brakingSpeed < approachSpeed ? finalDecel : speedSlope * targetSpeed
         verticalAccelCmd = Math.max(0, gravityMag + targetDecel + 0.85 * (vertical.verticalSpeed - targetSpeed))
       } else {
@@ -1403,11 +1405,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       const velocityGain = singleEngineApproach ? 0.38 : TERMINAL_LATERAL_KP
       let lateral: Vec3
       if (netMission && singleEngineApproach) {
-        const error = V.create(r.x + 1.5 * v.x, r.y + 1.5 * v.y, 0)
-        const distance = V.length(error)
-        const desiredSpeed = Math.min(28, Math.sqrt(2 * 0.9 * distance), 0.22 * distance)
-        const desired = distance > 0 ? V.scale(error, -desiredSpeed / distance) : V.zero()
-        lateral = V.create(0.75 * (desired.x - v.x) - windDistX, 0.75 * (desired.y - v.y) - windDistY, 0)
+        lateral = V.create(-0.10 * r.x - 0.55 * v.x - windDistX, -0.10 * r.y - 0.55 * v.y - windDistY, 0)
       } else {
         lateral = V.create(-velocityGain * v.x - positionGain * r.x - windDistX,
           -velocityGain * v.y - positionGain * r.y - windDistY, 0)
@@ -1441,12 +1439,15 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       zemMag = V.length(zemZev.zem)
       zevMag = V.length(zemZev.zev)
       const maxAccelAvail = (engineCount * perEngineThrust) / mass
-      // 有风且竖直减速仍有裕度（margin < -10 m/s）时，允许从满推力中为抵消横风留出
-      // 至多 14° 横向锥角余量（仅消耗 <=3% 竖直推力，低于点火判据已预留的 cos(20°)=6%），
-      // 避免高空满推力段横向预算归零导致箭体被强横风连续吹偏数十米。
+      // 竖直减速有富余时从满推力中预留横向配额。常规着陆只补偿风扰，
+      // 网捕三机段还要在单机接管前完成归中，因此无风也预留配额。
       const windMag = Math.hypot(windDistX, windDistY)
-      const reserveFrac = windMag > 1e-6 && margin < -10 ? clamp((-margin - 10) / 30, 0, 1) : 0
-      const vertCap = reserveFrac > 0 ? maxAccelAvail * Math.cos(14 * DEG * reserveFrac) : maxAccelAvail
+      const netHandoff = netMission && stage !== undefined
+      const reserveFrac = netHandoff
+        ? clamp((-margin - 4) / 20, 0, 1)
+        : windMag > 1e-6 && margin < -10 ? clamp((-margin - 10) / 30, 0, 1) : 0
+      const reserveAngle = netHandoff ? 18 * DEG : 14 * DEG
+      const vertCap = reserveFrac > 0 ? maxAccelAvail * Math.cos(reserveAngle * reserveFrac) : maxAccelAvail
       const gatedInputCmd =
         reserveFrac > 0 && zemZev.aCmd.z > vertCap
           ? { x: zemZev.aCmd.x, y: zemZev.aCmd.y, z: vertCap }
@@ -1458,10 +1459,12 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
         aCmd: gatedInputCmd,
         r,
         v,
-        tGo: tGoOut,
+        // 交接前保留姿态跟踪时间，避免把最后一点横偏放大成陡峭的倾角指令。
+        tGo: netHandoff ? Math.max(1.5, tGoOut) : tGoOut,
         maxAccelAvail,
         coneHalfAngleRad: thrustCone,
         disturbanceLat: windMag > 1e-6 ? { x: windDistX, y: windDistY } : undefined,
+        trackHandoff: netHandoff,
       })
       if (gate.gated) saturated.push('lateral_authority')
       aCmd = gate.aCmd

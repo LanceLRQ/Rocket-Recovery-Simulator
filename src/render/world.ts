@@ -259,7 +259,7 @@ export class WorldScenery {
 
     const trench = gobiLaunch && vehicle === 'zhuque3'
       ? LC96B_TRENCH_HALF_SCALE.clone().multiplyScalar(ZHUQUE3_SPEC.diameter) : undefined
-    this.buildEarth(target, !wenchang)
+    this.buildEarth(target)
     if (gobiLaunch) this.buildGobiPatch(this.landPatch, launch, trench)
     else this.buildLandPatch(site, target)
     if (this.targetGobiPatch) this.buildGobiPatch(this.targetGobiPatch, target)
@@ -317,7 +317,7 @@ export class WorldScenery {
     this.disposables.push({ geometry, material, textures })
   }
 
-  private buildEarth(site: GeodeticSite, useSatelliteMap: boolean): void {
+  private buildEarth(site: GeodeticSite): void {
     const geometry = buildEarthGeometry()
     const { colorMap, waterMap } = buildEarthSurfaceTextures()
     const enuToEcef = enuToEcefMatrix(site)
@@ -426,7 +426,7 @@ export class WorldScenery {
     this.track(geometry, material, earthTextures)
 
     // DataTexture 首帧可用，浏览器图片各自加载成功后再交换。加载失败时保留对应的兜底。
-    if (useSatelliteMap && typeof window !== 'undefined' && typeof Image !== 'undefined') {
+    if (typeof window !== 'undefined' && typeof Image !== 'undefined') {
       const loader = new THREE.TextureLoader()
       const textureBase = `${import.meta.env.BASE_URL}textures/`
       loader.load(`${textureBase}earth-bluemarble.jpg`, texture => {
@@ -967,9 +967,11 @@ function generateEarthSurfacePixels() {
       const elevation = lerp(continents, coastalPlain, localCoast) + (detail - 0.5) * 0.10
       const shelf = smoothstep(elevation, 0.44, 0.58)
       const inland = smoothstep(elevation, 0.57, 0.67)
-      // Blue Marble 首帧前，中国西北在临时底图中也保持内陆旱地的底色。
+      // Blue Marble 首帧前，中国西北保持内陆旱地底色，南海海域保持蓝色深海。
       const gobi = 1 - smoothstep(Math.hypot((latitudeDeg - 40) / 4.5, (longitudeDeg - 102) / 7), 0.58, 1)
-      const landness = Math.max(gobi, smoothstep(elevation, 0.566, 0.604))
+      const southChinaSea = (1 - smoothstep(Math.hypot((latitudeDeg - 14.5) / 7.5, (longitudeDeg - 114.5) / 5.5), 0.72, 1))
+        * smoothstep(Math.hypot((latitudeDeg - 19.2) / 1.15, (longitudeDeg - 109.7) / 1.25), 0.85, 1.15)
+      const landness = Math.max(gobi, smoothstep(elevation, 0.566, 0.604) * (1 - southChinaSea))
       const ridge = 1 - Math.abs(2 * detail - 1)
       const highland = smoothstep(elevation + 0.08 * ridge, 0.71, 0.87)
 

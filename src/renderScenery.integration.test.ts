@@ -261,9 +261,12 @@ it('长征十号乙初始喷口与 LC-2 台面对齐，仿真快照驱动领航�
   const mount = world.object.getObjectByName('launch-mount-top')!
   expect(new THREE.Box3().setFromObject(mount, true).max.y)
     .toBeCloseTo(new THREE.Box3().setFromObject(rocket.object, true).min.y, 4)
-  world.updateNetCatch({ ...sim.netCatchMechanism!, hookDrop: 6.5, carriageDrop: 1.7, cinchRatio: 1 })
+  world.updateNetCatch({
+    ...sim.netCatchMechanism!, stage: 'SUSPENDED', hookEngaged: true,
+    netHeight: 49.5, hookDrop: 6.5, carriageDrop: 4.68, cinchRatio: 1,
+  })
   const node = world.object.getObjectByName('net-crossing')!
-  expect(node.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(world.targetSurfaceY + 45.5)
+  expect(node.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(world.targetSurfaceY + 49.5)
   rocket.dispose()
   world.dispose()
 })

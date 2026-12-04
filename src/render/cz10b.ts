@@ -16,8 +16,14 @@ const SKIRT_TOP = 4.1
 const NOZZLE_HEIGHT = 1.65
 const EXIT_RADIUS = 0.55
 const NOZZLE_RING_RADIUS = 1.64
-const HOOK_HINGE = RADIUS + 0.09
-const HOOK_REACH = spec.hooks!.span / 2 - HOOK_HINGE
+const HOOK_BASE_Y = 29.45
+const HOOK_PIVOT_X = RADIUS + 0.06
+const HOOK_STOWED_ANGLE = -0.025
+const HOOK_DEPLOYED_ANGLE = -0.09
+// 从展开后的承力点反算钩环安装位置，使模型接触点与物理网面一致。
+const HOOK_CONTACT = new THREE.Vector2(spec.hooks!.span / 2 - HOOK_PIVOT_X, spec.hooks!.height - HOOK_BASE_Y)
+  .rotateAround(new THREE.Vector2(), -HOOK_DEPLOYED_ANGLE)
+const HOOK_LENGTH = HOOK_CONTACT.y + 0.05
 const ATTACHED_PHASES = new Set<Phase>(['PRELAUNCH', 'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'MECO'])
 const SOOT_RATES: Partial<Record<Phase, number>> = {
   ENTRY_BURN: 0.062, AERO_DESCENT: 0.024, LANDING_BURN: 0.018,
@@ -69,7 +75,6 @@ export class CZ10BModel implements VehicleModel {
     const titanium = new THREE.MeshStandardMaterial({ color: 0x939fa8, metalness: 0.62, roughness: 0.46 })
     const bell = new THREE.MeshStandardMaterial({ color: 0x57514d, metalness: 0.52, roughness: 0.64 })
     const gunmetal = new THREE.MeshStandardMaterial({ color: 0x292f37, metalness: 0.61, roughness: 0.53 })
-    const red = new THREE.MeshStandardMaterial({ color: 0xc7372a, metalness: 0.24, roughness: 0.48 })
     const add = (parent: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material | THREE.Material[], name = '') => {
       this.geometries.add(geometry)
       for (const item of Array.isArray(material) ? material : [material]) this.materials.add(item)
@@ -149,21 +154,70 @@ export class CZ10BModel implements VehicleModel {
     const finDepth = 0.22
     const fin = gridFinGeometry({ span: 1.7, chord: 1.55, depth: finDepth, cellPitch: 0.195 })
     const finHousing = gridFinHousingGeometry(0.31, 0.21)
-    const hookBrackets = new THREE.BoxGeometry(0.30, 0.48, 0.62)
-    const hookPin = new THREE.CylinderGeometry(0.125, 0.125, 0.55, 20).rotateX(Math.PI / 2)
-    const fork = mergeAll([-1, 1].map(sign => beamGeometry(
-      new THREE.Vector3(0.02, 0, sign * 0.24), new THREE.Vector3(HOOK_REACH - 0.19, 0, sign * 0.10), 0.15,
-    )))
+    const finCapMat = new THREE.MeshStandardMaterial({ color: 0x1e4d9b, metalness: 0.38, roughness: 0.42 })
+    const hookLight = new THREE.MeshStandardMaterial({ color: 0xcfd4d6, metalness: 0.45, roughness: 0.48 })
+    const hookPadMat = new THREE.MeshStandardMaterial({ color: 0xd9d6cb, metalness: 0.18, roughness: 0.68 })
+    const finCap = new THREE.CylinderGeometry(0.18, 0.19, 0.20, 16).rotateX(Math.PI / 2)
+
+    // 抓钩安装段浅米灰瓦楞加强环带（对应参考图底部环带与竖向导槽）
+    add(this.booster, annularCollarGeometry(RADIUS - 0.02, RADIUS + 0.045, 28.55, 29.22, 80), hookPadMat, 'cz10b-hook-collar')
+
+    // 固定在箭壁上的双格栅底部基座与上部双横向导向卡座
+    const hookFootMount = mergeAll([
+      ...[-1, 1].flatMap(sign => [
+        new THREE.BoxGeometry(0.10, 0.48, 0.42).translate(RADIUS + 0.02, HOOK_BASE_Y - 0.10, sign * 0.46),
+        new THREE.BoxGeometry(0.18, 0.24, 0.14).translate(RADIUS + 0.08, HOOK_BASE_Y, sign * 0.46),
+        new THREE.CylinderGeometry(0.055, 0.055, 0.18, 12).rotateX(Math.PI / 2).translate(HOOK_PIVOT_X + 0.04, HOOK_BASE_Y, sign * 0.46),
+      ]),
+      // 上部两道“丰”字形白色导向限位抱箍
+      new THREE.BoxGeometry(0.22, 0.22, 0.78).translate(RADIUS + 0.08, 34.48, 0),
+      new THREE.BoxGeometry(0.24, 0.22, 0.56).translate(RADIUS + 0.09, 33.76, 0),
+      ...[-1, 1].map(sign => new THREE.BoxGeometry(0.14, 0.92, 0.12).translate(RADIUS + 0.11, 34.12, sign * 0.14)),
+    ])
+
+    // 人字形双斜撑腿 + 细长主纵杆（局部原点位于底部铰链，+Y 向上，+X 径向朝外）
+    const junctionY = 2.05
+    const hookStruts = mergeAll([
+      ...[-1, 1].map(sign => pipeGeometry(
+        new THREE.Vector3(0.04, 0, sign * 0.46),
+        new THREE.Vector3(0.11, junctionY, sign * 0.06),
+        0.055, 10,
+      )),
+      // 底部铰耳套筒
+      ...[-1, 1].map(sign => new THREE.CylinderGeometry(0.075, 0.075, 0.16, 12).rotateX(Math.PI / 2).translate(0.04, 0, sign * 0.46)),
+      // 主纵杆（由 Y 形三通笔直微倾延伸至顶部挂钩头）
+      beamGeometry(new THREE.Vector3(0.11, junctionY + 0.15, 0), new THREE.Vector3(0.20, HOOK_LENGTH - 0.18, 0), 0.125),
+      // 主杆背侧加强筋
+      beamGeometry(new THREE.Vector3(0.05, junctionY + 0.35, 0), new THREE.Vector3(0.13, HOOK_LENGTH - 0.35, 0), 0.07),
+    ])
+    // 中部黑色/深灰 Y 形三通汇合接头
+    const hookJunction = mergeAll([
+      new THREE.BoxGeometry(0.18, 0.54, 0.22).translate(0.11, junctionY + 0.02, 0),
+      ...[-1, 1].map(sign => beamGeometry(
+        new THREE.Vector3(0.09, junctionY - 0.32, sign * 0.14),
+        new THREE.Vector3(0.11, junctionY + 0.05, sign * 0.05),
+        0.10,
+      )),
+    ])
+    // 顶部中空封闭三角/D形挂钩头（参考图特写银灰钛合金轮廓：顶部上挑外翻，底部形成倒钩承力槽）
     const jawShape = new THREE.Shape()
-    jawShape.moveTo(-0.09, -0.115)
-    jawShape.lineTo(0.20, -0.115)
-    jawShape.quadraticCurveTo(0.39, -0.09, 0.45, 0.052)
-    jawShape.lineTo(0.42, 0.21)
-    jawShape.lineTo(0.31, 0.22)
-    jawShape.quadraticCurveTo(0.25, 0.014, 0.10, 0.071)
-    jawShape.lineTo(-0.09, 0.09)
+    jawShape.moveTo(-0.06, -0.26)
+    jawShape.lineTo(0.08, -0.26)
+    jawShape.lineTo(0.46, 0.04)
+    jawShape.quadraticCurveTo(0.54, 0.14, 0.46, 0.28)
+    jawShape.lineTo(0.14, 0.46)
+    jawShape.quadraticCurveTo(0.0, 0.50, -0.06, 0.40)
     jawShape.closePath()
-    const jaw = new THREE.ExtrudeGeometry(jawShape, { depth: 0.23, bevelSize: 0.025, bevelThickness: 0.025, bevelSegments: 2 }).translate(0, 0, -0.115)
+    const jawHole = new THREE.Path()
+    jawHole.moveTo(0.04, -0.10)
+    jawHole.lineTo(0.36, 0.11)
+    jawHole.lineTo(0.12, 0.32)
+    jawHole.lineTo(0.04, 0.24)
+    jawHole.closePath()
+    jawShape.holes.push(jawHole)
+    const jaw = new THREE.ExtrudeGeometry(jawShape, {
+      depth: 0.15, bevelEnabled: true, bevelSize: 0.018, bevelThickness: 0.018, bevelSegments: 2,
+    }).translate(0, 0, -0.075)
     const portShape = mergeAll([
       new THREE.BoxGeometry(0.18, 0.37, 0.51),
       ...[-0.14, 0.14].map(z => new THREE.CylinderGeometry(0.07, 0.10, 0.18, 12).rotateZ(-Math.PI / 2).translate(0.13, 0, z)),
@@ -173,6 +227,7 @@ export class CZ10BModel implements VehicleModel {
       radial.rotation.y = i * Math.PI / 2
       this.booster.add(radial)
       add(radial, finHousing, titanium, 'cz10b-fin-housing').position.set(RADIUS, 33.9, 0)
+      add(radial, finCap, finCapMat, 'cz10b-fin-cap').position.set(RADIUS + 0.14, 34.08, 0)
       const hinge = new THREE.Group()
       hinge.position.set(RADIUS + 0.21, 33.9, 0)
       const deflection = new THREE.Group()
@@ -186,23 +241,22 @@ export class CZ10BModel implements VehicleModel {
 
       const hookRadial = new THREE.Group()
       hookRadial.rotation.y = radial.rotation.y + Math.PI / 4
-      hookRadial.position.set(0, spec.hooks!.height, 0)
       this.booster.add(hookRadial)
-      add(hookRadial, hookBrackets, gunmetal, 'cz10b-hook-bracket').position.x = RADIUS - 0.03
-      add(hookRadial, hookPin, titanium).position.x = HOOK_HINGE
+      add(hookRadial, hookFootMount, white, 'cz10b-hook-bracket')
       const hook = new THREE.Group()
       hook.name = 'cz10b-capture-hook'
-      hook.position.x = HOOK_HINGE
+      hook.position.set(HOOK_PIVOT_X, HOOK_BASE_Y, 0)
       hookRadial.add(hook)
-      add(hook, fork, titanium, 'cz10b-hook-linkage')
+      add(hook, hookStruts, hookLight, 'cz10b-hook-linkage')
+      add(hook, hookJunction, dark, 'cz10b-hook-junction')
       const claw = new THREE.Group()
       claw.name = 'cz10b-hook-claw'
-      claw.position.x = HOOK_REACH - 0.19
+      claw.position.set(HOOK_CONTACT.x - 0.32, HOOK_CONTACT.y - 0.05, 0)
       hook.add(claw)
-      add(claw, jaw, red, 'cz10b-hook-jaw')
+      add(claw, jaw, titanium, 'cz10b-hook-jaw')
       const contact = new THREE.Object3D()
       contact.name = 'cz10b-hook-contact'
-      contact.position.x = 0.19
+      contact.position.set(0.32, 0.05, 0)
       claw.add(contact)
       this.hooks.push({ hinge: hook, claw })
     }
@@ -234,10 +288,11 @@ export class CZ10BModel implements VehicleModel {
       hinge.rotation.z = -Math.PI / 2 * actuator.gridfinDeployRatio
       deflection.rotation.y = actuator.gridfinActual[i] ?? 0
     }
-    const fold = Math.PI / 2 * (1 - THREE.MathUtils.smoothstep(actuator.hookDeployRatio ?? 0, 0, 1))
-    const clawAngle = net?.hookEngaged ? 0.08 + 0.16 * THREE.MathUtils.smoothstep(net.settleElapsed, 0, 0.22) : 0
+    const deployT = THREE.MathUtils.smoothstep(actuator.hookDeployRatio ?? 0, 0, 1)
+    const hookAngle = THREE.MathUtils.lerp(HOOK_STOWED_ANGLE, HOOK_DEPLOYED_ANGLE, deployT)
+    const clawAngle = net?.hookEngaged ? 0.06 + 0.10 * THREE.MathUtils.smoothstep(net.settleElapsed, 0, 0.22) : 0
     for (const { hinge, claw } of this.hooks) {
-      hinge.rotation.z = fold
+      hinge.rotation.z = hookAngle
       claw.rotation.z = clawAngle
     }
 
@@ -286,7 +341,7 @@ export class CZ10BModel implements VehicleModel {
       deflection.rotation.y = 0
     }
     for (const { hinge, claw } of this.hooks) {
-      hinge.rotation.z = Math.PI / 2
+      hinge.rotation.z = HOOK_STOWED_ANGLE
       claw.rotation.z = 0
     }
   }

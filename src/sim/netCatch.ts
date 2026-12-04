@@ -75,20 +75,22 @@ export function updateNetCatch(capture: NetCatchState, sample: NetCatchSample, s
     const [drop, dropSpeed] = dampedStep(net.hookDrop - NET_GANTRY.staticSagM, capture.dropSpeed, DROP_OMEGA, DROP_DAMPING, step)
     const [pitch, pitchSpeed] = dampedStep(net.pendulumPitch, capture.pitchSpeed, PENDULUM_OMEGA, PENDULUM_DAMPING, step)
     const [roll, rollSpeed] = dampedStep(net.pendulumRoll, capture.rollSpeed, PENDULUM_OMEGA, PENDULUM_DAMPING, step)
-    const hookDrop = drop + NET_GANTRY.staticSagM
-    capture.dropSpeed = dropSpeed
-    capture.pitchSpeed = pitchSpeed
-    capture.rollSpeed = rollSpeed
+    // 缓冲尾段的振幅衰减后锁定静平衡，避免冻结在最后一帧的残余速度上。
+    const settled = elapsed === NET_GANTRY.settleDurationS
+    const hookDrop = NET_GANTRY.staticSagM + (settled ? 0 : drop)
+    capture.dropSpeed = settled ? 0 : dropSpeed
+    capture.pitchSpeed = settled ? 0 : pitchSpeed
+    capture.rollSpeed = settled ? 0 : rollSpeed
     capture.mechanism = {
       ...net,
-      stage: elapsed === NET_GANTRY.settleDurationS ? 'SUSPENDED' : 'DAMPING',
+      stage: settled ? 'SUSPENDED' : 'DAMPING',
       cinchRatio: Math.min(1, net.cinchRatio + step / NET_GANTRY.cinchTimeS),
       netHeight: NET_GANTRY.netPlaneHeight - hookDrop,
       hookDrop,
       carriageDrop: 0.72 * hookDrop,
-      tensionRatio: clamp((DROP_OMEGA ** 2 * hookDrop + 2 * DROP_DAMPING * DROP_OMEGA * Math.max(dropSpeed, 0)) / G0, 0, 1.5),
-      pendulumPitch: pitch,
-      pendulumRoll: roll,
+      tensionRatio: settled ? 1 : clamp((DROP_OMEGA ** 2 * hookDrop + 2 * DROP_DAMPING * DROP_OMEGA * Math.max(dropSpeed, 0)) / G0, 0, 1.5),
+      pendulumPitch: settled ? 0 : pitch,
+      pendulumRoll: settled ? 0 : roll,
       settleElapsed: elapsed,
     }
     return
@@ -118,9 +120,11 @@ export function updateNetCatch(capture: NetCatchState, sample: NetCatchSample, s
       x: netCenterOffset.x + (tracking.x - netCenterOffset.x) * alpha,
       y: netCenterOffset.y + (tracking.y - netCenterOffset.y) * alpha,
     }
-    const insideGantry = Math.max(Math.abs(position.x), Math.abs(position.y)) < NET_GANTRY.innerSpan / 2
-    if (stage === 'TRACKING' && insideGantry && descent > 0 && descent < 18
-      && (height <= 24 || 2 * height / (descent + 4) <= NET_GANTRY.cinchTimeS + 0.6)) {
+    const radialOffset = Math.hypot(position.x, position.y)
+    const horizontalSpeed = Math.hypot(velocity.x, velocity.y)
+    const aligned = radialOffset <= 8 && horizontalSpeed <= 5 && axis.z >= Math.cos(12 * DEG)
+    if (stage === 'TRACKING' && aligned && descent > 0 && descent < 18
+      && (height <= 26 || 2 * height / (descent + 3) <= NET_GANTRY.cinchTimeS + 0.8)) {
       stage = 'CINCHING'
     }
     if (stage === 'CINCHING') {

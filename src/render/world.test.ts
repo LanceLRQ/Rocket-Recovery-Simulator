@@ -716,6 +716,19 @@ describe('地球贴图采样', () => {
     colorMap.dispose()
     waterMap.dispose()
   })
+
+  it('南海回收海域的首帧兜底使用蓝色并标记为水域', () => {
+    const { colorMap, waterMap } = buildEarthSurfaceTextures()
+    const { width, height } = colorMap.image
+    for (const [latitude, longitude] of [[16.69, 113.69], [15.5, 114.5]]) {
+      const i = (Math.floor((latitude! + 90) / 180 * height) * width + Math.floor((longitude! + 180) / 360 * width)) * 4
+      const [r, g, b] = colorMap.image.data!.slice(i, i + 3)
+      expect(b).toBeGreaterThan(Math.max(r!, g!))
+      expect(waterMap.image.data![i]).toBeGreaterThan(240)
+    }
+    colorMap.dispose()
+    waterMap.dispose()
+  })
 })
 
 describe('浏览器全球贴图的资源生命周期', () => {
@@ -736,9 +749,12 @@ describe('浏览器全球贴图的资源生命周期', () => {
     return pending
   }
 
-  it('以同步贴图首帧渲染，独立切换成功加载的颜色图和水域掩码并释放它们', () => {
+  it.each([
+    ['卡纳维拉尔角', rtlsConfig()],
+    ['文昌', { vehicle: 'CZ10B', site: 'WENCHANG', recoveryMode: 'NET_CATCH', droneShipSite: null }],
+  ] as const)('%s 以同步贴图首帧渲染，独立切换并释放颜色图和水域掩码', (_site, config) => {
     const pending = holdImageLoads()
-    const world = new WorldScenery(rtlsConfig())
+    const world = new WorldScenery(config)
     const { mesh, shader } = compileSurface(world, 'earth')
     const fallbackColor = mesh.material.map!
     const fallbackWater = shader.uniforms.uEarthWaterMap!.value as THREE.Texture

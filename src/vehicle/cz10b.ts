@@ -34,7 +34,7 @@ export const CZ10B_SPEC: VehicleSpec = {
     thrustVacuum: 1_375_000,
     ispSeaLevel: 301.8,
     ispVacuum: 335,
-    throttleMin: 0.45,
+    throttleMin: 0.40,
     throttleMax: 1.0,
     gimbalMax: 6 * DEG,
     gimbalRate: 10 * DEG,
@@ -45,13 +45,14 @@ export const CZ10B_SPEC: VehicleSpec = {
     shutdownDelay: 0.25,
   },
   engineCounts: [7, 3, 2, 1],
-  engineUsage: { ascent: 7, flip: 1, boostback: 2, entry: 2, landingLow: 1, landingHigh: 3 },
+  engineUsage: { ascent: 7, flip: 1, boostback: 2, entry: 3, landingLow: 1, landingHigh: 3 },
   firingNozzles: count => NOZZLES[count] ?? [],
   engineLayout: [{ radius: 0, count: 1 }, { radius: 1, count: 6 }],
   engineDisplay: { name: ['YF-100K / YF-100N', 'YF-100K / YF-100N'], tvc: ['3 台可摆动（中心 + 2 外环）', '3 gimballed (center + 2 outer)'] },
   gridFin: {
-    count: 4, area: 2.8, maxDeflect: 20 * DEG, rate: 30 * DEG,
-    armFromCoM: 18, deployDuration: 2.2, liftSlope: 2.7,
+    // 仿真有效面积，给气动下降段预留横风配平力矩。
+    count: 4, area: 5.5, maxDeflect: 24 * DEG, rate: 30 * DEG,
+    armFromCoM: 18.5, deployDuration: 2.2, liftSlope: 2.8,
   },
   hooks: { count: 4, span: 7.2, height: 35.5, deployDuration: 2.8 },
   landingLegs: { count: 0, span: 0, deployDuration: 0, extraDragCoefficient: 0 },
@@ -63,9 +64,9 @@ export const CZ10B_SPEC: VehicleSpec = {
   aero: {
     cdMach: [0, 0.6, 0.8, 1, 1.5, 2, 4, 6],
     cdValue: [0.8, 0.81, 1.02, 1.34, 1.18, 0.99, 0.8, 0.72],
-    cnScale: [1.1, 1.12, 1.14, 1.13, 1.16, 1.18, 1.14, 1.1],
+    cnScale: [1.15, 1.18, 1.20, 1.18, 1.20, 1.22, 1.18, 1.15],
     xcpMach: [0, 0.8, 1, 1.2, 2, 6],
-    xcpRatio: [0.59, 0.59, 0.64, 0.63, 0.61, 0.59],
+    xcpRatio: [0.54, 0.54, 0.58, 0.57, 0.56, 0.54],
   },
 }
 
@@ -80,13 +81,13 @@ export function cz10bConfig(recoveryMode: SimConfig['recoveryMode']): SimConfig 
     payloadMass: CZ10B_SPEC.payloadMass,
     launchAzimuth: 138 * DEG,
     pitchKickAngle: 4.5 * DEG,
-    ascentPropellantReserve: 100_000,
-    entryBurnAltitude: 92_000,
-    entryTargetSpeed: 1050,
+    ascentPropellantReserve: 72_000,
+    entryBurnAltitude: 68_000,
+    entryTargetSpeed: 500,
     landingEngineCount: 3,
     throttleMin: CZ10B_SPEC.engine.throttleMin,
-    catchSwitchSpeed: 45,
-    gains: { ...base.gains, aeroKd: 0.15 },
+    catchSwitchSpeed: 42,
+    gains: { ...base.gains, aeroKd: 0 },
     droneShipSite: null,
   }
 }

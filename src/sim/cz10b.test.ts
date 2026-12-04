@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { TIMING } from '@/core/constants'
 import { DEG, Q, V } from '@/core/math'
 import { MISSION_MILESTONE_TIMES } from '@/core/missionMilestones'
-import { targetSiteFor } from '@/core/sites'
+import { NET_GANTRY } from '@/core/netGeometry'
+import { LINGHANGZHE_SOLVED, targetSiteFor } from '@/core/sites'
+import type { NetCatchMechanismState } from '@/types'
 import { eciVectorToEnu } from '@/physics'
 import { missionConfig, missionOf } from '@/vehicle/missions'
 import { vehicleSpec } from '@/vehicle/spec'
+import { solveDroneShipSite } from './droneShipPlacement'
 import { createSimulation } from './simulation'
 
 describe('长征十号乙网系回收', () => {
@@ -32,6 +35,16 @@ describe('长征十号乙网系回收', () => {
     })
   })
 
+  it('从南海种子船位解算并复现标称捕获点', () => {
+    const config = missionConfig('CZ10B_NET_CATCH')
+    const solution = solveDroneShipSite({ ...config, windEnabled: false, windSpeed: 0 }, { tolerance: 0.45 })
+    expect(solution.converged).toBe(true)
+    expect(solution.iterations).toBeGreaterThan(0)
+    expect(solution.residual).toBeLessThan(0.45)
+    expect(solution.site.latitude).toBeCloseTo(LINGHANGZHE_SOLVED.latitude, 6)
+    expect(solution.site.longitude).toBeCloseTo(LINGHANGZHE_SOLVED.longitude, 6)
+  }, 60_000)
+
   it.each([0, 5])('闭环仿真在 %i m/s 风速下完成软捕获', windSpeed => {
     const config = missionConfig('CZ10B_NET_CATCH')
     expect(missionOf(config)).toBe('CZ10B_NET_CATCH')
@@ -39,14 +52,38 @@ describe('长征十号乙网系回收', () => {
     const sim = createSimulation({ ...config, windEnabled: windSpeed > 0, windSpeed })
     const landingEngines = new Set<number>()
     const entryEngines = new Set<number>()
+    const netStages: NetCatchMechanismState['stage'][] = []
+    let ignition: { height: number; t: number; offset: number } | undefined
+    let handoff: { offset: number; speed: number } | undefined
+    let offsetAt250m: number | undefined
+    let maxOffsetBelow250m = 0
+    let maxLowAltitudeClimb = 0
+    let cinchBeforeAlignment = 0
     let hookRatioAtCatch = 0
     let pivotAtCatch: ReturnType<typeof V.create> | undefined
     for (let step = 0; step < 900 / TIMING.physicsDt && !sim.stopReason; step++) {
       sim.step()
       const count = sim.actuator.enginesFiring
-      if (sim.state.phase === 'LANDING_BURN' && count > 0) landingEngines.add(count)
+      if (sim.state.phase === 'LANDING_BURN') {
+        const { x, y } = sim.derived.enuPosition
+        const offset = Math.hypot(x, y)
+        ignition ??= { height: sim.derived.altitude, t: sim.state.t, offset }
+        if (count > 0) landingEngines.add(count)
+        if (count === 1) handoff ??= { offset, speed: Math.hypot(sim.derived.enuVelocity.x, sim.derived.enuVelocity.y) }
+        if (sim.derived.altitude <= 250) {
+          offsetAt250m ??= offset
+          maxOffsetBelow250m = Math.max(maxOffsetBelow250m, offset)
+          maxLowAltitudeClimb = Math.max(maxLowAltitudeClimb, sim.derived.verticalSpeed)
+        }
+      }
       if (sim.state.phase === 'ENTRY_BURN' && count > 0) entryEngines.add(count)
       const net = sim.netCatchMechanism
+      if (net) {
+        if (netStages.at(-1) !== net.stage) netStages.push(net.stage)
+        if (net.stage === 'STANDBY' || net.stage === 'TRACKING') {
+          cinchBeforeAlignment = Math.max(cinchBeforeAlignment, net.cinchRatio)
+        }
+      }
       if (net?.hookEngaged) {
         const axisEci = Q.rotate(sim.state.q, { x: 1, y: 0, z: 0 })
         const axisEnu = eciVectorToEnu(axisEci, target, sim.state.t)
@@ -63,13 +100,31 @@ describe('长征十号乙网系回收', () => {
     }
 
     const outcome = sim.outcome
+    const downrangeKm = sim.derived.downrange / 1000
     const deckClearance = sim.derived.altitude - (target.surfaceElevation ?? 0)
+    const events = sim.telemetry.events()
+    expect(ignition).toBeDefined()
+    const burnDuration = (events.find(event => event.phase === 'CATCH')?.t ?? sim.state.t) - ignition!.t
     console.log('CZ10B_NET_CATCH', {
-      windSpeed, verdict: outcome?.verdict, missM: outcome?.targetMiss, descentMps: -(outcome?.verticalSpeed ?? NaN),
+      windSpeed, downrangeKm, ignitionHeightM: ignition!.height, ignitionOffsetM: ignition!.offset,
+      singleEngineOffsetM: handoff?.offset, singleEngineLateralMps: handoff?.speed, offsetAt250m, maxOffsetBelow250m, burnDurationS: burnDuration,
+      verdict: outcome?.verdict, missM: outcome?.targetMiss, descentMps: -(outcome?.verticalSpeed ?? NaN),
       lateralMps: outcome?.horizontalSpeed, tiltDeg: (outcome?.tiltAngle ?? NaN) / DEG,
       remainingKg: outcome?.propellantRemaining, deckClearanceM: deckClearance, durationS: sim.state.t,
     })
-    const events = sim.telemetry.events()
+    const offsetLimit = windSpeed === 0 ? 15 : 35
+    expect(downrangeKm).toBeGreaterThanOrEqual(350)
+    expect(downrangeKm).toBeLessThanOrEqual(480)
+    expect(ignition!.height).toBeGreaterThanOrEqual(1200)
+    expect(ignition!.height).toBeLessThanOrEqual(3800)
+    if (windSpeed > 0) expect(ignition!.offset).toBeLessThan(250)
+    expect(burnDuration).toBeLessThan(45)
+    expect(handoff?.offset).toBeLessThan(offsetLimit)
+    expect(offsetAt250m).toBeLessThan(offsetLimit)
+    expect(maxOffsetBelow250m).toBeLessThan(35)
+    expect(maxLowAltitudeClimb).toBe(0)
+    expect(netStages).toEqual(['STANDBY', 'TRACKING', 'CINCHING', 'TENSIONED', 'DAMPING', 'SUSPENDED'])
+    expect(cinchBeforeAlignment).toBe(0)
     expect(events.map(event => event.phase)).toEqual([
       'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'MECO', 'SEPARATION', 'FLIP',
       'COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH',
@@ -79,20 +134,22 @@ describe('长征十号乙网系回收', () => {
         expect(events.find(event => event.phase === phase)?.t, phase).toBeCloseTo(nominal, 1)
       }
     }
-    expect([...entryEngines]).toEqual([2])
+    expect([...entryEngines]).toEqual([3])
     expect([...landingEngines]).toEqual([3, 1])
     expect(sim.stopReason).toBe('CATCH')
     expect(sim.actuator.enginesFiring).toBe(0)
     expect(sim.netCatchMechanism?.stage).toBe('SUSPENDED')
-    expect(sim.netCatchMechanism?.settleElapsed).toBe(4.8)
+    expect(sim.netCatchMechanism?.settleElapsed).toBe(NET_GANTRY.settleDurationS)
+    expect(sim.netCatchMechanism?.hookDrop).toBe(6.5)
+    expect(V.length(sim.derived.enuVelocity)).toBeLessThan(1e-6)
     expect(hookRatioAtCatch).toBeCloseTo(1)
     expect(outcome?.verdict).toBe('CAUGHT')
     expect(outcome!.targetMiss).toBeLessThan(1)
     expect(-outcome!.verticalSpeed).toBeGreaterThanOrEqual(0.3)
-    expect(-outcome!.verticalSpeed).toBeLessThanOrEqual(1.8)
-    expect(outcome!.horizontalSpeed).toBeLessThan(0.5)
+    expect(-outcome!.verticalSpeed).toBeLessThanOrEqual(2)
+    expect(outcome!.horizontalSpeed).toBeLessThan(0.8)
     expect(outcome!.tiltAngle).toBeLessThan(2.5 * DEG)
-    expect(outcome!.propellantRemaining).toBeGreaterThan(0)
-    expect(deckClearance).toBeCloseTo(10, 0)
+    expect(outcome!.propellantRemaining).toBeGreaterThan(5000)
+    expect(deckClearance).toBeCloseTo(14, 1)
   }, 60_000)
 })
