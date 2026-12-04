@@ -55,3 +55,7 @@ docs/references-zh/arXiv-2604.23013-lander-propulsion-gnc-framework.md
 # 本地安装的 Agent Skills
 .agents/
 skills-lock.json
+
+# 设计原型草稿
+design-demos/
+design-demo/
