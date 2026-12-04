@@ -4,6 +4,7 @@
 
 import type { CameraMode } from '@/render'
 import type { BilingualText } from '@/i18n'
+import type { RecoveryMode } from '@/types'
 import { bindLocale, el } from './localizedDom'
 import './cameraBar.css'
 
@@ -11,10 +12,13 @@ export interface CameraBarPanel {
   element: HTMLElement
   /** 高亮当前机位。不持有状态，由 createUi 每次调用告知。 */
   setMode(mode: CameraMode): void
+  setRecoveryMode(mode: RecoveryMode): void
   setExpanded(expanded: boolean): void
 }
 
 const COMPACT_CAMERA_MODES = new Set<CameraMode>(['CHASE', 'ONBOARD'])
+export const NET_PLATFORM_CAMERA_LABEL = ['回收平台', 'Recovery Platform'] as const
+const NET_PLATFORM_CAMERA_HINT = ['从“领航者”号船桥看向龙门架', 'Bridge view of the gantry on Linghangzhe'] as const
 
 /** 轨道按钮、数字直达与 C 键循环共用此顺序。 */
 export const CAMERA_BUTTONS: ReadonlyArray<{ mode: Exclude<CameraMode, 'SHOWCASE'>; label: BilingualText; hint: string }> = [
@@ -75,5 +79,13 @@ export function createCameraBar(
     }
   }
 
-  return { element, setMode, setExpanded }
+  function setRecoveryMode(mode: RecoveryMode): void {
+    const tower = CAMERA_BUTTONS.find(camera => camera.mode === 'TOWER')!
+    const button = buttons.get(tower.mode)!
+    const label = mode === 'NET_CATCH' ? NET_PLATFORM_CAMERA_LABEL : tower.label
+    bindLocale(button, [`${tower.hint} ${label[0]}`, `${tower.hint} ${label[1]}`])
+    bindLocale(button, mode === 'NET_CATCH' ? NET_PLATFORM_CAMERA_HINT : tower.label, 'title')
+  }
+
+  return { element, setMode, setRecoveryMode, setExpanded }
 }

@@ -2,7 +2,8 @@ import type { BilingualText } from '@/i18n'
 import type { CameraMode, RenderQuality } from '@/render'
 import type { VehicleId } from '@/types'
 import type { ViewPreferences } from './homeLobby'
-import { el, refreshLocalized } from './localizedDom'
+import { bindLocale, el, refreshLocalized } from './localizedDom'
+import { NET_PLATFORM_CAMERA_LABEL } from './cameraBar'
 
 const CAMERA_OPTIONS: readonly { value: CameraMode; label: BilingualText }[] = [
   { value: 'CHASE', label: ['跟随视角', 'Chase'] },
@@ -65,6 +66,7 @@ export function createViewSettings(vehicle: VehicleId, callbacks: {
   field(['镜头微震', 'Camera Shake'], shake)
 
   function setVehicle(next: VehicleId): void {
+    bindLocale(tower, next === 'CZ10B' ? NET_PLATFORM_CAMERA_LABEL : ['塔顶机位', 'Tower'])
     if (next === 'FALCON9') tower.remove()
     else if (!tower.parentElement) {
       refreshLocalized(tower)

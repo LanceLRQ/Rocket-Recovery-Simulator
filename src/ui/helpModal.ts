@@ -12,11 +12,11 @@ export function createHelpModal() {
       <section>
         <h3>${bi('快速上手', 'Getting Started')}</h3>
         <ol>
-        <li><strong>${bi('选载具和任务。', 'Pick a vehicle and mission.')}</strong> ${bi('在大厅选择猎鹰 9、超重助推器、星舰或朱雀三号。可在载具卡片上直选回收剖面。', 'Choose Falcon 9, Super Heavy, Starship, or Zhuque-3 in the lobby. Select a recovery profile directly on the vehicle card.')}</li>
+          <li><strong>${bi('选载具和任务。', 'Pick a vehicle and mission.')}</strong> ${bi('在大厅的载具卡片上直接选择回收剖面。长征十号乙从海南商发 LC-2 起飞，飞往南海“领航者”号。', 'Select a recovery profile on a vehicle card. Long March 10B launches from Hainan LC-2 and flies to the Linghangzhe platform in the South China Sea.')}</li>
           <li><strong>${bi('调整参数。', 'Adjust the parameters.')}</strong> ${bi('点参数旁的 <kbd>?</kbd> 查看它的作用、调整方向和标称值。', 'Use <kbd>?</kbd> next to a parameter to learn what it does, how changes affect the run, and its nominal value.')}</li>
-          <li><strong>${bi('预解算目标。', 'Compute the target.')}</strong> ${bi('猎鹰 9 的 ASDS 任务可点「按弹道解算位置」布置海上驳船。星舰可点「重新解算 EI」对准再入界面。', 'For Falcon 9 ASDS, select Compute Drone Ship Position. For Starship, select Recompute EI to align entry conditions.')}</li>
-        <li><strong>${bi('启动模拟。', 'Launch the simulation.')}</strong> ${bi('猎鹰 9、超重助推器与朱雀三号倒计时点火发射，星舰倒计时后从 EI 接入再入。', 'Falcon 9, Super Heavy, and Zhuque-3 lift off after the countdown. Starship begins at entry interface.')}</li>
-          <li><strong>${bi('观演和分析。', 'Watch and analyze.')}</strong> ${bi('切机位观看飞行，在工程抽屉查看实时遥测、制导决策和图表。', 'Switch cameras to follow the flight. Open the engineering drawer for live telemetry, guidance decisions, and charts.')}</li>
+          <li><strong>${bi('预解算目标。', 'Compute the target.')}</strong> ${bi('猎鹰 9 的 ASDS 任务可点「按弹道解算位置」，长征十号乙可点「解算平台位置」，星舰可点「重新解算 EI」。', 'Use Compute Drone Ship Position for Falcon 9 ASDS, Compute Platform Position for Long March 10B, or Recompute EI for Starship.')}</li>
+          <li><strong>${bi('启动模拟。', 'Launch the simulation.')}</strong> ${bi('倒计时结束后，发射任务点火起飞，星舰从再入接口（EI）接入。', 'After the countdown, launch missions lift off and Starship begins at entry interface (EI).')}</li>
+          <li><strong>${bi('观演和分析。', 'Watch and analyze.')}</strong> ${bi('在工程抽屉查看实时遥测、制导决策和图表。网系结果显示挂钩相对井字框中心的偏差。', 'Open the engineering drawer for live telemetry, guidance decisions, and charts. Net-catch results show hook offsets from the center of the cable opening.')}</li>
           <li><strong>${bi('微调重飞。', 'Tune and rerun.')}</strong> ${bi('用顶栏「返回大厅」调整任务参数，再启动一轮模拟。', 'Use Lobby in the top bar to adjust the mission parameters and launch another run.')}</li>
         </ol>
       </section>
@@ -58,7 +58,7 @@ export function createHelpModal() {
           <dt>${bi('地面', 'Pad')} <code>PAD</code></dt><dd>${bi('固定机位自动追踪，滚轮调整视野，双击恢复默认视野。', 'A fixed camera tracks the vehicle automatically. Scroll to adjust the field of view or double-click to reset it.')}</dd>
           <dt>${bi('环绕', 'Orbit')} <code>ORBIT</code></dt><dd>${bi('左键拖拽绕目标旋转，滚轮改变环绕半径，双击复位机位。', 'Drag with the left mouse button to orbit the target. Scroll to change the radius or double-click to reset the camera.')}</dd>
           <dt>${bi('分屏', 'Split')} <code>SPLIT</code></dt><dd>${bi('左侧跟随，右侧地面。拖拽、滚轮和双击作用于跟随镜头。', 'Chase on the left and Pad on the right. Dragging, scrolling, and double-clicking control the Chase camera.')}</dd>
-          <dt>${bi('塔顶', 'Tower')} <code>TOWER</code></dt><dd>${bi('固定塔顶机位，滚轮调整视野，双击恢复默认视野。无塔场景使用地面机位。', 'A fixed camera at the top of the tower. Scroll to adjust the field of view or double-click to reset it. Sites without a tower use the Pad camera.')}</dd>
+          <dt>${bi('塔顶 / 回收平台', 'Tower / Recovery Platform')} <code>TOWER</code></dt><dd>${bi('6 号固定机位，滚轮调整视野，双击复位。长征十号乙任务从“领航者”号船桥上方看龙门架与钢索。无塔场景使用地面机位。', 'Fixed camera 6. Scroll to adjust the field of view and double-click to reset it. On Long March 10B, it shows the gantry and cables from above the Linghangzhe bridge. Sites without a tower use the Pad camera.')}</dd>
           <dt>${bi('再入', 'Entry')} <code>ENTRY</code></dt><dd>${bi('左键或右键拖拽围绕飞船，滚轮调整跟随距离，双击复位再入取景。', 'Drag with either mouse button to orbit Starship. Scroll to adjust the follow distance. Double-click to reset the entry view.')}</dd>
         </dl>
       </section>

@@ -27,7 +27,7 @@ The source code of this project is released under the [GNU General Public Licens
 
 ### 中文
 
-本项目涉及的火箭外观样式、箭体涂装设计、着陆场坪标识、型号名称及企业徽标（含 SpaceX、Falcon 9、Super Heavy、Starship、蓝箭航天 / LANDSPACE、朱雀三号 / ZQ-3 等）均归各自原公司及相关权利人所有。
+本项目涉及的火箭外观样式、箭体涂装设计、场站与回收平台标识、型号名称及企业徽标均归各自原机构及相关权利人所有，涉及 SpaceX、Falcon 9、Super Heavy、Starship、蓝箭航天 / LANDSPACE、朱雀三号 / ZQ-3、中国航天科技集团（CASC）、中国运载火箭技术研究院（CALT）、中国火箭（CHINAROCKET）、长征十号乙（CZ-10B）、“领航者”号海上回收平台及海南商业航天发射场。
 
 - 本项目与上述任何机构**不存在**官方隶属、授权、赞助或背书关系。
 - GNU GPL-3.0 协议仅适用于本项目的原创源代码，**不授予**任何第三方商标、商号、企业徽标或受保护外观/涂装的商业使用许可。严禁利用本项目中的相关外观样式、涂装或名称从事商业宣传、商业分发或引人误解的用途。
@@ -35,7 +35,7 @@ The source code of this project is released under the [GNU General Public Licens
 
 ### English
 
-All rocket exterior designs, liveries, landing pad markings, vehicle names, and corporate logos depicted in this project—including SpaceX, Falcon 9, Super Heavy, Starship, LandSpace (蓝箭航天), and Zhuque-3 / ZQ-3—belong to their respective owners.
+All rocket exterior designs, liveries, site and recovery platform markings, vehicle names, and corporate logos depicted in this project belong to their respective owners. These include SpaceX, Falcon 9, Super Heavy, Starship, LandSpace, Zhuque-3 / ZQ-3, China Aerospace Science and Technology Corporation (CASC), China Academy of Launch Vehicle Technology (CALT), CHINAROCKET, Long March 10B (CZ-10B), the Linghangzhe offshore recovery platform, and Hainan Commercial Space Launch Site.
 
 - This project has **no** official affiliation, authorization, sponsorship, or endorsement from any of those organizations.
 - The GNU GPL-3.0 license applies solely to the original source code of this project and does **not** grant any trademark, trade dress, or commercial usage rights to third-party brands, liveries, or logos. Any commercial, promotional, or misleading use of third-party names, logos, or liveries depicted herein is strictly unauthorized.
@@ -44,6 +44,10 @@ All rocket exterior designs, liveries, landing pad markings, vehicle names, and 
 ---
 
 ## 三、主要公开参考资料 / Public References
+
+火箭、场站与回收平台的 3D 模型和涂装贴图，均依据公开可见特征由代码程序化重构。仓库不分发这些视觉参考的第三方图片原文件。地球远景使用另行致谢的 NASA Blue Marble 底图及水域遮罩。
+
+The 3D models and livery textures for the vehicles, sites, and recovery platforms are reconstructed entirely in code from publicly visible features. The repository does not distribute the original third-party reference images for those models. The distant Earth view uses NASA Blue Marble imagery, credited separately below, and a water mask.
 
 - **通用与算法 / General & GNC**
   - Blackmore, L. (2016). *Autonomous Precision Landing of Space Rockets*. The Bridge, National Academy of Engineering. https://www.nae.edu/164207/Autonomous-Precision-Landing-of-Space-Rockets
@@ -58,6 +62,20 @@ All rocket exterior designs, liveries, landing pad markings, vehicle names, and 
   - SpaceX Starship Official Overview: https://www.spacex.com/vehicles/starship/
   - FAA · SpaceX Starship-Super Heavy Project at Boca Chica: https://www.faa.gov/space/stakeholder_engagement/spacex_starship
 - **朱雀三号 / Zhuque-3**
-  - LandSpace Official Site · Zhuque-3 (ZQ-3): https://www.landspace.com/
-  - Wikipedia · Zhuque-3: https://en.wikipedia.org/wiki/Zhuque-3
-  - Xinhua · Public Reporting on Zhuque-3 Flight Tests, Jiuquan Launches and Minqin Land Recovery: https://www.news.cn/
+  - [蓝箭航天官网 · 朱雀三号 / LandSpace Official Site · Zhuque-3](https://www.landspace.com/)
+  - [维基百科 · 朱雀三号 / Wikipedia · Zhuque-3](https://en.wikipedia.org/wiki/Zhuque-3)
+  - [新华网 · 朱雀三号试飞、酒泉发射与民勤回收 / Xinhua · Zhuque-3 Flight Tests, Jiuquan Launches, and Minqin Recovery](https://www.news.cn/)
+  - [灰机百科 / 卫星百科 · 朱雀三号资料 / HuijiWiki / Satellite Wiki · Zhuque-3 References](https://sat.huijiwiki.com/)
+  - [人民日报（@人民日报）· 朱雀三号报道 / People’s Daily · Zhuque-3 Coverage](https://www.people.com.cn/)
+  - [微博 @空天逐梦 · 朱雀三号科普与实拍 / Weibo @空天逐梦 · Zhuque-3 Explainers and Footage](https://weibo.com/)
+  - [微博 @卡尔达瓦里希 · 朱雀三号资料与实拍 / Weibo @卡尔达瓦里希 · Zhuque-3 References and Footage](https://weibo.com/u/5658451754)
+  - [微博 @云上天镜SpaceLens · 朱雀三号科普与影像 / Weibo @云上天镜SpaceLens · Zhuque-3 Explainers and Imagery](https://weibo.com/u/7604660608)
+- **长征十号乙 / Long March 10B**
+  - [维基百科 · 长征十号系列与长征十号乙 / Wikipedia · Long March 10 Family and Long March 10B](https://zh.wikipedia.org/wiki/%E9%95%BF%E5%BE%81%E5%8D%81%E5%8F%B7%E8%BF%90%E8%BD%BD%E7%81%AB%E7%AE%AD)
+  - [灰机百科 / 卫星百科 · 长征十号乙与“领航者”号 / HuijiWiki / Satellite Wiki · Long March 10B and Linghangzhe](https://sat.huijiwiki.com/)
+  - [新华社（@新华社）· 首飞与海上网系回收 / Xinhua · Maiden Flight and Offshore Net Recovery](https://www.news.cn/)
+  - [人民日报（@人民日报）· 长征十号乙与海南商业航天发射场 / People’s Daily · Long March 10B and Hainan Commercial Space Launch Site](https://www.people.com.cn/)
+  - [微博 @空天逐梦 · “领航者”号与长征十号系列实拍 / Weibo @空天逐梦 · Linghangzhe and Long March 10 Family Footage](https://weibo.com/)
+  - [微博 @卡尔达瓦里希 · 长征十号系列资料与实拍 / Weibo @卡尔达瓦里希 · Long March 10 Family References and Footage](https://weibo.com/u/5658451754)
+  - [微博 @云上天镜SpaceLens · 长征十号乙构型参数与科普 / Weibo @云上天镜SpaceLens · Long March 10B Configuration and Explainers](https://weibo.com/u/7604660608)
+  - [央视新闻《中国造物记》、人民画报等公开新闻与影像 / CCTV News (China’s Creations), China Pictorial, and Other Public Coverage and Imagery](https://news.cctv.com/)

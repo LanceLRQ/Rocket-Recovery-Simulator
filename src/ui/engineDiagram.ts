@@ -201,6 +201,7 @@ export function createEngineDiagramPanel() {
   let layoutFor: VehicleSpec['id'] | undefined
   function rebuildLayout(spec: VehicleSpec): void {
     matrix.replaceChildren()
+    matrix.dataset.vehicle = spec.id
     list.replaceChildren()
     engineLights = []
     engineBars = []
@@ -230,7 +231,8 @@ export function createEngineDiagramPanel() {
     bindLocale(engineType, spec.engineDisplay.name)
     const [tvcZh, tvcEn] = spec.engineDisplay.tvc
     const groups = spec.engineCounts.join(' / ')
-    bindLocale(gimbalLabel, spec.id === 'zhuque3' ? [`${tvcZh} · ${groups} 编组`, `${tvcEn} · ${groups} firing groups`] : spec.engineDisplay.tvc)
+    bindLocale(gimbalLabel, spec.id === 'zhuque3' || spec.id === 'CZ10B'
+      ? [`${tvcZh} · ${groups} 编组`, `${tvcEn} · ${groups} firing groups`] : spec.engineDisplay.tvc)
     layoutFor = spec.id
   }
   rebuildLayout(FALCON9_SPEC)

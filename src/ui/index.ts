@@ -751,6 +751,7 @@ export function createUi(
     currentConfig = config
     if (model) { summaryModel = model; home?.update(model) }
     renderTaskName()
+    cameraBar.setRecoveryMode(config.recoveryMode)
     drawerPanel.applyConfig(config)
   }
 

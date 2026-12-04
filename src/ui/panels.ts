@@ -15,7 +15,7 @@ import type {
   VehicleId,
 } from '@/types'
 import type { StopReason } from '@/sim/simulation'
-import { bi, NET_CATCH_LABEL, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
+import { bi, NET_CATCH_MISSION_LABEL, NET_CATCH_VERDICT_LABELS, NET_RECOVERY_BURN_LABEL, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
 import { RAD } from '@/core/math'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import type { VehicleSpec } from '@/vehicle/spec'
@@ -138,17 +138,11 @@ export const VERDICT_LABELS: Record<FlightVerdict, BilingualText> = {
   TOWER_STRIKE: ['撞塔', 'Tower Strike'],
 }
 
-const NET_VERDICT_LABELS: Partial<Record<FlightVerdict, BilingualText>> = {
-  CAUGHT: ['网捕成功', 'Successful Net Catch'],
-  MISSED_ARMS: ['脱网', 'Missed Net'],
-  TOWER_STRIKE: ['撞龙门架', 'Gantry Strike'],
-}
-
 const RECOVERY_LABELS: Record<RecoveryMode, BilingualText> = {
   RTLS: ['返场着陆 (RTLS)', 'Return to Launch Site (RTLS)'],
   ASDS: ['海上驳船 (ASDS)', 'Drone Ship (ASDS)'],
   TOWER_CATCH: ['塔臂捕获', 'Tower Catch'],
-  NET_CATCH: NET_CATCH_LABEL,
+  NET_CATCH: NET_CATCH_MISSION_LABEL,
 }
 
 const STOP_REASON_LABELS: Record<Exclude<StopReason, null>, BilingualText> = {
@@ -281,7 +275,14 @@ export function createStatusBar(): StatusBarPanel {
 
   function update(data: StatusBarUpdate): void {
     const netCatch = data.recoveryMode === 'NET_CATCH'
-    const phaseName = netCatch && data.phase === 'CATCH' ? bi(...NET_CATCH_LABEL) : phaseLabel(data.phase)
+    let phaseName = phaseLabel(data.phase)
+    if (netCatch) {
+      if (data.phase === 'LANDING_BURN') phaseName = bi(...NET_RECOVERY_BURN_LABEL)
+      if (data.phase === 'CATCH') phaseName = data.stopReason === 'CATCH'
+        ? bi('已稳定悬吊', 'Suspended')
+        : bi('悬吊缓冲', 'Settling')
+      if (data.phase === 'TOUCHDOWN' && data.outcome?.verdict === 'TOWER_STRIKE') phaseName = bi('回收终止', 'Recovery Ended')
+    }
     phase.textContent = `${bi('阶段：', 'Phase: ')}${phaseName}`
     const recovery = data.vehicle === 'zhuque3'
       ? ZQ3_RECOVERY_LABELS[data.recoveryMode === 'ASDS' ? 'ZQ3_DOWNRANGE' : 'ZQ3_RTLS']
@@ -308,7 +309,7 @@ export function createStatusBar(): StatusBarPanel {
         : verdict === 'HARD_LANDING' || verdict === 'HARD_CATCH' ? 'hard' : 'fail'
       verdictBanner.style.display = ''
       verdictBanner.className = `ui-verdict ui-verdict--${severity}`
-      const verdictLabel = (netCatch ? NET_VERDICT_LABELS[verdict] : undefined) ?? VERDICT_LABELS[verdict]
+      const verdictLabel = (netCatch ? NET_CATCH_VERDICT_LABELS[verdict] : undefined) ?? VERDICT_LABELS[verdict]
       verdictTitle.textContent = verdict === 'SUCCESS'
         ? bi('TOUCHDOWN CONFIRMED · 成功着陆', 'TOUCHDOWN CONFIRMED')
         : bi(...verdictLabel)
@@ -318,9 +319,9 @@ export function createStatusBar(): StatusBarPanel {
         [bi('垂速', 'Vertical Speed'), `${formatNumber(outcome.verticalSpeed, 1)} m/s`],
         [bi('横速', 'Horizontal Speed'), `${formatNumber(outcome.horizontalSpeed, 1)} m/s`],
         ...(offset ? [
-          [netCatch ? bi('向东偏差', 'East Offset') : bi('闭合轴偏差', 'Closing-axis Error'), `${formatNumber(offset.closing, 2)} m`],
-          [netCatch ? bi('向北偏差', 'North Offset') : bi('沿臂偏差', 'Along-arm Error'), `${formatNumber(offset.alongArm, 2)} m`],
-        ] : [[bi('偏差', 'Landing Error'), `${formatNumber(outcome.targetMiss, 1)} m`]]),
+          [netCatch ? bi('挂钩东向偏置', 'Hook East Offset') : bi('闭合轴偏差', 'Closing-axis Error'), `${formatNumber(offset.closing, 2)} m`],
+          [netCatch ? bi('挂钩北向偏置', 'Hook North Offset') : bi('沿臂偏差', 'Along-arm Error'), `${formatNumber(offset.alongArm, 2)} m`],
+        ] : [[netCatch ? bi('目标偏差', 'Target Offset') : bi('偏差', 'Landing Error'), `${formatNumber(outcome.targetMiss, 1)} m`]]),
         [bi('倾角', 'Tilt'), `${formatDegrees(outcome.tiltAngle, 1)}°`],
         [bi('余料', 'Propellant'), outcome.propellantRemaining >= 1000
           ? `${formatNumber(outcome.propellantRemaining / 1000, 2)} t`

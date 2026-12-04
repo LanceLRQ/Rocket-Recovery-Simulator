@@ -1,7 +1,7 @@
 import { SITES } from '@/core/constants'
 import { DEG } from '@/core/math'
 import { HAINAN_LC2, JIUQUAN_LC96B, LINGHANGZHE_SOLVED } from '@/core/sites'
-import { bi, NET_CATCH_LABEL, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
+import { bi, NET_CATCH_MISSION_LABEL, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
 import type { CameraMode } from '@/render'
 import { defaultCountdownDurationS, formatCountdownClock, parseCountdownInput } from '@/sim/launchCountdown'
 import type { MissionId, SimConfig, VehicleId } from '@/types'
@@ -168,18 +168,20 @@ export const MISSION_MODULES = {
     vehicle: 'CZ10B', title: '长征十号乙', code: 'Long March 10B',
     site: {
       ...HAINAN_LC2,
-      name: ['海南商发 LC-2', 'Hainan Commercial LC-2'],
-      description: ['海南商发 · LC-2 发射工位', 'Hainan Commercial · LC-2 Launch Pad'],
+      name: ['海南商业航天发射场 LC-2', 'Hainan Commercial Space Launch Site LC-2'],
+      description: ['海南商发 · LC-2 发射工位', 'Hainan · LC-2 Launch Pad'],
     },
     profiles: [{
-      id: 'CZ10B_NET_CATCH', label: NET_CATCH_LABEL, recovery: NET_CATCH_LABEL,
-      target: ['南海 · 领航者', 'South China Sea · Linghangzhe'], extraFields: ['solveDroneShipSite'],
+      id: 'CZ10B_NET_CATCH', label: NET_CATCH_MISSION_LABEL, recovery: NET_CATCH_MISSION_LABEL,
+      target: ['南海下程 · “领航者”号网系回收平台', 'South China Sea downrange · Linghangzhe Net-Catch Platform'],
+      extraFields: ['solveDroneShipSite'],
     }],
-    manufacturer: { country: 'CN', name: ['中国航天科技集团', 'CASC'] },
-    thumbnail: new URL('../assets/vehicles/zhuque3.svg', import.meta.url).href,
+    manufacturer: { country: 'CN', name: ['中国航天科技集团一院', 'CALT / CASC'] },
+    thumbnail: new URL('../assets/vehicles/cz10b.svg', import.meta.url).href,
     parameterGroups: [
-      { title: MISSION_GROUP, fields: ['countdownDurationS'] },
-      { title: ENVIRONMENT_GROUP, fields: ['windEnabled', 'windSpeed'] },
+      { title: MISSION_GROUP, fields: ['countdownDurationS', 'landingEngineCount', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
+      { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
+      { title: GUIDANCE_GROUP, fields: ['catchSwitchSpeed', ...ASCENT, ...ATTITUDE], advanced: true },
     ],
     defaultCamera: 'CHASE',
   }, ['7 台 YF-100K / YF-100N', '7 YF-100K / YF-100N'], ['液氧 / 煤油', 'LOX / Kerosene']),
@@ -262,7 +264,9 @@ function fieldControl(id: FieldId, config: SimConfig, label: string) {
     case 'solveEntryInterface':
       return {
         kind: 'solve' as const, label, action: id,
-        button: id === 'solveDroneShipSite' ? bi('按弹道解算位置', 'Compute Drone Ship Position') : bi('重新解算 EI', 'Recompute EI'),
+        button: id === 'solveEntryInterface' ? bi('重新解算 EI', 'Recompute EI')
+          : config.vehicle === 'CZ10B' ? bi('解算平台位置', 'Compute Platform Position')
+            : bi('按弹道解算位置', 'Compute Drone Ship Position'),
         display: id === 'solveDroneShipSite' ? describeDroneSite(config) : bi('交接点地面投影 · 容差 50 km', 'Handoff ground projection · 50 km tolerance'),
       }
     case 'landingEngineCount':
@@ -308,7 +312,7 @@ function fieldControl(id: FieldId, config: SimConfig, label: string) {
       return numberField(label, config[id] / DEG, 'range', RANGES[id], value => ({ [id]: value * DEG }),
         id === 'launchAzimuth' ? value => `${Math.round(value)}° ${bi(...DIRECTIONS[Math.round(value / 45) % 8])}` : undefined)
     case 'catchSwitchSpeed':
-      return numberField(`${config.vehicle === 'STARSHIP' ? '3 → 1' : '13 → 3'}${bi(' 台切换速度', ' Engine Step-down Speed')}`,
+      return numberField(`${config.vehicle === 'SUPER_HEAVY' ? '13 → 3' : '3 → 1'}${bi(' 台切换速度', ' Engine Step-down Speed')}`,
         config[id], 'range', RANGES[id], value => ({ [id]: value }))
     case 'throttleMin':
     case 'atmosphereDensityScale':

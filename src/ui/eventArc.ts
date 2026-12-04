@@ -151,9 +151,10 @@ export function pickShownLabels(
 // ============================================================
 
 /** 当前任务名小字：最后一个已经过去的节点标签，尚未起飞时用第一个节点。 */
-function currentTaskLabel(nodes: readonly ArcNode[], tNow: number): string {
+function currentTaskLabel(nodes: readonly ArcNode[], tNow: number, recoveryMode: RecoveryMode): string {
   let label = nodes[0]?.label ?? ''
   for (const node of nodes) {
+    if (recoveryMode === 'NET_CATCH' && node.phase === 'CATCH' && !node.actual) continue
     if (node.t !== null && node.t <= tNow) label = node.label
   }
   return label
@@ -304,11 +305,11 @@ export function createEventArc(): EventArcPanel {
   // 构造时 `nodes` 还是空数组（recoveryMode 要到首次 update() 才知道），字体
   // 就绪回调改由 rebuildNodes() 在建出节点后按需重新排队，这里不用再注册一次。
 
-  function updateClock(t: number, arcNodes: readonly ArcNode[], vehicle?: VehicleId, countdownRemainingS?: number): void {
+  function updateClock(t: number, arcNodes: readonly ArcNode[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number): void {
     clockTime.textContent = countdownRemainingS === undefined
       ? formatMissionClock(t, vehicle)
       : formatCountdownClock(countdownRemainingS)
-    clockTask.textContent = currentTaskLabel(arcNodes, t)
+    clockTask.textContent = currentTaskLabel(arcNodes, t, recoveryMode)
     catchStatus.textContent = vehicle === 'STARSHIP' && arcNodes.some(n => n.phase === 'CATCH' && n.t === null)
       ? bi('捕获时间待验证', 'Catch time pending') : ''
   }
@@ -321,7 +322,7 @@ export function createEventArc(): EventArcPanel {
     // 折叠态停止自适应缩放：不重算窗口、不重画节点/标签，只保留时钟——
     // 这是折叠态"省算力"的全部内容，弧本身在折叠时也不可见。
     if (collapsed) {
-      updateClock(t, arcNodes, vehicle, countdownRemainingS)
+      updateClock(t, arcNodes, recoveryMode, vehicle, countdownRemainingS)
       return
     }
 
@@ -341,7 +342,7 @@ export function createEventArc(): EventArcPanel {
       lastWindowT = t
     }
 
-    const terminal = byPhase.get(recoveryMode === 'TOWER_CATCH' ? 'CATCH' : 'TOUCHDOWN')?.t
+    const terminal = byPhase.get('CATCH')?.t ?? byPhase.get('TOUCHDOWN')?.t
     const touchdown = terminal ?? Math.max(t, ...arcNodes.flatMap(n => n.t === null ? [] : [n.t]))
     arcBase.setAttribute('d', arcSegmentPath(thetaOf(0, t, winSec), thetaOf(touchdown, t, winSec)))
     const runEnd = Math.min(t, touchdown)
@@ -384,19 +385,20 @@ export function createEventArc(): EventArcPanel {
 
       node.dot.setAttribute('cx', String(dotPoint.x))
       node.dot.setAttribute('cy', String(dotPoint.y))
-      node.dot.classList.toggle('ui-arc__dot--actual', Boolean(arcNode?.actual))
-      node.dot.classList.toggle('ui-arc__dot--done', t >= (arcNode?.t ?? Infinity))
+      const done = t >= arcNode.t && (recoveryMode !== 'NET_CATCH' || node.phase !== 'CATCH' || arcNode.actual)
+      node.dot.classList.toggle('ui-arc__dot--actual', arcNode.actual)
+      node.dot.classList.toggle('ui-arc__dot--done', done)
       node.dot.style.opacity = withinArc ? String(fade) : '0'
 
       const labelPoint = arcPoint(theta, ARC.R + 21)
       node.text.setAttribute('x', String(labelPoint.x))
       node.text.setAttribute('y', String(labelPoint.y))
       node.text.setAttribute('transform', `rotate(${(theta * 180) / Math.PI} ${labelPoint.x} ${labelPoint.y})`)
-      node.text.classList.toggle('ui-arc__label--done', t >= (arcNode?.t ?? Infinity))
+      node.text.classList.toggle('ui-arc__label--done', done)
       node.text.style.opacity = withinArc && shown.has(node.phase) ? String(fade) : '0'
     }
 
-    updateClock(t, arcNodes, vehicle, countdownRemainingS)
+    updateClock(t, arcNodes, recoveryMode, vehicle, countdownRemainingS)
   }
 
   function setCollapsed(next: boolean): void {

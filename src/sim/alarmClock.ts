@@ -1,5 +1,5 @@
 import { MISSION_MILESTONE_TIMES } from '@/core/missionMilestones'
-import { NET_CATCH_LABEL, type BilingualText } from '@/i18n'
+import { NET_CATCH_LABEL, NET_RECOVERY_BURN_LABEL, type BilingualText } from '@/i18n'
 import { PHASES, type MissionId, type Phase } from '@/types'
 
 export interface TimelineAlarm {
@@ -57,7 +57,8 @@ export class AlarmClock {
     const times: Partial<Record<Phase, number>> = MISSION_MILESTONE_TIMES[mission]
     for (const phase of PHASES) {
       const timeS = times[phase]
-      const label = mission === 'CZ10B_NET_CATCH' && phase === 'CATCH' ? NET_CATCH_LABEL : PRESET_LABELS[phase]
+      const label = mission === 'CZ10B_NET_CATCH' && phase === 'CATCH' ? NET_CATCH_LABEL
+        : mission === 'CZ10B_NET_CATCH' && phase === 'LANDING_BURN' ? NET_RECOVERY_BURN_LABEL : PRESET_LABELS[phase]
       if (timeS !== undefined && label !== undefined) this.addAlarm(timeS, ...label)
     }
     return this.alarms

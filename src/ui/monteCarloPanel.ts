@@ -1,6 +1,6 @@
 import { RECOVERY_GEOMETRY, TOWER } from '@/core/constants'
 import { targetSiteFor } from '@/core/sites'
-import { bi, type BilingualText } from '@/i18n'
+import { bi, NET_CATCH_VERDICT_LABELS, type BilingualText } from '@/i18n'
 import type { SimConfig } from '@/types'
 import type {
   MonteCarloProgress, MonteCarloRequest, MonteCarloResult, MonteCarloRunResult, MonteCarloSummary,
@@ -33,15 +33,17 @@ const BATCH_VERDICTS: Record<MonteCarloRunResult['verdict'], BilingualText> = {
   NUMERICAL: ['数值发散', 'Numerical Divergence'],
   TIMEOUT: ['超时', 'Timeout'],
 }
+const NET_BATCH_VERDICTS = { ...BATCH_VERDICTS, ...NET_CATCH_VERDICT_LABELS }
 
 function metric(value: number | null | undefined, unit: string, digits = 2): string {
   return value == null || !Number.isFinite(value) ? '—' : `${value.toFixed(digits)}${unit}`
 }
 
-function describeRun(run: MonteCarloRunResult): string {
+function describeRun(run: MonteCarloRunResult, netCatch: boolean): string {
   const east = metric(run.eastErrorM, ' m')
   const north = metric(run.northErrorM, ' m')
-  return `${bi('落点', 'Landing Error')} ${metric(run.radialErrorM, ' m')}${bi(`（E ${east}，N ${north}）`, ` (E ${east}, N ${north})`)}\n`
+  const label = netCatch ? bi('目标偏差', 'Target Offset') : bi('落点', 'Landing Error')
+  return `${label} ${metric(run.radialErrorM, ' m')}${bi(`（E ${east}，N ${north}）`, ` (E ${east}, N ${north})`)}\n`
     + `${bi('垂速', 'Vertical Speed')} ${metric(run.verticalSpeed, ' m/s')} · ${bi('水平速', 'Horizontal Speed')} ${metric(run.horizontalSpeed, ' m/s')} · ${bi('倾角', 'Tilt')} ${metric(run.tiltDeg, '°')}\n`
     + `${bi('风速', 'Wind Speed')} ${metric(run.windSpeed, ' m/s')} · ${bi('方位', 'Bearing')} ${run.windDirectionDeg}°`
 }
@@ -243,7 +245,7 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
     'Landing locations east and north of the target. Use the list to inspect an individual run.'], 'aria-label')
   const legend = el('div', 'ui-monte-carlo__legend')
   for (const [symbol, label, color] of [
-    ['●', BATCH_VERDICTS.SUCCESS, COLORS.SUCCESS], ['●', BATCH_VERDICTS.CAUGHT, COLORS.CAUGHT],
+    ['●', BATCH_VERDICTS.SUCCESS, COLORS.SUCCESS], ['●', ['捕获成功', 'Successful Catch'], COLORS.CAUGHT],
     ['●', BATCH_VERDICTS.HARD_LANDING, COLORS.HARD_LANDING], ['×', ['其他终局', 'Other Outcomes'], COLORS.failure],
     ['┄', 'CEP50', '#fff'], ['○', ['95% 椭圆', '95% Ellipse'], COLORS.SUCCESS],
   ] as const) {
@@ -277,6 +279,7 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
 
   let job: ReturnType<MonteCarloCallbacks['run']> | undefined
   let request: MonteCarloRequest | undefined
+  let currentVehicle = vehicle
   let result: MonteCarloResult | undefined
   let runs: readonly MonteCarloRunResult[] = []
   let summary: MonteCarloSummary | undefined
@@ -292,11 +295,20 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
   resize?.observe(canvas)
 
   function setVehicle(next: SimConfig['vehicle']): void {
+    currentVehicle = next
     const ship = next === 'STARSHIP'
     propellant.disabled = !ship
     propellantNote.hidden = ship
   }
   setVehicle(vehicle)
+
+  function netCatchBatch(): boolean {
+    return (request?.baseConfig.vehicle ?? currentVehicle) === 'CZ10B'
+  }
+
+  function batchVerdictLabel(verdict: MonteCarloRunResult['verdict']): BilingualText {
+    return (netCatchBatch() ? NET_BATCH_VERDICTS : BATCH_VERDICTS)[verdict]
+  }
 
   function updateActions(): void {
     fields.disabled = Boolean(job)
@@ -325,7 +337,7 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
     verdicts.replaceChildren(...(Object.keys(BATCH_VERDICTS) as MonteCarloRunResult['verdict'][])
       .filter(verdict => (counts?.[verdict] ?? 0) > 0)
       .map(verdict => {
-        const [zh, en] = BATCH_VERDICTS[verdict]
+        const [zh, en] = batchVerdictLabel(verdict)
         return el('li', undefined, [`${zh} ${counts![verdict]}`, `${en} ${counts![verdict]}`])
       }))
   }
@@ -333,7 +345,7 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
   function showRun(run: MonteCarloRunResult | undefined): void {
     selected = run
     select.value = run ? String(run.index) : ''
-    details.textContent = run ? describeRun(run) : ''
+    details.textContent = run ? describeRun(run, netCatchBatch()) : ''
     details.hidden = !run
     updateActions()
     repaint()
@@ -357,7 +369,7 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
     if (run) showRun(run)
   })
   function renderTooltip(): void {
-    canvas.title = hovered ? `#${hovered.index} · ${bi(...BATCH_VERDICTS[hovered.verdict])}\n${describeRun(hovered)}` : ''
+    canvas.title = hovered ? `#${hovered.index} · ${bi(...batchVerdictLabel(hovered.verdict))}\n${describeRun(hovered, netCatchBatch())}` : ''
   }
   canvas.addEventListener('mousemove', event => { hovered = hit(event); renderTooltip() })
   canvas.addEventListener('mouseleave', () => { hovered = undefined; renderTooltip() })
@@ -387,6 +399,7 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
       },
     }
     const attempts: MonteCarloRunResult[] = []
+    request = undefined
     runs = attempts
     summary = result = undefined
     select.length = 1
@@ -403,7 +416,7 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
         progress.value = update.completed
         count.textContent = `${update.completed} / ${update.total}`
         const { index, verdict } = update.latestRun
-        const [zh, en] = BATCH_VERDICTS[verdict]
+        const [zh, en] = batchVerdictLabel(verdict)
         const option = el('option', undefined, [`#${index} · ${zh}`, `#${index} · ${en}`])
         option.value = String(index)
         select.add(option)
@@ -437,7 +450,7 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
   return {
     element, setVehicle,
     refreshLocale() {
-      if (selected) details.textContent = describeRun(selected)
+      if (selected) details.textContent = describeRun(selected, netCatchBatch())
       renderTooltip()
     },
     setVisible(next: boolean) {

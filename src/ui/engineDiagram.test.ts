@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { G0 } from '@/core/constants'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
+import { CZ10B_SPEC } from '@/vehicle/cz10b'
 import { STARSHIP_SPEC } from '@/vehicle/starship'
 import { SUPER_HEAVY_SPEC } from '@/vehicle/superHeavy'
 import { ZHUQUE3_SPEC } from '@/vehicle/zhuque3'
@@ -35,6 +36,29 @@ function makeActuatorState(overrides: Partial<ActuatorState> = {}): ActuatorStat
     ...overrides,
   }
 }
+
+it('长征十号乙点阵由中心机和对称六外环组成，三机回收只点亮可摆动喷口', () => {
+  const panel = createEngineDiagramPanel()
+  panel.update(makeActuatorState({ enginesFiring: 3 }), CZ10B_SPEC)
+  const lights = [...panel.element.querySelectorAll<HTMLElement>('.ui-engine-light')]
+  expect(lights).toHaveLength(7)
+  expect(lights[0].classList.contains('ui-engine-light--center')).toBe(true)
+  const offsets = lights.map(light => [parseFloat(light.style.left) - 50, parseFloat(light.style.top) - 50])
+  expect(offsets[0]).toEqual([0, 0])
+  for (const [index, [x, y]] of offsets.slice(1).entries()) {
+    const [oppositeX, oppositeY] = offsets[1 + (index + 3) % 6]
+    expect(Math.hypot(x, y)).toBeCloseTo(38)
+    expect(x + oppositeX).toBeCloseTo(0)
+    expect(y + oppositeY).toBeCloseTo(0)
+  }
+  expect(lights.flatMap((light, index) => light.classList.contains('ui-engine-light--gimballed') ? [index] : []))
+    .toEqual([0, 1, 4])
+  expect(lights.flatMap((light, index) => light.classList.contains('ui-engine-light--on') ? [index] : []))
+    .toEqual([0, 1, 4])
+  expect(panel.element.textContent).toContain('7 / 3 / 2 / 1 编组')
+  panel.update(makeActuatorState({ enginesFiring: 7 }), CZ10B_SPEC)
+  expect(panel.element.querySelectorAll('.ui-engine-light--on')).toHaveLength(7)
+})
 
 /** 按台号标签（"M1".."M9"）读取该台节流行的百分比文本。 */
 function readEngineRowValue(root: HTMLElement, label: string): string | null | undefined {

@@ -19,7 +19,7 @@ const BOOSTER_SILHOUETTE = 'M 46 21 H 54 V 29 L 60 26 V 34 L 54 38 V 66 L 56 71 
 
 const SILHOUETTES: Record<VehicleId, string> = {
   FALCON9: BOOSTER_SILHOUETTE,
-  CZ10B: BOOSTER_SILHOUETTE,
+  CZ10B: 'M 46 21 H 54 V 26 L 59 24 V 33 L 54 35 V 39 H 58 V 42 H 54 V 67 L 55 71 H 45 L 46 67 V 42 H 42 V 39 H 46 V 35 L 41 33 V 24 L 46 26 Z',
   SUPER_HEAVY: 'M 44 21 H 56 V 29 L 64 25 V 34 L 56 39 V 65 L 58 71 H 42 L 44 65 V 39 L 36 34 V 25 L 44 29 Z',
   STARSHIP: 'M 50 20 Q 55 25 56 34 L 62 31 V 37 L 56 41 V 59 L 65 66 L 64 71 H 36 L 35 66 L 44 59 V 41 L 38 37 V 31 L 44 34 Q 45 25 50 20 Z',
   zhuque3: 'M 47 20 H 53 V 25 H 57 L 59 31 H 53 V 47 L 58.5 56 V 66 L 53 63 V 69 L 54 72 H 46 L 47 69 V 63 L 41.5 66 V 56 L 47 47 V 31 H 41 L 43 25 H 47 Z M 43.2 29.5 H 46 V 26.5 H 44.2 Z M 54 26.5 V 29.5 H 56.8 L 55.8 26.5 Z',
@@ -97,7 +97,7 @@ export function createFlightInstruments() {
         }
       }
       engineType.textContent = ENGINE_CODE[vehicle]
-      if (vehicle === 'zhuque3') {
+      if (vehicle === 'zhuque3' || vehicle === 'CZ10B') {
         const [nameZh, nameEn] = spec.engineDisplay.name
         const [tvcZh, tvcEn] = spec.engineDisplay.tvc
         const groups = spec.engineCounts.join(' / ')

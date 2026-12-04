@@ -34,6 +34,11 @@
 .ui-engine-light--small { width: 9px; }
 .ui-engine-light--small.ui-engine-light--gimballed { width: 10px; }
 
+.ui-engine-matrix[data-vehicle='CZ10B'] .ui-engine-light--gimballed:not(.ui-engine-light--on) {
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
 .ui-engine-light--on {
   background: var(--brand);
   border-color: #e0f2fe;

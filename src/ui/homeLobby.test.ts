@@ -30,7 +30,11 @@ it('载具轨道单行滚动，每张卡片都显示 SVG 缩略图、国旗和�
   expect(cards).toHaveLength(5)
   const thumbnails = cards.map(card => card.querySelector<HTMLImageElement>('img.lobby-vehicle__thumbnail')?.src)
   expect(thumbnails).toEqual(Object.values(MISSION_MODULES).map(module => module.thumbnail))
-  expect(new Set(thumbnails.slice(0, 4)).size).toBe(4)
+  expect(new Set(thumbnails).size).toBe(5)
+  const cz10b = cards[4]!
+  expect(cz10b.querySelector('svg[data-country="CN"]')).not.toBeNull()
+  expect(cz10b.querySelector('.lobby-vehicle__manufacturer')?.textContent).toBe('中国航天科技集团一院')
+  expect(cz10b.querySelector('[data-profile="CZ10B_NET_CATCH"]')?.textContent).toBe('海上网系回收')
   expect(thumbnails.every(url => /^(data:image\/svg\+xml[,;])|\.svg$/.test(url ?? ''))).toBe(true)
   for (const card of cards.slice(0, 3)) {
     const flag = card.querySelector('svg[data-country="US"]')!

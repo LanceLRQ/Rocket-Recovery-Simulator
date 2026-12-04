@@ -9,8 +9,8 @@ describe('任务模块', () => {
     expect(modules.map(module => module.vehicle)).toEqual(['FALCON9', 'SUPER_HEAVY', 'STARSHIP', 'zhuque3', 'CZ10B'])
     expect(modules.flatMap(module => module.profiles.map(profile => profile.id))).toEqual(MISSIONS)
     expect(modules.map(module => module.defaultCamera)).toEqual(['CHASE', 'CHASE', 'CHASE', 'CHASE', 'CHASE'])
-    expect(modules.map(module => module.site.name)).toEqual(['卡纳维拉尔角 LC-39A', '博卡奇卡 Starbase', '博卡奇卡 Starbase', '酒泉 LC-96B', '海南商发 LC-2'])
-    expect(new Set(modules.filter(module => module.vehicle !== 'CZ10B').map(module => module.thumbnail)).size).toBe(4)
+    expect(modules.map(module => module.site.name)).toEqual(['卡纳维拉尔角 LC-39A', '博卡奇卡 Starbase', '博卡奇卡 Starbase', '酒泉 LC-96B', '海南商业航天发射场 LC-2'])
+    expect(new Set(modules.map(module => module.thumbnail)).size).toBe(5)
     for (const module of modules) {
       expect(module.specs).toHaveLength(4)
       expect(module.specs.every(spec => spec.label && spec.value)).toBe(true)
@@ -51,5 +51,14 @@ describe('任务模块', () => {
       .groups[0]?.fields.find(field => field.id === 'solveDroneShipSite')?.display
     expect(status(null)).toBe('固定默认位置')
     expect(status(config.droneShipSite)).toContain('预置解')
+  })
+
+  it('长征十号乙的大厅解算以领航者号为目标，并按任务、环境和高级制导分组', () => {
+    const { groups, recoveryHelp } = missionLobbyModel(missionConfig('CZ10B_NET_CATCH'))
+    expect(groups.map(group => group.title)).toEqual(['任务与载具', '环境与扰动', '高级制导整定'])
+    expect(groups[0]?.fields).toContainEqual(expect.objectContaining({
+      id: 'solveDroneShipSite', label: '“领航者”号位置解算', display: expect.stringContaining('预置解'),
+    }))
+    expect(recoveryHelp.summary).toContain('挂钩')
   })
 })

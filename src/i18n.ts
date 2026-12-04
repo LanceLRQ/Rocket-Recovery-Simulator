@@ -1,3 +1,5 @@
+import type { FlightVerdict } from '@/types'
+
 export type Locale = 'zh' | 'en'
 export type BilingualText = readonly [zh: string, en: string]
 
@@ -7,6 +9,14 @@ export const ZQ3_RECOVERY_LABELS = {
 } as const satisfies Record<string, BilingualText>
 
 export const NET_CATCH_LABEL = ['网系捕获', 'Net Catch'] as const satisfies BilingualText
+export const NET_CATCH_MISSION_LABEL = ['海上网系回收', 'Net Catch'] as const satisfies BilingualText
+export const NET_RECOVERY_BURN_LABEL = ['回收点火', 'Recovery Burn'] as const satisfies BilingualText
+export const NET_CATCH_VERDICT_LABELS: Partial<Record<FlightVerdict, BilingualText>> = {
+  CAUGHT: ['网系软捕获', 'Net Caught'],
+  HARD_CATCH: ['网系硬捕获', 'Hard Net Catch'],
+  MISSED_ARMS: ['未入网', 'Missed Net'],
+  TOWER_STRIKE: ['撞击龙门架', 'Gantry Strike'],
+}
 
 const STORAGE_KEY = 'landing-sim-locale'
 const listeners = new Set<(locale: Locale) => void>()

@@ -20,7 +20,7 @@
 
 import type { FlightEvent, Phase, RecoveryMode, VehicleId } from '@/types'
 import { MISSION_MILESTONE_TIMES } from '@/core/missionMilestones'
-import { bi } from '@/i18n'
+import { bi, NET_CATCH_LABEL, NET_CATCH_VERDICT_LABELS, NET_RECOVERY_BURN_LABEL, type BilingualText } from '@/i18n'
 import { missionOf } from '@/vehicle/missions'
 
 /**
@@ -108,7 +108,7 @@ const ARC_LABELS: Record<ArcPhase, string> = {
   CATCH: 'CATCH',
 }
 
-const ZQ3_ARC_LABELS: Partial<Record<ArcPhase, string>> = {
+const ZH_ARC_LABELS: Partial<Record<ArcPhase, string>> = {
   LIFTOFF: '起飞',
   MECO: '主机关机',
   BOOSTBACK: '返场点火',
@@ -116,6 +116,13 @@ const ZQ3_ARC_LABELS: Partial<Record<ArcPhase, string>> = {
   AERO_DESCENT: '气动下降',
   LANDING_BURN: '着陆点火',
   TOUCHDOWN: '触地',
+}
+
+const NET_EVENT_LABELS: Partial<Record<string, BilingualText>> = {
+  'Catch - CAUGHT': NET_CATCH_VERDICT_LABELS.CAUGHT,
+  'Catch - HARD_CATCH': NET_CATCH_VERDICT_LABELS.HARD_CATCH,
+  'Missed Net': NET_CATCH_VERDICT_LABELS.MISSED_ARMS,
+  'Strike - TOWER_STRIKE': NET_CATCH_VERDICT_LABELS.TOWER_STRIKE,
 }
 
 /**
@@ -152,15 +159,27 @@ export function mergeTimeline(
   const mission = missionOf({ vehicle: vehicle ?? (recoveryMode === 'TOWER_CATCH' ? 'SUPER_HEAVY' : recoveryMode === 'NET_CATCH' ? 'CZ10B' : 'FALCON9'), recoveryMode })
   const nominal: Partial<Record<ArcPhase, number>> = MISSION_MILESTONE_TIMES[mission]
   const actualByPhase = new Map<Phase, number>()
+  let netLabel: BilingualText = NET_CATCH_LABEL
   for (const event of events) {
     if (!actualByPhase.has(event.phase)) actualByPhase.set(event.phase, event.t)
+    const label = recoveryMode === 'NET_CATCH' ? NET_EVENT_LABELS[event.label] : undefined
+    if (label) {
+      netLabel = label
+      actualByPhase.set('CATCH', event.t)
+    }
   }
 
   return phases.map((phase) => {
     const actualT = actualByPhase.get(phase)
+    let label = ARC_LABELS[phase]
+    if (vehicle === 'zhuque3' || recoveryMode === 'NET_CATCH') label = bi(ZH_ARC_LABELS[phase] ?? label, label)
+    if (recoveryMode === 'NET_CATCH') {
+      if (phase === 'LANDING_BURN') label = bi(...NET_RECOVERY_BURN_LABEL)
+      if (phase === 'CATCH') label = bi(...netLabel)
+    }
     return {
       phase,
-      label: vehicle === 'zhuque3' ? bi(ZQ3_ARC_LABELS[phase] ?? ARC_LABELS[phase], ARC_LABELS[phase]) : ARC_LABELS[phase],
+      label,
       t: actualT ?? nominal[phase] ?? null,
       actual: actualT !== undefined,
     }

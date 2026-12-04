@@ -46,6 +46,32 @@ const REFERENCES: readonly { label: BilingualText; sources: readonly (readonly [
       ['https://en.wikipedia.org/wiki/Zhuque-3', ['维基百科 · 朱雀三号', 'Wikipedia · Zhuque-3']],
       ['https://www.news.cn/',
         ['新华网 · 朱雀三号飞行试验、酒泉发射与民勤陆地回收公开报道', 'Xinhua · Public Reporting on Zhuque-3 Flight Tests, Jiuquan Launches and Minqin Land Recovery']],
+      ['https://sat.huijiwiki.com/', ['灰机百科 / 卫星百科 · 朱雀三号公开资料', 'HuijiWiki / Satellite Wiki · Zhuque-3 Public References']],
+      ['https://www.people.com.cn/', ['人民日报（@人民日报）· 朱雀三号公开报道', 'People’s Daily (@人民日报) · Zhuque-3 Coverage']],
+      ['https://weibo.com/', ['微博 @空天逐梦 · 朱雀三号科普与实拍影像', 'Weibo @空天逐梦 · Zhuque-3 Explainers and Footage']],
+      ['https://weibo.com/u/5658451754', ['微博 @卡尔达瓦里希 · 朱雀三号公开资料与实拍', 'Weibo @卡尔达瓦里希 · Zhuque-3 References and Footage']],
+      ['https://weibo.com/u/7604660608', ['微博 @云上天镜SpaceLens · 朱雀三号科普与影像', 'Weibo @云上天镜SpaceLens · Zhuque-3 Explainers and Imagery']],
+    ],
+  },
+  {
+    label: ['长征十号乙', 'Long March 10B'],
+    sources: [
+      ['https://zh.wikipedia.org/wiki/%E9%95%BF%E5%BE%81%E5%8D%81%E5%8F%B7%E8%BF%90%E8%BD%BD%E7%81%AB%E7%AE%AD',
+        ['维基百科 · 长征十号系列与长征十号乙运载火箭', 'Wikipedia · Long March 10 Family and Long March 10B']],
+      ['https://sat.huijiwiki.com/',
+        ['灰机百科 / 卫星百科 · 长征十号乙与“领航者”号海上网系回收', 'HuijiWiki / Satellite Wiki · Long March 10B and Linghangzhe Offshore Net Recovery']],
+      ['https://www.news.cn/',
+        ['新华社（@新华社）· 长征十号乙首飞与海上网系回收公开报道', 'Xinhua (@新华社) · Long March 10B Maiden Flight and Offshore Net Recovery']],
+      ['https://www.people.com.cn/',
+        ['人民日报（@人民日报）· 长征十号乙与海南商业航天发射场公开报道', 'People’s Daily (@人民日报) · Long March 10B and Hainan Commercial Space Launch Site']],
+      ['https://weibo.com/',
+        ['微博 @空天逐梦 · “领航者”号与长征十号系列实拍及公开航天影像', 'Weibo @空天逐梦 · Linghangzhe and Long March 10 Family Footage and Imagery']],
+      ['https://weibo.com/u/5658451754',
+        ['微博 @卡尔达瓦里希 · 长征十号系列公开资料与实拍', 'Weibo @卡尔达瓦里希 · Long March 10 Family References and Footage']],
+      ['https://weibo.com/u/7604660608',
+        ['微博 @云上天镜SpaceLens · 长征十号乙构型参数与公开科普资料', 'Weibo @云上天镜SpaceLens · Long March 10B Configuration and Explainers']],
+      ['https://news.cctv.com/',
+        ['央视新闻《中国造物记》、人民画报等公开新闻与影像', 'CCTV News (China’s Creations), China Pictorial, and Other Public Coverage and Imagery']],
     ],
   },
 ]
@@ -91,8 +117,8 @@ export function createDisclaimerModal() {
   trademarks.append(
     el('h3', undefined, ['外观样式、涂装与商标权属声明', 'Trademarks, Liveries & Intellectual Property Notice']),
     el('p', undefined, [
-      '本项目涉及的火箭外观样式、箭体涂装设计、着陆场坪标识、型号名称及企业徽标（含 SpaceX、Falcon 9、Super Heavy、Starship、蓝箭航天 / LANDSPACE、朱雀三号 / ZQ-3 等）均归各自原公司及相关权利人所有。本项目与上述机构不存在官方隶属、授权、赞助或背书关系。如权利人认为展示有不当之处，请联系项目维护者及时移除或调整。',
-      'All rocket exterior designs, liveries, landing pad markings, vehicle names, and corporate logos depicted here, including SpaceX, Falcon 9, Super Heavy, Starship, LandSpace, and Zhuque-3 / ZQ-3, belong to their respective owners. This project has no official affiliation, authorization, sponsorship, or endorsement from those organizations. Rights holders may contact the project maintainers for prompt removal or adjustment.',
+      '本项目涉及的火箭外观样式、箭体涂装设计、着陆场坪标识、型号名称及企业徽标，包括 SpaceX、Falcon 9、Super Heavy、Starship、蓝箭航天 / LANDSPACE、朱雀三号 / ZQ-3，以及中国航天科技集团（CASC）、中国运载火箭技术研究院（CALT）、中国火箭（CHINAROCKET）、长征十号乙（CZ-10B）、“领航者”号海上回收平台及海南商业航天发射场的相关外观与标识，均归各自原公司及相关权利人所有。本项目与上述机构不存在官方隶属、授权、赞助或背书关系。如权利人认为展示有不当之处，请联系项目维护者及时移除或调整。',
+      'All rocket exterior designs, liveries, landing pad markings, vehicle names, and corporate logos depicted here belong to their respective owners. These include SpaceX, Falcon 9, Super Heavy, Starship, LandSpace, Zhuque-3 / ZQ-3, China Aerospace Science and Technology Corporation (CASC), China Academy of Launch Vehicle Technology (CALT), CHINAROCKET, Long March 10B (CZ-10B), the Linghangzhe offshore recovery platform, and Hainan Commercial Space Launch Site. This project has no official affiliation, authorization, sponsorship, or endorsement from those organizations. Rights holders may contact the project maintainers for prompt removal or adjustment.',
     ]),
   )
 

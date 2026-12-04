@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 240">
+  <defs>
+    <linearGradient id="paint">
+      <stop stop-color="#a0afbf"/>
+      <stop offset=".24" stop-color="#e8eef4"/>
+      <stop offset=".48" stop-color="#fff"/>
+      <stop offset=".78" stop-color="#e9eff4"/>
+      <stop offset="1" stop-color="#97a8b9"/>
+    </linearGradient>
+    <linearGradient id="skirt">
+      <stop stop-color="#111721"/>
+      <stop offset=".45" stop-color="#383f49"/>
+      <stop offset="1" stop-color="#10151d"/>
+    </linearGradient>
+    <path id="star" d="M0-1 .2245-.309 .9511-.309 .3633 .118 .5878 .809 0 .382-.5878 .809-.3633 .118-.9511-.309-.2245-.309Z"/>
+    <g id="fin">
+      <path fill="#202832" stroke="#697b8a" stroke-width=".45" d="M0 0L4.4-1.2V8.2L0 10Z"/>
+      <path fill="none" stroke="#8c9ba7" stroke-width=".4" d="M1.5 0V9M3-.5V8.6M.3 3L4.2 1.6M.3 6L4.2 4.6"/>
+    </g>
+    <path id="nozzle" d="M-.82 0H.82L1.55 5H-1.55Z"/>
+  </defs>
+  <path fill="url(#paint)" stroke="#adbac8" stroke-width=".45"
+    d="M28 8C23.7 14 19.4 26 19.4 43V217L20.2 225H35.8L36.6 217V43C36.6 26 32.3 14 28 8Z"/>
+  <path fill="none" stroke="#8191a1" stroke-width=".42" d="M19.4 48H36.6M19.4 94H36.6M19.4 100H36.6M19.4 160H36.6M19.4 209H36.6"/>
+  <path fill="none" stroke="#fff" stroke-opacity=".55" stroke-width=".55" d="M24 24V47M23.4 121V204"/>
+  <g transform="translate(23.5 34) scale(.3)">
+    <rect width="30" height="20" fill="#de2910"/>
+    <g fill="#ffde00">
+      <use href="#star" transform="translate(5 5) scale(3)"/>
+      <use href="#star" transform="translate(10 2) rotate(239.036)"/>
+      <use href="#star" transform="translate(12 4) rotate(261.87)"/>
+      <use href="#star" transform="translate(12 7) rotate(285.945)"/>
+      <use href="#star" transform="translate(10 9) rotate(308.66)"/>
+    </g>
+  </g>
+  <!-- 二级奔腾纹样。 -->
+  <path fill="#e0242b" d="M19.4 74C24 72 29 71 33.2 65L34.2 62.6L36.6 64.5V72C33 79 26.4 84.6 19.4 86Z"/>
+  <path fill="url(#paint)" d="M19.4 79.6C26.8 78 30.9 75.6 34.2 70.4C31 77 26.5 81 19.4 83.2Z"/>
+  <!-- 两片侧舵与两片贴在可见箭体上的折叠舵，挂钩伸出箭体。 -->
+  <use href="#fin" transform="translate(19.6 101.6) scale(-1 1)"/>
+  <use href="#fin" transform="translate(36.4 101.6)"/>
+  <use href="#fin" transform="translate(23.9 103.2) scale(-.85 1)"/>
+  <use href="#fin" transform="translate(32.1 103.2) scale(.85 1)"/>
+  <path fill="none" stroke="#181f28" stroke-width="1.1" stroke-linejoin="round" d="M19.5 113.5H16.4V115.2M36.5 113.5H39.6V115.2M25.5 115.2H23.7V117M30.5 115.2H32.3V117"/>
+  <rect x="22.9" y="126" width="10.2" height="8.2" rx="1" fill="#d8252d"/>
+  <path fill="#fff" fill-rule="evenodd" d="M24.6 128.4L26.2 127.5H27V132.7H25.9V128.9L24.6 129.5ZM29.6 127.5H30.4Q31.7 127.5 31.7 128.8V131.4Q31.7 132.7 30.4 132.7H29.6Q28.3 132.7 28.3 131.4V128.8Q28.3 127.5 29.6 127.5ZM29.4 128.6V131.6H30.6V128.6Z"/>
+  <circle cx="28" cy="145" r="3.45" fill="#18548e"/>
+  <path fill="none" stroke="#f0f7ff" stroke-width=".55" d="M25.6 145.9Q27.6 145.7 29.7 142.9M26.1 146.5L30.4 144.8"/>
+  <path fill="none" stroke="#23598a" stroke-width=".75" d="M26.9 152V174M29.1 152V174"/>
+  <path fill="none" stroke="#da2a32" stroke-width=".75" d="M28 152V174"/>
+  <path fill="url(#skirt)" stroke="#718190" stroke-width=".45" d="M19.4 209H36.6V218L35.8 225H20.2L19.4 218Z"/>
+  <path fill="none" stroke="#677582" stroke-width=".42" d="M19.4 213H36.6M20.1 222H35.9M22.4 214V222M33.6 214V222"/>
+  <g fill="#151d26" stroke="#6b7b8a" stroke-width=".36">
+    <use href="#nozzle" x="20.8" y="222.7"/>
+    <use href="#nozzle" x="25.6" y="222.7"/>
+    <use href="#nozzle" x="30.4" y="222.7"/>
+    <use href="#nozzle" x="35.2" y="222.7"/>
+    <use href="#nozzle" x="23.2" y="225.6"/>
+    <use href="#nozzle" x="28" y="225.6"/>
+    <use href="#nozzle" x="32.8" y="225.6"/>
+  </g>
+</svg>

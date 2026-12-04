@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { resetLocaleForTests, setLocale } from '@/i18n'
 import type { ActuatorState, DerivedState, FlightOutcome } from '@/types'
 import { STARSHIP_SPEC } from '@/vehicle/starship'
 import {
@@ -74,6 +75,35 @@ function makeOutcome(overrides: Partial<FlightOutcome> = {}): FlightOutcome {
     ...overrides,
   }
 }
+
+it.each([
+  ['CAUGHT', '网系软捕获', 'Net Caught'],
+  ['HARD_CATCH', '网系硬捕获', 'Hard Net Catch'],
+  ['MISSED_ARMS', '未入网', 'Missed Net'],
+  ['TOWER_STRIKE', '撞击龙门架', 'Gantry Strike'],
+] as const)('网系结果 %s 使用双语网系判定与对应终局指标', (verdict, zh, en) => {
+  onTestFinished(resetLocaleForTests)
+  const panel = createStatusBar()
+  const caught = verdict === 'CAUGHT' || verdict === 'HARD_CATCH'
+  const stopReason = caught ? 'CATCH' : 'TOUCHDOWN'
+  const outcome = makeOutcome({
+    verdict,
+    catchOffset: verdict === 'TOWER_STRIKE' ? undefined : { closing: 0.32, alongArm: -0.18 },
+  })
+  const data = { vehicle: 'CZ10B', recoveryMode: 'NET_CATCH', phase: stopReason, paused: true, atStart: false, stopReason, outcome } as const
+  if (caught) {
+    panel.update({ ...data, stopReason: null, outcome: null })
+    expect(panel.element.querySelector('.ui-statusbar__phase')?.textContent).toContain('悬吊缓冲')
+  }
+  panel.update(data)
+  expect(panel.element.querySelector('.ui-verdict__title')?.textContent).toBe(zh)
+  if (caught) expect(panel.element.querySelector('.ui-statusbar__phase')?.textContent).toContain('已稳定悬吊')
+  setLocale('en')
+  panel.update(data)
+  expect(panel.element.querySelector('.ui-verdict__title')?.textContent).toBe(en)
+  expect(panel.element.querySelector('.ui-verdict__detail')?.textContent)
+    .toContain(verdict === 'TOWER_STRIKE' ? 'Target Offset 3.1 m' : 'Hook North Offset -0.18 m')
+})
 
 describe('数值格式化', () => {
   it('formatNumber 对有限数按位数格式化', () => {

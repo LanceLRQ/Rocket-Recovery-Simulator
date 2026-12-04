@@ -381,7 +381,9 @@ const PARAM_HELP_EN = {
   },
 } satisfies Record<ParameterId, ParameterHelp>
 
-const ZQ3_HELP: Partial<Record<ParameterId, Partial<Record<keyof ParameterHelp, BilingualText>>>> = {
+type HelpOverrides = Partial<Record<ParameterId, Partial<Record<keyof ParameterHelp, BilingualText>>>>
+
+const ZQ3_HELP: HelpOverrides = {
   recoveryMode: {
     summary: ['两个剖面均从酒泉 LC-96B 发射。切换剖面会切换回收目标与任务配置。',
       'Both profiles launch from Jiuquan LC-96B. Switching profiles changes the recovery target and mission configuration.'],
@@ -404,9 +406,44 @@ const ZQ3_HELP: Partial<Record<ParameterId, Partial<Record<keyof ParameterHelp, 
   gravityTurnTrigger: { nominal: ['两个剖面均为 10°。', 'Both profiles use 10°.'] },
 }
 
+const CZ10B_HELP: HelpOverrides = {
+  recoveryMode: {
+    summary: ['一级从海南商发 LC-2 起飞，下程飞往南海“领航者”号。四个挂钩锁住收紧的井字拦阻索，缓冲后稳定悬吊。',
+      'The booster lifts off from Hainan LC-2 and flies downrange to Linghangzhe. Four hooks latch onto the cinched cables, then the booster settles into suspension.'],
+    effectUp: ['入网时横向偏差越大，挂钩越难对准拦阻索。', 'A larger lateral offset makes it harder for the hooks to line up with the cables.'],
+    effectDown: ['末段降低下降速度，减小挂钩接触钢索时的冲击。', 'Reduce descent speed on final approach to limit the impact on the hooks and cables.'],
+    nominal: ['使用“领航者”号的南海预置位置，可按当前弹道重新解算。', 'Uses the preset Linghangzhe position in the South China Sea. You can recompute it for the current trajectory.'],
+  },
+  solveDroneShipSite: {
+    title: ['“领航者”号位置解算', 'Linghangzhe Platform Placement'],
+    summary: ['按当前弹道迭代布放平台，使一级到达捕获面时尽量对准井字框中心。',
+      'Repositions the platform along the current trajectory to align the booster with the center of the cable opening at capture height.'],
+    effectUp: ['下程增加时，最佳布放点通常离发射场更远。', 'More downrange travel generally moves the best platform position farther from the launch site.'],
+    effectDown: ['下程缩短时，最佳布放点通常向发射场移近。', 'Less downrange travel generally moves the best platform position closer to the launch site.'],
+    nominal: ['默认使用南海预置解。修改弹道参数或风场后可重算，得到最佳坐标与残差。',
+      'The default uses a preset position in the South China Sea. Recompute after changing trajectory parameters or wind to get the best coordinates and residual.'],
+  },
+  landingEngineCount: {
+    summary: ['选择末段回收点火编组。三机编组使用中心机与两台对称的可摆动外环机。',
+      'Selects the recovery burn group. The three-engine group uses the center engine and two opposing gimballed outer engines.'],
+    nominal: ['默认三机起烧，末段切换至中心单台。', 'The default recovery burn starts with three engines and steps down to the center engine on final approach.'],
+  },
+  catchSwitchSpeed: {
+    summary: ['三机回收点火后，下降速度低于此阈值时可切至中心单台，并校核单机减速余量。',
+      'Allows the three-engine recovery burn to step down to the center engine below this descent speed if there is sufficient braking margin.'],
+    effectUp: ['允许在更高的下降速度切至单机。', 'Allows the switch to one engine at a higher descent speed.'],
+    effectDown: ['将三机减速保持到更低的下降速度。', 'Keeps three engines available down to a lower descent speed.'],
+    nominal: ['标称切换阈值为 45 m/s。', 'The nominal threshold is 45 m/s.'],
+  },
+  launchAzimuth: { nominal: ['标称发射方位角为 138°。', 'The nominal launch heading is 138°.'] },
+  pitchKickAngle: { nominal: ['标称俯仰偏置为 4.5°。', 'The nominal pitch kick is 4.5°.'] },
+  dryMass: { nominal: ['长征十号乙一级干重为 45 t。', 'The Long March 10B booster dry mass is 45 t.'] },
+  throttleMin: { nominal: ['标称节流下限为 45%。', 'The nominal throttle floor is 45%.'] },
+}
+
 export function parameterHelp(id: ParameterId, vehicle?: VehicleId): ParameterHelp {
   const defaults = (getLocale() === 'en' ? PARAM_HELP_EN : PARAM_HELP)[id]
-  const overrides = vehicle === 'zhuque3' ? ZQ3_HELP[id] : undefined
+  const overrides = vehicle === 'zhuque3' ? ZQ3_HELP[id] : vehicle === 'CZ10B' ? CZ10B_HELP[id] : undefined
   if (!overrides) return defaults
   const help: ParameterHelp = { ...defaults }
   for (const key of ['title', 'summary', 'effectUp', 'effectDown', 'nominal'] as const) {

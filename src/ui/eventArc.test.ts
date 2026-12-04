@@ -12,6 +12,7 @@ import {
   type LabelCandidate,
 } from './eventArc'
 import { mergeTimeline } from './nominalTimeline'
+import { resetLocaleForTests, setLocale } from '@/i18n'
 import type { FlightEvent } from '@/types'
 
 const HALF = 0.235
@@ -52,6 +53,23 @@ it('飞船 EI 时钟展示标称五阶段与捕获节点，切换任务会重建
 function snapshot() {
   return { altitude: 0, speed: 0, mach: 0, dynamicPressure: 0, mass: 0 }
 }
+
+it('网系事件弧以实际判定替换标称捕获节点，并即时切换双语', ({ onTestFinished }) => {
+  const panel = createEventArc()
+  onTestFinished(() => { panel.dispose(); resetLocaleForTests() })
+  const task = panel.element.querySelector('.ui-arc__clock-task')!
+  panel.update(546, [], 'NET_CATCH', 'CZ10B')
+  expect(panel.element.textContent).toContain('网系捕获')
+  expect(task.textContent).toBe('回收点火')
+
+  const events: FlightEvent[] = [{ t: 548, phase: 'CATCH', label: 'Catch - HARD_CATCH', snapshot: snapshot() }]
+  panel.update(548, events, 'NET_CATCH', 'CZ10B')
+  expect(task.textContent).toBe('网系硬捕获')
+  expect(panel.element.querySelectorAll('.ui-arc__dot--actual')).toHaveLength(1)
+  setLocale('en')
+  panel.update(548, events, 'NET_CATCH', 'CZ10B')
+  expect(task.textContent).toBe('Hard Net Catch')
+})
 
 describe('computeMinGap / computeTargetWindow —— 固定前瞻窗，不自激振荡', () => {
   // 合成示例时间线，只用来测纯函数的窗口/间隔计算，不代表真实标称值

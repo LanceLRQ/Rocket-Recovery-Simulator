@@ -7,9 +7,29 @@
  */
 
 import { describe, expect, it, vi } from 'vitest'
+import { resetLocaleForTests, setLocale } from '@/i18n'
 import { createCameraBar } from './cameraBar'
+import { refreshLocalized } from './localizedDom'
 
 describe('createCameraBar', () => {
+  it('6 号机位随网系任务与语言更新名称，仍回传 TOWER', ({ onTestFinished }) => {
+    onTestFinished(resetLocaleForTests)
+    const onSelect = vi.fn()
+    const bar = createCameraBar(onSelect)
+    const platform = bar.element.querySelector<HTMLButtonElement>('[data-mode="TOWER"]')!
+    bar.setRecoveryMode('NET_CATCH')
+    expect(platform.textContent).toBe('6 回收平台')
+    expect(platform.title).toContain('龙门架')
+    setLocale('en')
+    refreshLocalized(bar.element)
+    expect(platform.textContent).toBe('6 Recovery Platform')
+    expect(platform.title).toContain('gantry')
+    platform.click()
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('TOWER')
+    bar.setRecoveryMode('TOWER_CATCH')
+    expect(platform.textContent).toBe('6 Tower')
+  })
+
   it('七个机位各出一个按键（含星舰基地的塔顶机位）', () => {
     const bar = createCameraBar(vi.fn())
     expect(bar.element.querySelectorAll('.ui-camerabar__button').length).toBe(7)

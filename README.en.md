@@ -11,7 +11,7 @@
   <img alt="Zero Framework" src="https://img.shields.io/badge/Frontend-Zero%20Framework-2ea44f.svg" />
 </p>
 
-A browser-based **6-DOF physics simulation and 3D visualization system for reusable rocket recovery**, covering **4 launch vehicles** and **6 end-to-end recovery missions**: **Falcon 9 Block 5**, **Super Heavy**, **Starship**, and **Zhuque-3 (ZQ-3)**.
+A browser-based **6-DOF physics simulation and 3D visualization system for reusable rocket recovery**. It covers **5 vehicles and 7 recovery missions** across Falcon 9 Block 5, Super Heavy, Starship, Zhuque-3 (ZQ-3), and Long March 10B (CZ-10B).
 
 **It is about closed-loop guidance, not scripted animation.** Every trajectory is integrated in real time with 6-DOF variable-mass rigid-body dynamics, multi-phase closed-loop guidance and attitude control, actuator rate/saturation limits, and a live decision log that exposes *why* the guidance computer commands every maneuver at every cycle—zero scripts, zero keyframes.
 
@@ -51,6 +51,7 @@ pnpm preview      # Preview production build
 | **Starship** | `SHIP_CATCH` | Entry Interface (EI) | Reentry → Belly Flop → Flip → Tower Catch | 3× RVac + 3× Raptor SL, 4 aero flaps, heat-flux/g-load monitoring, single-tower arm catch |
 | **Zhuque-3 (ZQ-3)** | `ZQ3_RTLS` | Jiuquan LC-96B | Return to Launch Site (Jiuquan Pad) | 9× TQ-12A methalox engines, stainless-steel hull, grid fins, faceted folding landing legs |
 | **Zhuque-3 (ZQ-3)** | `ZQ3_DOWNRANGE` | Jiuquan LC-96B | Downrange Land Recovery (Minqin Pad) | Gobi desert terrain, 60 m × 60 m concrete landing pad, downrange entry & landing gear deploy |
+| **Long March 10B (CZ-10B)** | `CZ10B_NET_CATCH` | Hainan Commercial Space Launch Site LC-2 | Downrange net capture on Linghangzhe in the South China Sea | Platform placement solver, cable cinching, four latching hooks, and damped suspension |
 
 ---
 
@@ -65,26 +66,28 @@ pnpm preview      # Preview production build
   - **Boostback**: Impact-point prediction with secant solver for burn duration and azimuth
   - **Entry**: 1D bisection for target entry velocity with peak dynamic-pressure protection (plus heating, g-load, and L/D flap trim for Starship)
   - **Aero Descent**: Grid-fin / aero-flap trim feedforward and lateral miss-distance correction
-  - **Powered Landing / Tower Catch**: ZEM/ZEV optimal guidance, online ignition bisection, and touchdown / tower-arm capture logic
+  - **Powered Descent & Capture** uses ZEM/ZEV optimal guidance and online ignition bisection, with touchdown, tower-arm catch, or net-catch criteria for each mission.
 - **Monte Carlo Dispersion & Telemetry Export**: Batch dispersion sweeps (wind, dry mass, thrust, entry dispersion) with landing scatter statistics and JSON/CSV telemetry export.
 
 ### 2. 100% Procedural Three.js 3D Visualization
 
-- **Zero External 3D Assets or Textures**: Every rocket mesh, livery texture, launch complex, and landing zone is generated procedurally with Three.js `BufferGeometry` and Canvas textures.
+- **Procedural Models and Liveries** use Three.js `BufferGeometry` and Canvas textures for vehicles, sites, and recovery facilities. The distant Earth view uses NASA Blue Marble imagery.
 - **Detailed Vehicle Modeling**:
   - Dedicated liveries and progressive reentry soot (including Falcon 9 leg-shadow masking and Zhuque-3 stainless/painted aft skirt details)
   - Vehicle-specific grid fins, folding/deploying A-frame landing legs with telescoping struts, Merlin 1D / Raptor engine clusters, hot-stage ring, chines, heat-shield tiles, and aero flap hinge covers
-- **WebGL2 + HDR Post-Processing**: MSAA, Bloom, AgX tone mapping, focus-tracking sun shadows, custom shader Mach-diamond / vacuum-expanded plumes, launch steam & landing dust particles, multi-layer clouds, ocean wave normals, **5 camera modes** (Chase / Onboard / Tower / Orbit / Split), and **Day/Night mode**.
+  - Long March 10B has a seven-engine layout. Four hooks latch onto the cinching cable grid during recovery, and a second-order spring–damper model drives the animation as the suspended booster settles.
+  - The Long March 10B and Zhuque-3 specifications support additional vehicle variants with different fairing and stack dimensions.
+- **WebGL2 + HDR Post-Processing** includes MSAA, Bloom, AgX tone mapping, tracking shadows, plumes and particles, layered clouds, and ocean wave normals. The simulator offers day and night lighting and **7 flight camera modes** (Chase / Onboard / Pad / Orbit / Split / Tower or Recovery Platform / Entry).
 
 ### 3. Aerospace Broadcast UI (Bilingual ZH / EN)
 
-- **Full-Width Broadcast Footer**: Playback controls (Start / Pause / Single-Step +0.5s / Reset / `0.25×–4×` speed), centered SpaceX-style mission event arc, and camera selector.
+- **Full-Width Broadcast Footer** includes playback controls (Start / Pause / Single-Step +0.5 s / Reset / `0.25×–16×` speed), a mission event arc, and camera selection.
 - **Right Telemetry Drawer (4 Tabs)**:
   - **Propulsion & Fuel**: Live engine cluster diagram, thrust/TWR, throttle, propellant & RCS status
   - **Guidance**: Active guidance phase, `t_go`, ZEM/ZEV magnitude, actuator saturation flags, and human-readable decision rationale
   - **Flight Charts**: Altitude profile, throttle history, dynamic pressure, and velocity-altitude suicide-burn boundary plot
   - **Timeline**: Nominal mission stages and event timestamps
-- **Live Parameter Editor & Decision Log**: Modify wind, dry mass, thrust scaling, throttle floor, or recovery mode mid-flight and observe the closed-loop response immediately; one-click Chinese/English UI switching.
+- **Mission Setup & Decision Log** let you tune mission parameters and compute offshore platform placement in the lobby, then inspect guidance decisions in flight. The interface switches between Chinese and English.
 
 ---
 
@@ -96,23 +99,23 @@ Strict one-way layered dependencies: `guidance/` and `control/` **never import `
 src/
 ├── core/       Math (vectors/quaternions/solvers) · RK4 integrator · constants · site definitions
 ├── physics/    US1976 atmosphere · J2 gravity · aerodynamics · variable-mass rigid body · frames
-├── vehicle/    Vehicle specs · engines/gridfins/flaps/RCS/actuators · state machine · mission registry
+├── vehicle/    Vehicle specs & variants · engines/gridfins/flaps/RCS/actuators · state machine · mission registry
 ├── guidance/   Ascent · boostback · entry · aero descent · landing/catch · online trajectory predictor
 ├── control/    Attitude control · control allocation (TVC / grid fins / flaps / RCS) · throttle
-├── sim/        Simulation runner · Web Worker · telemetry · Monte Carlo · tower arms · export
+├── sim/        Simulation runner · Web Worker · telemetry · Monte Carlo · tower and net catch · export
 ├── render/     Three.js scene · procedural vehicle models & liveries · plumes/particles/world · cameras
 ├── ui/         Broadcast HUD · event arc · drawer · engine diagram · charts · decision log · modals
 └── app/        Application bootstrap, routing & state coordination
 ```
 
-Codebase scale: **127 source files (~34.4k LOC) + 98 test files (~20.4k LOC)**, TypeScript `strict`, zero frontend frameworks.
+`src/` contains **134 TypeScript source files (~36.6k lines) and 101 test files (~20.9k lines)**. The project uses `strict` mode and has no frontend framework dependencies.
 
 ---
 
 ## Known Boundaries & Documentation
 
 - All physical, propulsion, and aerodynamic parameters are simplified engineering approximations from public sources; payload margins and extreme crosswind landing attitudes differ from real operational vehicles.
-- High-detail terrain modeling is focused around the launch complexes and landing zones; the rest of the globe uses procedural textures.
+- High-detail terrain surrounds the launch and recovery sites. The distant globe uses satellite imagery with a procedural fallback.
 - Detailed design specs, engineering notes, and verification reports live in [`docs/`](./docs/README.md) (primarily in Chinese):
   - [docs/01–05](./docs/README.md): Vehicle parameters, flight profiles, GNC algorithms, and system architecture
   - [docs/06-open-issues.md](./docs/06-open-issues.md): Engineering lessons learned and known boundaries
@@ -141,4 +144,5 @@ Contributions, issues, and technical discussions are warmly welcomed! Whether yo
 - **License**: The source code of this project is licensed under the [GNU General Public License v3.0 (GPL-3.0)](./LICENSE); derivative works must also be released under GPL-3.0.
 - **AI Assistance Disclosure**: This project was designed and built with AI assistance throughout (including Claude Opus 5.0, Claude Opus 5.5, GPT 6.2 Astra, GPT 6.2 Sol, and Gemini 4 Neon).
 - **Disclaimer & Prohibition on Commercial/Engineering Use of Algorithms**: Provided solely for spaceflight education, algorithm demonstrations, and non-commercial technical discussion. **Use of any simulation algorithms, model parameters, or outputs from this project for commercial aerospace/engineering applications, real aerospace engineering design, safety assessment, or decisions is strictly prohibited.**
-- **Trademarks & Liveries**: SpaceX, Falcon 9, Super Heavy, Starship, LandSpace (蓝箭航天), Zhuque-3 / ZQ-3, and all associated exterior designs, liveries, pad markings, and logos belong to their respective owners. This project has no official affiliation or endorsement from any of them. The GNU GPL-3.0 license covers only the original source code of this project and grants no trademark or commercial rights to third-party brands or liveries. See [NOTICE.md](./NOTICE.md) for details.
+- **Trademarks & Liveries** belong to their respective owners. These include SpaceX and its vehicles, LandSpace and Zhuque-3, CASC, CALT, CHINAROCKET, Long March 10B, Linghangzhe, and Hainan Commercial Space Launch Site. The project has no official affiliation, authorization, sponsorship, or endorsement from those organizations. See [NOTICE.md](./NOTICE.md).
+- **Public Sources & Imagery** include LandSpace, Xinhua, People’s Daily, CCTV News, China Pictorial, Wikipedia, HuijiWiki’s Satellite Wiki, and the Weibo contributors @空天逐梦, @卡尔达瓦里希, and @云上天镜SpaceLens. See [NOTICE.md](./NOTICE.md) for source links.
