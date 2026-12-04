@@ -124,9 +124,19 @@ src/
 
 ---
 
+## A Few Personal Notes
+
+This project started on the day Zhuque-3 achieved its successful booster recovery (August 19, 2026). On a whim, I asked Claude to look up public references on Falcon 9 and build a browser-based recovery simulator.
+
+The entire project was explored and developed autonomously by AI, consulting public technical documents and papers to construct the simulation. I hope it helps share spaceflight knowledge and lets more people appreciate the beauty of engineering and science.
+
+I cannot guarantee that everything it built is completely accurate, so if you spot anything that falls short, feel free not only to open an issue, but also to submit a PR to improve it directly.
+
+Finally, whether it is China or the United States, a private company or a national agency, successfully recovering an orbital rocket is a remarkable achievement in its own right. Every technology has its pioneers and those who follow, and in the end, what is achieved belongs to all of humanity. I hope everyone can view it objectively and keep discussions constructive—free of emotional attacks, sarcasm, or putting one side down to praise another.
+
 ## Contributing
 
-Contributions, issues, and technical discussions are warmly welcomed! Whether you want to add new reusable vehicles or recovery profiles, refine GNC guidance and control algorithms, improve procedural Three.js modeling and visuals, or expand tests and bilingual documentation, feel free to open a Pull Request:
+Contributions, issues, and technical discussions are welcome! Whether you want to add new reusable vehicles or recovery profiles, refine GNC guidance and control algorithms, improve procedural Three.js modeling and visuals, or expand tests and bilingual documentation, feel free to open a Pull Request:
 
 1. Fork the repository and create a feature branch (e.g. `feat/new-vehicle` or `fix/landing-guidance`)
 2. Respect the layered architecture boundaries (`guidance/` and `control/` must not import `physics/`; `render/` must not import `physics/`, `guidance/`, or `sim/`)
