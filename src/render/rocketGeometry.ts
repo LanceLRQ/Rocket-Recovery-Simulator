@@ -199,95 +199,247 @@ export function heatShieldGeometry(
 // 栅格翼
 // ============================================================
 
+type GridFinProfile = 'rectangle' | 'falcon9' | 'zhuque3' | 'superHeavy'
+
 export interface GridFinOptions {
-  /** 翼展 (m)：局部 y ∈ [0, span]，y=0 是铰链端 */
+  /** 局部 y 为翼展，z 为弦向，x 为气流穿过格子的方向（单位 m）。 */
   span: number
-  /** 弦向宽度 (m)：局部 z ∈ [-chord/2, chord/2] */
   chord: number
-  /** 格栅深度 (m)：局部 x ∈ [-depth/2, depth/2]，气流穿过格子的方向 */
   depth: number
+  profile?: GridFinProfile
+  /** +x 迎风缘的凹深 / depth，范围 [0, 0.5]。 */
+  scallopDepth?: number
   frameWidth?: number
   plateThickness?: number
-  /** 菱形格子沿对角线的间距 (m) */
+  /** 相邻平行斜板的法向间距 (m)。 */
   cellPitch?: number
 }
 
-/**
- * 栅格翼：外框 + 两组 ±45° 交叉薄板形成的菱形格（钛合金栅格翼的标志外形）。
- *
- * ⚠️ 朝向约定（修正旧实现的错误）：格栅**面**在局部 y-z 平面，法线沿局部 x。
- * 收起时 x 是径向，格栅面贴着箭体；绕切向轴（局部 z）转 90° 展开后，x 转到
- * 箭轴方向——格栅面正对来流，气流穿过格子。旧实现的薄板法线沿切向，展开后
- * 是侧着对气流的。
- */
-export function gridFinGeometry(options: GridFinOptions): THREE.BufferGeometry {
-  const { span, chord, depth } = options
-  const frame = options.frameWidth ?? 0.07
-  const plate = options.plateThickness ?? 0.014
-  const pitch = options.cellPitch ?? 0.16
-  const parts: THREE.BufferGeometry[] = []
+// 各站位为 [y / span, 半宽 / chord]。朱雀末端的三个站位勾出浅拱。
+const finStations: Record<GridFinProfile, [number, number][]> = {
+  rectangle: [[0, 0.5], [1, 0.5]],
+  falcon9: [[0.09, 0.21], [0.26, 0.5], [1, 0.5]],
+  zhuque3: [[0.105, 0.34], [0.16, 0.5], [0.98, 0.32], [0.995, 0.18], [1, 0]],
+  superHeavy: [[0.12, 0.23], [0.32, 0.5], [0.78, 0.5], [1, 0.30]],
+}
 
-  const addBox = (sy: number, sz: number, cy: number, cz: number, rotationX = 0): void => {
-    const box = new THREE.BoxGeometry(depth, sy, sz)
-    if (rotationX !== 0) box.rotateX(rotationX)
-    box.translate(0, cy, cz)
-    parts.push(box)
+// 二维坐标为 (y,z)，保留 n·p >= offset 的半平面。
+function clipFinPolygon(polygon: THREE.Vector2[], n: THREE.Vector2, offset: number): THREE.Vector2[] {
+  const result: THREE.Vector2[] = []
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i]!
+    const b = polygon[(i + 1) % polygon.length]!
+    const da = n.dot(a) - offset
+    const db = n.dot(b) - offset
+    if (da >= -1e-9) result.push(a)
+    if ((da > 1e-9 && db < -1e-9) || (da < -1e-9 && db > 1e-9)) result.push(a.clone().lerp(b, da / (da - db)))
   }
+  return result
+}
 
-  // 外框四边
-  addBox(span, frame, span / 2, -chord / 2 + frame / 2)
-  addBox(span, frame, span / 2, chord / 2 - frame / 2)
-  addBox(frame, chord, frame / 2, 0)
-  addBox(frame, chord, span - frame / 2, 0)
+function finEdges(polygon: THREE.Vector2[]) {
+  return polygon.map((a, i) => {
+    const b = polygon[(i + 1) % polygon.length]!
+    const tangent = b.clone().sub(a).normalize()
+    const normal = new THREE.Vector2(-tangent.y, tangent.x)
+    return { a, b, tangent, normal, offset: normal.dot(a) }
+  })
+}
 
-  // 内格：两族斜线 y = ±z + c，在内框矩形内裁剪成线段，每段一块薄板。
-  const yMin = frame
-  const yMax = span - frame
-  const zMin = -chord / 2 + frame
-  const zMax = chord / 2 - frame
-  const step = pitch * Math.SQRT2
-  for (const slope of [1, -1]) {
-    // y = slope·z + c；c 的取值范围覆盖整个矩形
-    const cMin = yMin - Math.max(slope * zMin, slope * zMax)
-    const cMax = yMax - Math.min(slope * zMin, slope * zMax)
-    for (let c = cMin + step / 2; c < cMax; c += step) {
-      // 与矩形四边求交，取在矩形内的两个端点
-      const candidates: Array<[number, number]> = []
-      for (const z of [zMin, zMax]) {
-        const y = slope * z + c
-        if (y >= yMin - 1e-9 && y <= yMax + 1e-9) candidates.push([y, z])
-      }
-      for (const y of [yMin, yMax]) {
-        const z = (y - c) / slope
-        if (z >= zMin - 1e-9 && z <= zMax + 1e-9) candidates.push([y, z])
-      }
-      if (candidates.length < 2) continue
-      candidates.sort((a, b) => a[1] - b[1])
-      const [y0, z0] = candidates[0]!
-      const [y1, z1] = candidates[candidates.length - 1]!
-      const length = Math.hypot(y1 - y0, z1 - z0)
-      if (length < pitch * 0.25) continue
-      // 板沿 y 方向建，再绕 x 转到斜线方向。BoxGeometry 的 y 轴绕 x 转 φ 后
-      // 指向 (0, cosφ, sinφ)，要对齐 (Δy, Δz) 方向，φ = atan2(Δz, Δy)。
-      addBox(length, plate, (y0 + y1) / 2, (z0 + z1) / 2, Math.atan2(z1 - z0, y1 - y0))
+/** 耳孔中心距翼根的距离。安装时将它对准展开轴。 */
+export function gridFinHingeY(depth: number): number {
+  return depth * 0.28
+}
+
+/** 一格一圈带孔壁板。相邻格各占半块斜板，轮廓处独占一整块边框，无重叠端面。 */
+export function gridFinGeometry(options: GridFinOptions = { span: 1.5, chord: 1.2, depth: 0.25 }): THREE.BufferGeometry {
+  const { span, chord, depth, profile = 'rectangle' } = options
+  const frame = options.frameWidth ?? (profile === 'rectangle' ? 0.07 : chord * 0.027)
+  const plate = options.plateThickness ?? (profile === 'rectangle' ? 0.014 : chord * 0.012)
+  const pitch = options.cellPitch ?? (profile === 'rectangle' ? 0.16 : chord * 0.135)
+  const scallop = THREE.MathUtils.clamp(options.scallopDepth ?? (profile === 'rectangle' ? 0 : profile === 'superHeavy' ? 0.42 : 0.28), 0, 0.5)
+  const stations = finStations[profile]
+  const outline = [
+    ...stations.map(([y, w]) => new THREE.Vector2(y * span, -w * chord)),
+    ...stations.filter(([, w]) => w > 0).reverse().map(([y, w]) => new THREE.Vector2(y * span, w * chord)),
+  ]
+  const rim = finEdges(outline)
+  const positions: number[] = []
+  const indices: number[] = []
+  const uv: number[] = []
+  const vertex = (p: THREE.Vector3) => {
+    const index = positions.length / 3
+    positions.push(p.x, p.y, p.z)
+    uv.push(p.y / span, p.z / chord + 0.5)
+    return index
+  }
+  // 相邻截面共享顶点，让半月形边唇的高光连续；不同壁面分别建带，保留硬棱。
+  const strip = (left: THREE.Vector3[], right: THREE.Vector3[]) => {
+    let prevLeft = vertex(left[0]!)
+    let prevRight = vertex(right[0]!)
+    for (let i = 1; i < left.length; i++) {
+      const nextLeft = left[i]!.equals(left[i - 1]!) ? prevLeft : vertex(left[i]!)
+      const nextRight = right[i]!.equals(right[i - 1]!) ? prevRight : vertex(right[i]!)
+      if (prevLeft !== nextLeft) indices.push(prevLeft, nextLeft, nextRight)
+      if (prevRight !== nextRight) indices.push(prevLeft, nextRight, prevRight)
+      prevLeft = nextLeft
+      prevRight = nextRight
     }
   }
+  const at = (p: THREE.Vector2, x: number) => new THREE.Vector3(x, p.x, p.y)
+  const front = depth / 2
+  const back = -front
+  const h = pitch * Math.SQRT1_2
+  const columns = Math.ceil(chord / (2 * h)) + 1
+  for (let row = 0; row <= Math.ceil(span / h) + 1; row++) {
+    for (let col = -columns; col <= columns; col++) {
+      if ((row - col) % 2 !== 0) continue
+      const y = row * h
+      const z = col * h
+      let cell = [new THREE.Vector2(y - h, z), new THREE.Vector2(y, z - h), new THREE.Vector2(y + h, z), new THREE.Vector2(y, z + h)]
+      for (const edge of rim) cell = clipFinPolygon(cell, edge.normal, edge.offset)
+      if (cell.length < 3 || THREE.ShapeUtils.area(cell) < 1e-10) continue
 
-  // 铰链座：翼根处一块实心小块，翼面绕它展开/偏转
-  const hinge = new THREE.BoxGeometry(depth * 1.2, 0.12, chord * 0.35)
-  hinge.translate(0, -0.06, 0)
-  parts.push(hinge)
+      const edges = finEdges(cell).map(edge => ({
+        ...edge,
+        onRim: rim.some(r => Math.abs(r.normal.dot(edge.a) - r.offset) < 1e-8 && Math.abs(r.normal.dot(edge.b) - r.offset) < 1e-8),
+      }))
+      let hole = cell
+      for (const edge of edges) hole = clipFinPolygon(hole, edge.normal, edge.offset + (edge.onRim ? frame : plate / 2))
+      const open = hole.length >= 3 && THREE.ShapeUtils.area(hole) > 1e-10
+      if (!open) hole = [cell.reduce((sum, p) => sum.add(p), new THREE.Vector2()).divideScalar(cell.length)]
 
-  const merged = mergeGeometries(parts.map((g) => g.toNonIndexed()))
-  for (const part of parts) part.dispose()
-  if (!merged) throw new Error('gridFinGeometry: mergeGeometries 失败')
-  merged.computeVertexNormals()
-  return merged
+      for (const { a, b, normal, tangent, onRim } of edges) {
+        // 内缩后短边可能消失；此时该条带在孔壁上收成一个点。
+        const nearest = Math.min(...hole.map(p => normal.dot(p)))
+        const inner = hole.filter(p => normal.dot(p) <= nearest + 1e-8).sort((u, v) => tangent.dot(u) - tangent.dot(v))
+        const ia = inner[0]!
+        const ib = inner[inner.length - 1]!
+        strip([at(ia, back), at(ib, back)], [at(a, back), at(b, back)])
+
+        const cut = depth * scallop * Math.min(1, a.distanceTo(b) / pitch)
+        const segments = cut > 0 ? 8 : 1
+        const outer: THREE.Vector3[] = []
+        const inside: THREE.Vector3[] = []
+        for (let k = 0; k <= segments; k++) {
+          // 半椭圆参数采样，在两端齿峰加密，格中恰好采到最深点。
+          const angle = Math.PI * k / segments
+          const t = (1 - Math.cos(angle)) / 2
+          const x = k === segments ? front : front - cut * Math.sin(angle)
+          outer.push(at(k === segments ? b : a.clone().lerp(b, t), x))
+          inside.push(at(k === segments ? ib : ia.clone().lerp(ib, t), ia === ib ? front : x))
+        }
+        strip(outer, inside)
+        if (onRim) strip(outer.map(p => p.clone().setX(back)), outer)
+        if (open && ia !== ib) strip(inside, inside.map(p => p.clone().setX(back)))
+      }
+    }
+  }
+  const lattice = new THREE.BufferGeometry()
+  lattice.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  lattice.setIndex(indices)
+  lattice.computeVertexNormals()
+  lattice.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+  if (profile === 'rectangle') {
+    const hinge = new THREE.BoxGeometry(depth * 1.2, 0.12, chord * 0.35).translate(0, -0.06, 0)
+    return mergeAll([lattice, hinge]) // 原接口返回非索引三角形
+  }
+  const parts: THREE.BufferGeometry[] = []
+
+  // 耳孔轴沿 z；眼孔下缘落在 y=0，孔心高于它一个半径。
+  const r = gridFinHingeY(depth)
+  const arm = (y0: number, z0: number, y1: number, z1: number, width: number) => {
+    const bar = new THREE.BoxGeometry(depth * 0.60, Math.hypot(y1 - y0, z1 - z0), width)
+    parts.push(bar.rotateX(Math.atan2(z1 - z0, y1 - y0)).translate(0, (y0 + y1) / 2, (z0 + z1) / 2))
+  }
+  for (const side of profile === 'zhuque3' ? [-1, 0, 1] : [-1, 1]) {
+    const foot = side * chord * (profile === 'zhuque3' ? 0.285 : 0.105)
+    const width = chord * (side === 0 ? 0.052 : 0.073)
+    const eye = new THREE.Shape()
+    eye.absarc(0, r, r, 0, 2 * Math.PI, false)
+    const bore = new THREE.Path()
+    bore.absarc(0, r, r * 0.50, 0, 2 * Math.PI, true)
+    eye.holes.push(bore)
+    parts.push(new THREE.ExtrudeGeometry(eye, { depth: width, bevelEnabled: false, curveSegments: 8 }).translate(0, 0, foot - width / 2))
+    arm(1.7 * r, foot, stations[0]![0] * span + frame / 2, side * (stations[0]![1] * chord - width / 2), width)
+  }
+  if (profile === 'zhuque3') {
+    // 中耳上方两条斜筋汇入同一块三角加强板。
+    for (const side of [-1, 1]) arm(0.08 * span, side * 0.27 * chord, 0.17 * span, 0, 0.037 * chord)
+    const gusset = new THREE.Shape([new THREE.Vector2(-0.15 * chord, 0.10 * span), new THREE.Vector2(0.15 * chord, 0.10 * span), new THREE.Vector2(0, 0.18 * span)])
+    parts.push(new THREE.ExtrudeGeometry(gusset, { depth: depth * 0.68, bevelEnabled: false }).translate(0, 0, -depth * 0.34).rotateY(Math.PI / 2))
+  }
+  // 销随叉耳偏转，始终与耳孔同轴。作动器外壳独立固定在箭体上。
+  const axleLength = chord * (profile === 'zhuque3' ? 0.68 : 0.31)
+  parts.push(new THREE.CylinderGeometry(depth * 0.13, depth * 0.13, axleLength, 16).rotateX(Math.PI / 2).translate(0, r, 0))
+  const mount = mergeAll(parts)
+  mount.setIndex(Array.from({ length: mount.getAttribute('position').count }, (_, i) => i))
+  const geometry = mergeGeometries([lattice, mount], profile === 'superHeavy')!
+  lattice.dispose()
+  mount.dispose()
+  return geometry
+}
+
+/** 以箭体表面为原点，+x 向外。圆盘底缘埋入蒙皮，整流罩沿径向延伸至铰链。 */
+export function gridFinHousingGeometry(radius: number, standOff: number): THREE.BufferGeometry {
+  const flange = new THREE.CylinderGeometry(radius, radius, radius * 0.36, 32).rotateZ(-Math.PI / 2)
+  const fairing = new THREE.CylinderGeometry(radius * 0.36, radius * 0.78, standOff, 24)
+    .rotateZ(-Math.PI / 2).translate(standOff / 2, 0, 0)
+  return mergeAll([flange, fairing])
 }
 
 // ============================================================
 // 着陆腿
 // ============================================================
+
+/** 朱雀三号腿罩沿 -y 延伸，-x 为外蒙皮。每侧罩壳在拱口旁起棱，拱顶上方合拢。 */
+export function zhuque3LegFairingGeometry(length: number): THREE.BufferGeometry {
+  // [距铰轴, 外半宽, 拱口半宽, 棱脊深度]。近脚踝加密截面，收成圆钝尖帽。
+  const stations = [
+    [0.045, 1.055, 0.685, 0.43], [0.18, 1.06, 0.68, 0.49],
+    [0.61, 1.01, 0.65, 0.51], [0.88, 0.975, 0.59, 0.51],
+    [1.08, 0.945, 0.46, 0.5], [1.22, 0.92, 0.27, 0.49], [1.29, 0.905, 0, 0.49],
+    [length * 0.55, 0.62, 0, 0.46], [length * 0.81, 0.35, 0, 0.38],
+    [length - 0.64, 0.21, 0, 0.3], [length - 0.49, 0.15, 0, 0.22],
+    [length - 0.41, 0.09, 0, 0.17], [length - 0.38, 0.04, 0, 0.13],
+  ] as const
+  const positions: number[] = []
+  const indices: number[] = []
+  const strip = (a: THREE.Vector3[], b: THREE.Vector3[], reverse: boolean) => {
+    const start = positions.length / 3
+    for (let i = 0; i < a.length; i++) {
+      positions.push(...a[i]!.toArray(), ...b[i]!.toArray())
+      if (i === 0) continue
+      const k = start + (i - 1) * 2
+      if (reverse) indices.push(k, k + 1, k + 2, k + 1, k + 3, k + 2)
+      else indices.push(k, k + 2, k + 1, k + 1, k + 2, k + 3)
+    }
+  }
+
+  const archEnd = stations.findIndex(([, , arch]) => arch === 0) + 1
+  for (const side of [-1, 1]) {
+    const front = stations.map(([s, edge, arch, depth]) => [
+      new THREE.Vector3(-depth * 0.83, -s, side * arch),
+      new THREE.Vector3(-depth, -s, side * THREE.MathUtils.lerp(arch, edge, 0.54)),
+      new THREE.Vector3(-depth * 0.34, -s, side * edge),
+    ])
+    const back = front.map(row => row.map(p => p.clone().setX(p.x + 0.055)))
+    for (let i = 0; i < 2; i++) {
+      strip(front.map(row => row[i]!), front.map(row => row[i + 1]!), side < 0)
+      strip(back.map(row => row[i]!), back.map(row => row[i + 1]!), side > 0)
+    }
+    strip(front.slice(0, archEnd).map(row => row[0]!), back.slice(0, archEnd).map(row => row[0]!), side > 0)
+    strip(front.map(row => row[2]!), back.map(row => row[2]!), side < 0)
+    strip(front[0]!, back[0]!, side < 0)
+    strip(front.at(-1)!, back.at(-1)!, side > 0)
+  }
+
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setIndex(indices)
+  geometry.computeVertexNormals()
+  return geometry
+}
 
 export interface LegPanelOptions {
   /** 沿局部 -y 的长度：几何占 y ∈ [-length, 0]，y=0 是铰链端 */
@@ -382,4 +534,63 @@ export function legPanelGeometry(options: LegPanelOptions): THREE.BufferGeometry
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
   return geometry
+}
+
+/** 从铰链到尖端。收起后同一轮廓投影到筒身，作为再入烟炱的遮挡范围。 */
+export function falcon9LegShellHalfWidth(t: number): number {
+  const nose = Math.max(0, (t - 0.94) / 0.06)
+  return (0.18 + 0.80 * (1 - t) ** 1.22) * (0.24 + 0.76 * Math.sqrt(Math.max(0, 1 - nose * nose)))
+}
+
+/** 外壳朝局部 -x，沿 -y 收窄。掠射光顺着拱脊过渡到两侧回卷边。 */
+export function falcon9LegShellGeometry(length: number, maxDepth: number): THREE.BufferGeometry {
+  const geometry = new THREE.PlaneGeometry(2, 1, 20, 48)
+  const p = geometry.getAttribute('position')
+  const uv = geometry.getAttribute('uv')
+  for (let i = 0; i < p.count; i++) {
+    const across = p.getX(i)
+    const t = 0.5 - p.getY(i)
+    const arch = Math.sqrt(1 - across * across)
+    const depth = (1 - 0.43 * t) * (1 - 0.72 * THREE.MathUtils.smoothstep(t, 0.90, 1))
+    p.setXYZ(i, -maxDepth * (0.14 + 0.86 * depth * arch), -length * t, falcon9LegShellHalfWidth(t) * across)
+    uv.setXY(i, uv.getX(i), uv.getY(i) * length / 1.8)
+  }
+  geometry.computeVertexNormals()
+  return geometry
+}
+
+/** 倒角脚垫和带六边形凹腔的吸能层。脚垫局部 min.y 为 -height/2。 */
+export function falcon9FootpadGeometry(radius: number, height: number): [THREE.BufferGeometry, THREE.BufferGeometry] {
+  const sole = new THREE.CylinderGeometry(radius, radius, height, 32, 4)
+  const p = sole.getAttribute('position')
+  const bands = [0.78, 0.94, 1, 1, 0.90]
+  for (let i = 0; i < p.count; i++) {
+    const band = Math.round((p.getY(i) / height + 0.5) * 4)
+    const scale = bands[band]!
+    p.setX(i, p.getX(i) * scale * 1.21)
+    p.setZ(i, p.getZ(i) * scale * 0.76)
+  }
+  sole.computeVertexNormals()
+
+  const core = new THREE.Shape()
+  core.absellipse(0, 0, radius * 1.03, radius * 0.62, 0, Math.PI * 2, false)
+  for (let row = -1; row <= 1; row++) {
+    for (let col = -2; col <= 2 - Math.abs(row); col++) {
+      const x = (col + Math.abs(row) * 0.5) * radius * 0.31
+      const z = row * radius * 0.27
+      const hole = new THREE.Path()
+      for (let i = 0; i < 6; i++) {
+        const angle = Math.PI * (0.5 - i / 3)
+        const px = x + radius * 0.139 * Math.cos(angle)
+        const pz = z + radius * 0.139 * Math.sin(angle)
+        if (i === 0) hole.moveTo(px, pz)
+        else hole.lineTo(px, pz)
+      }
+      hole.closePath()
+      core.holes.push(hole)
+    }
+  }
+  const honeycomb = new THREE.ExtrudeGeometry(core, { depth: height * 0.4, bevelEnabled: false, curveSegments: 12 })
+  honeycomb.rotateX(-Math.PI / 2)
+  return [sole, honeycomb]
 }

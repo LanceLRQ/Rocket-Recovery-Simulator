@@ -5,6 +5,7 @@ import { TOWER } from '@/core/constants'
 import { BOOSTER_CATCH_PIN_HEIGHT, BOOSTER_LENGTH, BOOSTER_RADIUS, SuperHeavyModel } from './superHeavy'
 import { SHIP_CATCH_PIN_HEIGHT, SHIP_LENGTH, SHIP_RADIUS, StarshipModel, shipHeatingLevel } from './starship'
 import { RocketModel } from './rocket'
+import { Zhuque3Model } from './zhuque3'
 import { firingEngineIndices } from './plume'
 import { buildStarbase } from './starbase'
 import { starshipDemo, superHeavyDemo } from './demoStarship'
@@ -63,6 +64,70 @@ function boxOf(root: THREE.Object3D, name: string): THREE.Box3 {
   })
   return box
 }
+
+it.each([
+  [RocketModel, 'grid-fin', 4, true],
+  [Zhuque3Model, 'zq3-grid-fin', 4, true],
+  [SuperHeavyModel, 'booster-grid-fin', 3, false],
+] as const)('%s 的 +x 齿缘收起朝外、展开朝向箭底', (Model, name, count, folds) => {
+  const model = new Model()
+  const s = sample('AERO_DESCENT')
+  for (const ratio of [0, 1]) {
+    model.update(s.state, s.derived, { ...s.actuator, gridfinDeployRatio: ratio }, 0.1)
+    model.object.updateMatrixWorld(true)
+    const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(model.getBodyQuaternion())
+    const fins = model.object.getObjectsByProperty('name', name)
+    expect(fins).toHaveLength(count)
+    for (const fin of fins) {
+      const front = new THREE.Vector3(1, 0, 0).transformDirection(fin.matrixWorld)
+      const radial = fin.getWorldPosition(new THREE.Vector3()).sub(model.getBasePosition()).projectOnPlane(axis).normalize()
+      if (folds && ratio === 0) expect(front.dot(radial)).toBeCloseTo(1, 6)
+      else expect(front.dot(axis)).toBeCloseTo(-1, 6)
+    }
+  }
+  model.dispose()
+})
+
+it('朱雀三号四腿收起时跨过固定拱罩，展开全程保持有效几何和触地净空', () => {
+  const model = new Zhuque3Model()
+  const s = sample('LANDING_BURN')
+  const legs = model.object.getObjectsByProperty('name', 'zq3-landing-leg')
+  model.object.updateMatrixWorld(true)
+  expect(legs).toHaveLength(4)
+  const ray = new THREE.Raycaster()
+  for (const leg of legs) {
+    const cover = leg.getObjectByName('zq3-leg-fairing')!
+    const blister = leg.getObjectByName('zq3-skirt-blister')!
+    const inward = new THREE.Vector3(-1, 0, 0).transformDirection(leg.matrixWorld)
+    const hits = (z: number, target: THREE.Object3D) => {
+      ray.set(leg.localToWorld(new THREE.Vector3(1, 0.25, z)), inward)
+      return ray.intersectObject(target, false).length > 0
+    }
+    expect(hits(0, cover)).toBe(false)
+    expect(hits(0, blister)).toBe(true)
+    for (const z of [-0.85, 0.85]) expect(hits(z, cover)).toBe(true)
+    leg.traverse(object => {
+      if (object instanceof THREE.Mesh) {
+        expect(object.geometry.getAttribute('position').array.every(Number.isFinite)).toBe(true)
+      }
+    })
+  }
+
+  const bounds = new THREE.Box3()
+  for (let step = 0; step <= 40; step++) {
+    model.update(s.state, s.derived, { ...s.actuator, legDeployRatio: step / 40 }, 0)
+    for (const leg of legs) {
+      expect(bounds.setFromObject(leg, true).min.y).toBeGreaterThanOrEqual(-1e-6)
+      if (step === 40) expect(bounds.setFromObject(leg.getObjectByName('zq3-foot')!, true).min.y).toBeCloseTo(0, 6)
+    }
+  }
+  model.update({ ...s.state, phase: 'TOUCHDOWN' }, { ...s.derived, pitch: Math.PI / 2 - 0.004 }, {
+    ...s.actuator, legDeployRatio: 1,
+  }, 0)
+  model.object.updateMatrixWorld(true)
+  for (const leg of legs) expect(bounds.setFromObject(leg, true).min.y).toBeCloseTo(0, 6)
+  model.dispose()
+})
 
 describe('超重模型', () => {
   const model = new SuperHeavyModel()

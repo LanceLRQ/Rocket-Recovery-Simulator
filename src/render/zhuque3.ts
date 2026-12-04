@@ -2,7 +2,8 @@ import * as THREE from 'three'
 import type { ActuatorState, DerivedState, Phase, VehicleState } from '@/types'
 import { ZHUQUE3_SPEC as spec } from '@/vehicle/zhuque3'
 import { attitudeToThreeQuaternion, enuToThreeVector3 } from './adapters'
-import { bellNozzleGeometry, fairingGeometry, gridFinGeometry, heatShieldGeometry, legPanelGeometry } from './rocketGeometry'
+import { bellNozzleGeometry, fairingGeometry, gridFinGeometry, gridFinHingeY, gridFinHousingGeometry, heatShieldGeometry, zhuque3LegFairingGeometry } from './rocketGeometry'
+import { beamGeometry, mergeAll } from './structureGeometry'
 import type { PlumeProfile, VehicleModel } from './vehicleModel'
 import { createZhuque3Livery } from './zhuque3Livery'
 
@@ -17,22 +18,29 @@ const NOZZLE_HEIGHT = 1.36
 const NOZZLE_EXIT_RADIUS = 0.45
 const SKIRT_BASE_Y = ZHUQUE3_NOZZLE_CLEARANCE + NOZZLE_HEIGHT
 const SKIRT_BASE_RADIUS = RADIUS - 0.12
-const LEG_HINGE_X = RADIUS + 0.12
-const LEG_HINGE_Y = ZHUQUE3_NOZZLE_CLEARANCE + 2.9
+const LEG_HINGE_X = RADIUS + 0.27
+const LEG_HINGE_Y = SKIRT_BASE_Y + 0.13
 const FOOT_RADIUS = 0.46
 const FOOT_HEIGHT = 0.19
 const LEG_REACH = spec.landingLegs!.span / 2 - FOOT_RADIUS - LEG_HINGE_X
 const LEG_LENGTH = Math.hypot(LEG_REACH, LEG_HINGE_Y)
 const LEG_DEPLOYED_ANGLE = Math.atan2(LEG_REACH, LEG_HINGE_Y)
-const LEG_ACTUATOR_ANCHOR = new THREE.Vector3(-0.02, 4.6, 0)
+const LEG_ANKLE = new THREE.Vector3(0.025, -LEG_LENGTH + 0.41, 0)
+const FOOT_FROM_ANKLE = new THREE.Vector3(0, -LEG_LENGTH, 0).sub(LEG_ANKLE)
+const LEG_ACTUATOR_ANCHOR = new THREE.Vector3(0.055, 5.14 - LEG_HINGE_Y, 0)
+const STRUT_STAGE_LENGTH = 2.34
+const STRUT_TOP_OFFSET = 0.09
+const STRUT_BOTTOM_OFFSET = 0.08
 const UP = new THREE.Vector3(0, 1, 0)
+const LEG_HINGE_AXIS = new THREE.Vector3(0, 0, 1)
 const ATTACHED_PHASES = new Set<Phase>(['PRELAUNCH', 'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'MECO'])
 
 interface LandingLeg {
   radial: THREE.Group
   main: THREE.Group
   foot: THREE.Mesh
-  sleeve: THREE.Mesh
+  strut: THREE.Group
+  middleSleeve: THREE.Mesh
   piston: THREE.Mesh
 }
 
@@ -80,6 +88,8 @@ export class Zhuque3Model implements VehicleModel {
     this.textures = livery.textures
     const dark = new THREE.MeshStandardMaterial({ color: 0x1c2024, metalness: 0.32, roughness: 0.7 })
     const titanium = new THREE.MeshStandardMaterial({ color: 0x838c95, metalness: 0.72, roughness: 0.43 })
+    const hardware = new THREE.MeshStandardMaterial({ color: 0xb4babf, metalness: 0.68, roughness: 0.37 })
+    const polished = new THREE.MeshStandardMaterial({ color: 0xc4c9c8, metalness: 0.77, roughness: 0.27 })
     const bell = new THREE.MeshStandardMaterial({ color: 0x78736d, metalness: 0.75, roughness: 0.5 })
 
     const add = (parent: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material | THREE.Material[], name = '') => {
@@ -101,6 +111,11 @@ export class Zhuque3Model implements VehicleModel {
     const skirt = new THREE.CylinderGeometry(RADIUS, SKIRT_BASE_RADIUS, SKIRT_TOP_Y - SKIRT_BASE_Y, 64, 1, true)
     add(this.booster, skirt, livery.white, 'zq3-heat-skirt').position.y = (SKIRT_TOP_Y + SKIRT_BASE_Y) / 2
     cylinder(this.booster, SKIRT_BASE_RADIUS + 0.045, SKIRT_BASE_Y, SKIRT_BASE_Y + 0.21, livery.white)
+    cylinder(this.booster, SKIRT_BASE_RADIUS + 0.065, SKIRT_BASE_Y, SKIRT_BASE_Y + 0.075, hardware, 'zq3-skirt-lock-ring')
+    cylinder(this.booster, RADIUS + 0.028, SKIRT_TOP_Y - 0.03, SKIRT_TOP_Y + 0.49, titanium)
+    const skirtRibs = Array.from({ length: 88 }, (_, i) => new THREE.BoxGeometry(0.08, 0.52, 0.06)
+      .translate(RADIUS + 0.04, SKIRT_TOP_Y + 0.24, 0).rotateY(i * 2 * Math.PI / 88))
+    add(this.booster, mergeAll(skirtRibs), hardware, 'zq3-skirt-rib-ring')
     cylinder(this.booster, RADIUS + 0.035, STAGE_JOINT_Y - 0.11, STAGE_JOINT_Y, titanium)
     const interstageDeck = add(this.booster, new THREE.CircleGeometry(RADIUS, 64), dark)
     interstageDeck.rotation.x = -Math.PI / 2
@@ -162,64 +177,120 @@ export class Zhuque3Model implements VehicleModel {
     for (const angle of [Math.PI / 2, 3 * Math.PI / 2]) add(this.booster, strakeGeometry, livery.strake, 'zq3-strake').rotation.y = angle
 
     const finSpan = 1.8
-    const finGeometry = gridFinGeometry({ span: finSpan, chord: 1.5, depth: 0.22, cellPitch: 0.24 })
-    const finVertices = finGeometry.getAttribute('position')
-    for (let i = 0; i < finVertices.count; i++) {
-      // 先收窄铰链端，再在宽端偏移外缘，形成 P 型局部后掠外框。
-      const t = finVertices.getY(i) / finSpan
-      const shoulder = THREE.MathUtils.smoothstep(t, 0.06, 0.48)
-      const sweep = THREE.MathUtils.smoothstep(t, 0.57, 1)
-      finVertices.setZ(i, finVertices.getZ(i) * (0.57 + 0.43 * shoulder) + 0.27 * sweep - 0.12 * (1 - shoulder))
-    }
-    finGeometry.computeVertexNormals()
-    finGeometry.rotateZ(Math.PI)
-    const finBracket = new THREE.BoxGeometry(0.34, 0.6, 0.79)
+    const finDepth = 0.22
+    const standOff = 0.24
+    const finGeometry = gridFinGeometry({ profile: 'zhuque3', span: finSpan, chord: 1.5, depth: finDepth, cellPitch: 0.21 })
+    const gunmetal = new THREE.MeshStandardMaterial({ color: 0x1c2024, metalness: 0.74, roughness: 0.49 })
+    const finBracket = gridFinHousingGeometry(0.34, standOff)
     const rcsBlock = new THREE.BoxGeometry(0.15, 0.32, 0.49)
-    const finHeight = INTERSTAGE_Y + 0.65
+    // 保持收起舵面的中心位于级间段接缝；+x 齿缘随展开从径向朝外转向箭底。
+    const finHeight = INTERSTAGE_Y - finSpan / 2
     for (let i = 0; i < spec.gridFin!.count; i++) {
       const radial = new THREE.Group()
       radial.rotation.y = i * Math.PI / 2
       this.booster.add(radial)
-      add(radial, finBracket, titanium).position.set(RADIUS + 0.09, finHeight + 0.16, 0)
+      add(radial, finBracket, titanium).position.set(RADIUS, finHeight, 0)
       const deployment = new THREE.Group()
-      deployment.position.set(RADIUS + 0.16, finHeight, 0)
+      deployment.position.set(RADIUS + standOff, finHeight, 0)
       radial.add(deployment)
       const deflection = new THREE.Group()
-      deflection.position.x = 0.15
       deployment.add(deflection)
-      add(deflection, finGeometry, dark, 'zq3-grid-fin')
+      add(deflection, finGeometry, gunmetal, 'zq3-grid-fin').position.y = -gridFinHingeY(finDepth)
       this.fins.push({ deployment, deflection })
       const port = add(radial, rcsBlock, dark, 'zq3-rcs-port')
-      port.position.set(RADIUS + 0.06, finHeight - 1.26, 0.61)
+      port.position.set(RADIUS + 0.06, INTERSTAGE_Y - 0.61, 0.61)
       this.rcs.push(port)
     }
 
-    const cover = legPanelGeometry({
-      length: LEG_LENGTH + 0.82, rootWidth: 1.7, tipWidth: 0.16, rootThickness: 0.46, tipThickness: 0.12,
-    })
-    cover.translate(-0.12, 1.18, 0)
-    const legGeometry = legPanelGeometry({
-      length: LEG_LENGTH - 0.2, rootWidth: 0.42, tipWidth: 0.27, rootThickness: 0.28, tipThickness: 0.13,
-    })
-    legGeometry.translate(0.08, 0, 0)
-    const footGeometry = new THREE.CylinderGeometry(0.36, FOOT_RADIUS, FOOT_HEIGHT, 20)
-    footGeometry.translate(0, FOOT_HEIGHT / 2, 0)
-    const legHinge = new THREE.BoxGeometry(0.44, 0.78, 0.94)
-    const sleeve = new THREE.CylinderGeometry(0.145, 0.145, 1, 12)
-    const piston = new THREE.CylinderGeometry(0.084, 0.084, 1, 12)
+    const lathe = (profile: [number, number][], segments = 32) =>
+      new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments)
+    const blisterProfile = [new THREE.Vector2(0, 0), new THREE.Vector2(0.56, 0)]
+    for (let i = 0; i <= 12; i++) {
+      const angle = i * Math.PI / 24
+      blisterProfile.push(new THREE.Vector2(0.56 * Math.cos(angle), 0.49 + 0.91 * Math.sin(angle)))
+    }
+    const blister = new THREE.LatheGeometry(blisterProfile, 32, 0, Math.PI)
+      .scale(1.14, 1, 1).translate(2.015 - LEG_HINGE_X, -0.13, 0)
+    const cover = zhuque3LegFairingGeometry(LEG_LENGTH)
+    const beams = mergeAll([-1, 1].map(side => beamGeometry(
+      new THREE.Vector3(0, 0, side * 0.88), new THREE.Vector3(LEG_ANKLE.x, LEG_ANKLE.y, side * 0.08), 0.255,
+    )))
+    const channels: THREE.BufferGeometry[] = []
+    for (const [s, webX] of [[1.48, -0.35], [2.02, -0.35], [2.56, -0.355], [3.1, -0.34], [3.64, -0.315], [4.18, -0.28], [4.64, -0.24]] as const) {
+      const t = s / -LEG_ANKLE.y
+      const halfWidth = THREE.MathUtils.lerp(0.88, 0.08, t)
+      // 槽底沿折面上翘并连到两根主梁。两道翻边留出中间凹槽及收起撑杆的净空。
+      const web = [[LEG_ANKLE.x * t, -halfWidth], [webX, -halfWidth * 0.56],
+        [webX, halfWidth * 0.56], [LEG_ANKLE.x * t, halfWidth]] as const
+      for (const [y, depth, lip] of [[s - 0.08, 0.034, 0.047], [s - 0.046, 0.092, 0.015], [s + 0.046, 0.034, 0.047]] as const) {
+        const outline = [...web.map(([x, z]) => new THREE.Vector2(x - 0.018, z)),
+          ...web.map(([x, z]) => new THREE.Vector2(x + lip, z)).reverse()]
+        channels.push(new THREE.ExtrudeGeometry(new THREE.Shape(outline), { depth, bevelEnabled: false })
+          .rotateX(Math.PI / 2).translate(0, -y, 0))
+      }
+    }
+    const ribs = mergeAll(channels)
+    const footGeometry = lathe([[0, 0], [0.41, 0], [FOOT_RADIUS, 0.03], [FOOT_RADIUS, 0.066],
+      [0.415, 0.095], [0.31, 0.103], [0.235, 0.153], [0.2, FOOT_HEIGHT], [0, FOOT_HEIGHT]]).scale(1, 1, 0.78)
+    const lug = new THREE.Shape()
+    lug.moveTo(-0.62, -0.16)
+    lug.lineTo(0.02, -0.16)
+    lug.quadraticCurveTo(0.18, -0.16, 0.18, 0)
+    lug.quadraticCurveTo(0.18, 0.16, 0.02, 0.16)
+    lug.lineTo(-0.36, 0.29)
+    lug.lineTo(-0.62, 0.21)
+    lug.closePath()
+    const lugHole = new THREE.Path()
+    lugHole.absarc(0, 0, 0.084, 0, Math.PI * 2, true)
+    lug.holes.push(lugHole)
+    const ear = new THREE.ExtrudeGeometry(lug, { depth: 0.075, bevelEnabled: false, curveSegments: 12 })
+      .translate(0, 0, -0.0375)
+    const clevis = mergeAll([ear.clone().translate(0, 0, -0.185), ear.translate(0, 0, 0.185)])
+    const pin = new THREE.CylinderGeometry(0.082, 0.082, 0.54, 20).rotateX(Math.PI / 2)
+    const pinHeads = mergeAll([-1, 1].map(side => new THREE.CylinderGeometry(0.11, 0.1, 0.065, 8)
+      .rotateX(Math.PI / 2).translate(0, 0, side * 0.27)))
+    const ankle = new THREE.CylinderGeometry(0.17, 0.17, 0.43, 24).rotateX(Math.PI / 2)
+    const strutEye = new THREE.CylinderGeometry(0.143, 0.143, 0.27, 24).rotateX(Math.PI / 2)
+    const barrel = (radius: number, bore: number) => lathe([
+      [bore, 0], [radius + 0.015, 0], [radius + 0.015, 0.09], [radius, 0.11],
+      [radius, STRUT_STAGE_LENGTH - 0.19], [radius + 0.019, STRUT_STAGE_LENGTH - 0.16],
+      [radius + 0.019, STRUT_STAGE_LENGTH - 0.06], [radius + 0.006, STRUT_STAGE_LENGTH],
+      [bore, STRUT_STAGE_LENGTH], [bore, 0],
+    ])
+    const outerBarrel = barrel(0.208, 0.18)
+    const innerBarrel = barrel(0.155, 0.128)
+    const piston = barrel(0.103, 0.073)
     for (let i = 0; i < spec.landingLegs!.count; i++) {
       const radial = new THREE.Group()
       radial.rotation.y = (i + 0.5) * Math.PI / 2
       radial.position.set(Math.cos(radial.rotation.y) * LEG_HINGE_X, LEG_HINGE_Y, -Math.sin(radial.rotation.y) * LEG_HINGE_X)
       radial.name = 'zq3-landing-leg'
       this.booster.add(radial)
-      add(radial, legHinge, dark)
+      add(radial, blister, livery.white, 'zq3-skirt-blister')
+      for (const z of [-0.88, 0.88]) {
+        add(radial, clevis, titanium, 'zq3-leg-hinge').position.z = z
+        add(radial, pin, dark).position.z = z
+        add(radial, pinHeads, hardware).position.z = z
+      }
+      add(radial, clevis, titanium, 'zq3-strut-clevis').position.copy(LEG_ACTUATOR_ANCHOR)
+      add(radial, pin, dark).position.copy(LEG_ACTUATOR_ANCHOR)
+      add(radial, pinHeads, hardware).position.copy(LEG_ACTUATOR_ANCHOR)
       const main = new THREE.Group()
       radial.add(main)
       add(main, cover, dark, 'zq3-leg-fairing')
-      add(main, legGeometry, titanium)
-      const foot = add(main, footGeometry, dark, 'zq3-foot')
-      this.legs.push({ radial, main, foot, sleeve: add(radial, sleeve, titanium), piston: add(radial, piston, titanium) })
+      add(main, beams, dark, 'zq3-leg-frame')
+      add(main, ribs, hardware, 'zq3-leg-channels')
+      add(main, ankle, dark).position.copy(LEG_ANKLE)
+      const foot = add(main, footGeometry, hardware, 'zq3-foot')
+      const strut = new THREE.Group()
+      strut.position.copy(LEG_ACTUATOR_ANCHOR)
+      radial.add(strut)
+      add(strut, strutEye, hardware)
+      add(strut, outerBarrel, hardware, 'zq3-strut-barrel').position.y = STRUT_TOP_OFFSET
+      const middleSleeve = add(strut, innerBarrel, hardware, 'zq3-strut-middle')
+      const rod = add(strut, piston, polished, 'zq3-strut-piston')
+      add(rod, strutEye, titanium).position.y = STRUT_STAGE_LENGTH + STRUT_BOTTOM_OFFSET
+      this.legs.push({ radial, main, foot, strut, middleSleeve, piston: rod })
     }
     this.reset()
   }
@@ -229,8 +300,8 @@ export class Zhuque3Model implements VehicleModel {
     this.booster.quaternion.copy(attitudeToThreeQuaternion(derived.pitch, derived.yaw, derived.roll))
     for (const gimbal of this.gimbals) gimbal.rotation.set(actuator.gimbalPitch, 0, actuator.gimbalYaw)
     this.fins.forEach(({ deployment, deflection }, i) => {
-      deployment.rotation.z = Math.PI / 2 * actuator.gridfinDeployRatio
-      deflection.rotation.y = -(actuator.gridfinActual[i] ?? 0)
+      deployment.rotation.z = -Math.PI / 2 * actuator.gridfinDeployRatio
+      deflection.rotation.y = actuator.gridfinActual[i] ?? 0
     })
     this.setLegDeployment(actuator.legDeployRatio, state.phase === 'TOUCHDOWN')
 
@@ -257,17 +328,21 @@ export class Zhuque3Model implements VehicleModel {
 
   private setLegDeployment(ratio: number, touchdown = false): void {
     const angle = THREE.MathUtils.lerp(Math.PI, LEG_DEPLOYED_ANGLE, ratio)
-    const lowerDistance = LEG_LENGTH * 0.63
-    const direction = this.legDirection.set(lowerDistance * Math.sin(angle), -lowerDistance * Math.cos(angle), 0).sub(LEG_ACTUATOR_ANCHOR)
-    const length = direction.length()
-    direction.multiplyScalar(1 / Math.max(length, 1e-5))
+    const footAngle = THREE.MathUtils.lerp(Math.PI / 2, -LEG_DEPLOYED_ANGLE, ratio)
+    const sin = Math.sin(angle)
+    const cos = Math.cos(angle)
+    const direction = this.legDirection.set(LEG_ANKLE.x * cos - LEG_ANKLE.y * sin, LEG_ANKLE.x * sin + LEG_ANKLE.y * cos, 0)
+      .sub(LEG_ACTUATOR_ANCHOR)
+    // 三段筒身各自等长，分摊伸长量，收展过程中相邻两级一直保留套合长度。
+    const travel = direction.length() - STRUT_TOP_OFFSET - STRUT_STAGE_LENGTH - STRUT_BOTTOM_OFFSET
+    direction.normalize()
     const settle = touchdown && ratio === 1
     if (settle) this.bodyGroundNormal.copy(UP).applyQuaternion(this.inverseLegRotation.copy(this.booster.quaternion).invert())
     for (const leg of this.legs) {
       leg.main.rotation.z = angle
-      // 收拢时脚掌沿箭身竖贴；完全展开时旋回水平，脚垫底面落在物理触地平面上。
-      leg.foot.position.set(0, -LEG_LENGTH, 0)
-      leg.foot.rotation.set(0, 0, -angle + (1 - ratio) * Math.PI / 2)
+      // 脚垫绕脚踝折入尖帽内侧；完全展开时底面回到物理触地平面。
+      leg.foot.position.copy(FOOT_FROM_ANKLE).applyAxisAngle(LEG_HINGE_AXIS, footAngle + LEG_DEPLOYED_ANGLE).add(LEG_ANKLE)
+      leg.foot.rotation.set(0, 0, footAngle)
       if (settle) {
         // 触地时脚垫补偿箭体剩余的小倾角。补偿范围受脚垫厚度限制，保留倾倒姿态。
         const normal = this.legGroundNormal.copy(this.bodyGroundNormal)
@@ -279,12 +354,9 @@ export class Zhuque3Model implements VehicleModel {
           leg.foot.quaternion.setFromUnitVectors(UP, normal)
         }
       }
-      leg.sleeve.position.copy(LEG_ACTUATOR_ANCHOR).addScaledVector(direction, length * 0.29)
-      leg.sleeve.quaternion.setFromUnitVectors(UP, direction)
-      leg.sleeve.scale.y = length * 0.58
-      leg.piston.position.copy(LEG_ACTUATOR_ANCHOR).addScaledVector(direction, length * 0.75)
-      leg.piston.quaternion.copy(leg.sleeve.quaternion)
-      leg.piston.scale.y = length * 0.5
+      leg.strut.quaternion.setFromUnitVectors(UP, direction)
+      leg.middleSleeve.position.y = STRUT_TOP_OFFSET + travel * 0.5
+      leg.piston.position.y = STRUT_TOP_OFFSET + travel
     }
   }
 

@@ -463,6 +463,18 @@ describe('RocketModel 着陆腿伸缩支柱', () => {
     expect(lowerEnd.distanceTo(foot)).toBeLessThan(1.5)
   })
 
+  it('主撑杆末级在收起、展开途中及触地时对准脚踝销中心', () => {
+    const rocket = new RocketModel()
+    for (const ratio of [0, 0.5, 1]) {
+      rocket.update(makeVehicleState(), makeDerivedState(), makeActuatorState({ legDeployRatio: ratio }), 1)
+      const ankle = rocket.object.getObjectByName('leg-ankle-pin')
+      expect(ankle).toBeDefined()
+      const { lowerEnd } = strutReach(rocket)
+      expect(lowerEnd.distanceTo(ankle!.getWorldPosition(new THREE.Vector3()))).toBeLessThan(1e-6)
+    }
+    rocket.dispose()
+  })
+
   it('支柱随展开伸长：全展开时的总长远大于收起时', () => {
     const lengthOf = (ratio: number): number => {
       const rocket = new RocketModel()

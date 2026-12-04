@@ -17,7 +17,7 @@ import type { ActuatorState, DerivedState, EngineCount, Phase, VehicleState } fr
 import { BOOSTER_CATCH_PIN_HEIGHT } from '@/core/constants'
 import { vehicleSpec } from '@/vehicle/spec'
 import { attitudeToThreeQuaternion, enuToThreeVector3 } from './adapters'
-import { bellNozzleGeometry, catchHardpointGeometry, gridFinGeometry, heatShieldGeometry, tankDomeGeometry } from './rocketGeometry'
+import { bellNozzleGeometry, catchHardpointGeometry, gridFinGeometry, gridFinHingeY, gridFinHousingGeometry, heatShieldGeometry, tankDomeGeometry } from './rocketGeometry'
 import { mergeAll } from './structureGeometry'
 import { PlumeSystem } from './plume'
 import { StarshipBody, STARSHIP_PLUME, stainlessMaterial } from './starship'
@@ -142,7 +142,7 @@ export class SuperHeavyModel implements VehicleModel {
     const dome = new THREE.MeshStandardMaterial({ color: 0xa9adb2, metalness: 0.9, roughness: 0.32 })
     const aftShield = new THREE.MeshStandardMaterial({ color: 0x1d1e21, roughness: 0.9 })
     const conduit = new THREE.MeshStandardMaterial({ color: 0x9ea2a7, metalness: 0.8, roughness: 0.4 })
-    const gridfin = new THREE.MeshStandardMaterial({ color: 0x5f5d59, metalness: 0.85, roughness: 0.5 })
+    const gridfin = new THREE.MeshStandardMaterial({ color: 0x29292b, metalness: 0.74, roughness: 0.61 })
     const housing = new THREE.MeshStandardMaterial({ color: 0x2c2e31, metalness: 0.5, roughness: 0.5 })
     const pinSteel = new THREE.MeshStandardMaterial({ color: 0x8a8e93, metalness: 0.85, roughness: 0.35 })
     const nozzleRegen = new THREE.MeshStandardMaterial({ color: 0x4a4d52, metalness: 0.85, roughness: 0.4, side: THREE.DoubleSide })
@@ -219,35 +219,36 @@ export class SuperHeavyModel implements VehicleModel {
 
     // ---- 栅格翼（不折叠，常驻展开态）----
     const finGeometry = gridFinGeometry({
+      profile: 'superHeavy',
       span: GRIDFIN_SPAN,
       chord: GRIDFIN_CHORD,
       depth: GRIDFIN_DEPTH,
-      frameWidth: 0.18,
+      frameWidth: 0.10,
       plateThickness: 0.035,
-      cellPitch: 0.42,
+      cellPitch: 0.54,
     })
     this.ownedGeometries.push(finGeometry)
     const housings: THREE.BufferGeometry[] = []
     for (const deg of GRIDFIN_AZIMUTHS_DEG) {
       const angle = (deg * Math.PI) / 180
       const mountPivot = new THREE.Object3D()
-      mountPivot.position.set(BOOSTER_RADIUS * Math.cos(angle), GRIDFIN_MOUNT_Y, -BOOSTER_RADIUS * Math.sin(angle))
+      const radius = BOOSTER_RADIUS + GRIDFIN_PIVOT_OFFSET
+      mountPivot.position.set(radius * Math.cos(angle), GRIDFIN_MOUNT_Y, -radius * Math.sin(angle))
       mountPivot.rotation.y = angle
       this.stage.add(mountPivot)
       const deployPivot = new THREE.Object3D()
       deployPivot.rotation.z = -Math.PI / 2
       mountPivot.add(deployPivot)
       const deflectPivot = new THREE.Object3D()
-      deflectPivot.position.x = GRIDFIN_PIVOT_OFFSET
       deployPivot.add(deflectPivot)
-      const fin = new THREE.Mesh(finGeometry, gridfin)
+      const fin = new THREE.Mesh(finGeometry, [gridfin, pinSteel])
+      fin.position.y = -gridFinHingeY(GRIDFIN_DEPTH)
       fin.name = 'booster-grid-fin'
       deflectPivot.add(fin)
       this.gridfins.push({ deflectPivot })
-      const box = new THREE.BoxGeometry(0.8, 1.6, 1.6)
-      box.translate(BOOSTER_RADIUS + 0.35, GRIDFIN_MOUNT_Y - 0.2, 0)
-      box.rotateY(angle)
-      housings.push(box)
+      const base = gridFinHousingGeometry(0.73, GRIDFIN_PIVOT_OFFSET)
+      base.translate(BOOSTER_RADIUS, GRIDFIN_MOUNT_Y, 0).rotateY(angle)
+      housings.push(base)
     }
     this.add(mergeAll(housings), housing, 'booster-gridfin-housings')
 

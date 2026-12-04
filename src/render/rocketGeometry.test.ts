@@ -193,6 +193,75 @@ describe('栅格翼', () => {
   })
 })
 
+it('省略参数时保留默认矩形舵的尺寸和非索引顶点布局', () => {
+  const geometry = gridFinGeometry()
+  expect(geometry.index).toBeNull()
+  expect(bbox(geometry).max.toArray()).toEqual([expect.closeTo(0.15), 1.5, expect.closeTo(0.6)])
+})
+
+describe.each([
+  { profile: 'falcon9', span: 1.5, chord: 1.2, depth: 0.25, cellPitch: 0.162, scallop: 0.28, shoulder: 0.26, tipWidth: 1 },
+  { profile: 'zhuque3', span: 1.8, chord: 1.5, depth: 0.22, cellPitch: 0.21, scallop: 0.28, shoulder: 0.16, tipWidth: 0.64 },
+  { profile: 'superHeavy', span: 4.6, chord: 4, depth: 0.55, cellPitch: 0.54, scallop: 0.42, shoulder: 0.32, tipWidth: 0.60 },
+] as const)('$profile 栅格舵', (spec) => {
+  const { span, chord, depth } = spec
+  const geometry = gridFinGeometry(spec)
+  const p = geometry.getAttribute('position')
+  const n = geometry.getAttribute('normal')
+
+  it('轮廓、肩宽、翼尖宽度与设计比例一致', () => {
+    const box = bbox(geometry)
+    expect(box.min.y).toBeCloseTo(0, 5)
+    expect(box.max.y).toBeCloseTo(span, 5)
+    expect(box.min.z).toBeCloseTo(-chord / 2, 5)
+    expect(box.max.z).toBeCloseTo(chord / 2, 5)
+    expect(box.min.x).toBeCloseTo(-depth / 2, 5)
+    expect(box.max.x).toBeCloseTo(depth / 2, 5)
+    const width = (minY: number, maxY: number) => {
+      const slice = new THREE.Box3()
+      for (let i = 0; i < p.count; i++) {
+        if (p.getY(i) >= minY && p.getY(i) <= maxY) slice.expandByPoint(new THREE.Vector3().fromBufferAttribute(p, i))
+      }
+      return slice.max.z - slice.min.z
+    }
+    expect(width((spec.shoulder - 0.01) * span, (spec.shoulder + 0.01) * span) / chord).toBeCloseTo(1, 3)
+    expect(width(span * 0.98 - 1e-6, span + 1e-6) / chord).toBeCloseTo(spec.tipWidth, 1)
+  })
+
+  it('网格有限，菱格沿 x 贯穿，单侧扇贝在交点达到全深', () => {
+    expect(p.count).toBeGreaterThan(900)
+    expect(geometry.index).not.toBeNull()
+    expect(p.count).toBeLessThan(18000)
+    expect(p.array.every(Number.isFinite)).toBe(true)
+    expect(n.array.every(Number.isFinite)).toBe(true)
+    const mesh = new THREE.Mesh(geometry)
+    const ray = new THREE.Raycaster()
+    const h = spec.cellPitch * Math.SQRT1_2
+    const centerY = 2 * h * Math.round(span / (4 * h))
+    const probe = (y: number, z: number, side: number) => {
+      ray.set(new THREE.Vector3(side * depth, y, z), new THREE.Vector3(-side, 0, 0))
+      return ray.intersectObject(mesh)[0]?.point.x
+    }
+    for (const sign of [-1, 1]) {
+      // 在完整菱格中从两侧探测孔口，再沿两族斜板探测弧底和齿峰。
+      expect(probe(centerY, sign * h * 0.6, 1)).toBeUndefined()
+      expect(probe(centerY, sign * h * 0.6, -1)).toBeUndefined()
+      const offset = spec.cellPitch * 0.001
+      const midY = centerY + h / 2 + offset
+      const midZ = sign * (h / 2 + offset)
+      expect(probe(midY, midZ, -1)).toBeCloseTo(-depth / 2, 5)
+      expect(probe(midY, midZ, 1)).toBeCloseTo(depth * (0.5 - spec.scallop), 4)
+      expect(probe(centerY + h - offset, sign * offset / 4, 1)).toBeCloseTo(depth / 2, 2)
+      let diagonal = false
+      for (let i = 0; i < n.count; i++) {
+        if (Math.abs(n.getX(i)) < 1e-5 && Math.abs(n.getY(i) - Math.SQRT1_2) < 1e-5 &&
+          Math.abs(n.getZ(i) - sign * Math.SQRT1_2) < 1e-5) diagonal = true
+      }
+      expect(diagonal).toBe(true)
+    }
+  })
+})
+
 describe('着陆腿主腿面板', () => {
   const options = { length: 8.5, rootWidth: 1.2, tipWidth: 0.55, rootThickness: 0.34, tipThickness: 0.18 }
   const geometry = legPanelGeometry(options)
