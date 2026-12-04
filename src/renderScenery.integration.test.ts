@@ -248,3 +248,22 @@ describe('朱雀三号渲染模型', () => {
     rocket.dispose()
   })
 })
+
+it('长征十号乙初始喷口与 LC-2 台面对齐，仿真快照驱动领航者井字网', () => {
+  const config = missionConfig('CZ10B_NET_CATCH')
+  const setup = renderSetupFor(config)
+  expect(setup).toEqual({ vehicle: 'CZ10B', site: 'WENCHANG' })
+  const world = new WorldScenery({ ...config, site: setup.site })
+  const sim = createSimulation(config)
+  const rocket = createVehicleModel(setup.vehicle, undefined, config.variantId)
+  rocket.update(sim.state, sim.derived, sim.actuator, 0, sim.netCatchMechanism)
+  world.object.updateMatrixWorld(true)
+  const mount = world.object.getObjectByName('launch-mount-top')!
+  expect(new THREE.Box3().setFromObject(mount, true).max.y)
+    .toBeCloseTo(new THREE.Box3().setFromObject(rocket.object, true).min.y, 4)
+  world.updateNetCatch({ ...sim.netCatchMechanism!, hookDrop: 6.5, carriageDrop: 1.7, cinchRatio: 1 })
+  const node = world.object.getObjectByName('net-crossing')!
+  expect(node.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(world.targetSurfaceY + 45.5)
+  rocket.dispose()
+  world.dispose()
+})

@@ -6,18 +6,20 @@
  */
 
 import * as THREE from 'three'
-import type { ActuatorState, CatchMechanismState, DerivedState, SimConfig, Vec3, VehicleState } from '@/types'
+import type { ActuatorState, CatchMechanismState, DerivedState, NetCatchMechanismState, SimConfig, Vec3, VehicleState } from '@/types'
 import { createSceneContext, setSunShadowForAltitude, type RenderQuality } from './scene'
 import { RocketModel, TOTAL_LENGTH as FALCON9_LENGTH } from './rocket'
 import { BOOSTER_LENGTH, SuperHeavyModel } from './superHeavy'
 import { SHIP_LENGTH, StarshipModel } from './starship'
 import { ZHUQUE3_LENGTH, Zhuque3Model } from './zhuque3'
+import { CZ10B_SPEC } from '@/vehicle/cz10b'
+import { CZ10BModel } from './cz10b'
 import type { VehicleModel } from './vehicleModel'
 import { renderSetupEquals, renderSetupFor, type RenderSetup, type RenderVehicle } from './renderSetup'
 import { PlumeSystem } from './plume'
 import { WorldScenery } from './world'
 import { TrajectoryTrail, toThreePoints } from './trajectory'
-import { CameraRig } from './cameras'
+import { CameraRig, netCatchTowerView } from './cameras'
 import type { CameraMode, CameraTarget } from './cameras'
 import { enuToThreeVector3, threeToEnuVector3 } from './adapters'
 import { SkyAtmosphere } from './sky'
@@ -34,7 +36,9 @@ export type { RenderQuality } from './scene'
 export type { RenderSetup } from './renderSetup'
 
 export interface Renderer {
-  update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, countdownRemainingS?: number): void
+  render(state: VehicleState, derived: DerivedState, actuator: ActuatorState, countdownRemainingS?: number, netCatchMechanism?: NetCatchMechanismState | null): void
+  /** 兼容既有演示页。 */
+  update: Renderer['render']
   setCameraMode(mode: CameraMode): void
   setShowcaseParallax(nx: number, ny: number): void
   setReducedMotion(reduced: boolean): void
@@ -75,10 +79,10 @@ const SHOWCASE_SPANS: Record<RenderVehicle, number> = {
   SUPER_HEAVY: BOOSTER_LENGTH + SHIP_LENGTH,
   STARSHIP: SHIP_LENGTH,
   zhuque3: ZHUQUE3_LENGTH,
-  CZ10B: ZHUQUE3_LENGTH,
+  CZ10B: CZ10B_SPEC.totalLength,
 }
 
-export function createVehicleModel(vehicle: RenderVehicle, steelEnvironment?: THREE.Texture): VehicleModel {
+export function createVehicleModel(vehicle: RenderVehicle, steelEnvironment?: THREE.Texture, variantId?: string): VehicleModel {
   switch (vehicle) {
     case 'FALCON9':
       return new RocketModel()
@@ -86,9 +90,10 @@ export function createVehicleModel(vehicle: RenderVehicle, steelEnvironment?: TH
       return new SuperHeavyModel()
     case 'STARSHIP':
       return new StarshipModel()
-    case 'CZ10B': // M1 暂用既有箭体模型。
+    case 'CZ10B':
+      return new CZ10BModel(variantId)
     case 'zhuque3':
-      return new Zhuque3Model(steelEnvironment)
+      return new Zhuque3Model(steelEnvironment, variantId)
   }
 }
 
@@ -105,15 +110,15 @@ function towerCameraPosition(setup: RenderSetup, padPosition: THREE.Vector3): TH
 export function createRenderer(container: HTMLElement, config: SimConfig, options: RendererOptions = {}): Renderer {
   const sceneContext = createSceneContext(container)
   const setupFor = (c: SimConfig): RenderSetup => options.setup ?? renderSetupFor(c)
-  const makeRocket = (vehicle: RenderVehicle) =>
-    createVehicleModel(vehicle, vehicle === 'zhuque3' ? sceneContext.steelEnvironment() : undefined)
+  const makeRocket = (vehicle: RenderVehicle, variantId?: string) =>
+    createVehicleModel(vehicle, vehicle === 'zhuque3' ? sceneContext.steelEnvironment() : undefined, variantId)
   let setup = setupFor(config)
   // 箭体与尾焰随箭型重建（见 applyConfig），布景随场站 / 回收剖面重建，故都不用 const
-  let rocket = makeRocket(setup.vehicle)
+  let rocket = makeRocket(setup.vehicle, config.variantId)
   let plume = new PlumeSystem(rocket)
   let world = new WorldScenery({ ...config, site: setup.site, vehicle: options.setup?.vehicle ?? config.vehicle })
   const trail = new TrajectoryTrail((x, z) => world.surfaceHeightAt(x, z))
-  trail.setTargetSurfaceY(world.targetSurfaceY)
+  trail.setTargetSurfaceY(world.targetSurfaceY, config.recoveryMode !== 'NET_CATCH')
   const sky = new SkyAtmosphere()
   const clouds = new CloudLayer()
   const particles = new ParticleSystem()
@@ -144,7 +149,18 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     sceneContext.renderer.domElement, initialPad, new THREE.Vector3(),
     (x, z) => world.surfaceHeightAt(x, z),
   )
-  cameraRig.setTowerCameraPosition(towerCameraPosition(setup, initialPad))
+  function configureSiteCameras(recoveryMode: SimConfig['recoveryMode']): void {
+    const wenchang = setup.site === 'WENCHANG'
+    // 从东北侧取景，避开避雷塔，给 63.6 m 堆叠和台面留余量。
+    cameraRig.updateLaunchPadAnchor(world.launchPadPosition, wenchang ? new THREE.Vector3(1, 0, -0.35) : undefined, wenchang ? 24 : undefined)
+    if (setup.site === 'WENCHANG' && recoveryMode === 'NET_CATCH') {
+      const view = netCatchTowerView(world.targetSurfaceY)
+      cameraRig.setTowerCameraPosition(view.position, view.aim, view.fov)
+    } else {
+      cameraRig.setTowerCameraPosition(towerCameraPosition(setup, world.launchPadPosition))
+    }
+  }
+  configureSiteCameras(config.recoveryMode)
   const cameraLocalUp = new THREE.Vector3()
   const showcaseCenter = new THREE.Vector3()
   const cameraTarget: CameraTarget = {
@@ -257,7 +273,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     }
   }
 
-  function render(): void {
+  function draw(): void {
     const active = cameraRig.getActiveCameras()
     // 箭体几何中心：阴影窗口的焦点。返回的是 RocketModel 内部复用的暂存向量，只读。
     const focus = rocket.getBodyPosition()
@@ -276,8 +292,14 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     postprocessing.releaseSlotsFrom(active.length)
   }
 
-  function update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, countdownRemainingS?: number): void {
-    const showcase = cameraRig.getMode() === 'SHOWCASE'
+  function render(
+    state: VehicleState, derived: DerivedState, actuator: ActuatorState,
+    countdownRemainingS?: number, netCatchMechanism: NetCatchMechanismState | null = null,
+  ): void {
+    const mode = cameraRig.getMode()
+    const showcase = mode === 'SHOWCASE'
+    // 船桥机位保留画面中的真实拦阻索与烧蚀甲板。
+    trail.object.visible = mode !== 'TOWER' || appliedConfig.recoveryMode !== 'NET_CATCH'
     if (showcase && setup.vehicle === 'STARSHIP') {
       // 星舰的运行起点在 EI，大厅只把模型摆到 Starbase 台面。
       derived = {
@@ -296,9 +318,10 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     const effectsDt = lastEffectsTimeS === null ? 0 : Math.max(0, effectsTimeS - lastEffectsTimeS)
     lastEffectsTimeS = effectsTimeS
 
-    rocket.update(state, derived, actuator, dt)
+    rocket.update(state, derived, actuator, dt, netCatchMechanism)
     plume.update(derived, actuator, effectsTimeS)
-    world.update(state.t)
+    world.update(state.t, state.phase)
+    world.updateNetCatch(netCatchMechanism)
     clouds.update(state.t)
 
     if (!showcase) trail.recordSample(enuToThreeVector3(derived.enuPosition), state.phase)
@@ -329,9 +352,10 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     lastFrameMs = nowMs
 
     cameraTarget.position = rocket.getBodyPosition()
+    cameraTarget.framingCenter = rocket.getFramingPosition?.()
     cameraTarget.quaternion = rocket.getBodyQuaternion()
     if (showcase) {
-      const span = SHOWCASE_SPANS[setup.vehicle]
+      const span = rocket.stackLength ?? SHOWCASE_SPANS[setup.vehicle]
       cameraTarget.showcaseSpanM = span
       cameraTarget.showcaseCenter = showcaseCenter.set(0, span / 2, 0)
         .applyQuaternion(cameraTarget.quaternion).add(particleContext.rocketBase)
@@ -352,7 +376,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     }
     cameraRig.update(cameraDt, cameraTarget)
 
-    render()
+    draw()
   }
 
   function setCameraMode(mode: CameraMode): void {
@@ -375,6 +399,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   function resetTrajectory(): void {
     trail.reset()
     rocket.reset()
+    world.updateNetCatch(null)
     particles.reset()
     lastT = null
     lastEffectsTimeS = null
@@ -382,11 +407,11 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   }
 
   /** 箭型变了：箭体模型与挂在它挂点上的尾焰整体换掉。 */
-  function rebuildVehicle(vehicle: RenderVehicle): void {
+  function rebuildVehicle(vehicle: RenderVehicle, variantId?: string): void {
     floatingOrigin.root.remove(rocket.object)
     plume.dispose()
     rocket.dispose()
-    rocket = makeRocket(vehicle)
+    rocket = makeRocket(vehicle, variantId)
     plume = new PlumeSystem(rocket)
     cameraTarget.onboardLocalOffset = rocket.getOnboardCameraOffset()
     cameraTarget.onboardLocalAim = rocket.getOnboardCameraAim()
@@ -401,6 +426,8 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
 
   function applyConfig(newConfig: SimConfig): void {
     const newSetup = setupFor(newConfig)
+    const modelChanged = newSetup.vehicle !== setup.vehicle
+      || ((newSetup.vehicle === 'CZ10B' || newSetup.vehicle === 'zhuque3') && newConfig.variantId !== appliedConfig.variantId)
     if (
       renderSetupEquals(newSetup, setup) &&
       newConfig.vehicle === appliedConfig.vehicle &&
@@ -413,9 +440,14 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
       newConfig.targetSite?.padShape === appliedConfig.targetSite?.padShape &&
       newConfig.targetSite?.padHalfSize === appliedConfig.targetSite?.padHalfSize
     ) {
+      if (modelChanged) {
+        appliedConfig = newConfig
+        rebuildVehicle(newSetup.vehicle, newConfig.variantId)
+        warmupScene()
+      }
       return
     }
-    if (newSetup.vehicle !== setup.vehicle) rebuildVehicle(newSetup.vehicle)
+    if (modelChanged) rebuildVehicle(newSetup.vehicle, newConfig.variantId)
     setup = newSetup
     appliedConfig = newConfig
 
@@ -429,14 +461,13 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     // PAD 机位的发射台锚点绑死在构造时那次 launchPadWorldPosition，布景重建后
     // 必须同步告诉 CameraRig，否则镜头继续盯着旧坐标（见该方法注释）。
     const padPosition = world.launchPadPosition
-    cameraRig.updateLaunchPadAnchor(padPosition)
-    cameraRig.setTowerCameraPosition(towerCameraPosition(setup, padPosition))
+    configureSiteCameras(newConfig.recoveryMode)
     cameraRig.resetTracking()
     particleContext.launchPad.copy(padPosition)
     particleContext.targetGroundY = world.touchdownGroundY
     particleContext.seaLanding = world.seaLanding
     particles.reset()
-    trail.setTargetSurfaceY(world.targetSurfaceY)
+    trail.setTargetSurfaceY(world.targetSurfaceY, newConfig.recoveryMode !== 'NET_CATCH')
     trail.reset()
     // rebuildVehicle 也从此入口调用；等场站和箭体都就绪后只预热一帧。
     warmupScene()
@@ -473,7 +504,8 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
 
   warmupScene()
   return {
-    update,
+    render,
+    update: render,
     setCameraMode,
     transitionFromShowcaseTo,
     setShowcaseParallax(nx, ny) { cameraRig.setShowcaseParallax(nx, ny) },

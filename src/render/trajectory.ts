@@ -195,7 +195,8 @@ export class TrajectoryTrail {
     this.object.add(this.missCircle)
   }
 
-  setTargetSurfaceY(y: number): void {
+  setTargetSurfaceY(y: number, showMarker = true): void {
+    this.targetMarker.visible = showMarker
     this.targetMarker.position.y = y
     this.missCircle.position.y = y + 0.05
   }

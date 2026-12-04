@@ -7,7 +7,7 @@
  */
 
 import type * as THREE from 'three'
-import type { ActuatorState, DerivedState, EngineCount, VehicleState } from '@/types'
+import type { ActuatorState, DerivedState, EngineCount, NetCatchMechanismState, VehicleState } from '@/types'
 
 export type PlumePropellant = 'KEROSENE' | 'METHANE'
 
@@ -30,13 +30,16 @@ export interface PlumeProfile {
 export interface VehicleModel {
   readonly object: THREE.Group
   readonly plumeProfile: PlumeProfile
-  update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, dt: number): void
+  readonly stackLength?: number
+  update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, dt: number, netCatchMechanism?: NetCatchMechanismState | null): void
   /** 重跑仿真时恢复初始装配状态 */
   reset(): void
   dispose(): void
   getEngineExhaustMounts(): THREE.Object3D[]
   /** 4 组 RCS 挂点，局部 +X 径向朝外 */
   getRcsMounts(): THREE.Object3D[]
+  /** 可选的外部取景中心，包含仍在堆叠状态的上面级。 */
+  getFramingPosition?(): THREE.Vector3
   /** 几何中心世界坐标（热路径，返回内部复用的暂存向量，只读） */
   getBodyPosition(): THREE.Vector3
   /** 结构底面世界坐标，即 `derived.enuPosition` 对应的点 */

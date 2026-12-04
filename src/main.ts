@@ -372,7 +372,7 @@ function frame(nowMs: number): void {
 
   const { state, derived, actuator, command, telemetry, outcome, stopReason, paused, config: activeConfig } = simulation
   const renderedActuator = countdown.applyToActuator(actuator, state.t)
-  renderer.update(state, derived, renderedActuator, countdownRemainingS)
+  renderer.render(state, derived, renderedActuator, countdownRemainingS, simulation.netCatchMechanism)
   const mechanism = simulation.catchMechanism
   if (mechanism) renderer.setCatchMechanism(mechanism)
   if (view === 'SIMULATION') {

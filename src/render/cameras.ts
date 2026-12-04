@@ -504,8 +504,18 @@ export interface ActiveCamera {
 }
 
 /** 相机跟随的目标信息，来自箭体当前渲染状态。 */
+/** 从船艉船桥上方看向井字中心，固定取景保留龙门架与下沉空间。 */
+export function netCatchTowerView(deckTopY: number) {
+  return {
+    position: new THREE.Vector3(14, deckTopY + 59, 74),
+    aim: new THREE.Vector3(0, deckTopY + 44, 0),
+    fov: 60,
+  }
+}
+
 export interface CameraTarget {
   position: THREE.Vector3
+  framingCenter?: THREE.Vector3
   /** 目标处的当地竖直方向；缺省为场景 +Y。 */
   localUp?: THREE.Vector3
   quaternion: THREE.Quaternion
@@ -565,11 +575,14 @@ export class CameraRig {
   private readonly targetSiteWorldPosition: THREE.Vector3
   private padSite: PadCandidate | null = null
   private padFov = PAD_TELEPHOTO_FOV
+  private padDefaultFov = PAD_TELEPHOTO_FOV
 
   // TOWER：固定在塔顶，null 表示当前场站没有发射塔（退回 PAD）
   private readonly towerCamera: THREE.PerspectiveCamera
   private towerPosition: THREE.Vector3 | null = null
   private towerFov = TOWER_DEFAULT_FOV
+  private towerDefaultFov = TOWER_DEFAULT_FOV
+  private towerAim: THREE.Vector3 | null = null
 
   // ONBOARD 转头状态（箭体局部系下的 yaw/pitch）与滚轮变焦的 FOV。
   private onboardYaw = 0
@@ -787,7 +800,7 @@ export class CameraRig {
         this.onboardCamera.updateProjectionMatrix()
         break
       case 'PAD':
-        this.padFov = PAD_TELEPHOTO_FOV
+        this.padFov = this.padDefaultFov
         this.padCamera.fov = this.padFov
         this.padCamera.updateProjectionMatrix()
         break
@@ -801,7 +814,7 @@ export class CameraRig {
         this.showcaseAzimuthTarget = this.showcaseDefaultAzimuth
         break
       case 'TOWER':
-        this.towerFov = TOWER_DEFAULT_FOV
+        this.towerFov = this.towerDefaultFov
         this.towerCamera.fov = this.towerFov
         this.towerCamera.updateProjectionMatrix()
         break
@@ -809,9 +822,15 @@ export class CameraRig {
   }
 
   /** 塔顶机位的世界坐标；`null` = 场站没有发射塔，TOWER 模式退回 PAD。 */
-  setTowerCameraPosition(position: THREE.Vector3 | null): void {
+  setTowerCameraPosition(position: THREE.Vector3 | null, aim: THREE.Vector3 | null = null, fov = TOWER_DEFAULT_FOV): void {
     this.towerPosition = position ? position.clone() : null
+    this.towerAim = aim
     if (this.towerPosition) this.towerCamera.position.copy(this.towerPosition)
+    if (fov !== this.towerDefaultFov) {
+      this.towerDefaultFov = this.towerFov = fov
+      this.towerCamera.fov = fov
+      this.towerCamera.updateProjectionMatrix()
+    }
   }
 
   setMode(mode: CameraMode): void {
@@ -894,12 +913,20 @@ export class CameraRig {
    * 不补这个入口的话 PAD 机位会继续盯着旧坐标（例如切到 ASDS 后仍看向 700 km
    * 外画错的 RTLS 发射台位置）。
    */
-  updateLaunchPadAnchor(launchPadWorldPosition: THREE.Vector3): void {
-    this.recomputePadPositions(launchPadWorldPosition)
+  updateLaunchPadAnchor(
+    launchPadWorldPosition: THREE.Vector3, viewDirection?: THREE.Vector3, fov = PAD_TELEPHOTO_FOV,
+  ): void {
+    this.recomputePadPositions(launchPadWorldPosition, viewDirection)
+    if (fov !== this.padDefaultFov) {
+      this.padDefaultFov = this.padFov = fov
+      this.padCamera.fov = fov
+      this.padCamera.updateProjectionMatrix()
+    }
   }
 
-  private recomputePadPositions(launchPadWorldPosition: THREE.Vector3): void {
-    const standoff = padStandoffDirection(launchPadWorldPosition, this.targetSiteWorldPosition, LAUNCH_PAD_CLUSTER_DIRECTION)
+  private recomputePadPositions(launchPadWorldPosition: THREE.Vector3, viewDirection?: THREE.Vector3): void {
+    const standoff = (viewDirection?.clone().normalize()
+      ?? padStandoffDirection(launchPadWorldPosition, this.targetSiteWorldPosition, LAUNCH_PAD_CLUSTER_DIRECTION))
       .multiplyScalar(PAD_STANDOFF)
       .setY(PAD_HEIGHT)
     this.padPositionLaunch.copy(launchPadWorldPosition).add(standoff)
@@ -991,6 +1018,7 @@ export class CameraRig {
 
   /** 每帧更新所有相机的姿态跟随，dt 单位秒。 */
   update(dt: number, target: CameraTarget): void {
+    const framingCenter = target.framingCenter ?? target.position
     const launchThrust = this.shakeEnabled && !this.reducedMotion ? target.launchThrust ?? 0 : 0
     this.shakeStrength = expDamp(this.shakeStrength, THREE.MathUtils.clamp((launchThrust - 0.45) / 0.55, 0, 1), dt, 0.12)
     this.shakeTimeS += dt
@@ -1018,12 +1046,12 @@ export class CameraRig {
     } else {
       expDampVec3(this.chaseOffset, desiredOffset, dt, CHASE_POSITION_TAU)
     }
-    this.chaseCamera.position.copy(target.position).add(this.chaseOffset)
+    this.chaseCamera.position.copy(framingCenter).add(this.chaseOffset)
     this.keepAboveSurface(this.chaseCamera.position)
     const chaseDistance = this.chaseOffset.length()
     this.scratchSide.copy(target.velocity).multiplyScalar(0.06).clampLength(0, Math.min(18, 0.12 * chaseDistance))
     expDampVec3(this.chaseLookAhead, this.scratchSide, dt, CHASE_LOOK_AHEAD_TAU)
-    this.chaseCamera.lookAt(this.scratchForward.copy(target.position).add(this.chaseLookAhead))
+    this.chaseCamera.lookAt(this.scratchForward.copy(framingCenter).add(this.chaseLookAhead))
     this.applyLaunchShake(this.chaseCamera, target.position)
     updateNear(this.chaseCamera, chaseDistance)
 
@@ -1084,11 +1112,11 @@ export class CameraRig {
     )
     this.padCamera.position.copy(this.padSite === 'launchPad' ? this.padPositionLaunch : this.padPositionTarget)
     this.keepAboveSurface(this.padCamera.position)
-    this.padCamera.lookAt(target.position)
+    this.padCamera.lookAt(framingCenter)
     if (this.mode !== 'TOWER') this.applyLaunchShake(this.padCamera, target.position)
     if (this.towerPosition) {
       this.keepAboveSurface(this.towerCamera.position)
-      this.towerCamera.lookAt(target.position)
+      this.towerCamera.lookAt(this.towerAim ?? target.position)
     }
 
     // ORBIT：target 阻尼跟随箭体位置（不能硬设，否则高速飞行时画面会抖），

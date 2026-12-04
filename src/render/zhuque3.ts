@@ -7,6 +7,9 @@ import { beamGeometry, mergeAll } from './structureGeometry'
 import type { PlumeProfile, VehicleModel } from './vehicleModel'
 import { createZhuque3Livery } from './zhuque3Livery'
 
+const VARIANTS = spec.variants!
+const BASELINE = VARIANTS[0]!
+
 export const ZHUQUE3_LENGTH = spec.totalLength
 /** 视觉净空。发射工位支座、喷管最低点和展开后脚底使用同一模型基准。 */
 export const ZHUQUE3_NOZZLE_CLEARANCE = 1.15
@@ -46,6 +49,8 @@ interface LandingLeg {
 
 export class Zhuque3Model implements VehicleModel {
   readonly object = new THREE.Group()
+  readonly variantId: string
+  readonly stackLength: number
   readonly plumeProfile: PlumeProfile = {
     propellant: 'METHANE',
     palette: 'BLUE_METHANE',
@@ -75,15 +80,18 @@ export class Zhuque3Model implements VehicleModel {
   private readonly separationVelocity = new THREE.Vector3()
   private separationTime: number | null = null
 
-  constructor(environment?: THREE.Texture) {
+  constructor(environment?: THREE.Texture, variantId = spec.defaultVariant) {
+    const variant = VARIANTS.find(item => item.id === variantId) ?? BASELINE
+    this.variantId = variant.id
+    this.stackLength = variant.totalLength
     this.booster.name = 'zq3-first-stage'
     this.upperStage.name = 'zq3-upper-stage'
     this.object.add(this.booster, this.upperStage)
 
-    const fairingBase = 8.6
+    const fairingHeight = variant.fairingLength ?? this.stackLength - spec.length - 8.6
+    const fairingBase = this.stackLength - spec.length - fairingHeight
     const boattail = 1.3
     const fairingBarrel = 6.15
-    const fairingHeight = ZHUQUE3_LENGTH - spec.length - fairingBase
     const livery = createZhuque3Livery(spec.fairingDiameter!, fairingHeight, boattail, environment)
     this.textures = livery.textures
     const dark = new THREE.MeshStandardMaterial({ color: 0x1c2024, metalness: 0.32, roughness: 0.7 })

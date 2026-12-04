@@ -9,7 +9,8 @@
  */
 
 import * as THREE from 'three'
-import type { CatchMechanismState, GeodeticSite, RecoveryMode, Site, VehicleId } from '@/types'
+import type { CatchMechanismState, GeodeticSite, NetCatchMechanismState, Phase, RecoveryMode, Site, VehicleId } from '@/types'
+import { NET_GANTRY } from '@/core/netGeometry'
 import { EARTH, RECOVERY_GEOMETRY, SITES, TOWER } from '@/core/constants'
 import { JIUQUAN_RTLS_PAD, launchSiteFor, surfaceElevationOf, targetSiteFor } from '@/core/sites'
 import { ZHUQUE3_SPEC } from '@/vehicle/zhuque3'
@@ -20,6 +21,8 @@ import { buildStarbase, type Starbase } from './starbase'
 import type { RenderSite } from './renderSetup'
 import { buildLandingZone, buildSquareLandingZone, LANDSPACE_APRON_DROP_M, LANDSPACE_APRON_WIDTH_M } from './landingZone'
 import { buildDroneShip } from './droneShip'
+import { Linghangzhe } from './linghangzhe'
+import { LC2_APRON_DROP, buildWenchangCommercial } from './wenchangCommercial'
 import { OCEAN_WAVES_GLSL, oceanNormalChunk } from './ocean'
 import { applySiteNightMode } from './siteLighting'
 import { CLOUD_DENSITY_GLSL, CLOUD_UNIFORMS, cloudShadowChunk } from './clouds'
@@ -73,6 +76,10 @@ const LAND_COLOR_SAND = new THREE.Color(0xa59a72)
 const LAND_COLOR_WETLAND = new THREE.Color(0x4a5938)
 const LAND_COLOR_TEXAS_VEGETATION = new THREE.Color(0x515132)
 const LAND_COLOR_TEXAS_WETLAND = new THREE.Color(0x5c5e44)
+const WENCHANG_VEGETATION = new THREE.Color(0x1e492d)
+const WENCHANG_WETLAND = new THREE.Color(0x3a5a32)
+const WENCHANG_SHALLOW_WATER = new THREE.Color(0x296f7b)
+const WENCHANG_DEEP_WATER = new THREE.Color(0x144367)
 
 /** ASDS 驳船周围海面色块的深/浅两档颜色，用于波纹明暗混合（见 buildSeaPatch）。 */
 const SEA_PATCH_DEEP_COLOR = new THREE.Color(0x07152e)
@@ -181,6 +188,9 @@ export class WorldScenery {
   private readonly targetGobiPatch: LandPatchSurface | null
   private readonly landingPad: Required<Pick<Site, 'padShape' | 'padHalfSize'>> | null
   private seaLevelY: number | null = null
+  private netShip: Linghangzhe | null = null
+  private readonly netRecovery: boolean
+  private readonly wenchang: ReturnType<typeof buildWenchangCommercial> | null = null
 
   private readonly disposables: Array<{
     geometry: THREE.BufferGeometry
@@ -200,7 +210,10 @@ export class WorldScenery {
 
   constructor(config: WorldSceneryConfig) {
     const { launch, target, vehicle } = scenerySites(config)
-    const starbase = config.site === 'STARBASE'
+    const site = config.site ?? (vehicle === 'CZ10B' ? 'WENCHANG' : undefined)
+    const starbase = site === 'STARBASE'
+    const wenchang = site === 'WENCHANG'
+    this.netRecovery = config.recoveryMode === 'NET_CATCH'
     const gobiLaunch = launch.biome === 'gobi_desert'
     this.gobiLanding = target.biome === 'gobi_desert'
     const launchGround = starbase ? { ...launch, elevation: launch.elevation - TOWER.mountTopHeight } : launch
@@ -213,7 +226,7 @@ export class WorldScenery {
     this.launchPadPosition = siteWorldPosition(target, launchGround)
     this.targetSurfaceY = targetElevation - target.elevation
     this.touchdownGroundY = starbase ? this.launchPadPosition.y + TOWER.mountTopHeight : this.targetSurfaceY
-    this.landingPad = !starbase && (config.recoveryMode === 'RTLS' || target.padShape === 'square' || this.gobiLanding)
+    this.landingPad = !starbase && !this.netRecovery && (config.recoveryMode === 'RTLS' || target.padShape === 'square' || this.gobiLanding)
       ? { padShape: target.padShape ?? 'circle', padHalfSize: target.padHalfSize ?? RECOVERY_GEOMETRY.padRadiusM }
       : null
     this.surfaceAtmosphere = {
@@ -223,12 +236,12 @@ export class WorldScenery {
       uEarthSpaceColor: { value: SKY_SPACE_COLOR },
       uWorldOffset: WORLD_OFFSET_UNIFORM,
     }
-    const center = this.launchPadPosition
+    const center = wenchang ? this.launchPadPosition.clone().add(new THREE.Vector3(0, -LC2_APRON_DROP, 0)) : this.launchPadPosition
     const launchDistanceM = Math.hypot(center.x, center.z)
     const sharedGobi = gobiLaunch && this.gobiLanding && launchDistanceM < LAND_PATCH_RADIUS * 0.6
     this.landPatch = {
       center,
-      siteElevationM: launchGround.elevation,
+      siteElevationM: launchGround.elevation - (wenchang ? LC2_APRON_DROP : 0),
       launchDistanceM,
       tiltBlend: true,
       targetElevationM: starbase || (gobiLaunch && !sharedGobi) ? launchGround.elevation : targetElevation,
@@ -246,15 +259,20 @@ export class WorldScenery {
 
     const trench = gobiLaunch && vehicle === 'zhuque3'
       ? LC96B_TRENCH_HALF_SCALE.clone().multiplyScalar(ZHUQUE3_SPEC.diameter) : undefined
-    this.buildEarth(target)
+    this.buildEarth(target, !wenchang)
     if (gobiLaunch) this.buildGobiPatch(this.landPatch, launch, trench)
-    else this.buildLandPatch(config, target)
+    else this.buildLandPatch(site, target)
     if (this.targetGobiPatch) this.buildGobiPatch(this.targetGobiPatch, target)
     if (starbase) {
       this.starbase = this.buildStarbase()
       return
     }
-    this.jiuquan = this.buildLaunchPad(trench)
+    if (wenchang) {
+      this.wenchang = buildWenchangCommercial(this.launchPadPosition, (geometry, material, textures) => this.track(geometry, material, textures))
+      this.object.add(this.wenchang.group)
+    } else {
+      this.jiuquan = this.buildLaunchPad(trench)
+    }
     this.buildTargetSite(target)
   }
 
@@ -276,8 +294,10 @@ export class WorldScenery {
     let asdsY = -Infinity
     if (this.seaLevelY !== null && distanceM <= LAND_PATCH_RADIUS) {
       const { deckLengthM, deckWidthM } = RECOVERY_GEOMETRY
-      const aboveDeck = Math.abs(x) <= deckLengthM / 2 && Math.abs(z) <= deckWidthM / 2
-      asdsY = aboveDeck ? this.seaLevelY + DRONE_SHIP_FREEBOARD_M : groundEnuZ(distanceM, this.seaLevelY, 0)
+      const deckX = this.netRecovery ? NET_GANTRY.deckWidth : deckLengthM
+      const deckZ = this.netRecovery ? NET_GANTRY.deckLength : deckWidthM
+      const aboveDeck = Math.abs(x) <= deckX / 2 && Math.abs(z) <= deckZ / 2
+      asdsY = aboveDeck ? this.targetSurfaceY : groundEnuZ(distanceM, this.seaLevelY, 0)
     }
     const { center } = this.landPatch
     const landDistanceM = Math.hypot(x - center.x, z - center.z)
@@ -297,7 +317,7 @@ export class WorldScenery {
     this.disposables.push({ geometry, material, textures })
   }
 
-  private buildEarth(site: GeodeticSite): void {
+  private buildEarth(site: GeodeticSite, useSatelliteMap: boolean): void {
     const geometry = buildEarthGeometry()
     const { colorMap, waterMap } = buildEarthSurfaceTextures()
     const enuToEcef = enuToEcefMatrix(site)
@@ -406,7 +426,7 @@ export class WorldScenery {
     this.track(geometry, material, earthTextures)
 
     // DataTexture 首帧可用，浏览器图片各自加载成功后再交换。加载失败时保留对应的兜底。
-    if (typeof window !== 'undefined' && typeof Image !== 'undefined') {
+    if (useSatelliteMap && typeof window !== 'undefined' && typeof Image !== 'undefined') {
       const loader = new THREE.TextureLoader()
       const textureBase = `${import.meta.env.BASE_URL}textures/`
       loader.load(`${textureBase}earth-bluemarble.jpg`, texture => {
@@ -428,14 +448,16 @@ export class WorldScenery {
   }
 
   /** 近景网格与设施高程对齐。岸线和地貌在片元按世界坐标采样，保留 PBR 光照和近景阴影。 */
-  private buildLandPatch(config: WorldSceneryConfig, target: GeodeticSite): void {
+  private buildLandPatch(site: RenderSite | undefined, target: GeodeticSite): void {
     const { center } = this.landPatch
     const geometry = buildLandPatchGeometry(this.landPatch)
+    const isStarbase = site === 'STARBASE'
+    const isWenchang = site === 'WENCHANG'
     const coastMask = buildCoastMaskTexture(
       target,
       new THREE.Vector2(center.x, center.z),
       LAND_PATCH_RADIUS,
-      config.site === 'STARBASE' ? 'BOCA_CHICA' : 'CAPE_CANAVERAL',
+      isWenchang ? 'WENCHANG' : isStarbase ? 'BOCA_CHICA' : 'CAPE_CANAVERAL',
     )
     const material = new THREE.MeshStandardMaterial({
       roughness: 0.88,
@@ -446,7 +468,6 @@ export class WorldScenery {
       // 以自己的深度为随后绘制的场站设施与箭体提供地面遮挡。
       depthFunc: this.landPatch.launchDistanceM >= LAND_PATCH_RADIUS ? THREE.AlwaysDepth : THREE.LessEqualDepth,
     })
-    const isStarbase = config.site === 'STARBASE'
 
     material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
       Object.assign(shader.uniforms, CLOUD_UNIFORMS, this.surfaceAtmosphere)
@@ -465,10 +486,10 @@ export class WorldScenery {
       shader.uniforms.uFineFrequency = { value: LAND_TEXTURE_FINE_FREQUENCY }
       shader.uniforms.uMidFrequency = { value: LAND_TEXTURE_MID_FREQUENCY }
       shader.uniforms.uCoarseFrequency = { value: LAND_TEXTURE_COARSE_FREQUENCY }
-      shader.uniforms.uShallowSeaColor = { value: EARTH_OCEAN_SHALLOW_COLOR }
-      shader.uniforms.uOceanDeepColor = { value: EARTH_OCEAN_DEEP_COLOR }
-      shader.uniforms.uVegetationColor = { value: isStarbase ? LAND_COLOR_TEXAS_VEGETATION : EARTH_LAND_LOW_COLOR }
-      shader.uniforms.uWetlandColor = { value: isStarbase ? LAND_COLOR_TEXAS_WETLAND : LAND_COLOR_WETLAND }
+      shader.uniforms.uShallowSeaColor = { value: isWenchang ? WENCHANG_SHALLOW_WATER : EARTH_OCEAN_SHALLOW_COLOR }
+      shader.uniforms.uOceanDeepColor = { value: isWenchang ? WENCHANG_DEEP_WATER : EARTH_OCEAN_DEEP_COLOR }
+      shader.uniforms.uVegetationColor = { value: isWenchang ? WENCHANG_VEGETATION : isStarbase ? LAND_COLOR_TEXAS_VEGETATION : EARTH_LAND_LOW_COLOR }
+      shader.uniforms.uWetlandColor = { value: isWenchang ? WENCHANG_WETLAND : isStarbase ? LAND_COLOR_TEXAS_WETLAND : LAND_COLOR_WETLAND }
       shader.uniforms.uSandColor = { value: LAND_COLOR_SAND }
       injectLandPatchShaderCode(shader)
     }
@@ -548,6 +569,12 @@ export class WorldScenery {
 
   private buildTargetSite(target: GeodeticSite): void {
     const groundY = this.targetSurfaceY
+    if (this.netRecovery) {
+      this.netShip = new Linghangzhe(groundY)
+      this.object.add(this.netShip.object)
+      this.buildSeaPatch(groundY, NET_GANTRY.freeboard)
+      return
+    }
     if (this.landingPad?.padShape === 'square') {
       const siteMark = target.name === JIUQUAN_RTLS_PAD.name ? '中国酒泉' : '中国民勤'
       this.object.add(buildSquareLandingZone(groundY, this.landingPad.padHalfSize, siteMark,
@@ -565,7 +592,7 @@ export class WorldScenery {
     this.object.add(
       buildDroneShip(groundY, DRONE_SHIP_FREEBOARD_M, (geometry, material, textures) => this.track(geometry, material, textures)),
     )
-    this.buildSeaPatch(groundY)
+    this.buildSeaPatch(groundY, DRONE_SHIP_FREEBOARD_M)
   }
 
   /**
@@ -586,7 +613,7 @@ export class WorldScenery {
    *
    * 片元着色器按世界坐标叠加细碎涟漪和大尺度涌浪，共用陆地的空气透视与边缘渐隐。
    */
-  private buildSeaPatch(deckY: number): void {
+  private buildSeaPatch(deckY: number, freeboard: number): void {
     const geometry = buildLandPatchGeometry({
       center: new THREE.Vector3(0, deckY, 0),
       siteElevationM: 0,
@@ -595,7 +622,7 @@ export class WorldScenery {
     })
     // 粗糙度由着色器按距离给（ocean.ts），这里的标量只是占位
     const material = new THREE.MeshStandardMaterial({ fog: false, transparent: true, depthWrite: true })
-    const seaLevelY = deckY - DRONE_SHIP_FREEBOARD_M
+    const seaLevelY = deckY - freeboard
     this.seaLevelY = seaLevelY
 
     material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
@@ -604,11 +631,14 @@ export class WorldScenery {
       shader.uniforms.uPatchRadius = { value: LAND_PATCH_RADIUS }
       shader.uniforms.uOceanTime = this.oceanTime
       shader.uniforms.uSeaCurvatureCenter = { value: new THREE.Vector3(0, seaLevelY - EARTH.equatorialRadius, 0) }
-      shader.uniforms.uShipFoamHalfExtent = { value: new THREE.Vector2(DRONE_SHIP_FOAM_HALF_LENGTH_M, DRONE_SHIP_FOAM_HALF_WIDTH_M) }
+      shader.uniforms.uShipFoamHalfExtent = { value: this.netRecovery
+        ? new THREE.Vector2(NET_GANTRY.deckWidth / 2, NET_GANTRY.deckLength / 2)
+        : new THREE.Vector2(DRONE_SHIP_FOAM_HALF_LENGTH_M, DRONE_SHIP_FOAM_HALF_WIDTH_M) }
+      shader.uniforms.uShipPropWash = { value: this.netRecovery ? new THREE.Vector2(22.7, 58) : new THREE.Vector2() }
       shader.uniforms.uSeaRippleFrequency = { value: SEA_RIPPLE_FREQUENCY }
       shader.uniforms.uSeaSwellFrequency = { value: SEA_SWELL_FREQUENCY }
-      shader.uniforms.uSeaShallowColor = { value: SEA_PATCH_SHALLOW_COLOR }
-      shader.uniforms.uSeaDeepColor = { value: SEA_PATCH_DEEP_COLOR }
+      shader.uniforms.uSeaShallowColor = { value: this.netRecovery ? WENCHANG_SHALLOW_WATER : SEA_PATCH_SHALLOW_COLOR }
+      shader.uniforms.uSeaDeepColor = { value: this.netRecovery ? WENCHANG_DEEP_WATER : SEA_PATCH_DEEP_COLOR }
       injectSeaPatchShaderCode(shader)
     }
 
@@ -616,15 +646,20 @@ export class WorldScenery {
     mesh.name = 'sea-surface'
     mesh.renderOrder = SURFACE_PATCH_RENDER_ORDER
     mesh.receiveShadow = true
-    mesh.position.y = -DRONE_SHIP_FREEBOARD_M
+    mesh.position.y = -freeboard
     this.object.add(mesh)
     this.track(geometry, material)
   }
 
   /** 海浪与酒泉脐带臂共用仿真时钟，暂停停住，重置回到初态。 */
-  update(simTimeS: number): void {
+  update(simTimeS: number, phase?: Phase): void {
     this.oceanTime.value = simTimeS
+    this.wenchang?.setUmbilicalDeployment(phase === 'PRELAUNCH' ? 0 : THREE.MathUtils.smoothstep(simTimeS, 0.22, 2.4))
     this.jiuquan?.setUmbilicalAngle(Math.PI / 2 * THREE.MathUtils.smoothstep(simTimeS, 0, 1.4))
+  }
+
+  updateNetCatch(mechanism: NetCatchMechanismState | null): void {
+    this.netShip?.update(mechanism)
   }
 
   /** 星舰基地机构状态（滑车高度、夹臂开合、加注臂）；卡纳维拉尔角布景下为空操作。 */
@@ -641,13 +676,14 @@ export class WorldScenery {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.netShip?.dispose()
+    const resources = new Set<THREE.BufferGeometry | THREE.Material | THREE.Texture>()
     for (const { geometry, material, textures } of this.disposables) {
-      geometry.dispose()
-      material.dispose()
-      if (textures) {
-        for (const texture of textures) texture.dispose()
-      }
+      resources.add(geometry)
+      resources.add(material)
+      if (textures) for (const texture of textures) resources.add(texture)
     }
+    for (const resource of resources) resource.dispose()
     this.disposables.length = 0
   }
 }
@@ -1307,6 +1343,7 @@ uniform float uSeaSwellFrequency;
 uniform vec3 uSeaShallowColor;
 uniform vec3 uSeaDeepColor;
 uniform vec2 uShipFoamHalfExtent;
+uniform vec2 uShipPropWash;
 uniform float uOceanTime;
 
 /** 本像素的白沫覆盖率 [0,1]：船体四周的一圈白浪 + 浪尖零星碎浪。粗糙度注入也读它。 */
@@ -1333,6 +1370,13 @@ vec3 seaPatchSurfaceColor(vec2 worldXZ) {
   float wake = (1.0 - smoothstep(1.0, 7.0, hullDistance)) * smoothstep(0.45, 0.7, churn) * 0.8;
   // 浪尖碎浪：低频涌浪噪声的高位 × 高频噪声，只留零星小块
   float crest = smoothstep(0.74, 0.84, landFbm(worldXZ * 0.02 + uOceanTime * 0.01)) * smoothstep(0.66, 0.86, landFbm(worldXZ * 0.35));
+  if (uShipPropWash.x > 0.0) {
+    vec2 washOffset = abs(worldXZ) - uShipPropWash;
+    float washRadius = length(washOffset * vec2(1.0, 0.58));
+    float ring = (1.0 - smoothstep(0.75, 3.8, abs(washRadius - 7.0 + churn * 1.7)));
+    float outsideHull = 1.0 - smoothstep(-0.8, 0.6, uShipFoamHalfExtent.x - abs(worldXZ.x));
+    wake = max(wake, ring * smoothstep(0.3, 0.73, churn) * outsideHull * 0.83);
+  }
   seaFoam = clamp(max(wake, crest * 0.35), 0.0, 1.0);
   color = mix(color, vec3(0.86, 0.9, 0.92), seaFoam);
 

@@ -130,6 +130,29 @@ export function disposeSurfaceTextures(textures: SurfaceTextures): void {
   textures.normalMap?.dispose()
 }
 
+/** 一次绘制的程序化标识或涂装。无 Canvas 的测试环境沿用实体底色。 */
+export function canvasColorMap(
+  width: number, height: number, fallback: number,
+  paint: (ctx: CanvasRenderingContext2D, width: number, height: number) => void,
+): THREE.Texture {
+  let map: THREE.Texture | undefined
+  if (typeof document !== 'undefined' && typeof CanvasRenderingContext2D !== 'undefined') {
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (ctx) {
+      paint(ctx, width, height)
+      map = new THREE.CanvasTexture(canvas)
+    }
+  }
+  map ??= new THREE.DataTexture(new Uint8Array([fallback >> 16, (fallback >> 8) & 255, fallback & 255, 255]), 1, 1)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.anisotropy = 8
+  map.needsUpdate = true
+  return map
+}
+
 /** 在 sRGB 基色贴图上加涂装，保持它与法线、粗糙度贴图的 UV 对齐。 */
 export function paintSurfaceMap(base: THREE.DataTexture, paint: (ctx: CanvasRenderingContext2D, width: number, height: number) => void): THREE.Texture {
   if (typeof document === 'undefined' || typeof CanvasRenderingContext2D === 'undefined') return base

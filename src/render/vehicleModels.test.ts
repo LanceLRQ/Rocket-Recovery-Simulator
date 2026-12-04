@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import type { ActuatorState, DerivedState, Phase, VehicleState } from '@/types'
+import type { ActuatorState, DerivedState, NetCatchMechanismState, Phase, VehicleState } from '@/types'
 import { TOWER } from '@/core/constants'
 import { BOOSTER_CATCH_PIN_HEIGHT, BOOSTER_LENGTH, BOOSTER_RADIUS, SuperHeavyModel } from './superHeavy'
 import { SHIP_CATCH_PIN_HEIGHT, SHIP_LENGTH, SHIP_RADIUS, StarshipModel, shipHeatingLevel, shipRadiusAt } from './starship'
 import { RocketModel } from './rocket'
 import { Zhuque3Model } from './zhuque3'
+import { createVehicleModel } from './index'
+import { CZ10BModel } from './cz10b'
 import { firingEngineIndices } from './plume'
 import { buildStarbase } from './starbase'
 import { starshipDemo, superHeavyDemo } from './demoStarship'
@@ -456,5 +458,72 @@ it('飞船真实姿态读取目标 ENU 鼻轴与迎风面，演示仍沿用欧�
   s.state.r.x = 0
   model.update(s.state, s.derived, s.actuator, 0)
   expect(new THREE.Vector3(0, 1, 0).applyQuaternion(model.getBodyQuaternion()).y).toBeCloseTo(1, 10)
+  model.dispose()
+})
+
+it('长征十号乙使用首飞构型，喷口索引与捕获机构分别跟随仿真', () => {
+  const model = createVehicleModel('CZ10B', undefined, 'cz10b-maiden-63.6m')
+  expect(model).toBeInstanceOf(CZ10BModel)
+  expect(new THREE.Box3().setFromObject(model.object, true).max.y).toBeCloseTo(63.6)
+  const mounts = model.getEngineExhaustMounts()
+  expect(mounts).toHaveLength(7)
+  expect(mounts[0]!.getWorldPosition(new THREE.Vector3()).toArray()).toEqual([0, 0, 0])
+  expect(model.plumeProfile.propellant).toBe('KEROSENE')
+  expect(model.plumeProfile.firingIndices(3)).toEqual([0, 1, 4])
+  const { state, derived, actuator } = sample('LANDING_BURN', 10)
+  model.update(state, derived, { ...actuator, gimbalPitch: 0.08, gridfinDeployRatio: 1, hookDeployRatio: 1 }, 1)
+  expect(mounts.flatMap((mount, i) => mount.parent!.rotation.x !== 0 ? [i] : [])).toEqual([0, 1, 4])
+  const hooks = model.object.getObjectsByProperty('name', 'cz10b-hook-contact')
+  expect(hooks).toHaveLength(4)
+  for (const hook of hooks) {
+    const p = hook.getWorldPosition(new THREE.Vector3())
+    expect(Math.hypot(p.x, p.z)).toBeCloseTo(3.6)
+    expect(p.y).toBeCloseTo(35.5)
+  }
+  model.dispose()
+})
+
+it('构型标识缺省或未知时回落到各箭型默认构型', () => {
+  for (const [vehicle, length] of [['CZ10B', 63.6], ['zhuque3', 66.1]] as const) {
+    const a = createVehicleModel(vehicle)
+    const b = createVehicleModel(vehicle, undefined, 'unknown')
+    expect(a.stackLength).toBe(length)
+    expect(b.stackLength).toBe(length)
+    expect(new THREE.Box3().setFromObject(a.object, true).equals(new THREE.Box3().setFromObject(b.object, true))).toBe(true)
+    a.dispose()
+    b.dispose()
+  }
+})
+
+it('长征十号乙动态记录烟熏并随仿真快照锁爪，重跑重新堆叠', () => {
+  const model = new CZ10BModel()
+  const upper = model.object.getObjectByName('cz10b-upper-stage')!
+  const launch = sample('PRELAUNCH')
+  model.update(launch.state, launch.derived, launch.actuator, 0)
+  const shot = sample('ENTRY_BURN', 26)
+  const actuator = { ...shot.actuator, enginesFiring: 2 as const, throttleActual: 0.9, hookDeployRatio: 1 }
+  model.update(shot.state, shot.derived, actuator, 2)
+  model.update({ ...shot.state, t: 27 }, shot.derived, actuator, 1)
+  expect(upper.position.y).toBeGreaterThan(39)
+  expect(upper.visible).toBe(true)
+
+  const hull = model.object.getObjectByName('cz10b-core') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>
+  const shader = { ...THREE.ShaderLib.standard, uniforms: {} as Record<string, THREE.IUniform> }
+  hull.material.onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
+  expect(shader.uniforms.uCZ10BSoot!.value).toBeGreaterThan(0)
+  const locked: NetCatchMechanismState = {
+    stage: 'DAMPING', cinchRatio: 1, netCenterOffset: { x: 0, y: 0 }, netHeight: 50,
+    hookDrop: 2, carriageDrop: 1.4, hookEngaged: true, tensionRatio: 0.5,
+    pendulumPitch: 0, pendulumRoll: 0, settleElapsed: 0.3,
+  }
+  model.update({ ...shot.state, phase: 'CATCH', t: 28 }, shot.derived, actuator, 1, locked)
+  const jaws = model.object.getObjectsByProperty('name', 'cz10b-hook-claw')
+  expect(jaws.map(jaw => jaw.rotation.z)).toEqual([0.24, 0.24, 0.24, 0.24])
+  model.reset()
+  expect(shader.uniforms.uCZ10BSoot!.value).toBe(0)
+  expect(upper.position.y).toBeCloseTo(39)
+  expect(jaws.every(jaw => jaw.rotation.z === 0)).toBe(true)
+  model.update({ ...shot.state, phase: 'CATCH', t: 28 }, shot.derived, actuator, 0, locked)
+  expect(upper.visible).toBe(false)
   model.dispose()
 })

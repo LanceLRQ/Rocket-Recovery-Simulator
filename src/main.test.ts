@@ -5,7 +5,7 @@ import { computeMonteCarloSummary, type MonteCarloProgress, type MonteCarloRunRe
 import { missionConfig } from '@/vehicle/missions'
 
 const preview = vi.hoisted(() => ({
-  update: vi.fn<Renderer['update']>(),
+  render: vi.fn<Renderer['render']>(),
   setCameraMode: vi.fn(),
   transitionFromShowcaseTo: vi.fn(),
   resetTrajectory: vi.fn(),
@@ -64,10 +64,10 @@ afterEach(() => {
   localStorage.removeItem(DISCLAIMER_ACK_KEY)
 })
 
-function renderFrame(elapsedMs = 0): Parameters<Renderer['update']> {
+function renderFrame(elapsedMs = 0): Parameters<Renderer['render']> {
   nowMs += elapsedMs
   for (const draw of frames.splice(0)) draw(nowMs)
-  return preview.update.mock.lastCall!
+  return preview.render.mock.lastCall!
 }
 
 const get = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
@@ -508,4 +508,10 @@ it('大厅按 C 不切机位，进入倒计时后 C 与 Shift+C 在纯净画面�
   press('C', true)
   expect(preview.setCameraMode).toHaveBeenLastCalledWith('CHASE')
   expect(renderFrame()[3]).toBe(5)
+})
+
+it('长征十号乙渲染帧接收仿真的网系快照', async () => {
+  history.replaceState(null, '', '#sim/CZ10B_NET_CATCH')
+  await import('./main')
+  expect(renderFrame()[4]).toMatchObject({ stage: 'STANDBY', cinchRatio: 0, hookDrop: 0 })
 })

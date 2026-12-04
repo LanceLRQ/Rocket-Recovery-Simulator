@@ -278,11 +278,20 @@ const BAHIA_GRANDE: readonly LatLon[] = [
   [26.05, -97.305],
 ]
 
+/** 文昌龙楼镇东岸与铜鼓岭海岬的近景轮廓。 */
+const WENCHANG_COAST: readonly LatLon[] = [
+  [19.92, 110.945], [19.83, 110.946], [19.76, 110.985], [19.70, 111.010],
+  [19.67, 111.016], [19.644, 110.999], [19.625, 110.968], [19.614, 110.951],
+  [19.600, 110.946], [19.582, 110.934], [19.555, 110.911], [19.527, 110.887],
+  [19.493, 110.864], [19.44, 110.837], [19.30, 110.759], [19.25, 111.70], [19.96, 111.70],
+]
+
 /** 岸线分区：每个场站一套水域多边形。 */
-export type CoastRegion = 'CAPE_CANAVERAL' | 'BOCA_CHICA'
+export type CoastRegion = 'CAPE_CANAVERAL' | 'BOCA_CHICA' | 'WENCHANG'
 
 const REGIONS: Record<CoastRegion, { ocean: readonly (readonly LatLon[])[]; lagoon: readonly (readonly LatLon[])[] }> = {
   CAPE_CANAVERAL: { ocean: [ATLANTIC_OCEAN], lagoon: [BANANA_RIVER, INDIAN_RIVER] },
+  WENCHANG: { ocean: [WENCHANG_COAST], lagoon: [] },
   BOCA_CHICA: { ocean: [GULF_OF_MEXICO], lagoon: [SOUTH_BAY, LAGUNA_MADRE, BAHIA_GRANDE, RIO_GRANDE_MOUTH] },
 }
 
