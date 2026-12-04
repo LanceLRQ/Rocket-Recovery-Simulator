@@ -10,6 +10,7 @@ export interface NetCatchSample {
   position: Pick<Vec3, 'x' | 'y'>
   velocity: Vec3
   axis: Vec3
+  belly: Vec3
   hookDeployRatio: number
   propellantRemaining: number
 }
@@ -87,7 +88,7 @@ export function updateNetCatch(capture: NetCatchState, sample: NetCatchSample, s
       cinchRatio: Math.min(1, net.cinchRatio + step / NET_GANTRY.cinchTimeS),
       netHeight: NET_GANTRY.netPlaneHeight - hookDrop,
       hookDrop,
-      carriageDrop: 0.72 * hookDrop,
+      carriageDrop: 0.55 * hookDrop,
       tensionRatio: settled ? 1 : clamp((DROP_OMEGA ** 2 * hookDrop + 2 * DROP_DAMPING * DROP_OMEGA * Math.max(dropSpeed, 0)) / G0, 0, 1.5),
       pendulumPitch: settled ? 0 : pitch,
       pendulumRoll: settled ? 0 : roll,
@@ -96,8 +97,8 @@ export function updateNetCatch(capture: NetCatchState, sample: NetCatchSample, s
     return
   }
 
-  const { height, position, axis, velocity } = sample
-  const hookHeight = spec.hooks!.height
+  const { height, position, axis, belly, velocity } = sample
+  const { height: hookHeight, span: hookSpan } = spec.hooks!
   const baseHeight = height + (NET_GANTRY.netPlaneHeight - hookHeight)
   if (capture.verdict !== 'TOWER_STRIKE' && strikesNetGantry(position.x, position.y, baseHeight, spec.diameter / 2, spec.length, axis)) {
     capture.verdict = capture.pendingVerdict = 'TOWER_STRIKE'
@@ -140,16 +141,28 @@ export function updateNetCatch(capture: NetCatchState, sample: NetCatchSample, s
 
   const pivot = { x: position.x + hookHeight * axis.x, y: position.y + hookHeight * axis.y }
   const offset = { x: pivot.x - netCenterOffset.x, y: pivot.y - netCenterOffset.y }
-  const miss = Math.max(Math.abs(offset.x), Math.abs(offset.y))
   const horizontalSpeed = Math.hypot(velocity.x, velocity.y)
   const tilt = Math.atan2(Math.hypot(axis.x, axis.y), axis.z)
   capture.contact = {
     pivot, offset, targetMiss: Math.hypot(position.x, position.y),
     verticalSpeed: velocity.z, horizontalSpeed, tilt, propellantRemaining: sample.propellantRemaining,
   }
-  const locked = sample.hookDeployRatio >= 0.8 && cinchRatio >= 0.85 && sample.propellantRemaining > 0
-  const soft = locked && miss <= 2.5 && descent <= 2.5 && horizontalSpeed <= 1.2 && tilt <= 4 * DEG
-  const hard = locked && miss <= 3.2 && descent <= 4.5 && horizontalSpeed <= 2.2 && tilt <= 7 * DEG
+  // 以四个承力凹槽量到对应井字交点。名义触网面处，凹槽必须落在主绳半径内。
+  const lateral = V.cross(axis, belly)
+  const hookComponent = hookSpan / (2 * Math.SQRT2)
+  const halfOpening = NET_GANTRY.cinchedBoxSize / 2
+  const pivotHeight = height + hookHeight * (axis.z - 1)
+  const locked = sample.hookDeployRatio === 1 && cinchRatio === 1 && sample.propellantRemaining > 0
+    && [V.add(lateral, belly), V.sub(lateral, belly)].every(diagonal => [-1, 1].every(sign => {
+      const hook = V.scale(diagonal, sign * hookComponent)
+      return Math.hypot(
+        offset.x + hook.x - Math.sign(hook.x) * halfOpening,
+        offset.y + hook.y - Math.sign(hook.y) * halfOpening,
+        pivotHeight + hook.z,
+      ) <= NET_GANTRY.mainRopeRadius
+    }))
+  const soft = locked && descent <= 2.5 && horizontalSpeed <= 1.2
+  const hard = locked && descent <= 4.5 && horizontalSpeed <= 2.2
   capture.verdict = capture.pendingVerdict = soft ? 'CAUGHT' : hard ? 'HARD_CATCH' : 'MISSED_ARMS'
   if (!hard) {
     capture.mechanism = { ...capture.mechanism, stage: 'FAILED' }

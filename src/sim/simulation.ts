@@ -35,7 +35,6 @@ import {
   createGuidanceFrames,
   createInitialState,
   deriveState,
-  eciVectorToEnu,
   enuToEci,
   enuVectorToEci,
   localUp,
@@ -448,12 +447,13 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
 
   function advanceNetMechanism(capture: NetCatchState): void {
     if (derived.terminalHeight >= 300 && !capture.mechanism.hookEngaged) return
-    const axis = eciVectorToEnu(Q.rotate(state.q, V.create(1, 0, 0)), targetSite, state.t)
+    const { nose: axis, belly } = derived.targetEnuFrame!
     updateNetCatch(capture, {
       height: derived.terminalHeight,
       position: { x: derived.enuPosition.x, y: derived.enuPosition.y },
       velocity: { ...derived.enuVelocity, z: derived.verticalSpeed },
       axis,
+      belly,
       hookDeployRatio: actuator.hookDeployRatio ?? 0,
       propellantRemaining: state.mProp,
     }, vehicleSpec(cfg.vehicle), TIMING.physicsDt)

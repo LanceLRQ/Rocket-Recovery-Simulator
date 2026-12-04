@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import { EARTH } from './core/constants'
+import { NET_GANTRY } from './core/netGeometry'
 import { JIUQUAN_RTLS_PAD, MINQIN_LP } from './core/sites'
 import { createVehicleModel } from './render'
 import { padStandoffDirection } from './render/cameras'
@@ -249,7 +250,7 @@ describe('朱雀三号渲染模型', () => {
   })
 })
 
-it('长征十号乙初始喷口与 LC-2 台面对齐，仿真快照驱动领航者井字网', () => {
+it('长征十号乙初始喷口与 LC-2 台面对齐', () => {
   const config = missionConfig('CZ10B_NET_CATCH')
   const setup = renderSetupFor(config)
   expect(setup).toEqual({ vehicle: 'CZ10B', site: 'WENCHANG' })
@@ -261,12 +262,63 @@ it('长征十号乙初始喷口与 LC-2 台面对齐，仿真快照驱动领航�
   const mount = world.object.getObjectByName('launch-mount-top')!
   expect(new THREE.Box3().setFromObject(mount, true).max.y)
     .toBeCloseTo(new THREE.Box3().setFromObject(rocket.object, true).min.y, 4)
-  world.updateNetCatch({
-    ...sim.netCatchMechanism!, stage: 'SUSPENDED', hookEngaged: true,
-    netHeight: 49.5, hookDrop: 6.5, carriageDrop: 4.68, cinchRatio: 1,
-  })
-  const node = world.object.getObjectByName('net-crossing')!
-  expect(node.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(world.targetSurfaceY + 49.5)
   rocket.dispose()
   world.dispose()
 })
+
+it.each([0, 5])('领航者在 %i m/s 风中保持栅格舵净空，四个钩头随绳网下沉', windSpeed => {
+  const config = { ...missionConfig('CZ10B_NET_CATCH'), windEnabled: windSpeed > 0, windSpeed }
+  const world = new WorldScenery({ ...config, site: renderSetupFor(config).site })
+  const sim = createSimulation(config)
+  const rocket = createVehicleModel(config.vehicle)
+  const fins = rocket.object.getObjectsByProperty('name', 'cz10b-grid-fin') as THREE.Mesh[]
+  const hooks = rocket.object.getObjectsByProperty('name', 'cz10b-hook-contact')
+  const nodes = world.object.getObjectsByProperty('name', 'net-crossing')
+  const ship = nodes[0]!.parent!
+  const ropes = world.object.getObjectsByProperty('name', 'net-main-rope') as THREE.Mesh[]
+  const auxiliary = world.object.getObjectByName('net-auxiliary-ropes') as THREE.InstancedMesh
+  auxiliary.geometry.computeBoundingBox()
+  for (const fin of fins) fin.geometry.computeBoundingBox()
+  const matrix = new THREE.Matrix4()
+  const bounds = new THREE.Box3()
+  let maxHookGap = 0
+  let firstContactHeight: number | undefined
+  while (sim.state.t < 900 && !sim.stopReason) {
+    sim.step()
+    const { state, derived, actuator } = sim
+    const net = sim.netCatchMechanism!
+    if (derived.altitude > 80 || (state.phase !== 'LANDING_BURN' && state.phase !== 'CATCH')) continue
+    rocket.update(state, derived, actuator, 0, net)
+    world.updateNetCatch(net)
+    rocket.object.updateMatrixWorld(true)
+    ship.updateWorldMatrix(true, true)
+    const ropeBoxes = ropes.map(rope => new THREE.Box3().setFromBufferAttribute(rope.geometry.getAttribute('position') as THREE.BufferAttribute)
+      .applyMatrix4(rope.matrixWorld))
+    if (net.cinchRatio > 0.02) {
+      for (let i = 0; i < auxiliary.count; i++) {
+        auxiliary.getMatrixAt(i, matrix)
+        ropeBoxes.push(auxiliary.geometry.boundingBox!.clone().applyMatrix4(matrix.premultiply(auxiliary.matrixWorld)))
+      }
+    }
+    for (const fin of fins) {
+      bounds.copy(fin.geometry.boundingBox!).applyMatrix4(fin.matrixWorld)
+      expect(ropeBoxes.some(rope => rope.intersectsBox(bounds))).toBe(false)
+    }
+    if (net.hookEngaged) {
+      firstContactHeight ??= rocket.getBasePosition().y - world.targetSurfaceY
+      const nodePositions = nodes.map(node => node.getWorldPosition(new THREE.Vector3()))
+      for (const hook of hooks) {
+        const position = hook.getWorldPosition(new THREE.Vector3())
+        maxHookGap = Math.max(maxHookGap, Math.min(...nodePositions.map(node => node.distanceTo(position))))
+      }
+    }
+  }
+  expect(sim.outcome?.verdict).toBe('CAUGHT')
+  expect(firstContactHeight).toBeCloseTo(26.8, 3)
+  expect(maxHookGap).toBeLessThan(NET_GANTRY.mainRopeRadius / 2)
+  expect(sim.netCatchMechanism?.hookDrop).toBe(12.8)
+  expect(rocket.getBasePosition().y - world.targetSurfaceY).toBeCloseTo(14, 6)
+  expect(nodes[0]!.getWorldPosition(new THREE.Vector3()).y - world.targetSurfaceY).toBeCloseTo(43.2, 6)
+  rocket.dispose()
+  world.dispose()
+}, 60_000)

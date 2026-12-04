@@ -5,13 +5,13 @@ import { addFloodlight, nightLampMaterial } from './siteLighting'
 import { latticeTowerGeometry, mergeAll, pipeGeometry } from './structureGeometry'
 import { canvasColorMap, hash2 } from './textures'
 
-const { deckWidth, hullWidth, deckLength, freeboard, gantryHeight, innerSpan, pillarSize, netPlaneHeight } = NET_GANTRY
+const { deckWidth, hullWidth, deckLength, freeboard, gantryHeight, innerSpan, pillarSize, netPlaneHeight, mainRopeRadius } = NET_GANTRY
 const INNER = innerSpan / 2
 const COLUMN = INNER + pillarSize / 2
 const OUTER = INNER + pillarSize
 const GUIDE = INNER - 0.35
+const CARRIAGE_LIMIT = GUIDE - 2
 const CORNERS = [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const
-const ROPE_RADIUS = 0.20
 const ROPE_SIDES = 12
 const UP = new THREE.Vector3(0, 1, 0)
 const FONT = '"PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif'
@@ -74,7 +74,7 @@ class MainRope {
         const n = this.normal.copy(this.across).multiplyScalar(side.x).addScaledVector(this.normalUp, side.y)
         const index = ring * ROPE_SIDES + i
         this.normals.setXYZ(index, n.x, n.y, n.z)
-        this.positions.setXYZ(index, p.x + n.x * ROPE_RADIUS, p.y + n.y * ROPE_RADIUS, p.z + n.z * ROPE_RADIUS)
+        this.positions.setXYZ(index, p.x + n.x * mainRopeRadius, p.y + n.y * mainRopeRadius, p.z + n.z * mainRopeRadius)
       }
     }
     this.positions.needsUpdate = true
@@ -354,7 +354,9 @@ export class Linghangzhe {
     add(new THREE.SphereGeometry(0.3, 12, 8), starboard, 'linghangzhe-starboard-light').position.set(16.6, 4.2, 43)
 
     // 巨型龙门架（高 70 m，内净空 46 m × 46 m，外廓 56.8 m × 56.8 m，底部外延底座纵跨 68 m）
-    const column = latticeTowerGeometry({ width: pillarSize, depth: pillarSize, height: gantryHeight,
+    // 四角立柱止于顶部环梁底面（gantryHeight - pillarSize），避免与环梁在四角共面导致 Z-fighting 闪烁。
+    const columnHeight = gantryHeight - pillarSize
+    const column = latticeTowerGeometry({ width: pillarSize, depth: pillarSize, height: columnHeight + 0.17,
       bayHeight: 6.4, columnSize: 0.68, braceSize: 0.33, platformEvery: 2, platformThickness: 0.22 })
     const ring: THREE.BufferGeometry[] = []
     const topWalkways: THREE.BufferGeometry[] = []
@@ -366,26 +368,28 @@ export class Linghangzhe {
     const armorPanels: THREE.BufferGeometry[] = []
     const lowerFrame: THREE.BufferGeometry[] = []
 
-    const ringH = pillarSize
-    const ringY = gantryHeight - ringH * 0.5
+    const walkwayH = 0.24
+    const ringH = pillarSize - walkwayH
+    const ringY = columnHeight + ringH * 0.5
+    const walkwayY = gantryHeight - walkwayH * 0.5
     for (const s of [-1, 1]) {
-      // 厚重回字形顶部主环梁 + 顶部宽阔浅灰检修走道面
+      // 厚重回字形顶部主环梁（顶面止于 gantryHeight - walkwayH）+ 独立贴合于其上的浅灰检修走道面（消除顶面共面闪烁）
       ring.push(box(2 * OUTER, ringH, pillarSize, 0, ringY, s * COLUMN))
       ring.push(box(pillarSize, ringH, innerSpan, s * COLUMN, ringY, 0))
-      topWalkways.push(box(2 * OUTER - 0.3, 0.18, pillarSize - 0.3, 0, gantryHeight - 0.09, s * COLUMN))
-      topWalkways.push(box(pillarSize - 0.3, 0.18, innerSpan, s * COLUMN, gantryHeight - 0.09, 0))
-      // 四边水平滑车轨道梁（装在可随缓冲同步升降的 railFrame 上，8 个滑车始终卡在轨道内不脱轨）
-      railBeams.push(box(innerSpan + 0.8, 0.72, 0.58, 0, 0, s * (INNER + 0.18)))
-      railBeams.push(box(0.58, 0.72, innerSpan + 0.8, s * (INNER + 0.18), 0, 0))
+      topWalkways.push(box(2 * OUTER - 0.3, walkwayH, pillarSize - 0.3, 0, walkwayY, s * COLUMN))
+      topWalkways.push(box(pillarSize - 0.3, walkwayH, innerSpan + 0.28, s * COLUMN, walkwayY, 0))
+      // 四边水平滑车轨道梁（装在可随缓冲同步升降的 railFrame 上，南北与东西梁端点错开避免角部共面闪烁）
+      railBeams.push(box(innerSpan + 0.94, 0.72, 0.58, 0, 0, s * (INNER + 0.18)))
+      railBeams.push(box(0.58, 0.72, innerSpan - 0.22, s * (INNER + 0.18), 0, 0))
       // 顶部环梁外护板
       for (const x of [-21, -14, -7, 0, 7, 14, 21]) {
         armorPanels.push(box(6.4, ringH - 0.8, 0.22, x, ringY, s * (OUTER + 0.08)))
         armorPanels.push(box(0.22, ringH - 0.8, 6.4, s * (OUTER + 0.08), ringY, x))
       }
-      // 实拍侧视图特征：底部 0 ~ 8.8 m 高的重型下层钢构围框，环绕防热甲板四边
-      lowerFrame.push(box(2 * OUTER, 1.35, 3.6, 0, 8.2, s * COLUMN))
+      // 实拍侧视图特征：底部 0 ~ 8.8 m 高的重型下层钢构围框，跨接在四角立柱之间避免四角共面闪烁
+      lowerFrame.push(box(innerSpan, 1.35, 3.6, 0, 8.2, s * COLUMN))
       lowerFrame.push(box(3.6, 1.35, innerSpan, s * COLUMN, 8.2, 0))
-      lowerFrame.push(box(2 * OUTER, 1.1, 3.6, 0, 1.2, s * COLUMN))
+      lowerFrame.push(box(innerSpan, 1.1, 3.6, 0, 1.2, s * COLUMN))
       lowerFrame.push(box(3.6, 1.1, innerSpan, s * COLUMN, 1.2, 0))
       for (let k = -21; k <= 21; k += 7) {
         lowerFrame.push(box(0.7, 7.6, 0.9, k, 4.6, s * (INNER + 1.0)))
@@ -456,19 +460,15 @@ export class Linghangzhe {
     }
 
     // 4 个井字交点金属节点 + 4 套角柱缓冲活塞
-    const nodeHardware = mergeAll([
-      box(0.82, 0.32, 0.66, 0, 0, 0),
-      ...[-1, 1].flatMap(sign => [
-        new THREE.TorusGeometry(0.24, 0.068, 8, 16).rotateY(Math.PI / 2).translate(sign * 0.38, 0, 0),
-        new THREE.TorusGeometry(0.24, 0.068, 8, 16).translate(0, 0, sign * 0.38),
-      ]),
-    ])
+    const nodeHardware = new THREE.CylinderGeometry(0.28, 0.28, 0.32, 16)
     const pin = new THREE.CylinderGeometry(0.22, 0.22, 1, 16)
     for (const [sx, sz] of CORNERS) {
       const piston = add(pin, chrome, 'net-carriage-piston')
       piston.position.set(sx * (GUIDE + 1.6), 0, sz * (GUIDE + 1.25))
       add(new THREE.CylinderGeometry(0.38, 0.38, 4.4, 16), black, 'net-carriage-cylinder')
         .position.set(piston.position.x, 44.0, piston.position.z)
+      add(box(1.68, 0.65, 1.05, sx * (INNER + 0.55), -0.525, sz * (INNER + 0.58)),
+        armor, 'net-carriage-piston-shoe', this.railFrame)
       this.pistons.push(piston)
       this.nodes.push(add(nodeHardware, chrome, 'net-crossing'))
     }
@@ -513,7 +513,7 @@ export class Linghangzhe {
     const centerWeight = THREE.MathUtils.smoothstep(cinchRatio, 0, 0.35)
     const centerX = (mechanism?.netCenterOffset.x ?? 0) * centerWeight
     const centerZ = -(mechanism?.netCenterOffset.y ?? 0) * centerWeight
-    const hookY = netPlaneHeight - (mechanism?.hookDrop ?? 0)
+    const hookY = mechanism?.netHeight ?? netPlaneHeight
     const carriageY = netPlaneHeight - (mechanism?.carriageDrop ?? 0)
 
     const xWest = THREE.MathUtils.clamp(centerX - halfOpening, -GUIDE, GUIDE)
@@ -551,16 +551,15 @@ export class Linghangzhe {
       }
     }
 
-    // 8 个边梁滑车与整圈水平轨道框同步随缓冲行程下沉，保证滑车始终紧扣轨道
+    // 滑车在角部限位前停住，避免空网时两条垂直轨道的滑车在角上相撞。
     this.railFrame.position.y = carriageY
-    this.carriages[0]!.position.set(xWest, carriageY, -GUIDE)
-    this.carriages[1]!.position.set(xEast, carriageY, -GUIDE)
-    this.carriages[2]!.position.set(xWest, carriageY, GUIDE)
-    this.carriages[3]!.position.set(xEast, carriageY, GUIDE)
-    this.carriages[4]!.position.set(-GUIDE, carriageY, zNorth)
-    this.carriages[5]!.position.set(-GUIDE, carriageY, zSouth)
-    this.carriages[6]!.position.set(GUIDE, carriageY, zNorth)
-    this.carriages[7]!.position.set(GUIDE, carriageY, zSouth)
+    for (let i = 0; i < this.carriages.length; i++) {
+      const alongX = i < 4
+      const crossing = nodeCoords[alongX ? i : (i % 2) * 2]!
+      const slide = THREE.MathUtils.clamp(crossing[alongX ? 0 : 1], -CARRIAGE_LIMIT, CARRIAGE_LIMIT)
+      const edge = i % 4 < 2 ? -GUIDE : GUIDE
+      this.carriages[i]!.position.set(alongX ? slide : edge, carriageY, alongX ? edge : slide)
+    }
 
     // 4 根主拦阻索：2 根南北向 + 2 根东西向，平行从四边向中央收紧成标准“井”字
     this.ropes[0]!.update(this.carriages[0]!.position, this.nodes[0]!.position, this.nodes[2]!.position, this.carriages[2]!.position)

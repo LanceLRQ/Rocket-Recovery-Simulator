@@ -358,7 +358,7 @@ export function deriveState(
     roll,
     enuPosition,
     enuVelocity,
-    ...(config.vehicle === 'STARSHIP' ? { targetEnuFrame: {
+    ...(config.vehicle === 'STARSHIP' || config.vehicle === 'CZ10B' ? { targetEnuFrame: {
       nose: eciVectorToEnu(xAxisEci, targetSite, state.t),
       belly: eciVectorToEnu(bodyZEci, targetSite, state.t),
       up: eciVectorToEnu(up, targetSite, state.t),

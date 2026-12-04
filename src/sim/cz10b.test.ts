@@ -39,10 +39,8 @@ describe('长征十号乙网系回收', () => {
     const config = missionConfig('CZ10B_NET_CATCH')
     const solution = solveDroneShipSite({ ...config, windEnabled: false, windSpeed: 0 }, { tolerance: 0.45 })
     expect(solution.converged).toBe(true)
-    expect(solution.iterations).toBeGreaterThan(0)
     expect(solution.residual).toBeLessThan(0.45)
-    expect(solution.site.latitude).toBeCloseTo(LINGHANGZHE_SOLVED.latitude, 6)
-    expect(solution.site.longitude).toBeCloseTo(LINGHANGZHE_SOLVED.longitude, 6)
+    expect(solution.site).toMatchObject({ latitude: LINGHANGZHE_SOLVED.latitude, longitude: LINGHANGZHE_SOLVED.longitude })
   }, 60_000)
 
   it.each([0, 5])('闭环仿真在 %i m/s 风速下完成软捕获', windSpeed => {
@@ -50,6 +48,7 @@ describe('长征十号乙网系回收', () => {
     expect(missionOf(config)).toBe('CZ10B_NET_CATCH')
     const target = targetSiteFor(config)
     const sim = createSimulation({ ...config, windEnabled: windSpeed > 0, windSpeed })
+    const hookHeight = vehicleSpec(config.vehicle).hooks!.height
     const landingEngines = new Set<number>()
     const entryEngines = new Set<number>()
     const netStages: NetCatchMechanismState['stage'][] = []
@@ -59,11 +58,13 @@ describe('长征十号乙网系回收', () => {
     let maxOffsetBelow250m = 0
     let maxLowAltitudeClimb = 0
     let cinchBeforeAlignment = 0
+    let fullDeploymentHeight: number | undefined
     let hookRatioAtCatch = 0
     let pivotAtCatch: ReturnType<typeof V.create> | undefined
     for (let step = 0; step < 900 / TIMING.physicsDt && !sim.stopReason; step++) {
       sim.step()
       const count = sim.actuator.enginesFiring
+      if (sim.actuator.hookDeployRatio === 1) fullDeploymentHeight ??= sim.derived.altitude - (target.surfaceElevation ?? 0)
       if (sim.state.phase === 'LANDING_BURN') {
         const { x, y } = sim.derived.enuPosition
         const offset = Math.hypot(x, y)
@@ -87,7 +88,7 @@ describe('长征十号乙网系回收', () => {
       if (net?.hookEngaged) {
         const axisEci = Q.rotate(sim.state.q, { x: 1, y: 0, z: 0 })
         const axisEnu = eciVectorToEnu(axisEci, target, sim.state.t)
-        const pivot = V.add(sim.derived.enuPosition, V.scale(axisEnu, 35.5))
+        const pivot = V.add(sim.derived.enuPosition, V.scale(axisEnu, hookHeight))
         expect(pivot.z).toBeCloseTo(net.netHeight, 5)
         if (pivotAtCatch) {
           expect(pivot.x).toBeCloseTo(pivotAtCatch.x, 5)
@@ -111,6 +112,7 @@ describe('长征十号乙网系回收', () => {
       verdict: outcome?.verdict, missM: outcome?.targetMiss, descentMps: -(outcome?.verticalSpeed ?? NaN),
       lateralMps: outcome?.horizontalSpeed, tiltDeg: (outcome?.tiltAngle ?? NaN) / DEG,
       remainingKg: outcome?.propellantRemaining, deckClearanceM: deckClearance, durationS: sim.state.t,
+      maxLowAltitudeClimbMps: maxLowAltitudeClimb, events: events.map(({ phase, t }) => [phase, Number(t.toFixed(3))]),
     })
     const offsetLimit = windSpeed === 0 ? 15 : 35
     expect(downrangeKm).toBeGreaterThanOrEqual(350)
@@ -125,6 +127,7 @@ describe('长征十号乙网系回收', () => {
     expect(maxLowAltitudeClimb).toBe(0)
     expect(netStages).toEqual(['STANDBY', 'TRACKING', 'CINCHING', 'TENSIONED', 'DAMPING', 'SUSPENDED'])
     expect(cinchBeforeAlignment).toBe(0)
+    expect(fullDeploymentHeight).toBeGreaterThan(NET_GANTRY.gantryHeight)
     expect(events.map(event => event.phase)).toEqual([
       'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'MECO', 'SEPARATION', 'FLIP',
       'COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH',
@@ -140,7 +143,7 @@ describe('长征十号乙网系回收', () => {
     expect(sim.actuator.enginesFiring).toBe(0)
     expect(sim.netCatchMechanism?.stage).toBe('SUSPENDED')
     expect(sim.netCatchMechanism?.settleElapsed).toBe(NET_GANTRY.settleDurationS)
-    expect(sim.netCatchMechanism?.hookDrop).toBe(6.5)
+    expect(sim.netCatchMechanism?.hookDrop).toBe(12.8)
     expect(V.length(sim.derived.enuVelocity)).toBeLessThan(1e-6)
     expect(hookRatioAtCatch).toBeCloseTo(1)
     expect(outcome?.verdict).toBe('CAUGHT')
@@ -150,6 +153,6 @@ describe('长征十号乙网系回收', () => {
     expect(outcome!.horizontalSpeed).toBeLessThan(0.8)
     expect(outcome!.tiltAngle).toBeLessThan(2.5 * DEG)
     expect(outcome!.propellantRemaining).toBeGreaterThan(5000)
-    expect(deckClearance).toBeCloseTo(14, 1)
+    expect(deckClearance).toBeCloseTo(14, 5)
   }, 60_000)
 })

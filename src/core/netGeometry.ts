@@ -9,11 +9,12 @@ export const NET_GANTRY = {
   pillarSize: 5.4,
   netPlaneHeight: 56,
   openBoxSize: 44.6,
-  cinchedBoxSize: 5.6,
+  cinchedBoxSize: 10.6,
+  mainRopeRadius: 0.20,
   maxTrackingOffset: 4.5,
   cinchTimeS: 2.4,
-  settleDurationS: 7.8,
-  staticSagM: 6.5,
+  settleDurationS: 8.5,
+  staticSagM: 12.8,
 } as const
 
 export function netBoxSizeFor(cinchRatio: number): number {

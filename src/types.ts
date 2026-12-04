@@ -223,7 +223,7 @@ export interface DerivedState {
   enuPosition: Vec3
   /** 相对目标着陆点的 ENU 速度 (m/s)，分量语义同 enuPosition。 */
   enuVelocity: Vec3
-  /** 飞船真实姿态的目标站点 ENU 表示；演示数据与其他箭型省略。 */
+  /** 飞船与长征十号乙真实姿态的目标站点 ENU 表示；演示数据可省略。 */
   targetEnuFrame?: { nose: Vec3; belly: Vec3; up: Vec3 }
   /**
    * 质心距箭底的距离 (m)。
@@ -501,7 +501,7 @@ export type NetCatchStage = 'STANDBY' | 'TRACKING' | 'CINCHING' | 'TENSIONED' | 
 export interface NetCatchMechanismState {
   /** 网系收紧与悬吊阶段。 */
   stage: NetCatchStage
-  /** 钢索收紧比例 [0, 1]，对应 18 m 至 5.6 m 正方形开口。 */
+  /** 钢索收紧比例 [0, 1]，开口边长见 NET_GANTRY。 */
   cinchRatio: number
   /** 井字框中心相对甲板中心的水平 ENU 偏移 (m)。 */
   netCenterOffset: { x: number; y: number }

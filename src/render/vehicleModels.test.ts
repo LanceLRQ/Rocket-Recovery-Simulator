@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import type { ActuatorState, DerivedState, NetCatchMechanismState, Phase, VehicleState } from '@/types'
 import { TOWER } from '@/core/constants'
+import { NET_GANTRY } from '@/core/netGeometry'
 import { BOOSTER_CATCH_PIN_HEIGHT, BOOSTER_LENGTH, BOOSTER_RADIUS, SuperHeavyModel } from './superHeavy'
 import { SHIP_CATCH_PIN_HEIGHT, SHIP_LENGTH, SHIP_RADIUS, StarshipModel, shipHeatingLevel, shipRadiusAt } from './starship'
 import { RocketModel } from './rocket'
@@ -470,16 +471,41 @@ it('长征十号乙使用首飞构型，喷口索引与捕获机构分别跟随�
   expect(mounts[0]!.getWorldPosition(new THREE.Vector3()).toArray()).toEqual([0, 0, 0])
   expect(model.plumeProfile.propellant).toBe('KEROSENE')
   expect(model.plumeProfile.firingIndices(3)).toEqual([0, 1, 4])
+  const firstHook = model.object.getObjectByName('cz10b-capture-hook')!
+  model.object.updateMatrixWorld(true)
+  expect(new THREE.Box3().setFromObject(firstHook, true).max.y).toBeCloseTo(35, 1)
   const { state, derived, actuator } = sample('LANDING_BURN', 10)
   model.update(state, derived, { ...actuator, gimbalPitch: 0.08, gridfinDeployRatio: 1, hookDeployRatio: 1 }, 1)
+  model.object.updateMatrixWorld(true)
   expect(mounts.flatMap((mount, i) => mount.parent!.rotation.x !== 0 ? [i] : [])).toEqual([0, 1, 4])
   const hooks = model.object.getObjectsByProperty('name', 'cz10b-hook-contact')
   expect(hooks).toHaveLength(4)
   for (const hook of hooks) {
     const p = hook.getWorldPosition(new THREE.Vector3())
-    expect(Math.hypot(p.x, p.z)).toBeCloseTo(3.6)
-    expect(p.y).toBeCloseTo(35.5)
+    expect(Math.hypot(p.x, p.z)).toBeCloseTo(7.5, 10)
+    expect(p.y).toBeCloseTo(29.2, 10)
+    expect(Math.abs(p.x)).toBeCloseTo(Math.abs(p.z), 10)
   }
+  const hinges = model.object.getObjectsByProperty('name', 'cz10b-capture-hook')
+  expect(hinges).toHaveLength(4)
+  expect(hinges.every(hinge => hinge.rotation.z === -Math.PI / 2)).toBe(true)
+  const fins = model.object.getObjectsByProperty('name', 'cz10b-grid-fin')
+  expect(fins).toHaveLength(4)
+  const bounds = new THREE.Box3().setFromObject(fins[0]!, true)
+  expect(bounds.max.x).toBeCloseTo(4.41, 6)
+  const halfClearance = NET_GANTRY.cinchedBoxSize / 2 - NET_GANTRY.mainRopeRadius
+  expect(halfClearance).toBeCloseTo(5.1, 10)
+  expect(bounds.max.x + 0.57).toBeLessThan(halfClearance)
+  expect(fins[0]!.parent!.parent!.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(33.9, 10)
+  expect(bounds.min.y).toBeGreaterThan(29.2)
+  const jaw = firstHook.getObjectByName('cz10b-hook-jaw') as THREE.Mesh
+  const jawPosition = jaw.geometry.getAttribute('position')
+  let noseRadius = 0
+  for (let i = 0; i < jawPosition.count; i++) {
+    const vertex = new THREE.Vector3().fromBufferAttribute(jawPosition, i).applyMatrix4(jaw.matrixWorld)
+    noseRadius = Math.max(noseRadius, Math.hypot(vertex.x, vertex.z))
+  }
+  expect(noseRadius).toBeCloseTo(8.15, 1)
   model.dispose()
 })
 
@@ -518,7 +544,9 @@ it('长征十号乙动态记录烟熏并随仿真快照锁爪，重跑重新堆�
   }
   model.update({ ...shot.state, phase: 'CATCH', t: 28 }, shot.derived, actuator, 1, locked)
   const jaws = model.object.getObjectsByProperty('name', 'cz10b-hook-claw')
-  expect(jaws.map(jaw => jaw.rotation.z)).toEqual([0.16, 0.16, 0.16, 0.16])
+  expect(jaws.map(jaw => jaw.rotation.z)).toEqual([0.04, 0.04, 0.04, 0.04])
+  const contacts = model.object.getObjectsByProperty('name', 'cz10b-hook-contact')
+  expect(contacts.every(contact => Math.abs(contact.getWorldPosition(new THREE.Vector3()).y - 29.2) < 1e-10)).toBe(true)
   model.reset()
   expect(shader.uniforms.uCZ10BSoot!.value).toBe(0)
   expect(upper.position.y).toBeCloseTo(39)

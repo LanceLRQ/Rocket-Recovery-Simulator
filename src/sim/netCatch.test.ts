@@ -6,7 +6,7 @@ import { createNetCatchState, takePendingNetVerdict, updateNetCatch, type NetCat
 
 const sample: NetCatchSample = {
   height: 100, position: { x: 0, y: 0 }, velocity: { x: 0.2, y: -0.1, z: -1.4 },
-  axis: { x: Math.sin(DEG), y: 0, z: Math.cos(DEG) },
+  axis: { x: 0, y: 0, z: 1 }, belly: { x: 0, y: 1, z: 0 },
   hookDeployRatio: 1, propellantRemaining: 15_000,
 }
 
@@ -42,7 +42,7 @@ describe('领航者网捕', () => {
     expect(state.mechanism.cinchRatio).toBeCloseTo(0.5)
     updateNetCatch(state, { ...sample, height: 5 }, CZ10B_SPEC, 1.2)
     expect(state.mechanism.stage).toBe('TENSIONED')
-    expect(netBoxSizeFor(state.mechanism.cinchRatio)).toBeCloseTo(5.6)
+    expect(netBoxSizeFor(state.mechanism.cinchRatio)).toBeCloseTo(10.6)
   })
 
   it.each([
@@ -68,17 +68,18 @@ describe('领航者网捕', () => {
       updateNetCatch(state, sample, CZ10B_SPEC, 0.005)
       const net = state.mechanism
       expect(Math.abs(net.hookDrop - before)).toBeLessThan(0.03)
-      expect(net.carriageDrop).toBeCloseTo(0.72 * net.hookDrop, 8)
+      expect(net.carriageDrop).toBeCloseTo(0.55 * net.hookDrop, 8)
+      expect(NET_GANTRY.netPlaneHeight - net.carriageDrop - 0.85).toBeGreaterThan(45.6)
       expect(net.netHeight).toBeCloseTo(56 - net.hookDrop, 8)
       peakDrop = Math.max(peakDrop, net.hookDrop)
       peakTension = Math.max(peakTension, net.tensionRatio)
     }
     const net = state.mechanism
-    expect(peakDrop).toBeGreaterThan(6.7)
-    expect(peakDrop).toBeLessThan(7.3)
+    expect(peakDrop).toBeGreaterThan(13)
+    expect(peakDrop).toBeLessThan(13.6)
     expect(net.hookDrop).toBeLessThan(peakDrop)
-    expect(net.hookDrop).toBe(6.5)
-    expect(net.netHeight - 35.5).toBe(14)
+    expect(net.hookDrop).toBe(12.8)
+    expect(net.netHeight - CZ10B_SPEC.hooks!.height).toBeCloseTo(14, 10)
     expect([state.dropSpeed, state.pitchSpeed, state.rollSpeed]).toEqual([0, 0, 0])
     expect(peakTension).toBeGreaterThan(1)
     expect(net.tensionRatio).toBeCloseTo(1, 1)
@@ -89,8 +90,9 @@ describe('领航者网捕', () => {
 
   it.each([
     ['收紧不足', false, {}],
-    ['偏出钢索', true, { position: { x: 4, y: 0 } }],
-    ['挂钩未展开', true, { hookDeployRatio: 0.79 }],
+    ['偏出钢索', true, { position: { x: 0.35, y: 0 } }],
+    ['钩头方位没有对准交点', true, { belly: { x: 0.5, y: Math.sqrt(0.75), z: 0 } }],
+    ['挂钩尚未完全放平', true, { hookDeployRatio: 0.95 }],
     ['耗尽推进剂', true, { propellantRemaining: 0 }],
   ] as const)('%s 时脱网且判决只发布一次', (_label, cinched, patch) => {
     const state = cinched ? approach() : createNetCatchState()
@@ -102,14 +104,13 @@ describe('领航者网捕', () => {
     expect(takePendingNetVerdict(state)).toBeNull()
   })
 
-  it('收紧超过 85% 时可锁扣，并继续收紧至满行程', () => {
+  it('绳索交点尚未移到钩头时不会提前下拉', () => {
     const state = createNetCatchState()
     updateNetCatch(state, { ...sample, height: 2 }, CZ10B_SPEC, 2.1)
     updateNetCatch(state, { ...sample, height: 0 }, CZ10B_SPEC, 0.005)
-    expect(takePendingNetVerdict(state)).toBe('CAUGHT')
+    expect(takePendingNetVerdict(state)).toBe('MISSED_ARMS')
     expect(state.mechanism.cinchRatio).toBeCloseTo(2.105 / 2.4)
-    updateNetCatch(state, sample, CZ10B_SPEC, 0.4)
-    expect(state.mechanism.cinchRatio).toBe(1)
+    expect(state.mechanism).toMatchObject({ hookEngaged: false, hookDrop: 0 })
   })
 
   it('允许硬捕获窗口内的接触', () => {

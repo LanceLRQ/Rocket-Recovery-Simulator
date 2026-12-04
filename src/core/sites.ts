@@ -31,12 +31,8 @@ export const LINGHANGZHE_SEED: Site = {
   elevation: 0, surfaceElevation: 0, biome: 'coastal', padShape: 'ship', padHalfSize: 25,
 }
 
-/** 标称无风弹道解算，第二次试飞在捕获面锁扣，偏差 0.410 m。 */
-export const LINGHANGZHE_SOLVED: Site = {
-  ...LINGHANGZHE_SEED,
-  latitude: 16.69080130590886,
-  longitude: 113.68540440458271,
-}
+/** 标称无风试飞在种子船位完成软捕获，残差 0.166 m。 */
+export const LINGHANGZHE_SOLVED: Site = LINGHANGZHE_SEED
 
 export const MISSION_PROFILES: Readonly<Record<MissionId, Pick<SimConfig, 'vehicle' | 'recoveryMode' | 'launchSite' | 'targetSite'>>> = {
   F9_RTLS: { vehicle: 'FALCON9', recoveryMode: 'RTLS' },

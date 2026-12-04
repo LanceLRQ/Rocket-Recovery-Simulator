@@ -1233,7 +1233,11 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     const r = surfaceHeight === 0 ? derived.enuPosition : { ...derived.enuPosition, z: derived.enuPosition.z - surfaceHeight }
     const v = derived.enuVelocity
     const altitude = Math.max(0, derived.terminalHeight)
-    const thrustCone = singleEngineFlare ? Math.min(20, 3 + altitude / 2) * DEG : THRUST_CONE_HALF_ANGLE
+    // 网捕在三机交接高度前收窄推力锥，给姿态回路留出扶正时间。
+    const flareConeDeg = Math.min(20, 3 + altitude / 2)
+    const thrustCone = singleEngineFlare
+      ? (netMission ? Math.min(flareConeDeg, 14 + Math.max(0, altitude - 230) * 0.05) : flareConeDeg) * DEG
+      : THRUST_CONE_HALF_ANGLE
     const altitudeMsl = altitude + surfaceElevation
     const speed = V.length(v)
     const vertical = verticalKinematics(derived)
@@ -1490,6 +1494,15 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       const bodyAxis = Q.rotate(state.q, V.create(1, 0, 0))
       const thrustDirEci = ctx.frames.enuVectorToEci(thrustDirEnu, ctx.targetSite, state.t)
       qCmd = Q.multiply(Q.fromVectors(bodyAxis, thrustDirEci), state.q)
+      if (netMission && altitude < 160) {
+        // 在拉网收紧前将四组钩对准井字四角，只绕推力轴转到最近的等效方位。
+        const belly = Q.rotate(qCmd, V.create(0, 0, 1))
+        const north = ctx.frames.enuVectorToEci(V.create(0, 1, 0), ctx.targetSite, state.t)
+        const reference = V.normalize(V.rejectFrom(north, thrustDirEci))
+        const turn = Math.atan2(V.dot(thrustDirEci, V.cross(belly, reference)), V.dot(belly, reference))
+        const quarterTurn = Math.PI / 2
+        qCmd = Q.multiply(Q.fromAxisAngle(thrustDirEci, turn - Math.round(turn / quarterTurn) * quarterTurn), qCmd)
+      }
     } else {
       qCmd = attitudeFromEnuThrustDirection(thrustDirEnu, ctx.targetSite, state.t, ctx.frames)
     }

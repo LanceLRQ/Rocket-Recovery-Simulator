@@ -1,13 +1,13 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
-import { NET_GANTRY } from '@/core/netGeometry'
+import { NET_GANTRY, netBoxSizeFor } from '@/core/netGeometry'
 import type { NetCatchMechanismState } from '@/types'
 import { Linghangzhe } from './linghangzhe'
 
 const deckTop = 3
 const mechanism: NetCatchMechanismState = {
   stage: 'SUSPENDED', cinchRatio: 1, netCenterOffset: { x: 2, y: 3 },
-  netHeight: 49.5, hookDrop: 6.5, carriageDrop: 1.7, tensionRatio: 1,
+  netHeight: 43.2, hookDrop: 12.8, carriageDrop: 7.04, tensionRatio: 1,
   pendulumPitch: 0, pendulumRoll: 0, hookEngaged: true, settleElapsed: NET_GANTRY.settleDurationS,
 }
 
@@ -22,13 +22,19 @@ describe('领航者', () => {
     expect(size.y).toBeCloseTo(NET_GANTRY.freeboard)
     expect(bounds('linghangzhe-deck').max.y).toBeCloseTo(deckTop)
     expect(bounds('linghangzhe-heat-deck').max.y).toBeCloseTo(deckTop)
-    expect(bounds('linghangzhe-gantry-ring').max.y).toBe(deckTop + 70)
-    expect(bounds('linghangzhe-gantry-top-deck').max.y).toBeCloseTo(deckTop + 70)
+    const ringBounds = bounds('linghangzhe-gantry-ring')
+    const topDeckBounds = bounds('linghangzhe-gantry-top-deck')
+    expect(ringBounds.max.y).toBeCloseTo(deckTop + 70 - 0.24)
+    expect(topDeckBounds.min.y).toBeCloseTo(ringBounds.max.y)
+    expect(topDeckBounds.max.y).toBeCloseTo(deckTop + 70)
     expect(bounds('linghangzhe-lower-frame').getSize(new THREE.Vector3()).y).toBeGreaterThan(8)
     const columns = ship.object.getObjectsByProperty('name', 'linghangzhe-pillar')
     expect(columns).toHaveLength(4)
     const east = columns.find(column => column.position.x > 0)!
-    expect(new THREE.Box3().setFromObject(east, true).min.x).toBeCloseTo(23)
+    const eastBounds = new THREE.Box3().setFromObject(east, true)
+    expect(eastBounds.min.x).toBeCloseTo(23)
+    expect(eastBounds.max.y).toBeLessThanOrEqual(ringBounds.min.y)
+    expect(eastBounds.max.y).toBeGreaterThan(ringBounds.min.y - 0.05)
     ship.dispose()
   })
 
@@ -37,59 +43,72 @@ describe('领航者', () => {
     const nodes = ship.object.getObjectsByProperty('name', 'net-crossing')
     const carriages = ship.object.getObjectsByProperty('name', 'net-carriage')
     const ropes = ship.object.getObjectsByProperty('name', 'net-main-rope') as THREE.Mesh[]
+    const rail = ship.object.getObjectByName('linghangzhe-rail-frame')!
+    const pistons = ship.object.getObjectsByProperty('name', 'net-carriage-piston')
+    const shoes = ship.object.getObjectsByProperty('name', 'net-carriage-piston-shoe')
     const auxiliary = ship.object.getObjectByName('net-auxiliary-ropes') as THREE.InstancedMesh
     expect(nodes).toHaveLength(4)
     expect(carriages).toHaveLength(8)
     expect(ropes).toHaveLength(4)
+    expect(pistons).toHaveLength(4)
+    expect(shoes).toHaveLength(4)
     expect(auxiliary.count).toBe(8)
-    const positions = () => nodes.map(node => node.getWorldPosition(new THREE.Vector3()))
-    const opening = () => {
-      const points = positions()
-      const bounds = new THREE.Box3().setFromPoints(points)
-      return bounds.getSize(new THREE.Vector3())
-    }
-    ship.update({ ...mechanism, stage: 'TRACKING', cinchRatio: 0, hookDrop: 0, carriageDrop: 0 })
-    expect(opening().toArray()).toEqual([44.6, 0, 44.6])
-    expect(positions().every(node => node.y === deckTop + 56)).toBe(true)
     const ropeBuffers = ropes.map(rope => rope.geometry.getAttribute('position') as THREE.BufferAttribute)
-    const ropeBounds = () => ropeBuffers.map(buffer => new THREE.Box3().setFromBufferAttribute(buffer))
-    const ropeCenters = () => ropeBounds().map((box, i) => box.getCenter(new THREE.Vector3())[i < 2 ? 'x' : 'z'])
-    for (const [i, center] of ropeCenters().entries()) expect(center).toBeCloseTo(i % 2 === 0 ? -22.3 : 22.3)
-    const railCoordinates = () => carriages.map((carriage, i) => carriage.position[i < 4 ? 'z' : 'x'])
-    const rails = railCoordinates()
+    const terminals = [[0, 0, 2, 2], [1, 1, 3, 3], [4, 0, 1, 6], [5, 2, 3, 7]] as const
     const instance = new THREE.Matrix4()
-    for (let i = 0; i < auxiliary.count; i++) {
-      auxiliary.getMatrixAt(i, instance)
-      expect(instance.determinant()).toBe(0)
-    }
-    ship.update({ ...mechanism, stage: 'CINCHING', cinchRatio: 0.5, hookDrop: 0, carriageDrop: 0 })
-    expect(opening().x).toBeCloseTo(25.1)
-    expect(opening().z).toBeCloseTo(25.1)
-    expect(railCoordinates()).toEqual(rails)
+    const level = { ...mechanism, netHeight: 56, hookDrop: 0, carriageDrop: 0, hookEngaged: false }
+    for (const snapshot of [
+      { ...level, stage: 'TRACKING', cinchRatio: 0 },
+      { ...level, stage: 'CINCHING', cinchRatio: 0.5 },
+      { ...level, stage: 'TENSIONED' },
+      mechanism,
+    ] as const) {
+      ship.update(snapshot)
+      ship.object.updateMatrixWorld(true)
+      const bounds = new THREE.Box3().setFromPoints(nodes.map(node => node.position))
+      const { x, z } = bounds.getSize(new THREE.Vector3())
+      expect(x).toBeCloseTo(netBoxSizeFor(snapshot.cinchRatio), 8)
+      expect(z).toBeCloseTo(x, 8)
+      const center = bounds.getCenter(new THREE.Vector3())
+      expect(center.x).toBeCloseTo(snapshot.cinchRatio === 0 ? 0 : 2, 8)
+      expect(center.z).toBeCloseTo(snapshot.cinchRatio === 0 ? 0 : -3, 8)
+      expect(center.y).toBeCloseTo(snapshot.netHeight, 8)
 
-    ship.update(mechanism)
-    expect(opening().x).toBeCloseTo(5.6)
-    expect(opening().z).toBeCloseTo(5.6)
-    expect(positions().reduce((p, q) => p.addScaledVector(q, 0.25), new THREE.Vector3()).toArray())
-      .toEqual([2, deckTop + 49.5, -3])
-    expect(carriages.every(carriage => carriage.getWorldPosition(new THREE.Vector3()).y === deckTop + 56 - 1.7)).toBe(true)
-    expect(railCoordinates()).toEqual(rails)
-    for (const [i, box] of ropeBounds().entries()) {
-      expect(ropes[i]!.geometry.getAttribute('position')).toBe(ropeBuffers[i])
-      const transverse = i < 2 ? 'x' : 'z'
-      expect(box.getSize(new THREE.Vector3())[transverse]).toBeCloseTo(0.4)
-      expect(box.min.y).toBeCloseTo(49.5 - 0.20, 1)
-      expect(box.max.y).toBeCloseTo(54.3 + 0.20, 1)
+      const railY = 56 - snapshot.carriageDrop
+      expect(rail.position.y).toBeCloseTo(railY, 8)
+      const carriageBoxes = carriages.map(carriage => new THREE.Box3().setFromObject(carriage, true))
+      for (const [i, carriage] of carriages.entries()) {
+        expect(carriage.position.y).toBeCloseTo(railY, 8)
+        expect(Math.abs(carriage.position[i < 4 ? 'z' : 'x'])).toBeCloseTo(22.65, 8)
+        expect(carriageBoxes.slice(i + 1).some(box => box.intersectsBox(carriageBoxes[i]!))).toBe(false)
+      }
+      for (const [i, piston] of pistons.entries()) {
+        expect(piston.scale.y).toBeGreaterThan(0)
+        const top = piston.position.y + piston.scale.y / 2
+        expect(top).toBeCloseTo(railY - 0.85, 8)
+        expect(piston.position.y - piston.scale.y / 2).toBeCloseTo(45.6, 8)
+        expect(new THREE.Box3().setFromObject(shoes[i]!, true).min.y).toBeCloseTo(deckTop + top, 6)
+      }
+
+      for (const [i, [a, b, c, d]] of terminals.entries()) {
+        const buffer = ropeBuffers[i]!
+        expect(ropes[i]!.geometry.getAttribute('position')).toBe(buffer)
+        const ringSize = buffer.count / 4
+        for (const [ring, object] of [carriages[a]!, nodes[b]!, nodes[c]!, carriages[d]!].entries()) {
+          const point = new THREE.Vector3().fromBufferAttribute(buffer, ring * ringSize)
+          expect(point.distanceTo(object.position)).toBeCloseTo(NET_GANTRY.mainRopeRadius, 5)
+        }
+      }
+      for (let i = 0; i < auxiliary.count; i++) {
+        auxiliary.getMatrixAt(i, instance)
+        if (snapshot.cinchRatio === 0) expect(instance.determinant()).toBe(0)
+        else expect(instance.determinant()).toBeGreaterThan(0)
+      }
     }
-    const centers = ropeCenters()
-    expect(centers[1]! - centers[0]!).toBeCloseTo(5.6)
-    expect(centers[3]! - centers[2]!).toBeCloseTo(5.6)
-    for (let i = 0; i < auxiliary.count; i++) {
-      auxiliary.getMatrixAt(i, instance)
-      expect(instance.determinant()).toBeGreaterThan(0)
-    }
+    expect(rail.position.y).toBeCloseTo(48.96)
+    expect(rail.position.y - nodes[0]!.position.y).toBeCloseTo(5.76)
     ship.update(null)
-    expect(opening().toArray()).toEqual([44.6, 0, 44.6])
+    expect(nodes[0]!.position.toArray()).toEqual([-22.3, 56, -22.3])
     ship.dispose()
   })
 
