@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import type { ActuatorState, DerivedState, Phase, VehicleState } from '@/types'
 import { TOWER } from '@/core/constants'
 import { BOOSTER_CATCH_PIN_HEIGHT, BOOSTER_LENGTH, BOOSTER_RADIUS, SuperHeavyModel } from './superHeavy'
-import { SHIP_CATCH_PIN_HEIGHT, SHIP_LENGTH, SHIP_RADIUS, StarshipModel, shipHeatingLevel } from './starship'
+import { SHIP_CATCH_PIN_HEIGHT, SHIP_LENGTH, SHIP_RADIUS, StarshipModel, shipHeatingLevel, shipRadiusAt } from './starship'
 import { RocketModel } from './rocket'
 import { Zhuque3Model } from './zhuque3'
 import { firingEngineIndices } from './plume'
@@ -64,6 +64,149 @@ function boxOf(root: THREE.Object3D, name: string): THREE.Box3 {
   })
   return box
 }
+
+it.each([
+  ['猎鹰 9 号', RocketModel, ['engine-nozzle', 'octaweb-flanges']],
+  ['超重型助推器', SuperHeavyModel, ['booster-nozzle', 'booster-engine-shrouds', 'booster-chines', 'booster-stringers', 'hot-stage-ring']],
+  ['星舰上面级', StarshipModel, ['ship-sl-nozzle', 'ship-rvac-nozzle', 'ship-aft-flanges', 'ship-hinge-windward', 'ship-hinge-leeward', 'ship-raceway', 'ship-payload-door']],
+] as const)('%s 的外观细节网格都有有限的顶点、法线、UV 和包围盒', (_, Model, names) => {
+  const model = new Model()
+  for (const name of names) {
+    const meshes = model.object.getObjectsByProperty('name', name) as THREE.Mesh[]
+    expect(meshes.length, name).toBeGreaterThan(0)
+    for (const geometry of new Set(meshes.map(mesh => mesh.geometry))) {
+      for (const attr of Object.values(geometry.attributes)) expect(attr.array.every(Number.isFinite), name).toBe(true)
+    }
+    const { min, max } = boxOf(model.object, name)
+    expect([...min, ...max].every(Number.isFinite), name).toBe(true)
+  }
+  model.dispose()
+})
+
+it('超重外环 20 台喷管合批，护套与喷管均在箭体径向包络内', () => {
+  const model = new SuperHeavyModel()
+  const nozzles = model.object.getObjectsByProperty('name', 'booster-nozzle')
+  expect(nozzles).toHaveLength(14)
+  const batch = nozzles.find(o => o instanceof THREE.InstancedMesh)!
+  expect(batch.count).toBe(20)
+  const mounts = model.getEngineExhaustMounts()
+  const matrix = new THREE.Matrix4()
+  for (let i = 0; i < batch.count; i++) {
+    batch.getMatrixAt(i, matrix)
+    const center = new THREE.Vector3().setFromMatrixPosition(matrix)
+    const exit = mounts[i + 13]!
+    expect(center.distanceTo(exit.parent!.position)).toBeLessThan(1e-6)
+    expect(exit.position.y).toBe(-1.8)
+  }
+  const shrouds = model.object.getObjectByName('booster-engine-shrouds') as THREE.Mesh
+  const p = shrouds.geometry.getAttribute('position')
+  for (let i = 0; i < p.count; i++) {
+    if (Math.hypot(p.getX(i), p.getZ(i)) > BOOSTER_RADIUS + 1e-3) throw new Error('护套超出箭体半径')
+  }
+  const bounds = boxOf(model.object, shrouds.name)
+  expect(bounds.min.y).toBeGreaterThan(-1.8)
+  expect(bounds.min.y).toBeLessThan(0)
+  model.dispose()
+})
+
+it('热分离环的中央高度交替命中斜撑和三角排气窗', () => {
+  const model = new SuperHeavyModel()
+  model.object.updateMatrixWorld(true)
+  const ring = model.object.getObjectByName('hot-stage-ring')!
+  const ray = new THREE.Raycaster()
+  ray.far = 1.25
+  for (let i = 0; i < 24; i++) {
+    for (const [offset, hitsBrace] of [[0, false], [0.25, true], [0.5, false], [0.75, true]] as const) {
+      const angle = (i + offset) * Math.PI * 2 / 24
+      const x = Math.cos(angle)
+      const z = -Math.sin(angle)
+      ray.set(new THREE.Vector3(5 * x, BOOSTER_LENGTH - 1, 5 * z), new THREE.Vector3(-x, 0, -z))
+      expect(ray.intersectObject(ring, false).length > 0).toBe(hitsBrace)
+    }
+  }
+  model.dispose()
+})
+
+it('梅林和星舰发动机新增细节保持在原有喷口包络内，排气点与出口齐平', () => {
+  for (const model of [new RocketModel(), new StarshipModel()]) {
+    const mounts = model.getEngineExhaustMounts()
+    const falcon = model instanceof RocketModel
+    expect(mounts).toHaveLength(falcon ? 9 : 6)
+    for (const [i, exit] of mounts.entries()) {
+      const meshName = falcon ? 'engine-nozzle' : i < 3 ? 'ship-sl-nozzle' : 'ship-rvac-nozzle'
+      const radius = falcon ? 0.4 : i < 3 ? 0.6 : 1.15
+      const nozzle = exit.parent!.getObjectByName(meshName) as THREE.Mesh
+      const p = nozzle.geometry.getAttribute('position')
+      let maxRadius = 0
+      let minY = Infinity
+      for (let j = 0; j < p.count; j++) {
+        maxRadius = Math.max(maxRadius, Math.hypot(p.getX(j), p.getZ(j)))
+        minY = Math.min(minY, p.getY(j))
+      }
+      expect(maxRadius).toBeCloseTo(radius, 4)
+      expect(minY).toBeCloseTo(exit.position.y, 6)
+      if (!falcon) expect(exit.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(-0.3, 6)
+    }
+    model.dispose()
+  }
+})
+
+it('星舰四片襟翼在 0°～90° 扫掠中避开箭体和固定整流罩', () => {
+  const model = new StarshipModel()
+  const flaps = model.object.getObjectsByProperty('name', 'ship-flap') as THREE.Mesh[]
+  const covers = ['ship-hinge-windward', 'ship-hinge-leeward'].map(name => {
+    const mesh = model.object.getObjectByName(name) as THREE.Mesh
+    return mesh.geometry.getAttribute('position')
+  })
+  const points: THREE.Vector3[] = []
+  const point = new THREE.Vector3()
+  const angle = Math.PI / 2
+  model.body.setFlapAngles([angle, angle, angle, angle])
+  model.object.updateMatrixWorld(true)
+  for (const flap of flaps) {
+    const p = flap.geometry.getAttribute('position')
+    const side = Math.sign(flap.parent!.position.x)
+    flap.geometry.computeBoundingBox()
+    const { min, max } = flap.geometry.boundingBox!
+    const roots = [min.y, max.y].map(y => {
+      let x = Infinity
+      for (let i = 0; i < p.count; i++) if (Math.abs(p.getY(i) - y) < 1e-5) x = Math.min(x, side * p.getX(i))
+      return new THREE.Vector3(side * x, y, 0)
+    })
+    const root = flap.localToWorld(roots[0]!.clone())
+    const axis = roots[1]!.clone().sub(roots[0]!).normalize()
+    const outward = new THREE.Vector3(side * axis.y, -side * axis.x, 0)
+    let coverMax = -Infinity
+    let flapMin = Infinity
+    for (const p of covers) {
+      for (let i = 0; i < p.count; i++) {
+        if (Math.sign(p.getX(i)) !== side || Math.abs(p.getY(i) - flap.parent!.position.y) > (max.y - min.y) / 2 + 1) continue
+        coverMax = Math.max(coverMax, point.fromBufferAttribute(p, i).sub(root).dot(outward))
+      }
+    }
+    points.length = 0
+    for (let i = 0; i < p.count; i++) points.push(new THREE.Vector3().fromBufferAttribute(p, i))
+    for (let i = 0; i <= 40; i++) {
+      for (const z of [min.z, 0, max.z]) points.push(roots[0]!.clone().lerp(roots[1]!, i / 40).setZ(z))
+    }
+    let skinGap = Infinity
+    for (let i = 0; i <= 36; i++) {
+      const delta = i * angle / 36
+      model.body.setFlapAngles([delta, delta, delta, delta])
+      model.object.updateMatrixWorld(true)
+      for (const vertex of points) {
+        point.copy(vertex).applyMatrix4(flap.matrixWorld)
+        skinGap = Math.min(skinGap, Math.hypot(point.x, point.z) - shipRadiusAt(point.y))
+        flapMin = Math.min(flapMin, point.sub(root).dot(outward))
+      }
+    }
+    expect(skinGap).toBeGreaterThan(0.025)
+    expect(flapMin - coverMax).toBeGreaterThan(0.02)
+    model.body.setFlapAngles([angle, angle, angle, angle])
+    model.object.updateMatrixWorld(true)
+  }
+  model.dispose()
+})
 
 it.each([
   [RocketModel, 'grid-fin', 4, true],

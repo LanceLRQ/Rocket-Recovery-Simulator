@@ -13,6 +13,8 @@ import { attitudeToThreeQuaternion, enuToThreeVector3 } from './adapters'
 import { falcon9FairingMap, falcon9HullMap, falcon9LegShadowMap } from './falcon9Livery'
 import {
   bellNozzleGeometry,
+  detailedNozzleGeometry,
+  engineFlangesGeometry,
   falcon9FootpadGeometry,
   falcon9LegShellGeometry,
   fairingGeometry,
@@ -27,6 +29,7 @@ import { firingEngineIndices, perEngineIntensity } from './plume'
 import type { PlumeProfile, VehicleModel } from './vehicleModel'
 import {
   carbonWeaveTextures,
+  engineMetalMaterial,
   paintedMetalTextures,
   tileableNoiseTexture,
   type SurfaceTextures,
@@ -305,6 +308,7 @@ function buildMaterials() {
       side,
     })
 
+  const nozzle = engineMetalMaterial('merlin')
   const materials = {
     hull,
     raceway: carbon(THREE.FrontSide),
@@ -314,9 +318,8 @@ function buildMaterials() {
     tankDome: new THREE.MeshStandardMaterial({ color: 0xb9bcc0, metalness: 0.75, roughness: 0.35 }),
     heatShield: new THREE.MeshStandardMaterial({ color: 0x232322, roughness: 0.95, metalness: 0.05 }),
     engineBoot: new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.9 }),
-    // 梅林 1D：上段再生冷却管束（暗铜）+ 下段延伸段（经受高温后带蓝紫回火色的金属）
-    nozzleRegen: new THREE.MeshStandardMaterial({ color: 0x6b4630, metalness: 0.85, roughness: 0.42, side: THREE.DoubleSide }),
-    nozzleExtension: new THREE.MeshStandardMaterial({ color: 0x5c5f6a, metalness: 0.9, roughness: 0.33, side: THREE.DoubleSide }),
+    nozzle,
+    engineFlange: new THREE.MeshStandardMaterial({ color: 0x77736c, metalness: 0.75, roughness: 0.5 }),
     gridfin: new THREE.MeshStandardMaterial({ color: 0x565451, metalness: 0.85, roughness: 0.55 }),
     gridfinHousing: new THREE.MeshStandardMaterial({ color: 0x8c8c89, metalness: 0.5, roughness: 0.5 }),
     leg: carbon(THREE.DoubleSide),
@@ -345,6 +348,7 @@ function buildMaterials() {
     mvacExtension: new THREE.MeshStandardMaterial({ color: 0x45403a, metalness: 0.8, roughness: 0.38, side: THREE.DoubleSide }),
   }
   const textures = new Set([...[hullTex, stage2Tex, fairingTex, carbonTex].flatMap(texturesOf), hullMap, fairingMap, sootNoise, legShadow])
+  if (nozzle.map) textures.add(nozzle.map)
   return { materials, textures, sootUniforms }
 }
 
@@ -499,6 +503,9 @@ export class RocketModel implements VehicleModel {
     const shield = this.trackMesh(heatShieldGeometry(BODY_RADIUS, enginePositions, 0.3), this.materials.heatShield, 'heat-shield')
     shield.position.y = -STAGE1_HALF
     this.hull.add(shield)
+    const flanges = engineFlangesGeometry(enginePositions, enginePositions.map(() => 0.3), 0.085)
+    flanges.translate(0, -STAGE1_HALF, 0)
+    this.hull.add(this.trackMesh(flanges, this.materials.engineFlange, 'octaweb-flanges'))
     const boots = mergeAll(
       enginePositions.map(([x, z]) => {
         const boot = new THREE.CylinderGeometry(0.3, 0.2, 0.28, 20, 1, true)
@@ -508,11 +515,11 @@ export class RocketModel implements VehicleModel {
     )
     this.hull.add(this.trackMesh(boots, this.materials.engineBoot, 'engine-boots'))
 
-    const nozzleGeometry = bellNozzleGeometry({
+    const nozzleGeometry = detailedNozzleGeometry({
       height: NOZZLE_HEIGHT,
       throatRadius: NOZZLE_THROAT_RADIUS,
       exitRadius: NOZZLE_EXIT_RADIUS,
-    })
+    }, 'merlin')
     this.ownedGeometries.push(nozzleGeometry)
     this.engines.push(this.buildCenterEngine(nozzleGeometry))
     for (let i = 0; i < 8; i++) this.engines.push(this.buildOuterEngine(nozzleGeometry, ENGINE_ANGLES[i]!))
@@ -572,7 +579,7 @@ export class RocketModel implements VehicleModel {
 
   private buildNozzleMesh(geometry: THREE.BufferGeometry): THREE.Mesh {
     // 几何本身占 y ∈ [-NOZZLE_HEIGHT, 0]，挂载点就是喷管顶（喉部）
-    const mesh = new THREE.Mesh(geometry, [this.materials.nozzleRegen, this.materials.nozzleExtension])
+    const mesh = new THREE.Mesh(geometry, this.materials.nozzle)
     mesh.name = 'engine-nozzle'
     return mesh
   }
@@ -591,7 +598,9 @@ export class RocketModel implements VehicleModel {
   private buildOuterEngine(geometry: THREE.BufferGeometry, angle: number): EngineRig {
     const mount = new THREE.Object3D()
     mount.position.set(NOZZLE_OUTER_RADIUS * Math.cos(angle), -STAGE1_HALF, NOZZLE_OUTER_RADIUS * Math.sin(angle))
-    mount.add(this.buildNozzleMesh(geometry))
+    const mesh = this.buildNozzleMesh(geometry)
+    mesh.rotation.y = -angle
+    mount.add(mesh)
     const exhaustExit = new THREE.Object3D()
     exhaustExit.position.y = -NOZZLE_HEIGHT
     mount.add(exhaustExit)

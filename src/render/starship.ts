@@ -16,9 +16,9 @@ import type { ActuatorState, DerivedState, EngineCount, VehicleState } from '@/t
 import { SHIP_CATCH_PIN_HEIGHT } from '@/core/constants'
 import { vehicleSpec } from '@/vehicle/spec'
 import { attitudeToThreeQuaternion, enuToThreeVector3 } from './adapters'
-import { bellNozzleGeometry, catchHardpointGeometry, heatShieldGeometry } from './rocketGeometry'
+import { axialFairingGeometry, catchHardpointGeometry, detailedNozzleGeometry, engineFlangesGeometry, heatShieldGeometry } from './rocketGeometry'
 import { mergeAll } from './structureGeometry'
-import { hexTileTextures, stainlessSteelTextures, type SurfaceTextures } from './textures'
+import { engineMetalMaterial, hexTileTextures, stainlessSteelTextures, type SurfaceTextures } from './textures'
 import type { PlumeProfile, VehicleModel } from './vehicleModel'
 
 export const SHIP_LENGTH = 52 // [docs/13 §3.3]
@@ -41,8 +41,8 @@ const NOZZLE_EXIT_BELOW_BASE = 0.3
 export type FlapAngles = [forwardLeft: number, forwardRight: number, aftLeft: number, aftRight: number]
 
 /** 襟翼：沿箭体轴线的根部区间与外伸长度（前襟翼随鼻锥收窄） */
-const FORWARD_FLAP = { y0: 43.5, y1: 51, spanRoot: 3.4, spanTip: 2.0 }
-const AFT_FLAP = { y0: 1.5, y1: 13.5, spanRoot: 4.6, spanTip: 3.8 }
+const FORWARD_FLAP = { y0: 43.5, y1: 51, spanRoot: 3.4, spanTip: 2.0, offset0: 0.4, offset1: 1.26 }
+const AFT_FLAP = { y0: 1.5, y1: 13.5, spanRoot: 4.6, spanTip: 3.8, offset0: 0.31, offset1: 0.31 }
 const FLAP_THICKNESS = 0.3
 
 /** 物理热流映射到辉光；5e4 W/m² 开始发光、3e5 饱和 [近似]。 */
@@ -179,8 +179,8 @@ totalEmissiveRadiance += vec3(3.0, 0.95, 0.32) * uHeat * (0.75 + 0.5 * diffuseCo
     }
     const aftDome = new THREE.MeshStandardMaterial({ color: 0x1c1d20, roughness: 0.9 })
     const pinSteel = new THREE.MeshStandardMaterial({ color: 0x8a8e93, metalness: 0.85, roughness: 0.35 })
-    const nozzleRegen = new THREE.MeshStandardMaterial({ color: 0x4a4d52, metalness: 0.85, roughness: 0.4, side: THREE.DoubleSide })
-    const nozzleBell = new THREE.MeshStandardMaterial({ color: 0x6f6a64, metalness: 0.9, roughness: 0.3, side: THREE.DoubleSide })
+    const slMetal = engineMetalMaterial('raptor')
+    const vacMetal = engineMetalMaterial('raptor-vac')
     const plasma = new THREE.ShaderMaterial({
       uniforms: { uHeat: heat },
       vertexShader: PLASMA_VERTEX_SHADER,
@@ -189,8 +189,9 @@ totalEmissiveRadiance += vec3(3.0, 0.95, 0.32) * uHeat * (0.75 + 0.5 * diffuseCo
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
-    this.materials.push(steel.material, tile, aftDome, pinSteel, nozzleRegen, nozzleBell, plasma)
+    this.materials.push(steel.material, tile, aftDome, pinSteel, slMetal, vacMetal, plasma)
     this.textures.push(...steel.textures, ...texturesOf(tileTex))
+    for (const { map } of [slMetal, vacMetal]) if (map) this.textures.push(map)
 
     // ---- 箭体：迎风半周瓦面 + 背风半周不锈钢，圆柱段与鼻锥各两半 ----
     const barrel = (start: number): THREE.BufferGeometry => {
@@ -201,6 +202,26 @@ totalEmissiveRadiance += vec3(3.0, 0.95, 0.32) * uHeat * (0.75 + 0.5 * diffuseCo
     const nose = (start: number): THREE.BufferGeometry => new THREE.LatheGeometry(noseProfile(), 24, start, Math.PI)
     this.add(mergeAll([barrel(WINDWARD_START), nose(WINDWARD_START)]), tile, 'ship-tiles')
     this.add(mergeAll([barrel(LEEWARD_START), nose(LEEWARD_START)]), steel.material, 'ship-steel')
+    this.add(axialFairingGeometry({
+      angle: Math.PI / 2, y0: 14.5, y1: 33.1, width: 0.65, taperLength: 1.18, radiusAt: shipRadiusAt, riseAt: () => 0.22,
+    }), steel.material, 'ship-raceway')
+    // 将圆角舱门边线从展开面包回背风圆柱。
+    const door = new THREE.Path()
+    door.moveTo(-1.72, 34.65)
+    door.lineTo(1.72, 34.65)
+    door.quadraticCurveTo(1.88, 34.65, 1.88, 34.81)
+    door.lineTo(1.88, 35.48)
+    door.quadraticCurveTo(1.88, 35.64, 1.72, 35.64)
+    door.lineTo(-1.72, 35.64)
+    door.quadraticCurveTo(-1.88, 35.64, -1.88, 35.48)
+    door.lineTo(-1.88, 34.81)
+    door.quadraticCurveTo(-1.88, 34.65, -1.72, 34.65)
+    const doorEdge = door.getSpacedPoints(64).slice(0, -1).map(({ x, y }) => {
+      const a = x / SHIP_RADIUS
+      const r = SHIP_RADIUS + 0.007
+      return new THREE.Vector3(r * Math.sin(a), y, -r * Math.cos(a))
+    })
+    this.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(doorEdge, true), 80, 0.022, 5, true), pinSteel, 'ship-payload-door')
 
     // 等离子辉光壳：迎风半周外再包一层，略大 12%
     const shellScale = 1.12
@@ -216,16 +237,22 @@ totalEmissiveRadiance += vec3(3.0, 0.95, 0.32) * uHeat * (0.75 + 0.5 * diffuseCo
     const vacAngles = [30, 150, 270].map((d) => (d * Math.PI) / 180)
     const at = (radius: number, angle: number): [number, number] => [radius * Math.cos(angle), -radius * Math.sin(angle)]
     const enginePositions = [...slAngles.map((a) => at(SL_ENGINE_RADIUS, a)), ...vacAngles.map((a) => at(RVAC_ENGINE_RADIUS, a))]
-    this.add(heatShieldGeometry(SHIP_RADIUS, enginePositions, 0.75), aftDome, 'ship-aft-shield')
+    const holeRadii = [...slAngles.map(() => 1.015), ...vacAngles.map(() => 1.17)]
+    // 防热板略微内凹，给海平面机摆动留出开口，同时露出更长的真空钟罩。
+    const shieldY = 0.32
+    this.add(heatShieldGeometry(SHIP_RADIUS, enginePositions, holeRadii).translate(0, shieldY, 0), aftDome, 'ship-aft-shield')
+    this.add(engineFlangesGeometry(enginePositions, holeRadii, 0.102).translate(0, shieldY, 0), pinSteel, 'ship-aft-flanges')
 
-    const slNozzle = bellNozzleGeometry({ height: SL_NOZZLE_HEIGHT, throatRadius: 0.22, exitRadius: SL_EXIT_RADIUS })
-    const vacNozzle = bellNozzleGeometry({ height: RVAC_NOZZLE_HEIGHT, throatRadius: 0.24, exitRadius: RVAC_EXIT_RADIUS, regenFraction: 0.25 })
+    const slNozzle = detailedNozzleGeometry({ height: SL_NOZZLE_HEIGHT, throatRadius: 0.22, exitRadius: SL_EXIT_RADIUS }, 'raptor')
+    const vacNozzle = detailedNozzleGeometry({ height: RVAC_NOZZLE_HEIGHT, throatRadius: 0.24, exitRadius: RVAC_EXIT_RADIUS, radialSegments: 48 }, 'raptor-vac')
     this.ownedGeometries.push(slNozzle, vacNozzle)
     for (const angle of slAngles) {
       const [x, z] = at(SL_ENGINE_RADIUS, angle)
       const gimbalPivot = new THREE.Group()
       gimbalPivot.position.set(x, SL_NOZZLE_HEIGHT - NOZZLE_EXIT_BELOW_BASE, z)
-      gimbalPivot.add(new THREE.Mesh(slNozzle, [nozzleRegen, nozzleBell]))
+      const mesh = new THREE.Mesh(slNozzle, slMetal)
+      mesh.name = 'ship-sl-nozzle'
+      gimbalPivot.add(mesh)
       const exhaustExit = new THREE.Object3D()
       exhaustExit.position.y = -SL_NOZZLE_HEIGHT
       gimbalPivot.add(exhaustExit)
@@ -236,7 +263,9 @@ totalEmissiveRadiance += vec3(3.0, 0.95, 0.32) * uHeat * (0.75 + 0.5 * diffuseCo
       const [x, z] = at(RVAC_ENGINE_RADIUS, angle)
       const mount = new THREE.Group()
       mount.position.set(x, RVAC_NOZZLE_HEIGHT - NOZZLE_EXIT_BELOW_BASE, z)
-      mount.add(new THREE.Mesh(vacNozzle, [nozzleRegen, nozzleBell]))
+      const mesh = new THREE.Mesh(vacNozzle, vacMetal)
+      mesh.name = 'ship-rvac-nozzle'
+      mount.add(mesh)
       const exhaustExit = new THREE.Object3D()
       exhaustExit.position.y = -RVAC_NOZZLE_HEIGHT
       mount.add(exhaustExit)
@@ -245,9 +274,33 @@ totalEmissiveRadiance += vec3(3.0, 0.95, 0.32) * uHeat * (0.75 + 0.5 * diffuseCo
     }
 
     // ---- 襟翼 ----
+    const windwardCovers: THREE.BufferGeometry[] = []
+    const leewardCovers: THREE.BufferGeometry[] = []
     for (const spec of [FORWARD_FLAP, AFT_FLAP]) {
-      for (const side of [-1, 1] as const) this.flaps.push(this.buildFlap(spec, side, tile))
+      for (const side of [-1, 1] as const) {
+        const flap = this.buildFlap(spec, side, tile)
+        this.flaps.push(flap)
+        const rootR0 = shipRadiusAt(spec.y0) + spec.offset0
+        const rootR1 = shipRadiusAt(spec.y1) + spec.offset1
+        // 罩顶始终停在铰线内侧，避开整片襟翼的旋转扫掠区（含板厚）。
+        const inset = (FLAP_THICKNESS / 2 + 0.04) / flap.hingeAxis.y
+        const cover = {
+          angle: side === 1 ? 0 : Math.PI, y0: spec.y0 - 0.56, y1: spec.y1 + 0.51,
+          width: spec === FORWARD_FLAP ? 1.16 : 1.48, taperLength: 1.08, radiusAt: shipRadiusAt,
+          riseAt: (y: number) => THREE.MathUtils.lerp(rootR0, rootR1, (y - spec.y0) / (spec.y1 - spec.y0))
+            - shipRadiusAt(y) - inset + 0.035,
+        }
+        const windward = axialFairingGeometry({ ...cover, half: side })
+        const uv = windward.getAttribute('uv')
+        for (let i = 0; i < uv.count; i++) {
+          uv.setXY(i, uv.getX(i) * cover.width / (Math.PI * SHIP_RADIUS), THREE.MathUtils.lerp(cover.y0, cover.y1, uv.getY(i)) / SHIP_LENGTH)
+        }
+        windwardCovers.push(windward)
+        leewardCovers.push(axialFairingGeometry({ ...cover, half: side === 1 ? -1 : 1 }))
+      }
     }
+    this.add(mergeAll(windwardCovers), tile, 'ship-hinge-windward')
+    this.add(mergeAll(leewardCovers), steel.material, 'ship-hinge-leeward')
 
     // ---- 捕获凸耳与前襟翼下方的承重底座 ----
     const fairingTop = FORWARD_FLAP.y0 - 0.1
@@ -284,8 +337,8 @@ totalEmissiveRadiance += vec3(3.0, 0.95, 0.32) * uHeat * (0.75 + 0.5 * diffuseCo
    * （前襟翼随鼻锥倾斜），绕铰线转 (π/2 − δ) 收向背风面（−Z）。
    */
   private buildFlap(spec: typeof FORWARD_FLAP, side: 1 | -1, material: THREE.Material): FlapRig {
-    const root0 = new THREE.Vector3(side * shipRadiusAt(spec.y0), spec.y0, 0)
-    const root1 = new THREE.Vector3(side * shipRadiusAt(spec.y1), spec.y1, 0)
+    const root0 = new THREE.Vector3(side * (shipRadiusAt(spec.y0) + spec.offset0), spec.y0, 0)
+    const root1 = new THREE.Vector3(side * (shipRadiusAt(spec.y1) + spec.offset1), spec.y1, 0)
     const pivot = new THREE.Object3D()
     pivot.position.copy(root0).add(root1).multiplyScalar(0.5)
     this.group.add(pivot)

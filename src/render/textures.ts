@@ -1,9 +1,8 @@
 /**
  * 确定性程序化贴图库（docs/12 §4 S2）。
  *
- * 全部用纯 JS 像素数组生成 `DataTexture`，**不碰 DOM canvas**——测试环境是 node
- * （vite.config.ts `environment: 'node'`），`RocketModel`/`WorldScenery` 在几十条
- * 单测里被反复构造，任何 `document.createElement('canvas')` 都会让它们整片崩掉。
+ * 基础表面由纯 JS 像素数组生成 `DataTexture`。Canvas 涂装在浏览器中追加，
+ * Node 测试仍可用基色或基础贴图构建模型。
  *
  * 两条约定：
  *
@@ -157,6 +156,56 @@ export function paintSurfaceMap(base: THREE.DataTexture, paint: (ctx: CanvasRend
   map.wrapT = base.wrapT
   map.anisotropy = base.anisotropy
   return map
+}
+
+const enginePalettes = {
+  merlin: ['#606a79', '#83776d', '#514c55', '#8e6e54', '#64514b'],
+  raptor: ['#756b61', '#6a727c', '#535c72', '#75645b', '#565d67'],
+  'raptor-vac': ['#80664f', '#9b7858', '#545a70', '#81665d', '#5d565c'],
+}
+const engineCanvases = new Map<keyof typeof enginePalettes, HTMLCanvasElement>()
+
+/** 轴向氧化色和纵向冷却管纹。缓存画布，各模型独立持有并释放贴图。 */
+export function engineMetalMaterial(variant: keyof typeof enginePalettes): THREE.MeshStandardMaterial {
+  let canvas = engineCanvases.get(variant)
+  if (!canvas && typeof document !== 'undefined' && typeof CanvasRenderingContext2D !== 'undefined') {
+    const surface = document.createElement('canvas')
+    const width = surface.width = 512
+    const height = surface.height = 256
+    const ctx = surface.getContext('2d')
+    if (ctx) {
+      const oxide = ctx.createLinearGradient(0, 0, 0, height)
+      enginePalettes[variant].forEach((color, i) => oxide.addColorStop([0, 0.17, 0.46, 0.75, 1][i]!, color))
+      ctx.fillStyle = oxide
+      ctx.fillRect(0, 0, width, height)
+
+      const pitch = variant === 'raptor-vac' ? 8 : variant === 'merlin' ? 16 : 12.8
+      for (let i = 0; i < width / pitch; i++) {
+        const x = i * pitch
+        const a = hash2(i, 0, 123)
+        ctx.fillStyle = `rgba(15, 13, 18, ${0.24 + a * 0.13})`
+        ctx.fillRect(x, 0, 1.25, height)
+        ctx.fillStyle = `rgba(223, 201, 167, ${0.06 + a * 0.18})`
+        ctx.fillRect(x + 1.25, 0, variant === 'raptor-vac' ? 1.9 : 2.7, height)
+      }
+      for (let x = 0; x < width; x++) {
+        const a = hash2(x, 1, 123)
+        ctx.fillStyle = a > 0.5 ? `rgba(230, 224, 219, ${(a - 0.5) * 0.16})` : `rgba(24, 19, 20, ${(0.5 - a) * 0.2})`
+        ctx.fillRect(x, 0, 1, height)
+      }
+      engineCanvases.set(variant, surface)
+      canvas = surface
+    }
+  }
+  const map = canvas ? new THREE.CanvasTexture(canvas) : null
+  if (map) {
+    map.colorSpace = THREE.SRGBColorSpace
+    map.wrapS = THREE.RepeatWrapping
+    map.anisotropy = 4
+  }
+  return new THREE.MeshStandardMaterial({
+    map, color: map ? 0xffffff : enginePalettes[variant][1], vertexColors: true, metalness: 0.76, roughness: 0.42,
+  })
 }
 
 /**

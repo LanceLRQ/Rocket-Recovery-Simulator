@@ -17,10 +17,14 @@ import type { ActuatorState, DerivedState, EngineCount, Phase, VehicleState } fr
 import { BOOSTER_CATCH_PIN_HEIGHT } from '@/core/constants'
 import { vehicleSpec } from '@/vehicle/spec'
 import { attitudeToThreeQuaternion, enuToThreeVector3 } from './adapters'
-import { bellNozzleGeometry, catchHardpointGeometry, gridFinGeometry, gridFinHingeY, gridFinHousingGeometry, heatShieldGeometry, tankDomeGeometry } from './rocketGeometry'
-import { mergeAll } from './structureGeometry'
+import {
+  annularCollarGeometry, axialFairingGeometry, catchHardpointGeometry, detailedNozzleGeometry,
+  gridFinGeometry, gridFinHingeY, gridFinHousingGeometry, heatShieldGeometry, tankDomeGeometry,
+} from './rocketGeometry'
+import { beamGeometry, mergeAll } from './structureGeometry'
 import { PlumeSystem } from './plume'
 import { StarshipBody, STARSHIP_PLUME, stainlessMaterial } from './starship'
+import { engineMetalMaterial } from './textures'
 import type { PlumeProfile, VehicleModel } from './vehicleModel'
 
 export const BOOSTER_LENGTH = 72.3 // [docs/13 §3.2]
@@ -103,6 +107,7 @@ export class SuperHeavyModel implements VehicleModel {
   private readonly materials: THREE.Material[] = []
   private readonly textures: THREE.Texture[] = []
   private readonly engines: EngineRig[] = []
+  private readonly fixedNozzles: THREE.InstancedMesh
   private readonly gridfins: GridfinRig[] = []
   private readonly rcsMounts: THREE.Object3D[] = []
 
@@ -117,7 +122,7 @@ export class SuperHeavyModel implements VehicleModel {
   private readonly bodyPositionScratch = new THREE.Vector3()
 
   constructor() {
-    this.build()
+    this.fixedNozzles = this.build()
     this.object.add(this.stage)
     this.object.add(this.upper.group)
     this.upper.setFlapAngles([0.35, 0.35, 0.35, 0.35])
@@ -135,20 +140,21 @@ export class SuperHeavyModel implements VehicleModel {
     return mesh
   }
 
-  private build(): void {
+  private build(): THREE.InstancedMesh {
     const steel = stainlessMaterial()
     const skirt = new THREE.MeshStandardMaterial({ color: 0x8e9196, metalness: 0.85, roughness: 0.42 })
-    const ringSteel = new THREE.MeshStandardMaterial({ color: 0x3a3c40, metalness: 0.7, roughness: 0.5, side: THREE.DoubleSide })
+    const ringSteel = new THREE.MeshStandardMaterial({ color: 0x8d8e8e, metalness: 0.78, roughness: 0.43 })
     const dome = new THREE.MeshStandardMaterial({ color: 0xa9adb2, metalness: 0.9, roughness: 0.32 })
     const aftShield = new THREE.MeshStandardMaterial({ color: 0x1d1e21, roughness: 0.9 })
     const conduit = new THREE.MeshStandardMaterial({ color: 0x9ea2a7, metalness: 0.8, roughness: 0.4 })
     const gridfin = new THREE.MeshStandardMaterial({ color: 0x29292b, metalness: 0.74, roughness: 0.61 })
     const housing = new THREE.MeshStandardMaterial({ color: 0x2c2e31, metalness: 0.5, roughness: 0.5 })
     const pinSteel = new THREE.MeshStandardMaterial({ color: 0x8a8e93, metalness: 0.85, roughness: 0.35 })
-    const nozzleRegen = new THREE.MeshStandardMaterial({ color: 0x4a4d52, metalness: 0.85, roughness: 0.4, side: THREE.DoubleSide })
-    const nozzleBell = new THREE.MeshStandardMaterial({ color: 0x6f6a64, metalness: 0.9, roughness: 0.3, side: THREE.DoubleSide })
-    this.materials.push(steel.material, skirt, ringSteel, dome, aftShield, conduit, gridfin, housing, pinSteel, nozzleRegen, nozzleBell)
+    const nozzleMetal = engineMetalMaterial('raptor')
+    const thermalShroud = new THREE.MeshStandardMaterial({ color: 0x53575a, metalness: 0.7, roughness: 0.52 })
+    this.materials.push(steel.material, skirt, ringSteel, dome, aftShield, conduit, gridfin, housing, pinSteel, nozzleMetal, thermalShroud)
     this.textures.push(...steel.textures)
+    if (nozzleMetal.map) this.textures.push(nozzleMetal.map)
 
     const ringBottom = BOOSTER_LENGTH - HOT_STAGE_RING_HEIGHT
     const cylinder = (y0: number, y1: number, radius = BOOSTER_RADIUS): THREE.BufferGeometry => {
@@ -162,22 +168,43 @@ export class SuperHeavyModel implements VehicleModel {
     domeGeometry.translate(0, ringBottom - 0.4, 0)
     this.add(domeGeometry, dome, 'booster-forward-dome')
 
-    // 热分离环：上下两道环梁 + 24 根竖杆，杆间是排气窗口，能看见里面的圆顶
-    const ringParts: THREE.BufferGeometry[] = []
-    for (const y of [ringBottom + 0.15, BOOSTER_LENGTH - 0.15]) {
-      const band = new THREE.TorusGeometry(BOOSTER_RADIUS, 0.15, 6, 64)
-      band.rotateX(Math.PI / 2)
-      band.translate(0, y, 0)
-      ringParts.push(band)
+    // 上下环梁之间按半节距错位连接，斜撑围出连续的三角排气窗。
+    const ringParts = [
+      annularCollarGeometry(BOOSTER_RADIUS - 0.23, BOOSTER_RADIUS + 0.04, ringBottom, ringBottom + 0.24, 64),
+      annularCollarGeometry(BOOSTER_RADIUS - 0.23, BOOSTER_RADIUS + 0.04, BOOSTER_LENGTH - 0.24, BOOSTER_LENGTH, 64),
+    ]
+    const ringNode = (i: number, y: number): THREE.Vector3 => {
+      const angle = i * Math.PI * 2 / 24
+      return new THREE.Vector3((BOOSTER_RADIUS - 0.095) * Math.cos(angle), y, -(BOOSTER_RADIUS - 0.095) * Math.sin(angle))
     }
     for (let i = 0; i < 24; i++) {
-      const angle = (i / 24) * Math.PI * 2
-      const bar = new THREE.BoxGeometry(0.22, HOT_STAGE_RING_HEIGHT, 0.5)
-      bar.translate(BOOSTER_RADIUS, ringBottom + HOT_STAGE_RING_HEIGHT / 2, 0)
-      bar.rotateY(angle)
-      ringParts.push(bar)
+      const apex = ringNode(i + 0.5, ringBottom + 0.12)
+      for (const end of [i, i + 1]) ringParts.push(beamGeometry(apex, ringNode(end, BOOSTER_LENGTH - 0.12), 0.17))
     }
     this.add(mergeAll(ringParts), ringSteel, 'hot-stage-ring')
+
+    const chines = [60, 240].map(deg => axialFairingGeometry({
+      angle: THREE.MathUtils.degToRad(deg), y0: 1.1, y1: 24.1, width: 1.95, taperLength: 3.1,
+      radiusAt: y => y < AFT_SKIRT_TOP ? BOOSTER_RADIUS + 0.02 : BOOSTER_RADIUS,
+      riseAt: () => 0.94,
+    }))
+    this.add(mergeAll(chines), steel.material, 'booster-chines')
+
+    // 在铰链底座和捕获销处缩短竖筋，连续环梁下仍可看到一圈密排肋条。
+    const stringers: THREE.BufferGeometry[] = []
+    const stringerTop = ringBottom - 0.04
+    const distance = (a: number, b: number): number => Math.abs(THREE.MathUtils.euclideanModulo(a - b + 180, 360) - 180)
+    for (let i = 0; i < 112; i++) {
+      const deg = (i + 0.5) * 360 / 112
+      const angle = THREE.MathUtils.degToRad(deg)
+      const nearFin = GRIDFIN_AZIMUTHS_DEG.some(a => distance(deg, a) < 11)
+      const nearPin = [0, 180].some(a => distance(deg, a) < 12)
+      const bottom = nearFin ? GRIDFIN_MOUNT_Y + 0.81 : nearPin ? GRIDFIN_MOUNT_Y + 0.08 : ringBottom - 3.55
+      const rib = new THREE.BoxGeometry(0.115, stringerTop - bottom, 0.082)
+      rib.translate(BOOSTER_RADIUS + 0.018, (bottom + stringerTop) / 2, 0).rotateY(angle)
+      stringers.push(rib)
+    }
+    this.add(mergeAll(stringers), pinSteel, 'booster-stringers')
 
     // 沿箭体的两条外部管线，避开栅格翼与捕获销的方位
     const conduits = [45, 260].map((deg) => {
@@ -197,18 +224,28 @@ export class SuperHeavyModel implements VehicleModel {
         positions.push([ring.radius * Math.cos(angle), -ring.radius * Math.sin(angle)])
       }
     }
-    this.add(heatShieldGeometry(BOOSTER_RADIUS, positions, 0.66), aftShield, 'booster-aft-shield')
-    const nozzle = bellNozzleGeometry({ height: NOZZLE_HEIGHT, throatRadius: 0.22, exitRadius: EXIT_RADIUS, radialSegments: 24 })
+    this.add(heatShieldGeometry(BOOSTER_RADIUS, positions, positions.map((_, i) => i < 13 ? 0.45 : 0.51)), aftShield, 'booster-aft-shield')
+    const nozzle = detailedNozzleGeometry({ height: NOZZLE_HEIGHT, throatRadius: 0.22, exitRadius: EXIT_RADIUS, radialSegments: 24 }, 'raptor')
     this.ownedGeometries.push(nozzle)
+    const outerRing = ENGINE_RINGS[2]
+    const fixedNozzles = new THREE.InstancedMesh(nozzle, nozzleMetal, outerRing.count)
+    fixedNozzles.name = 'booster-nozzle'
+    const translation = new THREE.Matrix4()
+    const shrouds: THREE.BufferGeometry[] = []
     let index = 0
     for (const ring of ENGINE_RINGS) {
       for (let k = 0; k < ring.count; k++) {
         const [x, z] = positions[index++]!
         const mount = new THREE.Group()
         mount.position.set(x, 0, z)
-        const mesh = new THREE.Mesh(nozzle, [nozzleRegen, nozzleBell])
-        mesh.name = 'booster-nozzle'
-        mount.add(mesh)
+        if (ring.gimbaled) {
+          const mesh = new THREE.Mesh(nozzle, nozzleMetal)
+          mesh.name = 'booster-nozzle'
+          mount.add(mesh)
+        } else {
+          fixedNozzles.setMatrixAt(k, translation.makeTranslation(x, 0, z))
+          shrouds.push(annularCollarGeometry(0.50, BOOSTER_RADIUS - outerRing.radius - 0.012, -0.57, 0.04, 20).translate(x, 0, z))
+        }
         const exhaustExit = new THREE.Object3D()
         exhaustExit.position.y = -NOZZLE_HEIGHT
         mount.add(exhaustExit)
@@ -216,6 +253,10 @@ export class SuperHeavyModel implements VehicleModel {
         this.engines.push(ring.gimbaled ? { gimbalPivot: mount, exhaustExit } : { exhaustExit })
       }
     }
+    fixedNozzles.instanceMatrix.needsUpdate = true
+    fixedNozzles.computeBoundingSphere()
+    this.stage.add(fixedNozzles)
+    this.add(mergeAll(shrouds), thermalShroud, 'booster-engine-shrouds')
 
     // ---- 栅格翼（不折叠，常驻展开态）----
     const finGeometry = gridFinGeometry({
@@ -266,6 +307,7 @@ export class SuperHeavyModel implements VehicleModel {
       this.stage.add(mount)
       this.rcsMounts.push(mount)
     }
+    return fixedNozzles
   }
 
   update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, _dt: number): void {
@@ -331,6 +373,7 @@ export class SuperHeavyModel implements VehicleModel {
   }
 
   dispose(): void {
+    this.fixedNozzles.dispose()
     for (const geometry of this.ownedGeometries) geometry.dispose()
     for (const material of this.materials) material.dispose()
     for (const texture of this.textures) texture.dispose()

@@ -73,6 +73,10 @@ export interface BellNozzleOptions {
   radialSegments?: number
 }
 
+function bellRadius(throat: number, exit: number, s: number): number {
+  return THREE.MathUtils.lerp(throat, exit, 1 - (1 - s) ** 2.2)
+}
+
 /**
  * 钟形喷管：喉部之后先快速扩张、再趋于平直（Rao 型线的定性形状），用
  * `r = rt + (re − rt)·(1 − (1 − s)^k)` 近似，s 自喉部 0 到出口 1。
@@ -85,14 +89,11 @@ export function bellNozzleGeometry(options: BellNozzleOptions): THREE.BufferGeom
   const regenFraction = options.regenFraction ?? 0.45
   const wall = options.wallThickness ?? 0.02
   const segments = options.radialSegments ?? 32
-  const exponent = 2.2
-
-  const radiusAt = (s: number): number => throatRadius + (exitRadius - throatRadius) * (1 - Math.pow(1 - s, exponent))
   // s 从段的下端（大）走到上端（小），即 y 自下而上——latheShell 的点序要求。
   const profile = (sTop: number, sBottom: number, steps: number): THREE.Vector2[] =>
     Array.from({ length: steps + 1 }, (_, i) => {
       const s = sBottom + ((sTop - sBottom) * i) / steps
-      return new THREE.Vector2(radiusAt(s), -s * height)
+      return new THREE.Vector2(bellRadius(throatRadius, exitRadius, s), -s * height)
     })
 
   const regen = latheShell(profile(0, regenFraction, 10), wall, segments)
@@ -102,6 +103,138 @@ export function bellNozzleGeometry(options: BellNozzleOptions): THREE.BufferGeom
   extension.dispose()
   if (!merged) throw new Error('bellNozzleGeometry: mergeGeometries 失败')
   return merged
+}
+
+type DetailedNozzleOptions = Pick<BellNozzleOptions, 'height' | 'throatRadius' | 'exitRadius' | 'radialSegments'>
+
+/** 单材质钟罩。环箍直接写入外轮廓，壁面与出口内壁使用同一张轴向 UV 贴图。 */
+export function detailedNozzleGeometry(
+  { height, throatRadius, exitRadius, radialSegments = 32 }: DetailedNozzleOptions,
+  variant: 'merlin' | 'raptor' | 'raptor-vac',
+): THREE.BufferGeometry {
+  const stations = variant === 'raptor-vac' ? [0.13, 0.32, 0.51, 0.68, 0.82, 0.931, 0.97] : [0.15, 0.41, 0.66, 0.93]
+  const bands = stations.map((s, i) => ({ s, half: i === 0 ? 0.029 : 0.012, lift: exitRadius * (i === 0 ? 0.075 : 0.045) }))
+  const samples = new Set(Array.from({ length: 15 }, (_, i) => i / 14))
+  for (const { s, half } of bands) {
+    for (const offset of [-1, -0.58, 0.58, 1]) samples.add(s + offset * half)
+  }
+  samples.add(0.986)
+  const radius = (s: number): number => bellRadius(throatRadius, exitRadius, s)
+  const outer = [...samples].sort((a, b) => b - a).map((s) => {
+    const band = bands.find(b => Math.abs(b.s - s) <= b.half + 1e-9)
+    const raise = band ? band.lift * (1 - THREE.MathUtils.smoothstep(Math.abs(s - band.s) / band.half, 0.58, 1)) : 0
+    // 靠近出口处先给环箍留浅槽，外径和最低点仍由喷口边缘决定。
+    const setback = exitRadius * 0.027 * THREE.MathUtils.smoothstep(s, 0.72, 0.9) * (1 - THREE.MathUtils.smoothstep(s, 0.98, 1))
+    return { point: new THREE.Vector2(Math.min(exitRadius, radius(s) - setback + raise), -s * height), shade: raise > 0 ? 1 : 0.79 }
+  })
+  const inner = Array.from({ length: 13 }, (_, i) => {
+    const s = i / 12
+    return { point: new THREE.Vector2(radius(s) - exitRadius * 0.052, -s * height), shade: 0.22 + s * 0.21 }
+  })
+  const profile = [...outer, ...inner, outer[0]!]
+  const bell = new THREE.LatheGeometry(profile.map(({ point }) => point), radialSegments)
+  const applyFinish = (geometry: THREE.BufferGeometry, shadeAt: (i: number) => number): void => {
+    const p = geometry.getAttribute('position')
+    const uv = geometry.getAttribute('uv')
+    const colors: number[] = []
+    for (let i = 0; i < p.count; i++) {
+      uv.setY(i, 1 + p.getY(i) / height)
+      const shade = shadeAt(i)
+      colors.push(shade, shade, shade)
+    }
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+  }
+  applyFinish(bell, i => profile[i % profile.length]!.shade)
+  if (variant !== 'merlin') return bell
+
+  // 排气管末端的钟罩浅凹槽给管壁留位，管口、弯管和喷口都在原有包络内。
+  const p = bell.getAttribute('position')
+  for (let i = 0; i < p.count; i++) {
+    const r = Math.hypot(p.getX(i), p.getZ(i))
+    const s = -p.getY(i) / height
+    const pocket = exitRadius * 0.1125 * THREE.MathUtils.smoothstep(p.getX(i) / r, 0.955, 1)
+      * THREE.MathUtils.smoothstep(s, 0.29, 0.62) * (1 - THREE.MathUtils.smoothstep(s, 0.85, 0.995))
+    p.setXYZ(i, p.getX(i) * (1 - pocket / r), p.getY(i), p.getZ(i) * (1 - pocket / r))
+  }
+  bell.computeVertexNormals()
+  const normal = bell.getAttribute('normal')
+  const a = new THREE.Vector3()
+  const b = new THREE.Vector3()
+  for (let i = 0; i < profile.length; i++) {
+    const last = i + radialSegments * profile.length
+    a.fromBufferAttribute(normal, i).add(b.fromBufferAttribute(normal, last)).normalize()
+    normal.setXYZ(i, a.x, a.y, a.z)
+    normal.setXYZ(last, a.x, a.y, a.z)
+  }
+  const pipeRadius = exitRadius * 0.0725
+  const pipeX = exitRadius - pipeRadius - exitRadius * 0.005
+  const pipeY = -height * 0.86
+  const path = new THREE.CatmullRomCurve3(
+    [[0.075, 0.033], [0.44, -0.136], [0.70, -0.282], [0.91, -0.50], [1, -0.75], [1, -0.86]]
+      .map(([r, y]) => new THREE.Vector3(THREE.MathUtils.lerp(throatRadius, pipeX, r!), y! * height, 0)),
+  )
+  const pipe = new THREE.TubeGeometry(path, 20, pipeRadius, 10, false)
+  const mouth = annularCollarGeometry(pipeRadius * 0.72, pipeRadius, pipeY - height * 0.014, pipeY + height * 0.04, 10).translate(pipeX, 0, 0)
+  applyFinish(pipe, () => 0.94)
+  applyFinish(mouth, () => 0.81)
+  const merged = mergeGeometries([bell, pipe, mouth])!
+  for (const g of [bell, pipe, mouth]) g.dispose()
+  return merged
+}
+
+/** 带倒角的空心环，法兰、护套与分离环梁共用。 */
+export function annularCollarGeometry(inner: number, outer: number, y0: number, y1: number, segments = 24): THREE.BufferGeometry {
+  const b = Math.min((outer - inner) * 0.25, (y1 - y0) * 0.2)
+  const points = [
+    [outer - b, y0], [outer, y0 + b], [outer, y1 - b], [outer - b, y1],
+    [inner + b, y1], [inner, y1 - b], [inner, y0 + b], [inner + b, y0], [outer - b, y0],
+  ]
+  return new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(r, y)), segments)
+}
+
+interface AxialFairingOptions {
+  angle: number
+  y0: number
+  y1: number
+  width: number
+  taperLength: number
+  radiusAt: (y: number) => number
+  riseAt: (y: number) => number
+  /** 局部 +Z 或 −Z 半幅。省略时生成整个罩面。 */
+  half?: 1 | -1
+}
+
+/** 沿圆柱或鼻锥蒙皮延伸的罩面。两侧及渐缩端埋入蒙皮，避免另建不可见的底面。 */
+export function axialFairingGeometry(options: AxialFairingOptions): THREE.BufferGeometry {
+  const { angle, y0, y1, width, taperLength, radiusAt, riseAt, half } = options
+  const rowCount = 25
+  const columns = half ? 5 : 9
+  const positions: number[] = []
+  const uvs: number[] = []
+  const indices: number[] = []
+  for (let row = 0; row < rowCount; row++) {
+    const t = row / (rowCount - 1)
+    const y = THREE.MathUtils.lerp(y0, y1, t)
+    const r = radiusAt(y)
+    const taper = THREE.MathUtils.smoothstep(Math.min(y - y0, y1 - y), 0, taperLength)
+    for (let j = 0; j < columns; j++) {
+      const u = (half === 1 ? 0 : -1) + (j / (columns - 1)) * (half ? 1 : 2)
+      const z = u * width / 2 * THREE.MathUtils.lerp(0.27, 1, taper)
+      const crown = Math.cos(u * Math.PI / 2) ** 1.25
+      positions.push(Math.sqrt(r * r - z * z) - 0.035 + riseAt(y) * crown * taper, y, z)
+      uvs.push((u + 1) / 2, t)
+      if (row === rowCount - 1 || j === columns - 1) continue
+      const a = row * columns + j
+      indices.push(a, a + columns, a + 1, a + 1, a + columns, a + columns + 1)
+    }
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geometry.setIndex(indices)
+  geometry.computeVertexNormals()
+  geometry.rotateY(angle)
+  return geometry
 }
 
 export interface FairingOptions {
@@ -179,13 +312,13 @@ export function tankDomeGeometry(radius: number, height: number, radialSegments 
 export function heatShieldGeometry(
   radius: number,
   enginePositions: ReadonlyArray<readonly [number, number]>,
-  holeRadius: number,
+  holeRadius: number | readonly number[],
 ): THREE.BufferGeometry {
   const shape = new THREE.Shape()
   shape.absarc(0, 0, radius, 0, Math.PI * 2, false)
-  for (const [x, z] of enginePositions) {
+  for (const [i, [x, z]] of enginePositions.entries()) {
     const hole = new THREE.Path()
-    hole.absarc(x, z, holeRadius, 0, Math.PI * 2, true)
+    hole.absarc(x, z, typeof holeRadius === 'number' ? holeRadius : holeRadius[i]!, 0, Math.PI * 2, true)
     shape.holes.push(hole)
   }
   const geometry = new THREE.ShapeGeometry(shape, 24)
@@ -193,6 +326,25 @@ export function heatShieldGeometry(
   // 形状的 y 坐标落到 +Z 上——调用方给的 (x, z) 正好对应场景的 x/z。
   geometry.rotateX(Math.PI / 2)
   return geometry
+}
+
+export function engineFlangesGeometry(
+  positions: ReadonlyArray<readonly [number, number]>,
+  holeRadii: readonly number[],
+  width: number,
+): THREE.BufferGeometry {
+  return mergeAll(positions.flatMap(([x, z], i) => {
+    const inner = holeRadii[i]!
+    const parts = [annularCollarGeometry(inner - 0.007, inner + width, -width * 0.72, 0.008, inner > 1 ? 32 : 24).translate(x, 0, z)]
+    const boltCount = inner > 1 ? 12 : 8
+    const boltCircle = inner + width * 0.59
+    for (let j = 0; j < boltCount; j++) {
+      const a = j * Math.PI * 2 / boltCount
+      const head = new THREE.CylinderGeometry(width * 0.17, width * 0.21, width * 0.27, 6)
+      parts.push(head.translate(x + boltCircle * Math.cos(a), -width * 0.79, z + boltCircle * Math.sin(a)))
+    }
+    return parts
+  }))
 }
 
 // ============================================================
