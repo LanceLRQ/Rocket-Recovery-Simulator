@@ -7,8 +7,10 @@
  */
 
 import type { DecisionEntry } from '@/sim/telemetry'
-import { el } from './localizedDom'
+import { createIcon, Maximize2 } from './icons'
+import { bindLocale, el } from './localizedDom'
 import { PHASE_COLORS, PHASE_LABELS, PHASE_LABELS_EN } from './panels'
+import { attachTooltip } from './tooltip'
 
 export interface DecisionLogPanel {
   element: HTMLElement
@@ -33,8 +35,11 @@ export function createDecisionLogPanel(options?: DecisionLogPanelOptions): Decis
   element.append(details)
 
   if (options?.onExpand) {
-    const expandButton = el('button', 'ui-button ui-decisionlog__expand', ['全屏展开', 'Expand Log'])
+    const expandButton = el('button', 'ui-button ui-button--icon-only ui-decisionlog__expand')
     expandButton.type = 'button'
+    expandButton.append(createIcon(Maximize2, { size: 14 }))
+    bindLocale(expandButton, ['全屏展开', 'Expand Log'], 'aria-label')
+    attachTooltip(expandButton, ['全屏展开决策日志', 'Expand Full Decision Log'], { shortcut: 'L' })
     expandButton.addEventListener('click', () => options.onExpand!())
     element.append(expandButton)
   }

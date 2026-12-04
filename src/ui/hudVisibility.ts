@@ -1,9 +1,12 @@
 import { bi } from '@/i18n'
+import { createIcon, Eye, Layers } from './icons'
 import { bindLocale, el } from './localizedDom'
+import { attachTooltip } from './tooltip'
 
 export const HUD_MODULES = [
   ['topBar', ['顶栏', 'Top Bar'], 'T'],
   ['leftTelemetry', ['左侧制导浮层', 'Guidance Overlay'], 'G'],
+  ['controlHud', ['右侧飞行控制', 'Flight Control Overlay'], null],
   ['bottomControls', ['底部控制', 'Flight Controls'], 'B'],
   ['eventArc', ['底部转播带', 'Flight Instruments'], 'S'],
   ['countdown', ['倒计时条', 'Countdown Bar'], null],
@@ -17,16 +20,19 @@ export function createHudVisibility(drawerOpen: boolean, onChange: () => void) {
   const menu = document.createElement('details')
   menu.className = 'ui-top__hud'
   const trigger = document.createElement('summary')
-  trigger.className = 'ui-button'
-  trigger.textContent = 'HUD'
+  trigger.className = 'ui-button ui-button--icon-only'
+  trigger.append(createIcon(Layers, { size: 16 }))
+  bindLocale(trigger, ['HUD 显隐设置', 'HUD Visibility'], 'aria-label')
+  attachTooltip(trigger, ['HUD 显隐与纯净模式', 'HUD Visibility & Clean View'], { shortcut: 'H' })
 
   const options = document.createElement('div')
   options.className = 'ui-top__hud-options'
   const cleanButton = document.createElement('button')
   cleanButton.type = 'button'
-  cleanButton.className = 'ui-button'
-  bindLocale(cleanButton, ['一键纯净画面(H)', 'Clean View(H)'])
+  cleanButton.className = 'ui-button ui-button--with-icon'
+  cleanButton.append(createIcon(Eye, { size: 14 }), el('span', undefined, ['一键纯净画面(H)', 'Clean View(H)']))
   cleanButton.setAttribute('aria-keyshortcuts', 'H')
+  attachTooltip(cleanButton, ['切换无界面纯净录屏画面', 'Toggle Clean View without HUD'], { shortcut: 'H' })
   cleanButton.addEventListener('click', toggleClean)
   options.append(cleanButton)
   menu.append(trigger, options)

@@ -7,41 +7,28 @@
  */
 
 import { describe, expect, it, vi } from 'vitest'
-import type { UiCallbacks } from './index'
-import { createControlBar, STEP_SECONDS, type ControlBarStatus } from './controlBar'
+import { createControlBar, type ControlBarStatus } from './controlBar'
 
-function makeCallbacks(): UiCallbacks {
-  return {
-    onTimeScaleChange: vi.fn(),
-    onReset: vi.fn(),
-    onTogglePause: vi.fn(),
-    onStep: vi.fn(),
-    onCameraChange: vi.fn(),
-    onNightModeChange: vi.fn(),
-    onExportRun: vi.fn(),
-  }
+function makeCallbacks() {
+  return { onTimeScaleChange: vi.fn(), onTogglePause: vi.fn() }
 }
 
 function status(overrides: Partial<ControlBarStatus> = {}): ControlBarStatus {
   return { paused: true, atStart: true, stopped: false, timeScale: 1, ...overrides }
 }
 
-function mount(callbacks: UiCallbacks) {
-  const panel = createControlBar(callbacks)
-  const play = panel.element.querySelector('.ui-controlbar__play') as HTMLButtonElement
-  const buttons = Array.from(panel.element.querySelectorAll('button')) as HTMLButtonElement[]
-  const step = buttons.find((b) => b.textContent?.startsWith('单步')) as HTMLButtonElement
-  const reset = buttons.find((b) => b.textContent === '重跑 R') as HTMLButtonElement
-  return { panel, play, step, reset }
+function mount(callbacks = makeCallbacks(), toggleHud = vi.fn()) {
+  const panel = createControlBar(callbacks, toggleHud)
+  const play = panel.element.querySelector<HTMLButtonElement>('.ui-controlbar__play')!
+  return { panel, play, toggleHud }
 }
 
 describe('控制栏 · 主按钮三态', () => {
-  it('倒计时时可取消，且不能单步推进', () => {
+  it('倒计时时主按钮可取消', () => {
     const callbacks = makeCallbacks()
-    const { panel, play, step } = mount(callbacks)
+    const { panel, play } = mount(callbacks)
     panel.update(status({ countingDown: true }))
-    expect(play.textContent).toBe('取消倒计时 SPACE')
-    expect(step.disabled).toBe(true)
+    expect(play.textContent).toBe('取消')
     play.click()
     expect(callbacks.onTogglePause).toHaveBeenCalledOnce()
   })
@@ -50,18 +37,19 @@ describe('控制栏 · 主按钮三态', () => {
     const { panel, play } = mount(makeCallbacks())
     panel.update(status({ paused: true, atStart: true }))
     expect(play.textContent).toContain('开始')
+    expect(play.querySelector('svg')).not.toBeNull()
   })
 
   it('起跑后暂停写「继续」', () => {
     const { panel, play } = mount(makeCallbacks())
     panel.update(status({ paused: true, atStart: false }))
-    expect(play.textContent).toBe('继续 SPACE')
+    expect(play.textContent).toBe('继续')
   })
 
   it('运行中写「暂停」', () => {
     const { panel, play } = mount(makeCallbacks())
     panel.update(status({ paused: false, atStart: false }))
-    expect(play.textContent).toBe('暂停 SPACE')
+    expect(play.textContent).toBe('暂停')
   })
 
   it('已停机时主按钮禁用——触地之后再点「继续」什么也不会发生，不给这个误导', () => {
@@ -79,36 +67,34 @@ describe('控制栏 · 主按钮三态', () => {
   })
 })
 
-describe('控制栏 · 单步', () => {
-  it('暂停时可用，运行时禁用', () => {
-    const { panel, step } = mount(makeCallbacks())
-    panel.update(status({ paused: true }))
-    expect(step.disabled).toBe(false)
-    panel.update(status({ paused: false, atStart: false }))
-    expect(step.disabled).toBe(true)
+describe('控制栏 · 精简操作和倍速', () => {
+  it('播控区只保留主按钮和 HUD 箭头', () => {
+    const { panel, toggleHud } = mount()
+    const group = panel.element.querySelector('[data-deck-group="playback"]')!
+    expect(group.querySelectorAll('button')).toHaveLength(2)
+    const button = group.querySelector<HTMLButtonElement>('[data-group-toggle="playback"]')!
+    expect(button.getAttribute('aria-controls')).toBe('ui-flight-controls')
+    button.click()
+    expect(toggleHud).toHaveBeenCalledOnce()
+    panel.setHudOpen(true)
+    expect(button.getAttribute('aria-expanded')).toBe('true')
   })
 
-  it('停机后即便处于暂停态也禁用', () => {
-    const { panel, step } = mount(makeCallbacks())
-    panel.update(status({ paused: true, stopped: true }))
-    expect(step.disabled).toBe(true)
+  it('其余倍速收起时不可聚焦，当前扩展档始终显示', () => {
+    const { panel } = mount()
+    const visible = () => [...panel.element.querySelectorAll('[data-visible="true"] [data-speed]')]
+      .map(button => button.textContent)
+    const toggle = panel.element.querySelector<HTMLButtonElement>('[data-group-toggle="scales"]')!
+    expect(visible()).toEqual(['1×', '2×', '4×'])
+    expect(panel.element.querySelector('[data-speed="0.25"]')?.getAttribute('tabindex')).toBe('-1')
+    panel.update(status({ timeScale: 8 }))
+    expect(visible()).toEqual(['1×', '2×', '4×', '8×'])
+    toggle.click()
+    expect(visible()).toHaveLength(8)
+    toggle.click()
+    expect(visible()).toEqual(['1×', '2×', '4×', '8×'])
   })
 
-  it('按钮文案标出单步的时长，用户知道点一下会走多远', () => {
-    const { step } = mount(makeCallbacks())
-    expect(step.textContent).toBe(`单步 +${STEP_SECONDS}s`)
-  })
-
-  it('点击触发 onStep', () => {
-    const callbacks = makeCallbacks()
-    const { panel, step } = mount(callbacks)
-    panel.update(status({ paused: true }))
-    step.click()
-    expect(callbacks.onStep).toHaveBeenCalledOnce()
-  })
-})
-
-describe('控制栏 · 倍速与重跑', () => {
   it('提供 0.25× 到 16× 的八档倍速', () => {
     const { panel } = mount(makeCallbacks())
     const buttons = Array.from(panel.element.querySelectorAll<HTMLButtonElement>('button[data-speed]'))
@@ -139,17 +125,8 @@ describe('控制栏 · 倍速与重跑', () => {
     const { panel } = mount(makeCallbacks())
     panel.update(status({ timeScale: 1.75 }))
     expect(panel.element.querySelectorAll('[data-speed][aria-pressed="true"]').length).toBe(0)
-    expect(panel.element.querySelector('.ui-controlbar__scale-label')?.textContent).toBe('倍速 1.75×')
-  })
-
-  it('重跑按钮始终可用——停机之后唯一还有意义的动作就是它', () => {
-    const callbacks = makeCallbacks()
-    const { panel, reset } = mount(callbacks)
-    panel.update(status({ stopped: true }))
-
-    expect(reset.disabled).toBe(false)
-    reset.click()
-    expect(callbacks.onReset).toHaveBeenCalledOnce()
+    expect(panel.element.querySelector('.ui-controlbar__scale-label svg')).not.toBeNull()
+    expect(panel.element.querySelector('.ui-controlbar__scale-label')?.textContent).toBe('1.75×')
   })
 
   it('点击主按钮触发 onTogglePause', () => {

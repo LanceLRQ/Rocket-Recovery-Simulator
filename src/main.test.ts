@@ -9,6 +9,7 @@ const preview = vi.hoisted(() => ({
   setCameraMode: vi.fn(),
   transitionFromShowcaseTo: vi.fn(),
   resetTrajectory: vi.fn(),
+  rewindTo: vi.fn<Renderer['rewindTo']>(),
   setPredictedPath: vi.fn(),
   setImpactError: vi.fn(),
   setCatchMechanism: vi.fn(),
@@ -73,6 +74,42 @@ function renderFrame(elapsedMs = 0): Parameters<Renderer['render']> {
 const get = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
 const selectedSpeed = () => get('[data-speed][aria-pressed="true"]')?.textContent
 
+it('HUD 回退保留机位和倍速并立即暂停，回到零秒后重新进入待发倒计时', async () => {
+  history.replaceState(null, '', '#sim/F9_RTLS')
+  await import('./main')
+  renderFrame()
+  const play = get<HTMLButtonElement>('.ui-controlbar__play')
+  get<HTMLButtonElement>('[data-group-toggle="playback"]').click()
+  get<HTMLButtonElement>('.ui-controlhud [aria-keyshortcuts="ArrowRight"]').click()
+  expect(renderFrame()[0].t).toBeCloseTo(0.5)
+  get<HTMLButtonElement>('.ui-controlhud [data-mode="ORBIT"]').click()
+  get<HTMLButtonElement>('[data-speed="4"]').click()
+  play.click()
+  for (let i = 0; i < 6; i++) renderFrame(100)
+  const before = preview.render.mock.lastCall![0].t
+  expect(before).toBeGreaterThan(2)
+  expect(play.textContent).toBe('暂停')
+
+  const target = get<HTMLInputElement>('#ui-rewind-time')
+  target.value = '1'
+  target.form!.querySelector<HTMLButtonElement>('button')!.click()
+  expect(preview.rewindTo.mock.lastCall![0]).toBeCloseTo(1)
+  expect(renderFrame(100)[0].t).toBeCloseTo(1)
+  expect(renderFrame(100)[0].t).toBeCloseTo(1)
+  expect(play.textContent).toBe('继续')
+  expect(selectedSpeed()).toBe('4×')
+  expect(preview.setCameraMode).toHaveBeenLastCalledWith('ORBIT')
+  play.click()
+  expect(renderFrame(100)[0].t).toBeCloseTo(1.4)
+
+  get<HTMLButtonElement>('.ui-controlhud [data-rewind-seconds="5"]').click()
+  expect(preview.rewindTo).toHaveBeenLastCalledWith(0)
+  expect(renderFrame(100)[0].t).toBe(0)
+  expect(play.textContent).toBe('开始')
+  play.click()
+  expect(renderFrame()[3]).toBe(5)
+})
+
 it.each([['/', 'HOME'], ['#sim/F9_RTLS', 'SIMULATION']])('首访 %s 在初始视图 %s 就绪后自动显示声明', async (url, view) => {
   localStorage.removeItem(DISCLAIMER_ACK_KEY)
   history.replaceState(null, '', url)
@@ -97,7 +134,7 @@ it('飞行中切换语言保留倒计时、飞行时间和已打开的决策日�
 
   get<HTMLButtonElement>('.ui-top .ui-lang-toggle').click()
   expect(stage.textContent).toBe('IGNITION')
-  expect(play.textContent).toBe('Cancel SPACE')
+  expect(play.textContent).toBe('Cancel')
   expect(renderFrame(100)[3]).toBeCloseTo(2.5)
   get<HTMLButtonElement>('.ui-countdown__skip').click()
   renderFrame()
@@ -115,7 +152,7 @@ it('飞行中切换语言保留倒计时、飞行时间和已打开的决策日�
   expect(log.classList.contains('ui-decisionlog-modal--open')).toBe(true)
   expect(get('.ui-decisionlog-modal__entry')).toBe(entry)
   expect(entry.textContent).toContain('回收预算')
-  expect(play.textContent).toBe('暂停 SPACE')
+  expect(play.textContent).toBe('暂停')
   expect(renderFrame(100)[0].t).toBeCloseTo(before.t + 0.1)
   expect(location.hash).toBe('#sim/F9_RTLS')
   expect(preview.resetTrajectory).toHaveBeenCalledTimes(trajectoryResets)
@@ -147,9 +184,8 @@ it('猎鹰 9 号大厅待机，启动自动建压；地面倒计时按墙钟，�
   const viewport = get('.ui-viewport')
   vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 1000, 600))
   viewport.dispatchEvent(new PointerEvent('pointermove', { clientX: 760, clientY: 170 }))
-  expect(preview.setShowcaseParallax).toHaveBeenLastCalledWith(0.5, -0.5)
   viewport.dispatchEvent(new PointerEvent('pointerleave'))
-  expect(preview.setShowcaseParallax).toHaveBeenLastCalledWith(0, 0)
+  expect(preview.setShowcaseParallax).not.toHaveBeenCalled()
 
   get<HTMLButtonElement>('.lobby-launch').click()
   expect(get('.ui-root').dataset.view).toBe('SIMULATION')

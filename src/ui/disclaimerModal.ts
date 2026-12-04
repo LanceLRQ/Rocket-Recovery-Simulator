@@ -1,6 +1,8 @@
 import type { BilingualText } from '@/i18n'
+import { createIcon, Info } from './icons'
 import { createInfoModal } from './infoModal'
-import { el } from './localizedDom'
+import { bindLocale, el } from './localizedDom'
+import { attachTooltip } from './tooltip'
 import './disclaimerModal.css'
 
 // 填入公开的 GitHub 仓库地址即可启用入口。
@@ -220,6 +222,12 @@ export function createDisclaimerModal() {
       shownOnFirstVisit = true
       dialog.open(trigger)
     },
-    createTrigger(className: string) { return dialog.createTrigger(['声明', 'About'], className) },
+    createTrigger(className: string) {
+      const trigger = dialog.createTrigger('', `${className} ui-button--icon-only`)
+      trigger.append(createIcon(Info, { size: 16 }))
+      bindLocale(trigger, ['声明', 'About'], 'aria-label')
+      attachTooltip(trigger, ['免责声明与参考资料', 'Disclaimer & References'])
+      return trigger
+    },
   }
 }

@@ -8,7 +8,8 @@ function mount() {
   const container = document.body.appendChild(document.createElement('div'))
   const config = defaultSimConfig()
   const callbacks = {
-    onTimeScaleChange: vi.fn(), onReset: vi.fn(), onTogglePause: vi.fn(), onStep: vi.fn(),
+    onTimeScaleChange: vi.fn(), onReset: vi.fn(),
+    onRewindTo: vi.fn(), onTogglePause: vi.fn(), onStep: vi.fn(),
     onCameraChange: vi.fn(), onNightModeChange: vi.fn(), onExportRun: vi.fn(),
   }
   const ui = createUi(container, config, callbacks, {
@@ -33,7 +34,8 @@ function press(key: string, init?: KeyboardEventInit) {
 it('大厅和模拟页打开同一个有名称的模态指南，关闭后焦点回到入口', () => {
   const { container, dialog, ui } = mount()
   const home = container.querySelector<HTMLButtonElement>('.home-lobby button[aria-keyshortcuts="Shift+/ F1"]')!
-  expect(home.textContent).toBe('操作指南 ?')
+  expect(home.querySelector('svg')).not.toBeNull()
+  expect(home.getAttribute('aria-label')).toBe('操作指南')
   home.click()
   expect(dialog.open).toBe(true)
   expect(dialog.getAttribute('role')).toBe('dialog')
@@ -44,13 +46,14 @@ it('大厅和模拟页打开同一个有名称的模态指南，关闭后焦点�
   expect([...dialog.querySelectorAll('section > h3')].map(node => node.textContent)).toEqual([
     '快速上手', '快捷键速查', '鼠标与镜头', '进阶功能',
   ])
-  dialog.querySelector<HTMLButtonElement>('button')!.click()
+  dialog.querySelector<HTMLButtonElement>('.ui-info-modal__close')!.click()
   expect(dialog.open).toBe(false)
   expect(document.activeElement).toBe(home)
 
   ui.setView('SIMULATION')
   const simulation = container.querySelector<HTMLButtonElement>('.ui-top button[aria-keyshortcuts="Shift+/ F1"]')!
-  expect(simulation.textContent).toBe('?')
+  expect(simulation.querySelector('svg')).not.toBeNull()
+  expect(simulation.getAttribute('aria-label')).toBe('操作指南')
   simulation.click()
   expect(dialog.open).toBe(true)
   press('Escape')

@@ -71,15 +71,21 @@
 .lobby-preview { gap: 4px; }
 
 .home-lobby .lobby-masthead__actions :is(button, select) {
+  min-width: 28px;
   min-height: 28px;
-  padding: 5px 4px;
+  padding: 5px 6px;
   border: 0;
+  border-radius: 5px;
   background: transparent;
   color: var(--ink-2);
   font: 600 12px/1.2 var(--font-display);
+  transition: color 140ms ease, background-color 140ms ease;
 }
 
-.home-lobby .lobby-masthead__actions :is(button, select):hover { color: var(--ink); }
+.home-lobby .lobby-masthead__actions :is(button, select):hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.08);
+}
 .home-lobby .lobby-masthead__actions button[aria-pressed='true'] { color: #ffb38c; box-shadow: inset 0 -2px var(--hot); }
 .home-lobby .lobby-masthead__actions .lobby-expand { color: #9ed3ff; }
 .lobby-preview__select { max-width: 108px; color-scheme: dark; cursor: pointer; }
@@ -179,9 +185,20 @@
 .lobby-setup__header { padding: clamp(10px, 1.35vw, 22px) clamp(12px, 1.5vw, 22px) 11px; border-bottom: 1px solid var(--hair); }
 .lobby-setup__heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 2px 8px; }
 .lobby-setup__title { margin: 0; font-size: clamp(23px, 2.3vw, 34px); line-height: 1.12; }
-.lobby-setup__tools { display: flex; flex-wrap: wrap; gap: 6px; }
-.home-lobby .lobby-text-button { min-height: 28px; padding: 3px 5px; color: var(--ink-2); font-size: 12px; }
-.home-lobby .lobby-text-button:hover { color: var(--ink); }
+.lobby-setup__tools { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; }
+.home-lobby .lobby-text-button {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 5px;
+  border-radius: 5px;
+  color: var(--ink-2);
+  font-size: 12px;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+.home-lobby .lobby-text-button:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.08);
+}
 .lobby-profile { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 9px; }
 .lobby-profile__badge,
 .home-lobby .lobby-profile__choice { padding: 6px 8px; border: 1px solid var(--hair); border-radius: 4px; color: var(--ink-2); font-size: 13px; }

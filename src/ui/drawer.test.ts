@@ -144,6 +144,7 @@ function makeCallbacks(): UiCallbacks {
   return {
     onTimeScaleChange: vi.fn(),
     onReset: vi.fn(),
+    onRewindTo: vi.fn(),
     onTogglePause: vi.fn(),
     onStep: vi.fn(),
     onCameraChange: vi.fn(),

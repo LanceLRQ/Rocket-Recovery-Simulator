@@ -1,7 +1,9 @@
 import { bi } from '@/i18n'
 import type { TimelineAlarm } from '@/sim/alarmClock'
+import { createIcon, Plus, RotateCcw, Trash2 } from './icons'
 import { bindLocale } from './localizedDom'
 import { el } from './panels'
+import { attachTooltip } from './tooltip'
 import './alarmPanel.css'
 
 export interface AlarmCallbacks {
@@ -23,8 +25,11 @@ export function createAlarmPanel(callbacks?: AlarmCallbacks) {
   const element = el('section', 'ui-panel ui-alarm')
   const header = el('header', 'ui-alarm__header')
   const title = el('h2', 'ui-panel__title', ['时间线闹钟', 'Timeline Alarms'])
-  const restore = el('button', 'ui-button ui-alarm__restore', ['恢复任务预设节点', 'Restore Mission Presets'])
+  const restore = el('button', 'ui-button ui-button--icon-only ui-alarm__restore')
   restore.type = 'button'
+  restore.append(createIcon(RotateCcw, { size: 14 }))
+  bindLocale(restore, ['恢复任务预设节点', 'Restore Mission Presets'], 'aria-label')
+  attachTooltip(restore, ['恢复任务预设节点', 'Restore Mission Presets'])
   restore.disabled = !callbacks
   restore.addEventListener('click', () => callbacks?.restore())
   header.append(title, restore)
@@ -43,8 +48,10 @@ export function createAlarmPanel(callbacks?: AlarmCallbacks) {
   label.name = 'label'
   bindLocale(label, ['名称（可选）', 'Name (optional)'], 'placeholder')
   bindLocale(label, ['闹钟名称（可选）', 'Alarm name (optional)'], 'aria-label')
-  const add = el('button', 'ui-button', ['添加', 'Add'])
+  const add = el('button', 'ui-button ui-button--with-icon')
   add.type = 'submit'
+  add.append(createIcon(Plus, { size: 14 }), el('span', undefined, ['添加', 'Add']))
+  attachTooltip(add, ['添加自定义时间线闹钟', 'Add Custom Timeline Alarm'])
   time.disabled = label.disabled = add.disabled = !callbacks
   form.append(time, label, add)
   element.append(header, list, empty, form)
@@ -76,9 +83,11 @@ export function createAlarmPanel(callbacks?: AlarmCallbacks) {
     bindLocale(toggle, [`启用 ${when} ${alarm.label}`, `Enable ${when} ${labelEn}`], 'aria-label')
     toggle.disabled = !callbacks
     toggle.addEventListener('change', () => callbacks?.toggle(alarm.id))
-    const remove = el('button', 'ui-button ui-alarm__remove', ['删除', 'Remove'])
+    const remove = el('button', 'ui-button ui-button--icon-only ui-alarm__remove')
     remove.type = 'button'
+    remove.append(createIcon(Trash2, { size: 13 }))
     bindLocale(remove, [`删除 ${when} ${alarm.label}`, `Remove ${when} ${labelEn}`], 'aria-label')
+    attachTooltip(remove, ['删除闹钟', 'Remove Alarm'])
     remove.disabled = !callbacks
     remove.addEventListener('click', () => {
       callbacks?.remove(alarm.id)

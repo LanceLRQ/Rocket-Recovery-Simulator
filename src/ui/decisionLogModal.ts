@@ -11,8 +11,10 @@ import type { BilingualText } from '@/i18n'
 import type { DecisionEntry } from '@/sim/telemetry'
 import type { Phase } from '@/types'
 import { PHASES } from '@/types'
+import { createIcon, Download, X } from './icons'
 import { bindLocale, createLanguageToggle, el, refreshLocalized } from './localizedDom'
 import { PHASE_COLORS, PHASE_LABELS, PHASE_LABELS_EN } from './panels'
+import { attachTooltip } from './tooltip'
 import './decisionLogModal.css'
 
 export type ExportKind = 'json' | 'samples-csv' | 'decisions-csv'
@@ -57,9 +59,11 @@ export function createDecisionLogModal(options: DecisionLogModalOptions): Decisi
   header.appendChild(el('h2', 'ui-decisionlog-modal__title', ['算法决策日志', 'Guidance Decision Log']))
   const headCount = el('span', 'ui-decisionlog-modal__headcount')
   header.appendChild(headCount)
-  const closeButton = el('button', 'ui-decisionlog-modal__close', '×')
+  const closeButton = el('button', 'ui-decisionlog-modal__close ui-button--icon-only')
   closeButton.type = 'button'
+  closeButton.append(createIcon(X, { size: 16 }))
   bindLocale(closeButton, ['关闭', 'Close'], 'aria-label')
+  attachTooltip(closeButton, ['关闭', 'Close'], { shortcut: 'Esc' })
   closeButton.addEventListener('click', () => close())
   const actions = el('div', 'ui-dialog-actions')
   actions.append(closeButton, createLanguageToggle())
@@ -137,8 +141,10 @@ export function createDecisionLogModal(options: DecisionLogModalOptions): Decisi
   // ---- 导出按钮组 ----
   const exportsRow = el('div', 'ui-decisionlog-modal__exports')
   for (const def of EXPORT_DEFS) {
-    const button = el('button', 'ui-decisionlog-modal__export', def.label)
+    const button = el('button', 'ui-decisionlog-modal__export ui-button--with-icon')
     button.type = 'button'
+    button.append(createIcon(Download, { size: 13 }), el('span', undefined, def.label))
+    attachTooltip(button, def.label)
     button.addEventListener('click', () => options.onExport(def.kind))
     exportsRow.appendChild(button)
   }

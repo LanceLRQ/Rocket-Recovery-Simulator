@@ -11,7 +11,11 @@
 
 import type { FlightEvent, Phase, RecoveryMode, VehicleId } from '@/types'
 import { bi, getLocale } from '@/i18n'
-import { setText } from './localizedDom'
+import { bindLocale, el, refreshLocalized, setText } from './localizedDom'
+import { createIcon, X } from './icons'
+import { attachTooltip } from './tooltip'
+import { REWIND_PAUSE_HINT } from './controlHud'
+import { phaseLabel } from './panels'
 import { formatMissionClock } from '@/core/missionClock'
 import { formatCountdownClock } from '@/sim/launchCountdown'
 export { formatClock } from '@/core/missionClock'
@@ -24,6 +28,7 @@ export interface EventArcPanel {
   update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number): void
   /** 折叠态下弧要停止自适应缩放（省算力），由外壳调用 */
   setCollapsed(collapsed: boolean): void
+  closePopover(): void
   dispose(): void
 }
 
@@ -193,10 +198,11 @@ interface NodeVisual {
   width: number
 }
 
-export function createEventArc(): EventArcPanel {
+export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPanel {
   const element = document.createElement('div')
   element.className = 'ui-arc'
   element.setAttribute('role', 'group')
+  const timelineLabel = ['物理仿真时序', 'Sim Timeline'] as const
 
   const svg = document.createElementNS(SVG_NS, 'svg')
   svg.setAttribute('class', 'ui-arc__svg')
@@ -223,6 +229,12 @@ export function createEventArc(): EventArcPanel {
   arcGuide.setAttribute('d', arcSegmentPath(-ARC.HALF, ARC.HALF))
   const arcBase = svgEl(svg, 'path', 'ui-arc__base')
   const arcRun = svgEl(svg, 'path', 'ui-arc__run')
+  const hit = svgEl(svg, 'path', 'ui-arc__hit')
+  hit.setAttribute('d', arcSegmentPath(-ARC.HALF, ARC.HALF))
+  const preview = svgEl(svg, 'circle', 'ui-arc__preview')
+  const previewTime = svgEl(svg, 'text', 'ui-arc__preview-time')
+  svg.setAttribute('tabindex', '-1')
+  hidePreview()
   const cursor = svgEl(svg, 'path', 'ui-arc__cursor')
   const cursorDot = svgEl(svg, 'circle', 'ui-arc__cursor-dot')
   cursorDot.setAttribute('r', '4.6')
@@ -247,7 +259,15 @@ export function createEventArc(): EventArcPanel {
     nodes = arcPhasesFor(recoveryMode, vehicle).map((phase) => {
       const dot = svgEl(svg, 'circle', 'ui-arc__dot')
       dot.setAttribute('r', '3.2')
+      dot.dataset.phase = phase
       const text = svgEl(svg, 'text', 'ui-arc__label')
+      dot.addEventListener('click', () => chooseNode(phase, dot))
+      dot.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        event.stopPropagation()
+        chooseNode(phase, dot)
+      })
       return { phase, dot, text, width: 0 }
     })
     currentRecoveryMode = recoveryMode
@@ -272,6 +292,154 @@ export function createEventArc(): EventArcPanel {
   catchStatus.className = 'ui-arc__clock-task'
   clock.appendChild(catchStatus)
   element.appendChild(clock)
+
+  const popover = el('div', 'ui-arc__popover')
+  popover.hidden = true
+  popover.setAttribute('role', 'dialog')
+  bindLocale(popover, ['进度回退', 'Rewind'], 'aria-label')
+  const nativePopover = typeof popover.showPopover === 'function'
+  if (nativePopover) popover.setAttribute('popover', 'manual')
+  const close = el('button', 'ui-button ui-button--icon-only ui-arc__close')
+  close.type = 'button'
+  close.append(createIcon(X, { size: 14 }))
+  bindLocale(close, ['关闭气泡', 'Close popover'], 'aria-label')
+  attachTooltip(close, ['关闭气泡', 'Close popover'], { shortcut: 'Esc', placement: 'top' })
+  const details = el('div', 'ui-arc__popover-details')
+  const targetPhase = el('strong')
+  const targetClock = el('time')
+  const rewindDuration = el('span', 'ui-arc__rewind-duration')
+  details.append(targetPhase, targetClock, rewindDuration)
+  const hint = el('p')
+  hint.setAttribute('aria-live', 'polite')
+  const actions = el('div', 'ui-arc__popover-actions')
+  const confirm = el('button', 'ui-button ui-arc__confirm', ['确认回退', 'Confirm Rewind'])
+  const cancel = el('button', 'ui-button ui-arc__cancel', ['取消', 'Cancel'])
+  confirm.type = cancel.type = 'button'
+  actions.append(cancel, confirm)
+  popover.append(close, details, hint, actions)
+  element.append(popover)
+
+  let selected: { target: number; past: boolean; phase?: Phase; from: SVGElement; x: number; y: number } | undefined
+  let currentTime = 0
+  let interactive = false
+
+  function closePopover(restoreFocus = false): void {
+    const from = selected?.from
+    selected = undefined
+    if (popover.hidden) return
+    if (nativePopover) popover.hidePopover()
+    popover.hidden = true
+    document.removeEventListener('click', onOutsideClick, true)
+    window.removeEventListener('keydown', onEscape, true)
+    if (restoreFocus) from?.focus({ preventScroll: true })
+  }
+
+  function onOutsideClick(event: MouseEvent): void {
+    if (event.target instanceof Node && !popover.contains(event.target)) closePopover()
+  }
+
+  function onEscape(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || event.defaultPrevented) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    closePopover(true)
+  }
+
+  close.addEventListener('click', () => closePopover(true))
+  cancel.addEventListener('click', () => closePopover(true))
+  confirm.addEventListener('click', () => {
+    const target = selected?.target
+    if (!selected?.past || target === undefined || target >= currentTime || !interactive) return
+    closePopover(true)
+    onRewindTo?.(target)
+  })
+
+  function updatePopover(position = false): void {
+    if (!selected) return
+    const { target, past, phase, x, y } = selected
+    const wasPast = !details.hidden
+    details.hidden = actions.hidden = confirm.hidden = !past
+    if (past) {
+      setText(targetPhase, phase ? byPhase.get(phase)?.label ?? phaseLabel(phase)
+        : currentTaskLabel(arcNodes, target, currentRecoveryMode!))
+      setText(targetClock, formatMissionClock(target, currentVehicle, true))
+      setText(rewindDuration, `-${Math.max(0, currentTime - target).toFixed(1)} s`)
+    }
+    if (past !== wasPast || !hint.textContent) bindLocale(hint, past ? REWIND_PAUSE_HINT
+      : ['仅支持回退到已飞过时刻，不可向前跳转。', 'Only past flight times can be selected.'])
+    if (position) {
+      const rect = popover.getBoundingClientRect()
+      popover.style.left = `${clamp(x - rect.width / 2, 8, Math.max(8, window.innerWidth - rect.width - 8))}px`
+      popover.style.top = `${Math.max(8, y - rect.height - 10)}px`
+    }
+  }
+
+  function openPopover(target: number, x: number, y: number, from: SVGElement, phase?: Phase): void {
+    closePopover()
+    hidePreview()
+    const past = target < currentTime
+    if (past && phase === undefined && previousEvents) {
+      for (let i = previousEvents.length - 1; i >= 0; i--) {
+        const event = previousEvents[i]!
+        if (event.t <= target) { phase = event.phase; break }
+      }
+    }
+    selected = { target, past, phase, from, x, y }
+    popover.hidden = false
+    if (nativePopover) popover.showPopover()
+    updatePopover(true)
+    document.addEventListener('click', onOutsideClick, true)
+    window.addEventListener('keydown', onEscape, true)
+    const firstAction = past ? cancel : close
+    firstAction.focus({ preventScroll: true })
+  }
+
+  function hitPosition(event: MouseEvent) {
+    const rect = svg.getBoundingClientRect()
+    const scale = Math.min(rect.width / ARC.WIDTH, rect.height / 160)
+    if (scale <= 0) return
+    const left = rect.left + (rect.width - ARC.WIDTH * scale) / 2
+    const offset = (event.clientX - left) / scale - ARC.CX
+    const theta = Math.asin(clamp(offset / ARC.R, -Math.sin(ARC.HALF), Math.sin(ARC.HALF)))
+    const rawTarget = currentTime + theta / ARC.HALF * winSec / 2
+    if (rawTarget < -1) return
+    const target = Math.max(0, rawTarget)
+    const { x, y } = arcPoint(clamp(thetaOf(target, currentTime, winSec), -ARC.HALF, ARC.HALF))
+    return { target, x, y, clientX: left + x * scale, clientY: rect.top + (y - ARC.TOP + 40) * scale }
+  }
+
+  function hidePreview(): void {
+    preview.setAttribute('visibility', 'hidden')
+    previewTime.setAttribute('visibility', 'hidden')
+    hit.classList.remove('ui-arc__hit--past')
+  }
+
+  hit.addEventListener('pointermove', event => {
+    const point = interactive && !selected ? hitPosition(event) : undefined
+    if (!point || point.target >= currentTime) { hidePreview(); return }
+    hit.classList.add('ui-arc__hit--past')
+    preview.setAttribute('cx', String(point.x))
+    preview.setAttribute('cy', String(point.y))
+    preview.setAttribute('visibility', 'visible')
+    previewTime.setAttribute('x', String(clamp(point.x, 130, ARC.WIDTH - 130)))
+    previewTime.setAttribute('y', String(point.y - 34))
+    previewTime.setAttribute('visibility', 'visible')
+    setText(previewTime, formatMissionClock(point.target, currentVehicle, true))
+  })
+  hit.addEventListener('pointerleave', hidePreview)
+  hit.addEventListener('click', event => {
+    const point = interactive ? hitPosition(event) : undefined
+    if (point) openPopover(point.target, point.clientX, point.clientY, svg)
+  })
+
+  function chooseNode(phase: Phase, dot: SVGCircleElement): void {
+    if (!interactive || !dot.hasAttribute('tabindex')) return
+    const target = byPhase.get(phase)?.t
+    if (target === undefined || target === null) return
+    const rect = dot.getBoundingClientRect()
+    openPopover(target, rect.left + rect.width / 2, rect.top + rect.height / 2, dot,
+      target < currentTime ? phase : undefined)
+  }
 
   let collapsed = false
   let winSec = computeTargetWindow(computeMinGap([], 0))
@@ -329,8 +497,16 @@ export function createEventArc(): EventArcPanel {
 
   function update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number): void {
     const missionChanged = recoveryMode !== currentRecoveryMode || vehicle !== currentVehicle
+    if (missionChanged || t < currentTime || countdownRemainingS !== undefined) {
+      closePopover()
+      hidePreview()
+    }
+    currentTime = t
+    interactive = !!onRewindTo && !collapsed && t > 0 && countdownRemainingS === undefined
+    element.classList.toggle('ui-arc--interactive', interactive)
     // 事件缓冲只追加，重置会换数组。标签和节点时刻只在事件、任务或语言变化时重算。
-    if (missionChanged || previousEvents !== events || eventCount !== events.length || locale !== getLocale()) {
+    const localeChanged = locale !== getLocale()
+    if (missionChanged || previousEvents !== events || eventCount !== events.length || localeChanged) {
       arcNodes = mergeTimeline(events, recoveryMode, vehicle)
       times = arcNodes.flatMap(n => n.t === null ? [] : [n.t])
       byPhase.clear()
@@ -338,9 +514,7 @@ export function createEventArc(): EventArcPanel {
       previousEvents = events
       eventCount = events.length
       locale = getLocale()
-      const timelineLabel = bi('物理仿真时序', 'Sim Timeline')
-      element.title = timelineLabel
-      element.setAttribute('aria-label', timelineLabel)
+      bindLocale(element, timelineLabel, 'aria-label')
     }
     if (missionChanged) rebuildNodes(recoveryMode, vehicle)
 
@@ -392,6 +566,7 @@ export function createEventArc(): EventArcPanel {
       const arcNode = byPhase.get(node.phase)
       if (arcNode?.t === null || arcNode?.t === undefined) {
         node.dot.style.opacity = '0'
+        node.dot.removeAttribute('tabindex')
         node.text.style.opacity = '0'
         node.dot.classList.remove('ui-arc__dot--actual', 'ui-arc__dot--done')
         node.text.classList.remove('ui-arc__label--done')
@@ -408,6 +583,16 @@ export function createEventArc(): EventArcPanel {
       node.dot.classList.toggle('ui-arc__dot--actual', arcNode.actual)
       node.dot.classList.toggle('ui-arc__dot--done', done)
       node.dot.style.opacity = withinArc ? String(fade) : '0'
+      if (interactive && withinArc && fade > 0) {
+        node.dot.setAttribute('role', 'button')
+        node.dot.setAttribute('tabindex', '0')
+        node.dot.setAttribute('aria-haspopup', 'dialog')
+        node.dot.setAttribute('aria-label', `${arcNode.label} ${formatMissionClock(arcNode.t, vehicle, true)}`)
+      } else {
+        node.dot.removeAttribute('tabindex')
+        node.dot.removeAttribute('role')
+        node.dot.removeAttribute('aria-haspopup')
+      }
 
       const labelPoint = arcPoint(theta, ARC.R + 21)
       node.text.setAttribute('x', String(labelPoint.x))
@@ -418,17 +603,23 @@ export function createEventArc(): EventArcPanel {
     }
 
     updateClock(t, arcNodes, recoveryMode, vehicle, countdownRemainingS)
+    if (selected) {
+      if (localeChanged) refreshLocalized(popover)
+      updatePopover(localeChanged)
+    }
   }
 
   function setCollapsed(next: boolean): void {
     collapsed = next
     element.classList.toggle('ui-arc--collapsed', next)
+    if (next) closePopover()
   }
 
   function dispose(): void {
+    closePopover()
     resizeObserver?.disconnect()
     element.remove()
   }
 
-  return { element, update, setCollapsed, dispose }
+  return { element, update, setCollapsed, closePopover, dispose }
 }

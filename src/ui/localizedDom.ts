@@ -1,4 +1,6 @@
 import { bi, toggleLocale, type BilingualText } from '@/i18n'
+import { createIcon, Languages } from './icons'
+import { attachTooltip } from './tooltip'
 
 const translations = new WeakMap<Element, Map<string | undefined, BilingualText>>()
 
@@ -43,12 +45,14 @@ export function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 export function createLanguageToggle(): HTMLButtonElement {
-  const button = el('button', 'ui-button ui-lang-toggle', ['EN', '中文'])
+  const button = el('button', 'ui-button ui-button--with-icon ui-lang-toggle')
   button.type = 'button'
-  const action = ['Switch to English', '切换为中文'] as const
-  bindLocale(button, action, 'title')
+  const label = el('span', undefined, ['EN', '中文'])
+  button.append(createIcon(Languages, { size: 14 }), label)
+  const action: BilingualText = ['Switch to English', '切换为中文']
   bindLocale(button, action, 'aria-label')
   bindLocale(button, ['en', 'zh-CN'], 'lang')
+  attachTooltip(button, action)
   button.addEventListener('click', toggleLocale)
   return button
 }

@@ -17,6 +17,8 @@
   pointer-events: none;
 }
 
+.ui-arc__svg:focus { outline: none; }
+
 .ui-arc__svg path { vector-effect: non-scaling-stroke; }
 
 .ui-arc__guide {
@@ -101,3 +103,83 @@
 .ui-arc--collapsed .ui-arc__svg { display: none; }
 
 .ui-arc--collapsed .ui-arc__clock-time { margin-top: 0; }
+
+.ui-arc__hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16px;
+}
+.ui-arc--interactive .ui-arc__hit { pointer-events: stroke; }
+.ui-arc--interactive .ui-arc__dot[tabindex] { pointer-events: all; }
+.ui-arc--interactive :is(.ui-arc__hit--past, .ui-arc__dot--done[tabindex]) { cursor: pointer; }
+.ui-arc__dot[tabindex]:is(:hover, :focus-visible) { stroke: var(--brand); stroke-width: 3; }
+
+.ui-arc__preview {
+  fill: var(--brand);
+  stroke: var(--ink);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  r: calc(4px * var(--arc-svg-scale, 2.45));
+}
+
+.ui-arc__preview-time {
+  fill: var(--ink);
+  font: 600 calc(11px * var(--arc-svg-scale, 2.45))/1 var(--font-mono);
+  text-anchor: middle;
+}
+
+.ui-arc__popover {
+  position: fixed;
+  z-index: 30;
+  inset: auto;
+  width: min(290px, calc(100vw - 16px));
+  margin: 0;
+  padding: 13px;
+  border: 1px solid rgb(151 190 232 / 0.33);
+  border-radius: 10px;
+  color: var(--ink);
+  background: rgb(12 22 35 / 0.96);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.36);
+  backdrop-filter: blur(16px);
+  pointer-events: auto;
+}
+
+.ui-arc__popover [hidden] { display: none; }
+.ui-arc__popover-details {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding-right: 25px;
+  font-size: 12px;
+}
+.ui-arc__popover-details time,
+.ui-arc__rewind-duration {
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+.ui-arc__popover-details time { color: var(--brand); }
+.ui-arc__popover p {
+  margin: 7px 22px 0 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.ui-root .ui-arc__close {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 3px;
+}
+.ui-arc__popover-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+.ui-root .ui-arc__confirm {
+  border-color: var(--brand);
+  background: rgb(56 160 255 / 0.22);
+  color: var(--ink);
+}

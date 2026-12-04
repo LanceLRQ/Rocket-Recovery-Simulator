@@ -75,7 +75,8 @@ describe('决策日志面板 · 展开入口（向后兼容）', () => {
 
     const buttons = Array.from(panel.element.querySelectorAll('button')) as HTMLButtonElement[]
     expect(buttons.length).toBe(1)
-    expect(buttons[0]?.textContent).toContain('展开')
+    expect(buttons[0]?.querySelector('svg')).not.toBeNull()
+    expect(buttons[0]?.getAttribute('aria-label')).toContain('展开')
     expect(buttons[0]?.type).toBe('button')
 
     buttons[0]?.click()

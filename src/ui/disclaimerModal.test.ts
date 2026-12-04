@@ -13,7 +13,8 @@ function mount() {
   const container = document.body.appendChild(document.createElement('div'))
   const config = missionConfig('ZQ3_DOWNRANGE')
   const callbacks = {
-    onTimeScaleChange: vi.fn(), onReset: vi.fn(), onTogglePause: vi.fn(), onStep: vi.fn(),
+    onTimeScaleChange: vi.fn(), onReset: vi.fn(),
+    onRewindTo: vi.fn(), onTogglePause: vi.fn(), onStep: vi.fn(),
     onCameraChange: vi.fn(), onNightModeChange: vi.fn(), onExportRun: vi.fn(),
   }
   const ui = createUi(container, config, callbacks, {
@@ -32,20 +33,23 @@ function mount() {
 it('首页与模拟器顶栏共用声明弹层，关闭按钮和 Escape 将焦点还给入口', () => {
   const { trigger, dialog, ui, callbacks } = mount()
   const home = trigger('.lobby-masthead__actions')
-  expect(home?.textContent).toBe('声明')
+  expect(home?.querySelector('svg')).not.toBeNull()
+  expect(home?.getAttribute('aria-label')).toBe('声明')
   expect(home.previousElementSibling?.classList.contains('ui-lang-toggle')).toBe(true)
   home.click()
   expect(dialog.open).toBe(true)
   expect(dialog.getAttribute('aria-modal')).toBe('true')
   expect(document.activeElement?.id).toBe(dialog.getAttribute('aria-labelledby'))
-  const close = [...dialog.querySelectorAll('button')].find(button => button.textContent === '关闭')!
+  const close = dialog.querySelector<HTMLButtonElement>('.ui-info-modal__close')!
+  expect(close.querySelector('svg')).not.toBeNull()
+  expect(close.getAttribute('aria-label')).toBe('关闭')
   close.click()
   expect(dialog.open).toBe(false)
   expect(document.activeElement).toBe(home)
 
   ui.setView('SIMULATION')
   const sim = trigger('.ui-top')
-  expect(sim.previousElementSibling?.textContent).toBe('?')
+  expect(sim.previousElementSibling?.classList.contains('ui-top__help')).toBe(true)
   sim.click()
   expect(dialog.open).toBe(true)
   for (const key of [' ', 'ArrowRight', 'F1', 'Escape']) {
@@ -124,7 +128,7 @@ it('打开时可实时切换中英文 AI 仿真条款、五个模型名称和确
   language.click()
   expect(dialog.open).toBe(true)
   expect(document.activeElement).toBe(language)
-  expect(home.textContent).toBe('About')
+  expect(home.getAttribute('aria-label')).toBe('About')
   for (const text of [...models, 'AI assistance and generation throughout', 'equations of motion', 'specific impulse curves',
     'lift and drag tables', 'guidance and control laws', 'atmosphere and gravity models', 'terrain elevations',
     'launch-site tracking and telemetry', 'internal rocket design parameters', 'commercial or classified data',

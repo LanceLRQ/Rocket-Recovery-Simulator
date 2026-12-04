@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   arcPoint,
   computeMinGap,
@@ -59,13 +59,61 @@ it('同一任务切换语言后更新节点和物理仿真时序标识', ({ onTe
   const label = () => panel.element.querySelector('.ui-arc__label')!.textContent
   panel.update(0, events, 'RTLS', 'FALCON9')
   expect(label()).toBe('起飞')
-  expect(panel.element.title).toBe('物理仿真时序')
   expect(panel.element.getAttribute('aria-label')).toBe('物理仿真时序')
   setLocale('en')
   panel.update(0, events, 'RTLS', 'FALCON9')
   expect(label()).toBe('LIFTOFF')
-  expect(panel.element.title).toBe('Sim Timeline')
   expect(panel.element.getAttribute('aria-label')).toBe('Sim Timeline')
+})
+
+it('过去弧段与节点可确认回退，未来半弧与取消动作不回调', ({ onTestFinished }) => {
+  setLocale('en')
+  const rewind = vi.fn()
+  const panel = createEventArc(rewind)
+  document.body.append(panel.element)
+  onTestFinished(() => { panel.dispose(); resetLocaleForTests() })
+  const svg = panel.element.querySelector<SVGSVGElement>('svg')!
+  vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 500, 1560, 160))
+  const events: FlightEvent[] = [
+    { t: 98, phase: 'MECO', label: 'Main Engine Cutoff', snapshot: snapshot() },
+    { t: 101, phase: 'SEPARATION', label: 'Stage Separation', snapshot: snapshot() },
+  ]
+  panel.update(120, events, 'RTLS', 'FALCON9')
+  const hit = panel.element.querySelector('.ui-arc__hit')!
+  const popover = panel.element.querySelector<HTMLElement>('.ui-arc__popover')!
+  const clickArc = (theta: number) => hit.dispatchEvent(new MouseEvent('click', {
+    bubbles: true, clientX: Math.round(arcPoint(theta).x), clientY: 550,
+  }))
+
+  clickArc(-0.01)
+  expect(popover.hidden).toBe(false)
+  expect(popover.textContent).toContain('Separation')
+  expect(popover.textContent).toMatch(/T\+01:\d\d/)
+  expect(popover.textContent).toMatch(/-\d+\.\d s/)
+  popover.querySelector<HTMLButtonElement>('.ui-arc__cancel')!.click()
+  expect(popover.hidden).toBe(true)
+  expect(rewind).not.toHaveBeenCalled()
+
+  const meco = panel.element.querySelector<SVGCircleElement>('[data-phase="MECO"]')!
+  meco.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  expect(popover.textContent).toContain('T+01:38')
+  popover.querySelector<HTMLButtonElement>('.ui-arc__confirm')!.click()
+  expect(rewind).toHaveBeenCalledExactlyOnceWith(98)
+
+  clickArc(0.1)
+  expect(popover.textContent).toContain('past flight')
+  expect(popover.querySelector<HTMLButtonElement>('.ui-arc__confirm')!.hidden).toBe(true)
+  document.body.click()
+  expect(popover.hidden).toBe(true)
+  clickArc(-0.03)
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+  expect(popover.hidden).toBe(true)
+  clickArc(-0.03)
+  panel.update(0, [], 'RTLS', 'FALCON9', 4)
+  expect(popover.hidden).toBe(true)
+  clickArc(-0.03)
+  expect(popover.hidden).toBe(true)
+  expect(rewind).toHaveBeenCalledTimes(1)
 })
 
 function snapshot() {

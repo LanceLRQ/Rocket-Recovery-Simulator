@@ -12,7 +12,8 @@ function mount(mission: MissionId = 'CZ10B_NET_CATCH') {
   const container = document.body.appendChild(document.createElement('div'))
   const config = missionConfig(mission)
   const callbacks = {
-    onTimeScaleChange: vi.fn(), onReset: vi.fn(), onTogglePause: vi.fn(), onStep: vi.fn(),
+    onTimeScaleChange: vi.fn(), onReset: vi.fn(),
+    onRewindTo: vi.fn(), onTogglePause: vi.fn(), onStep: vi.fn(),
     onCameraChange: vi.fn(), onNightModeChange: vi.fn(), onExportRun: vi.fn(),
   }
   const ui = createUi(container, config, callbacks, {

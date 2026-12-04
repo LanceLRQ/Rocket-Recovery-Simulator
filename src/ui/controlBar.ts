@@ -1,23 +1,25 @@
-/**
- * 飞行控制栏。
- *
- * 页面加载后仿真处于暂停态（装配层的策略，见 main.ts），所有推进动作都要用户
- * 主动触发，这里是唯一入口：开始/暂停、单步、重跑、倍速。
- *
- * 播控和倍速共用一份快照，按钮文案与选中档位由每帧传入的 status 决定。
- */
+/** 底栏主播控与倍速。更多播控通过飞行控制 HUD 提供。 */
 
 import { bi, type BilingualText } from '@/i18n'
+import {
+  ChevronLeft,
+  ChevronRight,
+  createIcon,
+  FastForward,
+  Pause,
+  Play,
+  Square,
+  X,
+} from './icons'
 import type { UiCallbacks } from './index'
 import { bindLocale, el } from './localizedDom'
+import { attachTooltip } from './tooltip'
 
 /** 单步一次推进的仿真时间。取 0.5 s：看得见姿态变化，又不会一步跨过一个阶段切换。 */
 export const STEP_SECONDS = 0.5
 
 const TIME_SCALES: readonly number[] = [0.25, 0.5, 0.75, 1, 2, 4, 8, 16]
 const COMPACT_TIME_SCALES = new Set([1, 2, 4])
-
-export type ControlDeckGroup = 'playback' | 'scales' | 'camera'
 
 export interface ControlBarStatus {
   paused: boolean
@@ -37,7 +39,7 @@ export interface ControlBarStatus {
 export interface ControlBarPanel {
   element: HTMLElement
   update(status: ControlBarStatus): void
-  setExpandedGroup(group: ControlDeckGroup | null): void
+  setHudOpen(open: boolean): void
 }
 
 function button(className: string, text: string | BilingualText): HTMLButtonElement {
@@ -47,22 +49,32 @@ function button(className: string, text: string | BilingualText): HTMLButtonElem
 }
 
 function createGroupToggle(
-  group: ControlDeckGroup,
+  group: 'playback' | 'scales',
   label: BilingualText,
-  onToggle?: (group: ControlDeckGroup) => void,
-): HTMLButtonElement {
-  const toggle = button('ui-button ui-deck-toggle', '▸')
+  onToggle: () => void,
+): { button: HTMLButtonElement; setOpen(open: boolean): void } {
+  const toggle = button('ui-button ui-button--icon-only ui-deck-toggle', '')
+  const openIcon = createIcon(ChevronLeft, { size: 14 })
+  const closedIcon = createIcon(ChevronRight, { size: 14 })
+  toggle.append(closedIcon)
   toggle.dataset.groupToggle = group
   toggle.setAttribute('aria-expanded', 'false')
   bindLocale(toggle, label, 'aria-label')
-  bindLocale(toggle, label, 'title')
-  toggle.addEventListener('click', () => onToggle?.(group))
-  return toggle
+  attachTooltip(toggle, label, { placement: 'top' })
+  toggle.addEventListener('click', onToggle)
+  return {
+    button: toggle,
+    setOpen(open: boolean) {
+      toggle.setAttribute('aria-expanded', String(open))
+      const icon = open ? openIcon : closedIcon
+      if (toggle.firstElementChild !== icon) toggle.replaceChildren(icon)
+    },
+  }
 }
 
 export function createControlBar(
-  callbacks: UiCallbacks,
-  onToggleGroup?: (group: ControlDeckGroup) => void,
+  callbacks: Pick<UiCallbacks, 'onTogglePause' | 'onTimeScaleChange'>,
+  onToggleHud?: () => void,
 ): ControlBarPanel {
   const element = el('div', 'ui-controlbar')
   const playback = el('div', 'ui-controlbar__playback')
@@ -70,76 +82,98 @@ export function createControlBar(
   playback.dataset.deckGroup = 'playback'
   bindLocale(playback, ['播控', 'Playback'], 'aria-label')
 
-  const playButton = button('ui-button ui-controlbar__play', ['开始 SPACE', 'Launch SPACE'])
+  const playIcon = createIcon(Play, { size: 14 })
+  const pauseIcon = createIcon(Pause, { size: 14 })
+  const cancelIcon = createIcon(X, { size: 14 })
+  const stopIcon = createIcon(Square, { size: 13 })
+  const playLabelSpan = el('span', 'ui-controlbar__play-label', ['开始', 'Launch'])
+  const playButton = button('ui-button ui-button--with-icon ui-controlbar__play', '')
+  playButton.append(playIcon, playLabelSpan)
   playButton.setAttribute('aria-keyshortcuts', 'Space')
+  let playTooltipCopy: BilingualText = ['开始倒计时并起飞', 'Start Countdown & Launch']
+  attachTooltip(playButton, () => bi(...playTooltipCopy), { shortcut: 'Space', placement: 'top' })
   playButton.addEventListener('click', () => callbacks.onTogglePause())
 
-  const stepButton = button('ui-button', [`单步 +${STEP_SECONDS}s`, `Step +${STEP_SECONDS}s`])
-  stepButton.dataset.secondary = 'true'
-  stepButton.setAttribute('aria-keyshortcuts', 'ArrowRight')
-  stepButton.addEventListener('click', () => callbacks.onStep())
-
-  const resetButton = button('ui-button', ['重跑 R', 'Reset R'])
-  resetButton.dataset.secondary = 'true'
-  resetButton.setAttribute('aria-keyshortcuts', 'R')
-  resetButton.addEventListener('click', () => callbacks.onReset())
-
-  const playbackToggle = createGroupToggle('playback', ['展开或收起更多播控', 'Expand or collapse playback controls'], onToggleGroup)
-  playback.append(playButton, stepButton, resetButton, playbackToggle)
+  const playbackToggle = createGroupToggle('playback', ['展开或收起飞行控制', 'Open or close flight controls'], () => onToggleHud?.())
+  playbackToggle.button.setAttribute('aria-controls', 'ui-flight-controls')
+  playback.append(playButton, playbackToggle.button)
 
   const scaleGroup = el('div', 'ui-controlbar__scales')
   scaleGroup.setAttribute('role', 'group')
   scaleGroup.dataset.deckGroup = 'scales'
   bindLocale(scaleGroup, ['倍速', 'Playback Speed'], 'aria-label')
-  const scaleLabel = el('span', 'ui-controlbar__scale-label ui-deck-label', ['倍速', 'SPEED'])
+  const scaleLabel = el('span', 'ui-controlbar__scale-label ui-deck-label ui-button--with-icon')
+  const scaleCustomText = el('span', 'ui-controlbar__scale-custom')
+  scaleLabel.append(createIcon(FastForward, { size: 14 }), scaleCustomText)
+  attachTooltip(scaleLabel, ['仿真倍速（快进 / 慢放）', 'Simulation Speed (Fast Forward / Slow Motion)'], { placement: 'top' })
   scaleGroup.append(scaleLabel)
   const scaleButtons = TIME_SCALES.map((scale) => {
+    const slot = el('span', 'ui-controlbar__scale-slot')
     const node = button('ui-button ui-button--scale', `${scale}×`)
     node.dataset.speed = String(scale)
-    if (!COMPACT_TIME_SCALES.has(scale)) node.dataset.secondary = 'true'
     node.setAttribute('aria-pressed', String(scale === 1))
+    const speedHint: BilingualText = scale < 1
+      ? [`${scale}× 慢放`, `${scale}× Slow Motion`]
+      : scale === 1
+        ? ['1× 实时速度', '1× Real-Time']
+        : [`${scale}× 快进`, `${scale}× Fast Forward`]
+    attachTooltip(node, speedHint, { placement: 'top' })
     node.addEventListener('click', () => callbacks.onTimeScaleChange(scale))
-    scaleGroup.append(node)
-    return { scale, node }
+    slot.append(node)
+    scaleGroup.append(slot)
+    return { scale, node, slot }
   })
-  const scalesToggle = createGroupToggle('scales', ['展开或收起全部倍速', 'Expand or collapse all playback speeds'], onToggleGroup)
-  scaleGroup.append(scalesToggle)
+  let expanded = false
+  const scalesToggle = createGroupToggle('scales', ['展开或收起全部倍速', 'Expand or collapse all playback speeds'], () => {
+    expanded = !expanded
+    scalesToggle.setOpen(expanded)
+    updateScales()
+  })
+  scaleGroup.append(scalesToggle.button)
   element.append(playback, scaleGroup)
 
-  function setExpandedGroup(group: ControlDeckGroup | null): void {
-    const playbackOpen = group === 'playback'
-    const scalesOpen = group === 'scales'
-    playback.dataset.expanded = String(playbackOpen)
-    playbackToggle.setAttribute('aria-expanded', String(playbackOpen))
-    playbackToggle.textContent = playbackOpen ? '◂' : '▸'
-    scaleGroup.dataset.expanded = String(scalesOpen)
-    scalesToggle.setAttribute('aria-expanded', String(scalesOpen))
-    scalesToggle.textContent = scalesOpen ? '◂' : '▸'
+  let timeScale = 1
+  function updateScales(): void {
+    let onPreset = false
+    for (const { scale, node, slot } of scaleButtons) {
+      const active = Math.abs(timeScale - scale) < 1e-9
+      const visible = expanded || active || COMPACT_TIME_SCALES.has(scale)
+      onPreset ||= active
+      if (node.getAttribute('aria-pressed') !== String(active)) node.setAttribute('aria-pressed', String(active))
+      slot.toggleAttribute('inert', !visible)
+      node.tabIndex = visible ? 0 : -1
+      slot.dataset.visible = String(visible)
+    }
+    const customText = onPreset ? '' : `${timeScale}×`
+    if (scaleCustomText.textContent !== customText) scaleCustomText.textContent = customText
   }
-  setExpandedGroup(null)
+  updateScales()
 
   function update(status: ControlBarStatus): void {
+    const nextIcon = status.stopped ? stopIcon
+      : status.countingDown ? cancelIcon
+      : !status.paused ? pauseIcon : playIcon
+    if (playButton.firstElementChild !== nextIcon) playButton.replaceChild(nextIcon, playButton.firstElementChild!)
+
     const playLabel = status.stopped ? bi('已结束', 'Ended')
-      : status.countingDown ? bi('取消倒计时 SPACE', 'Cancel SPACE')
-      : !status.paused ? bi('暂停 SPACE', 'Pause SPACE')
-      : status.atStart ? bi('开始 SPACE', 'Launch SPACE') : bi('继续 SPACE', 'Resume SPACE')
-    if (playButton.textContent !== playLabel) playButton.textContent = playLabel
+      : status.countingDown ? bi('取消', 'Cancel')
+      : !status.paused ? bi('暂停', 'Pause')
+      : status.atStart ? bi('开始', 'Launch') : bi('继续', 'Resume')
+    if (playLabelSpan.textContent !== playLabel) playLabelSpan.textContent = playLabel
+
+    playTooltipCopy = status.stopped ? ['本次飞行已结束，请点重跑', 'Flight ended — reset to fly again']
+      : status.countingDown ? ['取消发射倒计时', 'Cancel Launch Countdown']
+      : !status.paused ? ['暂停模拟', 'Pause Simulation']
+      : status.atStart ? ['开始倒计时并起飞', 'Start Countdown & Launch'] : ['继续模拟', 'Resume Simulation']
+
     playButton.disabled = status.stopped
     playButton.classList.toggle('ui-button--active', !status.paused && !status.countingDown && !status.stopped)
 
-    // 单步只在暂停时开放：运行中每帧都在推进，再叠一个 0.5 s 只会让画面跳一下，
-    // 用户无从判断到底是自己点的还是仿真跑的。
-    stepButton.disabled = !status.paused || !!status.countingDown || status.stopped
-
-    let onPreset = false
-    for (const { scale, node } of scaleButtons) {
-      const active = Math.abs(status.timeScale - scale) < 1e-9
-      onPreset ||= active
-      if (node.getAttribute('aria-pressed') !== String(active)) node.setAttribute('aria-pressed', String(active))
+    if (timeScale !== status.timeScale) {
+      timeScale = status.timeScale
+      updateScales()
     }
-    const scaleText = bi('倍速', 'SPEED') + (onPreset ? '' : ` ${status.timeScale}×`)
-    if (scaleLabel.textContent !== scaleText) scaleLabel.textContent = scaleText
   }
 
-  return { element, update, setExpandedGroup }
+  return { element, update, setHudOpen: playbackToggle.setOpen }
 }

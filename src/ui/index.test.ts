@@ -61,7 +61,7 @@ it('飞船从 EI 起跑，顶部阶段仅计五段并且遥测采用 EI 时钟',
   ui.update(makeSnapshot({ config, paused: true,
     state: { ...makeVehicleState(), t: 0, phase: 'HYPERSONIC_ENTRY' } }))
   expect(root.textContent).toContain('PHASE 1/5')
-  expect(root.querySelector('.ui-controlbar__play')!.textContent).toBe('开始 SPACE')
+  expect(root.querySelector('.ui-controlbar__play')!.textContent).toBe('开始')
   expect(root.querySelector('.ui-statusbar__badge--paused')!.textContent).toBe('待再入')
   expect(root.textContent).toContain('EI+00:00')
   expect(root.querySelector('.ui-arc__clock-time')!.textContent).toBe('EI+00:00')
@@ -227,6 +227,7 @@ function makeCallbacks(): UiCallbacks {
   return {
     onTimeScaleChange: vi.fn(),
     onReset: vi.fn(),
+    onRewindTo: vi.fn(),
     onTogglePause: vi.fn(),
     onStep: vi.fn(),
     onCameraChange: vi.fn(),
@@ -261,7 +262,7 @@ it('大厅与模拟器即时切换语言，保留整备输入、打开的指南�
   expect(parameterHelp.textContent).toContain('干质量')
   const advanced = find<HTMLDetailsElement>('.lobby-group[open], details.lobby-group')
   advanced.open = true
-  expect(lobbyToggle.title).toBe('Switch to English')
+  expect(lobbyToggle.getAttribute('aria-label')).toBe('Switch to English')
   lobbyToggle.click()
   expect(lobbyToggle.textContent).toBe('中文')
   expect(lobbyToggle.getAttribute('aria-label')).toBe('切换为中文')
@@ -283,12 +284,14 @@ it('大厅与模拟器即时切换语言，保留整备输入、打开的指南�
   ui.update(makeSnapshot({ paused: true }))
   const topToggle = find<HTMLButtonElement>('.ui-top .ui-lang-toggle')
   const play = find<HTMLButtonElement>('.ui-controlbar__play')
-  expect(find('.ui-top__return').textContent).toBe('← Lobby')
+  expect(find('.ui-top__return').textContent).toBe('Lobby')
+  expect(find('.ui-top__return svg')).not.toBeNull()
   expect(find('.ui-statusbar__phase').textContent).toContain('Gravity Turn')
-  expect(play.textContent).toBe('Resume SPACE')
-  expect(find('.ui-controlbar__scale-label').textContent).toBe('SPEED')
+  expect(play.textContent).toBe('Resume')
+  expect(find('.ui-controlbar__scale-label svg')).not.toBeNull()
   expect(find('.ui-camerabar').getAttribute('aria-label')).toBe('Camera')
-  expect([...container.querySelectorAll('.ui-camerabar__button')].map(node => node.textContent)).toEqual([
+  expect([...container.querySelectorAll('.ui-camerabar__button')].map(node => node.textContent)).toEqual(['1 Chase', '2 Onboard'])
+  expect([...container.querySelectorAll('.ui-controlhud__cameras button')].map(node => node.textContent)).toEqual([
     '1 Chase', '2 Onboard', '3 Pad', '4 Orbit', '5 Split', '6 Tower', '7 Entry',
   ])
   expect(find('.ui-drawer [role="tab"]').textContent).toBe('Propulsion')
@@ -301,19 +304,17 @@ it('大厅与模拟器即时切换语言，保留整备输入、打开的指南�
   guide.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
   expect(guide.open).toBe(true)
   expect(guide.querySelector('h2')?.textContent).toBe('操作指南')
-  guide.querySelector('button')!.click()
+  guide.querySelector<HTMLButtonElement>('.ui-info-modal__close')!.click()
 
   topToggle.click()
-  expect(play.textContent).toBe('Resume SPACE')
+  expect(play.textContent).toBe('Resume')
   topToggle.click()
   expect(find('.ui-statusbar__phase').textContent).toContain('重力转弯')
-  expect(play.textContent).toBe('继续 SPACE')
-  expect(find('.ui-controlbar__scale-label').textContent).toBe('倍速')
+  expect(play.textContent).toBe('继续')
+  expect(find('.ui-controlbar__scale-label svg')).not.toBeNull()
   expect(find('.ui-camerabar').getAttribute('aria-label')).toBe('机位')
-  expect(find('.ui-camerabar [aria-pressed="true"]').textContent).toBe('4 环绕')
-  expect([...container.querySelectorAll('.ui-camerabar__button')].map(node => node.textContent)).toEqual([
-    '1 跟随', '2 箭载', '3 地面', '4 环绕', '5 分屏', '6 塔顶', '7 再入',
-  ])
+  expect(find('.ui-controlhud__cameras [aria-pressed="true"]').textContent).toBe('4 环绕')
+  expect([...container.querySelectorAll('.ui-camerabar__button')].map(node => node.textContent)).toEqual(['1 跟随', '2 箭载'])
   expect(find('.ui-drawer [role="tab"]').textContent).toBe('动力燃料')
   expect(callbacks.onCameraChange).not.toHaveBeenCalled()
   expect(callbacks.onTogglePause).not.toHaveBeenCalled()
@@ -388,14 +389,15 @@ describe('HUD 显隐与快捷键', () => {
     const { root, menu, check, press } = mountHud()
     const layer = root.querySelector<HTMLElement>(selector)!
     const isHidden = () => module === 'drawer' ? layer.hasAttribute('inert') : layer.hidden
-    expect(menu.querySelector('summary')?.textContent).toBe('HUD')
+    expect(menu.querySelector('summary svg')).not.toBeNull()
+    expect(menu.querySelector('summary')?.getAttribute('aria-label')).toBe('HUD 显隐设置')
     menu.querySelector('summary')!.click()
     expect(menu.open).toBe(true)
     expect(check(module).checked).toBe(true)
     check(module).click()
     expect(isHidden()).toBe(true)
     expect(check(module).checked).toBe(false)
-    expect(menu.querySelectorAll('input:checked')).toHaveLength(5)
+    expect(menu.querySelectorAll('input:checked')).toHaveLength(6)
     press(key)
     expect(isHidden()).toBe(false)
     expect(check(module).checked).toBe(true)
@@ -479,7 +481,7 @@ describe('HUD 显隐与快捷键', () => {
 
     press('H')
     const layers = [...root.querySelectorAll<HTMLElement>('.ui-simulation-layer, .ui-backdrop')]
-    expect(layers).toHaveLength(7)
+    expect(layers).toHaveLength(8)
     expect(layers.every(layer => layer.hidden && layer.hasAttribute('inert'))).toBe(true)
     expect(ui.viewportElement.hidden).toBe(false)
     expect(ui.viewportElement.hasAttribute('inert')).toBe(false)
@@ -591,7 +593,7 @@ describe('HUD 显隐与快捷键', () => {
     const { root, press, ui } = mountHud()
     ui.update(makeSnapshot())
     const arcbar = root.querySelector<HTMLElement>('.ui-arcbar')!
-    expect([...arcbar.children].map(child => child.className)).toEqual([
+    expect([...arcbar.children].map(child => child.classList[0])).toEqual([
       'ui-broadcast-instruments', 'ui-arc', 'ui-telemetry-readouts',
     ])
     expect(arcbar.querySelector('.ui-broadcast-engine__count')?.textContent).toBe('9/9')
@@ -610,7 +612,7 @@ describe('HUD 显隐与快捷键', () => {
     field.focus()
     expect(document.activeElement).toBe(field)
     for (const key of ['h', 'G', 'b', 'S', 'e', 'T', 'r', 'L', 'c', '4']) press(key)
-    expect(menu.querySelectorAll('input:checked')).toHaveLength(6)
+    expect(menu.querySelectorAll('input:checked')).toHaveLength(7)
     expect(root.querySelector<HTMLElement>('.ui-top')?.hidden).toBe(false)
     expect(root.querySelector('.ui-decisionlog-modal--open')).toBeNull()
     expect(callbacks.onReset).not.toHaveBeenCalled()
@@ -646,7 +648,7 @@ describe('HUD 显隐与快捷键', () => {
     press('c')
     expect(callbacks.onCameraChange).toHaveBeenCalledExactlyOnceWith('ORBIT')
     expect(root.querySelector<HTMLSelectElement>('.ui-paramEditor__cameraSelect')?.value).toBe('ORBIT')
-    expect(root.querySelector('.ui-camerabar [aria-pressed="true"]')?.textContent).toBe('4 环绕')
+    expect(root.querySelector('.ui-controlhud__cameras [aria-pressed="true"]')?.textContent).toBe('4 环绕')
   })
 })
 
@@ -704,39 +706,45 @@ describe('createUi', () => {
     ui.dispose()
   })
 
-  it('底部操作栏三组默认折叠，点击任一组箭头互斥展开并合上其余两组', () => {
-    const container = document.createElement('div')
+  it('两个底栏箭头切换同一 HUD，倍速可独立展开，HUD 图层可单独显隐', () => {
+    const container = document.body.appendChild(document.createElement('div'))
     const ui = createUi(container, defaultSimConfig(), makeCallbacks())
-    const bottom = container.querySelector<HTMLElement>('.ui-overlay-bottom')!
-    const group = (name: string) => bottom.querySelector<HTMLElement>(`[data-deck-group="${name}"]`)!
-    const toggle = (name: string) => bottom.querySelector<HTMLButtonElement>(`[data-group-toggle="${name}"]`)!
-
-    expect(bottom.dataset.expandedGroup).toBe('none')
-    expect(group('playback').dataset.expanded).toBe('false')
-    expect(group('scales').dataset.expanded).toBe('false')
-    expect(group('camera').dataset.expanded).toBe('false')
+    onTestFinished(() => { ui.dispose(); container.remove() })
+    const layer = container.querySelector<HTMLElement>('.ui-controlhud')!
+    const panel = layer.querySelector<HTMLElement>('.ui-controlhud__panel')!
+    const toggle = (name: string) => container.querySelector<HTMLButtonElement>(`[data-group-toggle="${name}"]`)!
+    const expanded = (name: string) => toggle(name).getAttribute('aria-expanded')
+    expect(panel.hidden).toBe(true)
 
     toggle('scales').click()
-    expect(bottom.dataset.expandedGroup).toBe('scales')
-    expect(group('scales').dataset.expanded).toBe('true')
-    expect(group('playback').dataset.expanded).toBe('false')
-    expect(group('camera').dataset.expanded).toBe('false')
-
+    expect(expanded('scales')).toBe('true')
     toggle('camera').click()
-    expect(bottom.dataset.expandedGroup).toBe('camera')
-    expect(group('camera').dataset.expanded).toBe('true')
-    expect(group('scales').dataset.expanded).toBe('false')
-    expect(group('playback').dataset.expanded).toBe('false')
-
+    expect(panel.hidden).toBe(false)
+    expect(expanded('camera')).toBe('true')
+    expect(expanded('playback')).toBe('true')
+    expect(expanded('scales')).toBe('true')
     toggle('playback').click()
-    expect(bottom.dataset.expandedGroup).toBe('playback')
-    expect(group('playback').dataset.expanded).toBe('true')
-    expect(group('camera').dataset.expanded).toBe('false')
+    expect(panel.hidden).toBe(true)
+    expect(expanded('camera')).toBe('false')
 
+    layer.querySelector<HTMLButtonElement>('.ui-controlhud__trigger')!.click()
+    expect(panel.hidden).toBe(false)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(panel.hidden).toBe(true)
+
+    const visible = container.querySelector<HTMLInputElement>('input[name="controlHud"]')!
+    visible.click()
+    expect(layer.hidden).toBe(true)
     toggle('playback').click()
-    expect(bottom.dataset.expandedGroup).toBe('none')
-    expect(group('playback').dataset.expanded).toBe('false')
-    ui.dispose()
+    expect(visible.checked).toBe(true)
+    expect(panel.hidden).toBe(false)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h' }))
+    expect(layer.hidden).toBe(true)
+    expect(panel.hidden).toBe(true)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h' }))
+    expect(layer.hidden).toBe(false)
+    ui.setView('HOME')
+    expect(layer.hasAttribute('inert')).toBe(true)
   })
 
   it('FPS 在收到帧率前隐藏，收到帧率后显示在顶栏', () => {
@@ -860,7 +868,7 @@ describe('createUi', () => {
     const callbacks = makeCallbacks()
     createUi(container, defaultSimConfig(), callbacks)
 
-    const button = container.querySelector<HTMLButtonElement>('.ui-camerabar__button[data-mode="ORBIT"]')
+    const button = container.querySelector<HTMLButtonElement>('.ui-controlhud__cameras [data-mode="ORBIT"]')
     expect(button).not.toBeNull()
     button!.click()
 
@@ -902,7 +910,7 @@ describe('createUi', () => {
     expect(callbacks.onCameraChange).toHaveBeenCalledTimes(1)
     expect(callbacks.onCameraChange).toHaveBeenCalledWith('PAD')
 
-    const button = container.querySelector<HTMLButtonElement>('.ui-camerabar__button[data-mode="PAD"]')
+    const button = container.querySelector<HTMLButtonElement>('.ui-controlhud__cameras [data-mode="PAD"]')
     expect(button?.getAttribute('aria-pressed')).toBe('true')
   })
 })

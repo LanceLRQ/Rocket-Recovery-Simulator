@@ -2,7 +2,21 @@ import { bi, type BilingualText } from '@/i18n'
 import type { RenderQuality } from '@/render'
 import type { MissionId, SimConfig, VehicleId } from '@/types'
 import { createCountryFlag, type CountryCode } from './countryFlag'
+import {
+  CircleHelp,
+  createIcon,
+  Crosshair,
+  Moon,
+  PanelRightClose,
+  PanelRightOpen,
+  Rocket,
+  RotateCcw,
+  Sun,
+  Vibrate,
+  X,
+} from './icons'
 import { bindLocale, createLanguageToggle, el } from './localizedDom'
+import { attachTooltip } from './tooltip'
 import './homeLobby.css'
 
 interface HelpText {
@@ -91,11 +105,25 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   const preview = el('div', 'lobby-preview')
   preview.setAttribute('role', 'group')
   bindLocale(preview, ['场景预览设置', 'Scene Preview Settings'], 'aria-label')
-  const light = button('lobby-preview__button', bi('白天', 'Day'), () => callbacks.onNightModeChange(light.getAttribute('aria-pressed') !== 'true'))
-  const shake = button('lobby-preview__button', ['镜头微震', 'Camera Shake'], () => callbacks.onCameraShakeChange(shake.getAttribute('aria-pressed') !== 'true'))
+  const light = button('lobby-preview__button ui-button--icon-only', '', () => callbacks.onNightModeChange(light.getAttribute('aria-pressed') !== 'true'))
+  const sunIcon = createIcon(Sun, { size: 16 })
+  const moonIcon = createIcon(Moon, { size: 16 })
+  light.append(sunIcon)
   bindLocale(light, ['夜间光照', 'Night Mode'], 'aria-label')
+  attachTooltip(light, () => light.getAttribute('aria-pressed') === 'true'
+    ? bi('当前夜间光照 · 点击切换白天', 'Night Lighting · Switch to Day')
+    : bi('当前白天光照 · 点击切换夜间', 'Day Lighting · Switch to Night'))
+
+  const shake = button('lobby-preview__button ui-button--icon-only', '', () => callbacks.onCameraShakeChange(shake.getAttribute('aria-pressed') !== 'true'))
+  shake.append(createIcon(Vibrate, { size: 16 }))
+  bindLocale(shake, ['镜头微震', 'Camera Shake'], 'aria-label')
+  attachTooltip(shake, () => shake.getAttribute('aria-pressed') === 'true'
+    ? bi('镜头微震：已开启', 'Camera Shake: On')
+    : bi('镜头微震：已关闭', 'Camera Shake: Off'))
+
   const quality = el('select', 'lobby-preview__select')
   bindLocale(quality, ['渲染画质', 'Quality'], 'aria-label')
+  attachTooltip(quality, ['渲染画质设置', 'Render Quality'])
   const high = el('option', undefined, ['高画质', 'High Quality'])
   high.value = 'high'
   const balanced = el('option', undefined, ['流畅优先', 'Balanced'])
@@ -104,7 +132,10 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   quality.addEventListener('change', () => callbacks.onRenderQualityChange(quality.value as RenderQuality))
   preview.append(light, quality, shake)
   const mastheadActions = el('div', 'lobby-masthead__actions')
-  const expand = button('lobby-expand', ['展开整备', 'Expand Setup'], () => setCollapsed(false))
+  const expand = button('lobby-expand ui-button--icon-only', '', () => setCollapsed(false))
+  expand.append(createIcon(PanelRightOpen, { size: 16 }))
+  bindLocale(expand, ['展开整备', 'Expand Setup'], 'aria-label')
+  attachTooltip(expand, ['展开整备面板', 'Expand Setup Panel'])
   expand.setAttribute('aria-controls', `${id}-setup`)
   mastheadActions.append(preview, expand)
   if (guideButton) mastheadActions.append(guideButton)
@@ -155,8 +186,14 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   const setupTitle = el('h2', 'lobby-setup__title')
   setupTitle.id = `${id}-title`
   setup.setAttribute('aria-labelledby', setupTitle.id)
-  const reset = button('lobby-text-button', ['恢复默认', 'Restore Defaults'], callbacks.onRestoreDefaults)
-  const collapse = button('lobby-text-button lobby-collapse', ['收起整备', 'Collapse Setup'], () => setCollapsed(true))
+  const reset = button('lobby-text-button ui-button--icon-only', '', callbacks.onRestoreDefaults)
+  reset.append(createIcon(RotateCcw, { size: 15 }))
+  bindLocale(reset, ['恢复默认', 'Restore Defaults'], 'aria-label')
+  attachTooltip(reset, ['恢复默认参数', 'Restore Defaults'])
+  const collapse = button('lobby-text-button lobby-collapse ui-button--icon-only', '', () => setCollapsed(true))
+  collapse.append(createIcon(PanelRightClose, { size: 16 }))
+  bindLocale(collapse, ['收起整备', 'Collapse Setup'], 'aria-label')
+  attachTooltip(collapse, ['收起整备面板', 'Collapse Setup Panel'])
   collapse.setAttribute('aria-controls', setup.id)
   const heading = el('div', 'lobby-setup__heading')
   const headingTools = el('div', 'lobby-setup__tools')
@@ -172,10 +209,12 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   scroll.append(specs, groups)
   setupHeader.append(heading, profileRow, siteDescription)
   const actions = el('footer', 'lobby-actions')
-  const launch = button('lobby-launch', '', callbacks.onLaunch)
+  const launch = button('lobby-launch ui-button--with-icon', '', callbacks.onLaunch)
   const launchPrefix = document.createTextNode(bi('启动模拟 · ', ''))
-  launch.append(launchPrefix, el('span', undefined, ['LAUNCH', 'Launch']))
-  actions.append(launch, button('lobby-monte-carlo', ['蒙特卡洛打靶', 'Monte Carlo'], callbacks.onMonteCarlo))
+  launch.append(createIcon(Rocket, { size: 16 }), launchPrefix, el('span', undefined, ['LAUNCH', 'Launch']))
+  const monteCarlo = button('lobby-monte-carlo ui-button--with-icon', '', callbacks.onMonteCarlo)
+  monteCarlo.append(createIcon(Crosshair, { size: 15 }), el('span', undefined, ['蒙特卡洛打靶', 'Monte Carlo']))
+  actions.append(launch, monteCarlo)
   setup.append(setupHeader, scroll, actions)
 
   const popup = el('aside', 'lobby-help')
@@ -187,7 +226,10 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   popupTitle.id = `${id}-help-title`
   popup.setAttribute('aria-labelledby', popupTitle.id)
   const popupHeader = el('div', 'lobby-help__header')
-  const close = button('lobby-text-button', ['关闭', 'Close'], () => closeHelp(true))
+  const close = button('lobby-text-button ui-button--icon-only', '', () => closeHelp(true))
+  close.append(createIcon(X, { size: 15 }))
+  bindLocale(close, ['关闭', 'Close'], 'aria-label')
+  attachTooltip(close, ['关闭', 'Close'], { shortcut: 'Esc' })
   popupHeader.append(popupTitle, close)
   const popupSummary = el('p')
   const popupDetails = el('dl')
@@ -238,7 +280,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
       positionHelp()
     }
 
-    const trigger = button('lobby-help-button', '?', () => {
+    const trigger = button('lobby-help-button ui-button--icon-only', '', () => {
       if (trigger === helpTrigger) { closeHelp(true); return }
       closeHelp()
       helpTrigger = trigger
@@ -247,11 +289,15 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
       render()
       popup.focus({ preventScroll: true })
     })
+    trigger.append(createIcon(CircleHelp, { size: 14 }))
     trigger.setAttribute('aria-expanded', 'false')
     trigger.setAttribute('aria-controls', popup.id)
     trigger.setAttribute('aria-haspopup', 'dialog')
+    let currentName = label
+    attachTooltip(trigger, () => bi(`${currentName}说明`, `Help for ${currentName}`))
     function update(next: HelpText, name = next.title): void {
       help = next
+      currentName = name
       trigger.setAttribute('aria-label', bi(`${name}说明`, `Help for ${name}`))
       if (trigger === helpTrigger) render()
     }
@@ -466,7 +512,8 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   }
 
   function updateLighting(night: boolean): void {
-    light.textContent = night ? bi('夜间', 'Night') : bi('白天', 'Day')
+    const icon = night ? moonIcon : sunIcon
+    if (light.firstElementChild !== icon) light.replaceChildren(icon)
     light.setAttribute('aria-pressed', String(night))
   }
 

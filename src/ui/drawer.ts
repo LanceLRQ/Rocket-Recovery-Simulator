@@ -13,8 +13,10 @@ import { createGuidanceViz } from './guidanceViz'
 import { createMonteCarloPanel } from './monteCarloPanel'
 import { createViewSettings } from './paramEditor'
 import type { ViewPreferences } from './homeLobby'
+import { createIcon, Download } from './icons'
 import { createAttitudePanel, createTelemetryPanel, el } from './panels'
 import { bindLocale } from './localizedDom'
+import { attachTooltip } from './tooltip'
 import './drawer.css'
 
 export interface DrawerHooks {
@@ -126,8 +128,10 @@ export function createDrawer(
   const exportCounts = el('div', 'ui-drawer__export-counts', ['采样 0 · 决策 0', 'Samples 0 · Decisions 0'])
   const exportActions = el('div', 'ui-drawer__export-actions')
   for (const { kind, label } of EXPORT_DEFS) {
-    const button = el('button', 'ui-button', label)
+    const button = el('button', 'ui-button ui-button--with-icon')
     button.type = 'button'
+    button.append(createIcon(Download, { size: 13 }), el('span', undefined, label))
+    attachTooltip(button, label)
     button.addEventListener('click', () => callbacks.onExportRun(kind))
     exportActions.append(button)
   }

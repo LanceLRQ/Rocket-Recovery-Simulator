@@ -59,10 +59,14 @@
 }
 
 .ui-root .ui-decisionlog-modal__close {
-  width: 26px;
-  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: 1px solid var(--hair);
-  font: 600 var(--fs-md) / 1 var(--font-display);
+  border-radius: 4px;
   color: var(--ink-2);
 }
 

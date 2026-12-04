@@ -55,8 +55,9 @@
 
 .ui-root :is(.ui-alarm__remove, .ui-alarm__restore) {
   white-space: nowrap;
-  min-height: 26px;
-  padding-inline: 5px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 5px;
 }
 
 .ui-alarm__form {

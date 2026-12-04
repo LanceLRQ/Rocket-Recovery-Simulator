@@ -203,6 +203,18 @@ const ui = createUi(app, config, {
     simulation.reset()
     resetPlayback()
   },
+  onRewindTo(targetTimeS) {
+    const result = simulation.rewindTo(targetTimeS)
+    if (!result.rewound) return
+    if (result.t <= 0) countdown.reset()
+    else countdown.skip()
+    alarmClock.resetTriggeredAfter(result.t)
+    alarmToast = undefined
+    lastPredictedPath = undefined
+    lastFrameMs = null
+    renderer.rewindTo(result.t)
+    simulation.setPaused(true)
+  },
   onTogglePause() {
     if (countdown.status === 'running') {
       countdown.cancel()
@@ -323,16 +335,6 @@ window.addEventListener('hashchange', () => {
 })
 window.addEventListener('resize', () => renderer.resize())
 reducedMotion?.addEventListener('change', event => renderer.setReducedMotion(event.matches))
-
-ui.viewportElement.addEventListener('pointermove', event => {
-  if (view !== 'HOME' || reducedMotion?.matches || event.pointerType === 'touch' || event.buttons !== 0) return
-  const rect = ui.viewportElement.getBoundingClientRect()
-  if (rect.width === 0 || rect.height === 0) return
-  renderer.setShowcaseParallax(2 * (event.clientX - rect.left) / rect.width - 1, 2 * (event.clientY - rect.top) / rect.height - 1)
-})
-ui.viewportElement.addEventListener('pointerleave', () => {
-  if (view === 'HOME') renderer.setShowcaseParallax(0, 0)
-})
 
 const FPS_WINDOW_MS = 500
 const frameTimes: number[] = []

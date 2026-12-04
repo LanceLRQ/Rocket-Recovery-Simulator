@@ -25,7 +25,8 @@ import { formatCountdownClock } from '@/sim/launchCountdown'
 import type { TelemetryView } from '@/sim/telemetry'
 import type { StopReason } from '@/sim/simulation'
 import { createStatusBar } from './panels'
-import { createControlBar, type ControlDeckGroup } from './controlBar'
+import { createControlBar } from './controlBar'
+import { createControlHud } from './controlHud'
 import { createEventArc } from './eventArc'
 import { createFlightInstruments } from './flightInstruments'
 import { SHIP_ARC_PHASES } from './nominalTimeline'
@@ -41,7 +42,22 @@ import { createDisclaimerModal } from './disclaimerModal'
 import { createVehicleSpecModal } from './vehicleSpecModal'
 import { createHudVisibility, HUD_MODULES } from './hudVisibility'
 import { createHomeLobby, type HomeLobbyModel, type HomeLobbyOptions, type SolveStatus, type ViewPreferences } from './homeLobby'
+import {
+  Activity,
+  ArrowLeft,
+  ChevronDown,
+  ChevronRight,
+  createIcon,
+  Crosshair,
+  Download,
+  PanelRight,
+  SkipForward,
+  SlidersHorizontal,
+  Wrench,
+  X,
+} from './icons'
 import { bindLocale, createLanguageToggle, el, refreshLocalized, setText } from './localizedDom'
+import { attachTooltip, hideTooltip } from './tooltip'
 // 为离线时的工程数值保留本地等宽字体。
 import '@fontsource/jetbrains-mono/400.css'
 import '@fontsource/jetbrains-mono/500.css'
@@ -80,6 +96,7 @@ export interface UiCallbacks {
   onReturnHome?(): void
   onSkipCountdown?(): void
   onReset(): void
+  onRewindTo(targetTimeS: number): void
   onTogglePause(): void
   /** 单步推进一小段仿真时间（controlBar.STEP_SECONDS）。仅在暂停时可触发。 */
   onStep(): void
@@ -186,10 +203,11 @@ export function createUi(
   top.append(alarmToast)
 
   const topLeft = el('div', 'ui-top__left')
-  const back = el('button', 'ui-button ui-top__return')
+  const back = el('button', 'ui-button ui-button--with-icon ui-top__return')
   back.type = 'button'
   bindLocale(back, ['返回大厅', 'Return to Lobby'], 'aria-label')
-  back.append('←', el('span', 'ui-top__return-label', [' 返回大厅', ' Lobby']))
+  attachTooltip(back, ['返回任务大厅', 'Return to Mission Lobby'])
+  back.append(createIcon(ArrowLeft, { size: 15 }), el('span', 'ui-top__return-label', ['返回大厅', 'Lobby']))
   back.addEventListener('click', () => callbacks.onReturnHome?.())
   back.hidden = !homeOptions
 
@@ -215,8 +233,10 @@ export function createUi(
   top.append(topLeft, actions)
 
   const toolsMenu = el('details', 'ui-top__tools')
-  const toolsTrigger = el('summary', 'ui-button')
-  bindLocale(toolsTrigger, ['工具 ▾', 'Tools ▾'])
+  const toolsTrigger = el('summary', 'ui-button ui-button--icon-only')
+  toolsTrigger.append(createIcon(Wrench, { size: 16 }))
+  bindLocale(toolsTrigger, ['工具', 'Tools'], 'aria-label')
+  attachTooltip(toolsTrigger, ['工具、参数摘要与数据导出', 'Tools, Parameters & Exports'])
   const toolsOptions = el('div', 'ui-top__tools-options')
   toolsMenu.append(toolsTrigger, toolsOptions)
 
@@ -225,9 +245,9 @@ export function createUi(
     toolsTrigger.focus({ preventScroll: true })
   }
 
-  const summaryButton = el('button', 'ui-button ui-top__summary')
+  const summaryButton = el('button', 'ui-button ui-button--with-icon ui-top__summary')
   summaryButton.type = 'button'
-  bindLocale(summaryButton, ['参数摘要', 'Parameters'])
+  summaryButton.append(createIcon(SlidersHorizontal, { size: 14 }), el('span', undefined, ['参数摘要', 'Parameters']))
   summaryButton.setAttribute('aria-haspopup', 'dialog')
   summaryButton.hidden = !homeOptions
   toolsOptions.append(summaryButton)
@@ -237,9 +257,11 @@ export function createUi(
   const summaryHeader = el('header', 'ui-param-summary__header')
   const summaryTitle = el('h2')
   bindLocale(summaryTitle, ['参数摘要', 'Parameters'])
-  const closeSummary = el('button', 'ui-button')
+  const closeSummary = el('button', 'ui-button ui-button--icon-only ui-param-summary__close')
   closeSummary.type = 'button'
-  bindLocale(closeSummary, ['关闭', 'Close'])
+  closeSummary.append(createIcon(X, { size: 16 }))
+  bindLocale(closeSummary, ['关闭', 'Close'], 'aria-label')
+  attachTooltip(closeSummary, ['关闭', 'Close'], { shortcut: 'Esc' })
   closeSummary.autofocus = true
   const summaryActions = el('div', 'ui-dialog-actions')
   summaryActions.append(closeSummary, createLanguageToggle())
@@ -289,26 +311,31 @@ export function createUi(
     else { summaryDialog.setAttribute('open', ''); closeSummary.focus() }
   })
 
-  const arcButton = el('button', 'ui-button')
-  const drawerButton = el('button', 'ui-button')
-  for (const [button, label, key, module] of [
-    [arcButton, ['事件轴(S)', 'Timeline(S)'], 'S', 'eventArc'],
-    [drawerButton, ['抽屉(E)', 'Drawer(E)'], 'E', 'drawer'],
-  ] as const) {
-    button.type = 'button'
-    bindLocale(button, label)
-    button.setAttribute('aria-keyshortcuts', key)
-    button.addEventListener('click', () => {
-      if (module === 'eventArc') dismissTools()
-      hud.setVisible(module, !hud.isVisible(module))
-    })
-  }
+  const arcButton = el('button', 'ui-button ui-button--with-icon')
+  arcButton.type = 'button'
+  arcButton.append(createIcon(Activity, { size: 14 }), el('span', undefined, ['事件轴(S)', 'Timeline(S)']))
+  arcButton.setAttribute('aria-keyshortcuts', 'S')
+  arcButton.addEventListener('click', () => {
+    dismissTools()
+    hud.setVisible('eventArc', !hud.isVisible('eventArc'))
+  })
+
+  const drawerButton = el('button', 'ui-button ui-button--icon-only ui-top__drawer')
+  drawerButton.type = 'button'
+  drawerButton.append(createIcon(PanelRight, { size: 16 }))
+  bindLocale(drawerButton, ['工程观测抽屉', 'Engineering Drawer'], 'aria-label')
+  attachTooltip(drawerButton, ['工程观测抽屉', 'Engineering Drawer'], { shortcut: 'E' })
+  drawerButton.setAttribute('aria-keyshortcuts', 'E')
+  drawerButton.addEventListener('click', () => {
+    hud.setVisible('drawer', !hud.isVisible('drawer'))
+  })
+
   toolsOptions.appendChild(arcButton)
   actions.append(drawerButton, toolsMenu)
 
-  const monteCarloButton = el('button', 'ui-button')
+  const monteCarloButton = el('button', 'ui-button ui-button--with-icon')
   monteCarloButton.type = 'button'
-  bindLocale(monteCarloButton, ['打靶', 'Monte Carlo'])
+  monteCarloButton.append(createIcon(Crosshair, { size: 14 }), el('span', undefined, ['打靶', 'Monte Carlo']))
   function openMonteCarlo(): void {
     hud.setVisible('drawer', true)
     drawerPanel.openMonteCarlo()
@@ -321,8 +348,9 @@ export function createUi(
 
   const exportOptions = el('div', 'ui-top__export-options')
   for (const { kind, label } of EXPORT_DEFS) {
-    const button = el('button', 'ui-button', label)
+    const button = el('button', 'ui-button ui-button--with-icon')
     button.type = 'button'
+    button.append(createIcon(Download, { size: 13 }), el('span', undefined, label))
     button.addEventListener('click', () => {
       dismissTools()
       callbacks.onExportRun(kind)
@@ -348,10 +376,11 @@ export function createUi(
   countdownStatus.setAttribute('role', 'status')
   const countdownClock = el('strong', 'ui-countdown__clock')
   const countdownStage = el('span', 'ui-countdown__stage')
-  const skip = el('button', 'ui-button ui-countdown__skip')
+  const skip = el('button', 'ui-button ui-button--with-icon ui-countdown__skip')
   skip.type = 'button'
-  bindLocale(skip, ['跳过', 'Skip'])
+  skip.append(createIcon(SkipForward, { size: 14 }), el('span', undefined, ['跳过', 'Skip']))
   bindLocale(skip, ['跳过倒计时', 'Skip Countdown'], 'aria-label')
+  attachTooltip(skip, ['跳过发射倒计时', 'Skip Launch Countdown'])
   skip.addEventListener('click', () => {
     callbacks.onSkipCountdown?.()
     countdown.toggleAttribute('inert', true)
@@ -368,14 +397,20 @@ export function createUi(
   root.appendChild(overlayLeft)
 
   const readouts = createReadouts()
-  const leftToggle = el('button', 'ui-button ui-overlay-left__toggle')
+  const leftToggle = el('button', 'ui-button ui-button--with-icon ui-overlay-left__toggle')
   leftToggle.type = 'button'
+  const leftLabel = el('span', undefined, ['制导遥测', 'Guidance'])
+  const leftClosedIcon = createIcon(ChevronRight, { size: 14 })
+  const leftOpenIcon = createIcon(ChevronDown, { size: 14 })
+  leftToggle.append(leftLabel, leftClosedIcon)
+  attachTooltip(leftToggle, ['展开或收起左侧制导遥测', 'Toggle Left Guidance Telemetry'], { shortcut: 'G' })
   readouts.leftElement.id = 'ui-guidance-telemetry'
   leftToggle.setAttribute('aria-controls', readouts.leftElement.id)
   function setLeftCollapsed(collapsed: boolean): void {
     overlayLeft.dataset.collapsed = String(collapsed)
     leftToggle.setAttribute('aria-expanded', String(!collapsed))
-    bindLocale(leftToggle, collapsed ? ['制导遥测 ▸', 'Guidance ▸'] : ['制导遥测 ▾', 'Guidance ▾'])
+    const icon = collapsed ? leftClosedIcon : leftOpenIcon
+    if (leftToggle.lastElementChild !== icon) leftToggle.replaceChild(icon, leftToggle.lastElementChild!)
     readouts.leftElement.hidden = collapsed
   }
   leftToggle.addEventListener('click', () => setLeftCollapsed(!readouts.leftElement.hidden))
@@ -393,18 +428,24 @@ export function createUi(
   // 不允许两处各自维护镜像（那样迟早会分叉）。
   let cameraMode: CameraMode = 'CHASE'
 
-  let expandedDeckGroup: ControlDeckGroup | null = null
-  function setExpandedDeckGroup(next: ControlDeckGroup | null): void {
-    expandedDeckGroup = expandedDeckGroup === next ? null : next
-    overlayBottom.dataset.expandedGroup = expandedDeckGroup ?? 'none'
-    controlBar.setExpandedGroup(expandedDeckGroup)
-    cameraBar.setExpanded(expandedDeckGroup === 'camera')
+  function toggleControlHud(): void {
+    if (view === 'HOME' || hud.clean) return
+    if (!hud.isVisible('controlHud')) hud.setVisible('controlHud', true)
+    controlHud.setOpen(!controlHud.open)
   }
 
-  const controlBar = createControlBar(callbacks, setExpandedDeckGroup)
-  const cameraBar = createCameraBar(selectCameraModeFromBar, () => setExpandedDeckGroup('camera'))
-  overlayBottom.dataset.expandedGroup = 'none'
-  cameraBar.setMode(cameraMode)
+  const controlBar = createControlBar(callbacks, toggleControlHud)
+  const cameraBar = createCameraBar(selectCameraMode, toggleControlHud)
+  const controlHud = createControlHud({
+    onStep: callbacks.onStep,
+    onReset: resetPlayback,
+    onRewindTo: callbacks.onRewindTo,
+    onCameraChange: selectCameraMode,
+  }, open => {
+    controlBar.setHudOpen(open)
+    cameraBar.setHudOpen(open)
+  })
+  root.append(controlHud.element)
   overlayBottom.append(controlBar.element, cameraBar.element)
 
   const menus = [hud.menu, toolsMenu]
@@ -428,21 +469,12 @@ export function createUi(
   function setCameraMode(mode: CameraMode): void {
     cameraMode = mode
     cameraBar.setMode(mode)
+    controlHud.setCameraMode(mode)
     drawerPanel.setCameraMode(mode)
   }
 
-  function selectCameraModeFromBar(mode: CameraMode): void {
+  function selectCameraMode(mode: CameraMode): void {
     setCameraMode(mode)
-    callbacks.onCameraChange(mode)
-  }
-
-  /**
-   * 抽屉设置里的下拉自己改动时：下拉的显示值已经是用户刚选的新值，
-   * 不需要再写回去，只需要把按键组的高亮带过去即可。
-   */
-  function selectCameraModeFromSettings(mode: CameraMode): void {
-    cameraMode = mode
-    cameraBar.setMode(mode)
     callbacks.onCameraChange(mode)
   }
 
@@ -450,15 +482,23 @@ export function createUi(
   const arcbar = el('div', 'ui-arcbar')
   broadcast.append(arcbar)
 
-  const eventArc = createEventArc()
+  const eventArc = createEventArc(callbacks.onRewindTo)
   const flightInstruments = createFlightInstruments()
   arcbar.append(flightInstruments.element, eventArc.element, readouts.telemetryElement)
+
+  function resetPlayback(): void {
+    eventArc.closePopover()
+    callbacks.onReset()
+  }
 
   // ---- 工程观测抽屉 ----
   const drawer = el('aside', 'ui-drawer')
   bindLocale(drawer, ['工程抽屉', 'Engineering Drawer'], 'aria-label')
-  const drawerClose = el('button', 'ui-button ui-drawer__close', ['关闭抽屉', 'Close Drawer'])
+  const drawerClose = el('button', 'ui-button ui-button--icon-only ui-drawer__close')
   drawerClose.type = 'button'
+  drawerClose.append(createIcon(X, { size: 16 }))
+  bindLocale(drawerClose, ['关闭抽屉', 'Close Drawer'], 'aria-label')
+  attachTooltip(drawerClose, ['关闭工程抽屉', 'Close Engineering Drawer'], { shortcut: 'E' })
   drawerClose.setAttribute('aria-keyshortcuts', 'E')
   drawerClose.addEventListener('click', () => hud.setVisible('drawer', false))
   drawer.append(drawerClose)
@@ -499,7 +539,7 @@ export function createUi(
 
   const drawerCallbacks: UiCallbacks = {
     ...callbacks,
-    onCameraChange: selectCameraModeFromSettings,
+    onCameraChange: selectCameraMode,
     onNightModeChange,
     onRenderQualityChange,
     onCameraShakeChange,
@@ -531,8 +571,11 @@ export function createUi(
   if (home) root.append(home.element)
   setPreferences({})
 
-  const hudLayers = { topBar: top, leftTelemetry: overlayLeft, bottomControls: overlayBottom, eventArc: arcbar, countdown, drawer, backdrop: backdropCanvas }
-  for (const layer of [top, overlayLeft, overlayBottom, arcbar, drawer, countdown]) layer.classList.add('ui-simulation-layer')
+  const hudLayers = { topBar: top, leftTelemetry: overlayLeft, controlHud: controlHud.element,
+    bottomControls: overlayBottom, eventArc: arcbar, countdown, drawer, backdrop: backdropCanvas }
+  for (const layer of [top, overlayLeft, controlHud.element, overlayBottom, arcbar, drawer, countdown]) {
+    layer.classList.add('ui-simulation-layer')
+  }
 
   function renderHud(): void {
     const atHome = view === 'HOME'
@@ -554,6 +597,7 @@ export function createUi(
     arcButton.setAttribute('aria-pressed', String(arcOpen))
     drawerPanel.setOpen(drawerOpen && !atHome)
     eventArc.setCollapsed(!arcOpen)
+    if (atHome || !hud.isVisible('controlHud')) controlHud.setOpen(false)
 
     if (top.hidden || atHome) {
       hud.menu.open = false
@@ -573,6 +617,7 @@ export function createUi(
       help.close()
       disclaimer.close()
       specs.close()
+      eventArc.closePopover()
     }
     view = next
     root.dataset.view = view
@@ -642,7 +687,7 @@ export function createUi(
         break
       case 'r':
       case 'R':
-        callbacks.onReset()
+        resetPlayback()
         break
       case 'Escape': {
         const menu = menus.find(item => item.open)
@@ -650,6 +695,9 @@ export function createUi(
           event.preventDefault()
           menu.open = false
           menu.querySelector('summary')?.focus({ preventScroll: true })
+        } else if (controlHud.open) {
+          event.preventDefault()
+          controlHud.setOpen(false)
         }
         break
       }
@@ -663,12 +711,12 @@ export function createUi(
         if ((!directMode && !cycle) || menus.some(menu => menu.open)) break
         event.preventDefault()
         if (directMode) {
-          selectCameraModeFromBar(directMode)
+          selectCameraMode(directMode)
         } else {
           const current = Math.max(0, CAMERA_BUTTONS.findIndex(({ mode }) => mode === cameraMode))
           const count = CAMERA_BUTTONS.length
           const next = (current + (event.shiftKey ? -1 : 1) + count) % count
-          selectCameraModeFromBar(CAMERA_BUTTONS[next]!.mode)
+          selectCameraMode(CAMERA_BUTTONS[next]!.mode)
         }
         break
       }
@@ -730,6 +778,10 @@ export function createUi(
       stopped: snapshot.stopReason !== null,
       timeScale: snapshot.config.timeScale,
     })
+    controlHud.update({
+      t: snapshot.state.t, phase: snapshot.state.phase, vehicle: snapshot.config.vehicle,
+      paused: snapshot.paused, countingDown, stopped: snapshot.stopReason !== null,
+    })
 
     readouts.update(snapshot.state, snapshot.derived, snapshot.command, snapshot.telemetry)
     flightInstruments.update(snapshot.config.vehicle, snapshot.derived, snapshot.actuator)
@@ -741,6 +793,7 @@ export function createUi(
   }
 
   function dispose(): void {
+    hideTooltip()
     unsubscribeLocale()
     document.removeEventListener('click', closeOutsideMenus)
     window.removeEventListener('keydown', onInfoDialogKeyDown, true)
@@ -767,10 +820,12 @@ export function createUi(
   }
 
   function applyConfig(config: SimConfig, model?: HomeLobbyModel): void {
+    eventArc.closePopover()
     currentConfig = config
     if (model) { summaryModel = model; home?.update(model) }
     renderTaskName()
     cameraBar.setRecoveryMode(config.recoveryMode)
+    controlHud.setRecoveryMode(config.recoveryMode)
     drawerPanel.applyConfig(config)
   }
 
@@ -781,6 +836,7 @@ export function createUi(
     home?.refreshLocale()
     help.refreshLocale()
     hud.refreshLocale()
+    controlHud.refreshLocale()
     renderTaskName()
     if (summaryDialog.open) renderSummary()
     drawerPanel.refreshLocale()

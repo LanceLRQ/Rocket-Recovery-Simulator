@@ -1,5 +1,7 @@
 import type { BilingualText } from '@/i18n'
+import { createIcon, X } from './icons'
 import { bindLocale, createLanguageToggle, el } from './localizedDom'
+import { attachTooltip } from './tooltip'
 import './helpModal.css'
 
 let nextDialogId = 0
@@ -17,8 +19,11 @@ export function createInfoModal(className: string, titleCopy: BilingualText, con
   title.id = `${element.id}-title`
   title.tabIndex = -1
   title.autofocus = true
-  const closeButton = el('button', 'ui-button', ['关闭', 'Close'])
+  const closeButton = el('button', 'ui-button ui-button--icon-only ui-info-modal__close')
   closeButton.type = 'button'
+  closeButton.append(createIcon(X, { size: 16 }))
+  bindLocale(closeButton, ['关闭', 'Close'], 'aria-label')
+  attachTooltip(closeButton, ['关闭', 'Close'], { shortcut: 'Esc' })
   const actions = el('div', 'ui-dialog-actions')
   actions.append(closeButton, createLanguageToggle())
   header.append(title, actions)

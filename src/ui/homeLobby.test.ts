@@ -108,7 +108,7 @@ it('每个参数的说明从按钮打开，可用 ESC、再次点击或点击外
   const { root } = mount()
   const fields = [...root.querySelectorAll('[data-param]')]
   expect(fields.length).toBeGreaterThan(8)
-  for (const field of fields) expect(field.querySelector('button[aria-expanded="false"]')?.textContent).toBe('?')
+  for (const field of fields) expect(field.querySelector('button[aria-expanded="false"] svg')).not.toBeNull()
   const help = root.querySelector<HTMLButtonElement>('[data-param="dryMass"] button[aria-expanded]')!
   const popup = root.querySelector<HTMLElement>('.lobby-help')!
   help.focus()
@@ -219,7 +219,7 @@ it('整备面板可折叠并恢复，恢复默认按钮沿用当前剖面', () =
   expect(document.activeElement).toBe(expand)
   expand.click()
   expect(panel.hasAttribute('inert')).toBe(false)
-  const reset = [...panel.querySelectorAll('button')].find(btn => btn.textContent === '恢复默认')!
+  const reset = [...panel.querySelectorAll('button')].find(btn => btn.getAttribute('aria-label') === '恢复默认')!
   reset.click()
   expect(callbacks.onRestoreDefaults).toHaveBeenCalledOnce()
   expect(callbacks.onMissionChange).not.toHaveBeenCalled()

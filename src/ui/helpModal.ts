@@ -1,7 +1,9 @@
 import { bi, type BilingualText } from '@/i18n'
 import { CAMERA_BUTTONS } from './cameraBar'
+import { CircleHelp, createIcon } from './icons'
 import { createInfoModal } from './infoModal'
 import { bindLocale } from './localizedDom'
+import { attachTooltip } from './tooltip'
 
 export function createHelpModal() {
   const { body, ...dialog } = createInfoModal('ui-help-modal', ['操作指南', 'Guide'], ['指南内容', 'Guide Contents'])
@@ -83,8 +85,10 @@ export function createHelpModal() {
   refreshLocale()
 
   function createTrigger(label: '?' | BilingualText, className: string): HTMLButtonElement {
-    const trigger = dialog.createTrigger(label, className)
-    if (label === '?') bindLocale(trigger, ['操作指南', 'Guide'], 'aria-label')
+    const trigger = dialog.createTrigger('', `${className} ui-button--icon-only`)
+    trigger.append(createIcon(CircleHelp, { size: 16 }))
+    bindLocale(trigger, ['操作指南', 'Guide'], 'aria-label')
+    attachTooltip(trigger, label === '?' ? ['操作指南', 'Guide'] : ['操作指南', 'Guide'], { shortcut: '?' })
     trigger.setAttribute('aria-keyshortcuts', 'Shift+/ F1')
     return trigger
   }

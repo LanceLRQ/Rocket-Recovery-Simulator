@@ -5,8 +5,10 @@ import { JIUQUAN_RTLS_PAD, LINGHANGZHE_SOLVED, MINQIN_LP } from '@/core/sites'
 import type { BilingualText } from '@/i18n'
 import type { GeodeticSite, VehicleId } from '@/types'
 import { vehicleSpec } from '@/vehicle/spec'
+import { createIcon, FileText } from './icons'
 import { createInfoModal } from './infoModal'
 import { bindLocale, el } from './localizedDom'
+import { attachTooltip } from './tooltip'
 import './vehicleSpecModal.css'
 
 const TITLE = ['参数说明书', 'Vehicle Specifications'] as const
@@ -465,8 +467,11 @@ export function createVehicleSpecModal() {
   }
 
   function createTrigger(className: string, getVehicle: () => VehicleId): HTMLButtonElement {
-    const trigger = el('button', className, ['参数说明书', 'Specs'])
+    const trigger = el('button', `${className} ui-button--icon-only`)
     trigger.type = 'button'
+    trigger.append(createIcon(FileText, { size: 15 }))
+    bindLocale(trigger, ['参数说明书', 'Vehicle Specifications'], 'aria-label')
+    attachTooltip(trigger, ['参数说明书', 'Vehicle Specifications'])
     trigger.setAttribute('aria-haspopup', 'dialog')
     trigger.setAttribute('aria-controls', dialog.element.id)
     trigger.addEventListener('click', () => open(getVehicle(), trigger))
