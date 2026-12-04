@@ -311,6 +311,7 @@ export const PHASE_TRIGGERS = {
 export const ENTRY_TARGET_SPEED = {
   RTLS: 1_000,
   ASDS: 370,
+  NET_CATCH: 1050,
   // 超重不打再入点火（docs/13 §7.4）：目标速度取 +∞，再入 Δv 预算与燃烧时长都自然为 0
   TOWER_CATCH: Number.POSITIVE_INFINITY,
 } as const

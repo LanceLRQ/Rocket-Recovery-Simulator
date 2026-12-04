@@ -21,6 +21,7 @@ import type {
   DerivedState,
   FlightOutcome,
   GuidanceCommand,
+  NetCatchMechanismState,
   Phase,
   SimConfig,
   Vec3,
@@ -34,6 +35,7 @@ import {
   createGuidanceFrames,
   createInitialState,
   deriveState,
+  eciVectorToEnu,
   enuToEci,
   enuVectorToEci,
   localUp,
@@ -46,6 +48,7 @@ import { EARTH, G0, TIMING } from '@/core/constants'
 import { launchSiteFor, siteDatumEquals, surfaceElevationOf, targetSiteFor } from '@/core/sites'
 import { clamp, V, Q } from '@/core/math'
 import { catchSettleMotion } from '@/core/towerGeometry'
+import { NET_GANTRY } from '@/core/netGeometry'
 import { createGuidance, type Guidance, type GuidanceContext } from '@/guidance'
 import { CATCH_LANDING_DELTA_V, computeMecoPropellantBudget } from '@/guidance/ascent'
 import { shouldTriggerEntryBurn as triggerEntryBurn } from '@/guidance/entry'
@@ -64,6 +67,7 @@ import {
   updateCatch,
   type CatchState,
 } from './catch'
+import { createNetCatchState, takePendingNetVerdict, updateNetCatch, type NetCatchState } from './netCatch'
 
 /** 仿真停机原因。null 表示仍在运行。`CATCH` 表示滑车与箭体已在捕获位锁止停稳。 */
 export type StopReason = 'TOUCHDOWN' | 'CATCH' | 'FAILED' | 'NUMERICAL' | null
@@ -82,6 +86,7 @@ export interface Simulation {
   readonly failureNote: string | null
   /** 发射塔机构状态（夹臂、滑车、加注臂），只有塔臂捕获任务有，供渲染层同步 */
   readonly catchMechanism: CatchMechanismState | null
+  readonly netCatchMechanism: NetCatchMechanismState | null
 
   /** 推进一个固定物理步（TIMING.physicsDt）。已停机时为空操作。 */
   step(): void
@@ -199,6 +204,7 @@ const PREDICT_INAPPLICABLE_PHASES = new Set<Phase>(['PRELAUNCH', 'TOUCHDOWN', 'F
  */
 const IGNITION_ALTITUDE_RESERVE = 95
 const ZHUQUE3_IGNITION_ALTITUDE_RESERVE = 500
+const NET_IGNITION_ALTITUDE_RESERVE = 500
 
 /**
  * 塔臂捕获的点火高度余量 (m) [近似]。点火高度按"13 台满推降到切换速度、再 3 台缓降"
@@ -288,6 +294,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
 
   /** 塔臂捕获的机构与判决状态，其余任务为 null */
   let catchState: CatchState | null = null
+  let netCatchState: NetCatchState | null = null
 
   const telemetry = createTelemetryStore()
 
@@ -365,6 +372,18 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
   }
 
   function buildOutcome(): FlightOutcome {
+    const netContact = netCatchState?.contact
+    if (netCatchState?.verdict != null && netContact && netCatchState.verdict !== 'TOWER_STRIKE') {
+      return {
+        verdict: netCatchState.verdict,
+        verticalSpeed: netContact.verticalSpeed,
+        horizontalSpeed: netContact.horizontalSpeed,
+        targetMiss: netContact.targetMiss,
+        tiltAngle: netContact.tilt,
+        propellantRemaining: netContact.propellantRemaining,
+        catchOffset: { closing: netContact.offset.x, alongArm: netContact.offset.y },
+      }
+    }
     const catchAt = catchState?.atCatch ?? null
     if (catchState?.verdict != null && catchAt !== null) {
       // 塔臂捕获（含没夹住后掉下去的情形）：数字取捕获销到达臂顶那一刻，判决以夹臂为准
@@ -383,7 +402,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     const targetMiss = Math.hypot(derived.enuPosition.x, derived.enuPosition.y)
     return {
       // 撞塔、撞臂在空中就已终局，触地判决不再覆盖它
-      verdict: catchState?.verdict ?? touchdown,
+      verdict: catchState?.verdict ?? netCatchState?.verdict ?? touchdown,
       verticalSpeed: derived.verticalSpeed,
       horizontalSpeed,
       targetMiss,
@@ -427,10 +446,63 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     }
   }
 
+  function advanceNetMechanism(capture: NetCatchState): void {
+    if (derived.terminalHeight >= 300 && !capture.mechanism.hookEngaged) return
+    const axis = eciVectorToEnu(Q.rotate(state.q, V.create(1, 0, 0)), targetSite, state.t)
+    updateNetCatch(capture, {
+      height: derived.terminalHeight,
+      position: { x: derived.enuPosition.x, y: derived.enuPosition.y },
+      velocity: { ...derived.enuVelocity, z: derived.verticalSpeed },
+      axis,
+      hookDeployRatio: actuator.hookDeployRatio ?? 0,
+      propellantRemaining: state.mProp,
+    }, vehicleSpec(cfg.vehicle), TIMING.physicsDt)
+  }
+
+  function pinToNet(capture: NetCatchState): void {
+    const { netHeight, pendulumPitch, pendulumRoll } = capture.mechanism
+    const { pivot } = capture.contact!
+    const t = state.t
+    const hookHeight = vehicleSpec(cfg.vehicle).hooks!.height
+    const sinPitch = Math.sin(pendulumPitch)
+    const cosPitch = Math.cos(pendulumPitch)
+    const sinRoll = Math.sin(pendulumRoll)
+    const cosRoll = Math.cos(pendulumRoll)
+    const axis = V.create(sinPitch * cosRoll, sinRoll, cosPitch * cosRoll)
+    const axisRate = V.create(
+      cosPitch * cosRoll * capture.pitchSpeed - sinPitch * sinRoll * capture.rollSpeed,
+      cosRoll * capture.rollSpeed,
+      -sinPitch * cosRoll * capture.pitchSpeed - cosPitch * sinRoll * capture.rollSpeed,
+    )
+    const deckHeight = surfaceElevationOf(targetSite) - targetSite.elevation
+    const position = V.sub(V.create(pivot.x, pivot.y, deckHeight + netHeight), V.scale(axis, hookHeight))
+    const velocity = V.sub(V.create(0, 0, -capture.dropSpeed), V.scale(axisRate, hookHeight))
+    const r = enuToEci(position, targetSite, t)
+    const newAxis = enuVectorToEci(axis, targetSite, t)
+    // 锁扣后两轴始终近同向，直接构造最短弧以保留每个 5 ms 步内的微小摆动。
+    const currentAxis = Q.rotate(state.q, V.create(1, 0, 0))
+    const swing = V.cross(currentAxis, newAxis)
+    const correction = Q.normalize({ w: 1 + V.dot(currentAxis, newAxis), ...swing })
+    const q = Q.normalize(Q.multiply(correction, state.q))
+    const spin = V.create(0, 0, EARTH.rotationRate)
+    const angularVelocity = enuVectorToEci(V.cross(axis, axisRate), targetSite, t)
+    state = {
+      ...state, r, q,
+      v: V.add(V.cross(spin, r), enuVectorToEci(velocity, targetSite, t)),
+      w: Q.rotateInverse(q, V.add(spin, angularVelocity)),
+    }
+    derived = deriveState(state, actuator, cfg, targetSite)
+  }
+
   /** 用当前 cfg 重建制导/控制算法实例，不触碰飞行状态——供在飞行中调参使用。 */
   function rebuildAlgorithms(): void {
     env = createEnvironmentModel(cfg)
-    ctx = { env, config: cfg, targetSite, frames: createGuidanceFrames() }
+    // 站点原点保持在甲板，制导预报的接触面量到挂钩触网时的箭底高度。
+    const guidanceSite = cfg.recoveryMode === 'NET_CATCH' ? {
+      ...targetSite,
+      surfaceElevation: surfaceElevationOf(targetSite) + NET_GANTRY.netPlaneHeight - vehicleSpec(cfg.vehicle).hooks!.height,
+    } : targetSite
+    ctx = { env, config: cfg, targetSite: guidanceSite, frames: createGuidanceFrames() }
     guidance = createGuidance(ctx, options.openEntry)
     controller = createController(cfg)
   }
@@ -452,7 +524,8 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       shouldTriggerEntryBurn: cfg.recoveryMode === 'TOWER_CATCH' ? undefined : shouldTriggerEntryBurn,
       boostbackConverged,
       entryBurnComplete,
-      catchResult: () => (catchState === null ? null : takePendingVerdict(catchState)),
+      catchResult: () => netCatchState !== null ? takePendingNetVerdict(netCatchState)
+        : catchState === null ? null : takePendingVerdict(catchState),
     })
 
     state = createInitialState(cfg)
@@ -475,6 +548,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     ignitionLatched = false
     padHoldReleased = cfg.vehicle === 'STARSHIP'
     catchState = cfg.recoveryMode === 'TOWER_CATCH' ? createCatchState(vehicleSpec(cfg.vehicle)) : null
+    netCatchState = cfg.recoveryMode === 'NET_CATCH' ? createNetCatchState() : null
 
     telemetry.reset()
 
@@ -517,7 +591,8 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     // NaN 表示制导层还没解出有效的点火高度（窗口未开启或二分不收敛），不作判据。
     const ignitionAltitude = command.debug.ignitionAltitude
     const ignitionReserve = cfg.vehicle === 'zhuque3' ? ZHUQUE3_IGNITION_ALTITUDE_RESERVE
-      : cfg.recoveryMode === 'TOWER_CATCH' ? CATCH_IGNITION_ALTITUDE_RESERVE : IGNITION_ALTITUDE_RESERVE
+      : cfg.recoveryMode === 'TOWER_CATCH' ? CATCH_IGNITION_ALTITUDE_RESERVE
+      : cfg.recoveryMode === 'NET_CATCH' ? NET_IGNITION_ALTITUDE_RESERVE : IGNITION_ALTITUDE_RESERVE
     if (
       !ignitionLatched &&
       Number.isFinite(ignitionAltitude) &&
@@ -565,13 +640,19 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       // 先推进滑车，再用同一时刻的高度约束箭体。
       updateCatch(catchState, vehicleSpec(cfg.vehicle), state, derived, TIMING.physicsDt)
       pinToCarriage(catchState)
+    } else if (wasCaught && netCatchState !== null) {
+      advanceNetMechanism(netCatchState)
+      pinToNet(netCatchState)
     } else {
       derived = deriveState(state, actuator, cfg, targetSite)
+      if (netCatchState !== null && (state.phase === 'AERO_DESCENT' || state.phase === 'LANDING_BURN')) {
+        advanceNetMechanism(netCatchState)
+      }
       if (catchState !== null) updateCatch(catchState, vehicleSpec(cfg.vehicle), state, derived, TIMING.physicsDt)
     }
 
     const result = stateMachine.update(state, derived)
-    if (result.phase === 'TOUCHDOWN' && cfg.recoveryMode !== 'TOWER_CATCH') {
+    if (result.phase === 'TOUCHDOWN' && cfg.recoveryMode !== 'TOWER_CATCH' && cfg.recoveryMode !== 'NET_CATCH') {
       const surfaceElevation = surfaceElevationOf(state.phase === 'LIFTOFF' ? launchSite : targetSite)
       const penetration = surfaceElevation - derived.altitude
       // 异高程场坪贴合接触面。海平面剖面保留金标准的步末状态。
@@ -591,6 +672,11 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       command = guidance.compute(state, derived)
       actuatorCmd = controller.compute(state, derived, command, actuator)
     }
+    if (!wasCaught && state.phase === 'CATCH' && netCatchState !== null) {
+      pinToNet(netCatchState)
+      command = guidance.compute(state, derived)
+      actuatorCmd = controller.compute(state, derived, command, actuator)
+    }
     if (cfg.vehicle === 'STARSHIP') {
       derived.heatLoad = previousHeatLoad + (previousHeatFlux + derived.heatFlux!) * 0.5 * TIMING.physicsDt
     }
@@ -604,6 +690,9 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
         outcome = buildOutcome()
         stopReason = 'CATCH'
       }
+    } else if (state.phase === 'CATCH' && netCatchState?.mechanism.stage === 'SUSPENDED') {
+      outcome = buildOutcome()
+      stopReason = 'CATCH'
     } else if (state.phase === 'TOUCHDOWN') {
       outcome = buildOutcome()
       stopReason = 'TOUCHDOWN'
@@ -672,6 +761,9 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     get catchMechanism() {
       return catchState?.arms ?? null
     },
+    get netCatchMechanism() {
+      return netCatchState?.mechanism ?? null
+    },
 
     step,
     advance,
@@ -727,10 +819,10 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       }
 
       const points: Vec3[] = [V.clone(s.position)]
-      const surfaceHeight = ballisticSurfaceHeight(targetSite)
-      const stopOnSurface = !targetSite.legacyPredictionDatum && surfaceElevationOf(targetSite) !== 0
+      const surfaceHeight = ballisticSurfaceHeight(ctx.targetSite)
+      const stopOnSurface = !ctx.targetSite.legacyPredictionDatum && surfaceElevationOf(ctx.targetSite) !== 0
       for (let i = 0; i < PREDICT_POINTS && s.position.z > surfaceHeight; i++) {
-        const next = rk2BallisticStep(s, env, targetSite, dt)
+        const next = rk2BallisticStep(s, env, ctx.targetSite, dt)
         if (stopOnSurface && next.position.z <= surfaceHeight) {
           const fraction = (s.position.z - surfaceHeight) / (s.position.z - next.position.z)
           const contact = V.lerp(s.position, next.position, fraction)

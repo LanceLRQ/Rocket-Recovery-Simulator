@@ -8,6 +8,7 @@ import { defaultSimConfig } from './falcon9'
 import { starshipCatchConfig } from './starship'
 import { superHeavyCatchConfig } from './superHeavy'
 import { zhuque3Config } from './zhuque3'
+import { cz10bConfig } from './cz10b'
 
 export const MISSIONS = Object.keys(MISSION_PROFILES) as readonly MissionId[]
 const vehicleConfig: Record<VehicleId, (recoveryMode: SimConfig['recoveryMode']) => SimConfig> = {
@@ -15,6 +16,7 @@ const vehicleConfig: Record<VehicleId, (recoveryMode: SimConfig['recoveryMode'])
   SUPER_HEAVY: superHeavyCatchConfig,
   STARSHIP: starshipCatchConfig,
   zhuque3: zhuque3Config,
+  CZ10B: cz10bConfig,
 }
 
 /** 任务的整套默认配置。`F9_RTLS` 与 `defaultSimConfig()` 逐字段相同。 */
@@ -30,6 +32,7 @@ export function missionOf(config: Pick<SimConfig, 'vehicle' | 'recoveryMode'>): 
     return 'SHIP_CATCH'
   }
   if (config.vehicle === 'SUPER_HEAVY') return 'SH_CATCH'
+  if (config.vehicle === 'CZ10B') return 'CZ10B_NET_CATCH'
   if (config.vehicle === 'zhuque3') return config.recoveryMode === 'ASDS' ? 'ZQ3_DOWNRANGE' : 'ZQ3_RTLS'
   return config.recoveryMode === 'ASDS' ? 'F9_ASDS' : 'F9_RTLS'
 }

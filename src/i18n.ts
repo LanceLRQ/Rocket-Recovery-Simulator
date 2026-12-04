@@ -6,6 +6,8 @@ export const ZQ3_RECOVERY_LABELS = {
   ZQ3_RTLS: ['酒泉返场回收', 'Jiuquan RTLS'],
 } as const satisfies Record<string, BilingualText>
 
+export const NET_CATCH_LABEL = ['网系捕获', 'Net Catch'] as const satisfies BilingualText
+
 const STORAGE_KEY = 'landing-sim-locale'
 const listeners = new Set<(locale: Locale) => void>()
 

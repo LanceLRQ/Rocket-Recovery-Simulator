@@ -1,0 +1,177 @@
+import type { CatchVerdict, NetCatchMechanismState, Vec3 } from '@/types'
+import { G0 } from '@/core/constants'
+import { DEG, clamp, V } from '@/core/math'
+import { NET_GANTRY, strikesNetGantry } from '@/core/netGeometry'
+import type { VehicleSpec } from '@/vehicle/spec'
+
+export interface NetCatchSample {
+  /** 箭底相对标称挂钩触网位置的净空。 */
+  height: number
+  position: Pick<Vec3, 'x' | 'y'>
+  velocity: Vec3
+  axis: Vec3
+  hookDeployRatio: number
+  propellantRemaining: number
+}
+
+interface NetCatchContact {
+  pivot: Pick<Vec3, 'x' | 'y'>
+  offset: Pick<Vec3, 'x' | 'y'>
+  targetMiss: number
+  verticalSpeed: number
+  horizontalSpeed: number
+  tilt: number
+  propellantRemaining: number
+}
+
+export interface NetCatchState {
+  mechanism: NetCatchMechanismState
+  prevHeight: number
+  verdict: CatchVerdict | null
+  pendingVerdict: CatchVerdict | null
+  contact: NetCatchContact | null
+  dropSpeed: number
+  pitchSpeed: number
+  rollSpeed: number
+}
+
+export function createNetCatchState(): NetCatchState {
+  return {
+    mechanism: {
+      stage: 'STANDBY', cinchRatio: 0, netCenterOffset: { x: 0, y: 0 },
+      netHeight: NET_GANTRY.netPlaneHeight, hookDrop: 0, carriageDrop: 0, tensionRatio: 0,
+      pendulumPitch: 0, pendulumRoll: 0, hookEngaged: false, settleElapsed: 0,
+    },
+    prevHeight: -Infinity, verdict: null, pendingVerdict: null, contact: null,
+    dropSpeed: 0, pitchSpeed: 0, rollSpeed: 0,
+  }
+}
+
+const DROP_OMEGA = Math.sqrt(G0 / NET_GANTRY.staticSagM)
+const DROP_DAMPING = 0.70
+const PENDULUM_OMEGA = 1.6
+const PENDULUM_DAMPING = 0.42
+
+/** 欠阻尼振子的解析步进，坐标相对各自的静平衡点。 */
+function dampedStep(x: number, v: number, omega: number, zeta: number, dt: number): [number, number] {
+  const decay = zeta * omega
+  const frequency = omega * Math.sqrt(1 - zeta ** 2)
+  const envelope = Math.exp(-decay * dt)
+  const cos = Math.cos(frequency * dt)
+  const sin = Math.sin(frequency * dt) / frequency
+  return [
+    envelope * (x * cos + (v + decay * x) * sin),
+    envelope * (v * cos - (omega ** 2 * x + decay * v) * sin),
+  ]
+}
+
+export function updateNetCatch(capture: NetCatchState, sample: NetCatchSample, spec: VehicleSpec, dt: number): void {
+  const net = capture.mechanism
+  if (net.stage === 'SUSPENDED') return
+  if (net.stage === 'DAMPING') {
+    const nextElapsed = net.settleElapsed + dt
+    const elapsed = nextElapsed >= NET_GANTRY.settleDurationS - 1e-9 ? NET_GANTRY.settleDurationS : nextElapsed
+    const step = elapsed - net.settleElapsed
+    const [drop, dropSpeed] = dampedStep(net.hookDrop - NET_GANTRY.staticSagM, capture.dropSpeed, DROP_OMEGA, DROP_DAMPING, step)
+    const [pitch, pitchSpeed] = dampedStep(net.pendulumPitch, capture.pitchSpeed, PENDULUM_OMEGA, PENDULUM_DAMPING, step)
+    const [roll, rollSpeed] = dampedStep(net.pendulumRoll, capture.rollSpeed, PENDULUM_OMEGA, PENDULUM_DAMPING, step)
+    const hookDrop = drop + NET_GANTRY.staticSagM
+    capture.dropSpeed = dropSpeed
+    capture.pitchSpeed = pitchSpeed
+    capture.rollSpeed = rollSpeed
+    capture.mechanism = {
+      ...net,
+      stage: elapsed === NET_GANTRY.settleDurationS ? 'SUSPENDED' : 'DAMPING',
+      cinchRatio: Math.min(1, net.cinchRatio + step / NET_GANTRY.cinchTimeS),
+      netHeight: NET_GANTRY.netPlaneHeight - hookDrop,
+      hookDrop,
+      carriageDrop: 0.72 * hookDrop,
+      tensionRatio: clamp((DROP_OMEGA ** 2 * hookDrop + 2 * DROP_DAMPING * DROP_OMEGA * Math.max(dropSpeed, 0)) / G0, 0, 1.5),
+      pendulumPitch: pitch,
+      pendulumRoll: roll,
+      settleElapsed: elapsed,
+    }
+    return
+  }
+
+  const { height, position, axis, velocity } = sample
+  const hookHeight = spec.hooks!.height
+  const baseHeight = height + (NET_GANTRY.netPlaneHeight - hookHeight)
+  if (capture.verdict !== 'TOWER_STRIKE' && strikesNetGantry(position.x, position.y, baseHeight, spec.diameter / 2, spec.length, axis)) {
+    capture.verdict = capture.pendingVerdict = 'TOWER_STRIKE'
+    capture.mechanism = { ...net, stage: 'FAILED' }
+    return
+  }
+  if (net.stage === 'FAILED') return
+
+  const descent = -velocity.z
+  const crossedPlane = capture.prevHeight > 0 && height <= 0 && descent > 0
+  capture.prevHeight = height
+  let { stage, cinchRatio, netCenterOffset } = net
+  if (stage === 'STANDBY' && descent > 0 && baseHeight < 300 && Math.hypot(position.x, position.y) < 60) {
+    stage = 'TRACKING'
+  }
+  if (stage !== 'STANDBY') {
+    const tracking = V.clampMagnitude({ ...position, z: 0 }, NET_GANTRY.maxTrackingOffset)
+    const alpha = -Math.expm1(-dt / 0.35)
+    netCenterOffset = {
+      x: netCenterOffset.x + (tracking.x - netCenterOffset.x) * alpha,
+      y: netCenterOffset.y + (tracking.y - netCenterOffset.y) * alpha,
+    }
+    const insideGantry = Math.max(Math.abs(position.x), Math.abs(position.y)) < NET_GANTRY.innerSpan / 2
+    if (stage === 'TRACKING' && insideGantry && descent > 0 && descent < 18
+      && (height <= 24 || 2 * height / (descent + 4) <= NET_GANTRY.cinchTimeS + 0.6)) {
+      stage = 'CINCHING'
+    }
+    if (stage === 'CINCHING') {
+      cinchRatio = Math.min(1, cinchRatio + dt / NET_GANTRY.cinchTimeS)
+      if (cinchRatio >= 1 - 1e-12) {
+        stage = 'TENSIONED'
+        cinchRatio = 1
+      }
+    }
+    capture.mechanism = { ...net, stage, cinchRatio, netCenterOffset }
+  }
+  if (!crossedPlane) return
+
+  const pivot = { x: position.x + hookHeight * axis.x, y: position.y + hookHeight * axis.y }
+  const offset = { x: pivot.x - netCenterOffset.x, y: pivot.y - netCenterOffset.y }
+  const miss = Math.max(Math.abs(offset.x), Math.abs(offset.y))
+  const horizontalSpeed = Math.hypot(velocity.x, velocity.y)
+  const tilt = Math.atan2(Math.hypot(axis.x, axis.y), axis.z)
+  capture.contact = {
+    pivot, offset, targetMiss: Math.hypot(position.x, position.y),
+    verticalSpeed: velocity.z, horizontalSpeed, tilt, propellantRemaining: sample.propellantRemaining,
+  }
+  const locked = sample.hookDeployRatio >= 0.8 && cinchRatio >= 0.85 && sample.propellantRemaining > 0
+  const soft = locked && miss <= 2.5 && descent <= 2.5 && horizontalSpeed <= 1.2 && tilt <= 4 * DEG
+  const hard = locked && miss <= 3.2 && descent <= 4.5 && horizontalSpeed <= 2.2 && tilt <= 7 * DEG
+  capture.verdict = capture.pendingVerdict = soft ? 'CAUGHT' : hard ? 'HARD_CATCH' : 'MISSED_ARMS'
+  if (!hard) {
+    capture.mechanism = { ...capture.mechanism, stage: 'FAILED' }
+    return
+  }
+
+  const pendulumPitch = Math.atan2(axis.x, axis.z)
+  const pendulumRoll = Math.asin(axis.y)
+  const cosRoll = Math.cos(pendulumRoll)
+  // 保持锁扣瞬间箭底的横速；此后两轴围绕固定挂钩支点衰减。
+  capture.dropSpeed = descent
+  capture.rollSpeed = -velocity.y / (hookHeight * cosRoll)
+  capture.pitchSpeed = (-velocity.x / hookHeight + Math.sin(pendulumPitch) * Math.sin(pendulumRoll) * capture.rollSpeed)
+    / (Math.cos(pendulumPitch) * cosRoll)
+  capture.mechanism = {
+    ...capture.mechanism,
+    stage: 'DAMPING',
+    hookEngaged: true,
+    tensionRatio: clamp(2 * DROP_DAMPING * DROP_OMEGA * descent / G0, 0, 1.5),
+    pendulumPitch,
+    pendulumRoll,
+  }
+}
+
+export function takePendingNetVerdict(capture: NetCatchState): CatchVerdict | null {
+  const verdict = capture.pendingVerdict
+  capture.pendingVerdict = null
+  return verdict
+}

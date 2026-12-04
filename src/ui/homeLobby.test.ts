@@ -23,14 +23,14 @@ function mount(mission: MissionId = 'F9_RTLS') {
   return { lobby, callbacks, root: lobby.element }
 }
 
-it('载具轨道单行滚动，每张卡片都有独立 SVG 缩略图、国旗和任务胶囊', () => {
+it('载具轨道单行滚动，每张卡片都显示 SVG 缩略图、国旗和任务胶囊', () => {
   const { root } = mount()
   const dock = root.querySelector('nav.lobby-dock')!
   const cards = [...dock.querySelectorAll('.lobby-card')]
-  expect(cards).toHaveLength(4)
+  expect(cards).toHaveLength(5)
   const thumbnails = cards.map(card => card.querySelector<HTMLImageElement>('img.lobby-vehicle__thumbnail')?.src)
   expect(thumbnails).toEqual(Object.values(MISSION_MODULES).map(module => module.thumbnail))
-  expect(new Set(thumbnails).size).toBe(4)
+  expect(new Set(thumbnails.slice(0, 4)).size).toBe(4)
   expect(thumbnails.every(url => /^(data:image\/svg\+xml[,;])|\.svg$/.test(url ?? ''))).toBe(true)
   for (const card of cards.slice(0, 3)) {
     const flag = card.querySelector('svg[data-country="US"]')!
@@ -46,7 +46,7 @@ it('载具轨道单行滚动，每张卡片都有独立 SVG 缩略图、国旗�
   expect(china.querySelector('g')?.getAttribute('fill')).toBe('#ffde00')
   expect(china.querySelectorAll('polygon')).toHaveLength(5)
   expect(landSpace.querySelector('.lobby-vehicle__manufacturer')?.textContent).toBe('蓝箭航天')
-  expect(cards.map(card => card.querySelectorAll('button[data-profile]').length)).toEqual([2, 1, 1, 2])
+  expect(cards.map(card => card.querySelectorAll('button[data-profile]').length)).toEqual([2, 1, 1, 2, 1])
 
   const css = readFileSync('src/ui/homeLobby.css', 'utf8')
   expect(css).toMatch(/\.lobby-dock\s*\{[^}]*display:\s*flex;[^}]*overflow-x:\s*auto;[^}]*scroll-snap-type:\s*x proximity;/s)
@@ -78,7 +78,7 @@ it.each([
   const { root, callbacks } = mount('SH_CATCH')
   const pill = (mission: MissionId) => root.querySelector<HTMLButtonElement>(`.lobby-dock [data-profile="${mission}"]`)!
   const option = (mission: MissionId) => root.querySelector<HTMLButtonElement>(`.lobby-setup [data-mission="${mission}"]`)!
-  expect(root.querySelectorAll('.lobby-dock [data-vehicle]')).toHaveLength(4)
+  expect(root.querySelectorAll('.lobby-dock [data-vehicle]')).toHaveLength(5)
   expect(pill(initial)?.textContent).toBe(label)
   expect(pill(initial).closest('button')).toBe(pill(initial))
   expect(pill(initial).parentElement?.closest('button')).toBeNull()

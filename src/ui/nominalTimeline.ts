@@ -74,6 +74,10 @@ export const SHIP_ARC_PHASES = [
   'HYPERSONIC_ENTRY', 'BELLY_FLOP', 'LANDING_FLIP', 'LANDING_BURN', 'CATCH',
 ] as const satisfies readonly Phase[]
 
+const NET_ARC_PHASES = [
+  'LIFTOFF', 'MECO', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH',
+] as const satisfies readonly Phase[]
+
 export type ArcPhase =
   | (typeof RTLS_ARC_PHASES)[number]
   | (typeof ASDS_ARC_PHASES)[number]
@@ -84,6 +88,7 @@ export type ArcPhase =
 export function arcPhasesFor(recoveryMode: RecoveryMode, vehicle?: VehicleId): readonly ArcPhase[] {
   if (vehicle === 'STARSHIP') return SHIP_ARC_PHASES
   if (recoveryMode === 'TOWER_CATCH') return CATCH_ARC_PHASES
+  if (recoveryMode === 'NET_CATCH') return NET_ARC_PHASES
   return recoveryMode === 'ASDS' ? ASDS_ARC_PHASES : RTLS_ARC_PHASES
 }
 
@@ -144,7 +149,7 @@ export function mergeTimeline(
   vehicle?: VehicleId,
 ): ArcNode[] {
   const phases = arcPhasesFor(recoveryMode, vehicle)
-  const mission = missionOf({ vehicle: vehicle ?? (recoveryMode === 'TOWER_CATCH' ? 'SUPER_HEAVY' : 'FALCON9'), recoveryMode })
+  const mission = missionOf({ vehicle: vehicle ?? (recoveryMode === 'TOWER_CATCH' ? 'SUPER_HEAVY' : recoveryMode === 'NET_CATCH' ? 'CZ10B' : 'FALCON9'), recoveryMode })
   const nominal: Partial<Record<ArcPhase, number>> = MISSION_MILESTONE_TIMES[mission]
   const actualByPhase = new Map<Phase, number>()
   for (const event of events) {

@@ -1050,9 +1050,10 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
   const lowCount = spec.engineUsage.landingLow
   const highCount = spec.engineUsage.landingHigh
   const catchMission = ctx.config.recoveryMode === 'TOWER_CATCH'
-  const zhuque3Landing = spec.id === 'zhuque3'
-  const switchSpeed = catchMission ? ctx.config.catchSwitchSpeed : V_SWITCH_3TO1
-  const finalDecel = zhuque3Landing ? ZHUQUE3_FINAL_DECEL : CATCH_FINAL_DECEL
+  const netMission = ctx.config.recoveryMode === 'NET_CATCH'
+  const singleEngineFlare = spec.id === 'zhuque3' || netMission
+  const switchSpeed = catchMission || netMission ? ctx.config.catchSwitchSpeed : V_SWITCH_3TO1
+  const finalDecel = singleEngineFlare ? ZHUQUE3_FINAL_DECEL : CATCH_FINAL_DECEL
   /**
    * 塔臂捕获与朱雀三号的两档点火判据：按"高档台数烧到切换速度、再换低档"的
    * 剖面反解点火高度，而不是猎鹰 9 号那样按单台机反解。
@@ -1061,7 +1062,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
    * 自己的整定与测试，改它会动到金标准之外的既有行为。
    */
   const twoStepStage: TouchdownPredictionOptions['stage'] =
-    (catchMission || zhuque3Landing) && ctx.config.landingEngineCount === 3 ? { lowEngineCount: lowCount, switchSpeed } : undefined
+    (catchMission || singleEngineFlare) && ctx.config.landingEngineCount === 3 ? { lowEngineCount: lowCount, switchSpeed } : undefined
   /** 塔臂捕获的动力下降由专门的捕获律执行。 */
   const catchBurn = catchMission && twoStepStage !== undefined ? createCatchBurnGuidance(ctx) : null
   let prevTGo: number | null = null
@@ -1229,13 +1230,13 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     const r = surfaceHeight === 0 ? derived.enuPosition : { ...derived.enuPosition, z: derived.enuPosition.z - surfaceHeight }
     const v = derived.enuVelocity
     const altitude = Math.max(0, derived.terminalHeight)
-    const thrustCone = zhuque3Landing ? Math.min(20, 3 + altitude / 2) * DEG : THRUST_CONE_HALF_ANGLE
+    const thrustCone = singleEngineFlare ? Math.min(20, 3 + altitude / 2) * DEG : THRUST_CONE_HALF_ANGLE
     const altitudeMsl = altitude + surfaceElevation
     const speed = V.length(v)
     const vertical = verticalKinematics(derived)
     const engineCount = selectEngineCount(
       ctx.config.landingEngineCount,
-      zhuque3Landing ? vertical.verticalSpeed : speed,
+      singleEngineFlare ? vertical.verticalSpeed : speed,
       switchSpeed,
       vertical,
       ctx.env,
@@ -1253,7 +1254,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     const pressure = ctx.env.atmosphere(altitudeMsl).pressure
     const perEngineThrust = engineThrust(spec, pressure, ctx.config.thrustScale)
 
-    const stage = zhuque3Landing && engineCount === highCount ? twoStepStage : undefined
+    const stage = singleEngineFlare && engineCount === highCount ? twoStepStage : undefined
     // 三机段先到达带下降速度的交接点，为单机留出完整刹车距离。
     const handoffHeight = stage ? switchSpeed ** 2 / (2 * finalDecel) : 0
     const touchdownOptions = touchdownOptionsFor(engineCount, stage)
@@ -1310,7 +1311,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     // 的所有出口都会经过 applyThrustConstraints 的 minThrust 地板，`aCmd` 就算
     // 给成零向量，回来的推力仍是 minThrust——制导层没法用"指令幅值"表达关机，
     // 只能显式地把 engineCount 发成 0。
-    if (cutOff || shouldCutOff(altitude, vertical.verticalSpeed, gravityMag, floorMargin)) {
+    if (cutOff || (netMission ? derived.terminalHeight <= 0 : shouldCutOff(altitude, vertical.verticalSpeed, gravityMag, floorMargin))) {
       cutOff = true
       const ballistic = ballisticTouchdownSpeed(altitude, vertical.verticalSpeed, gravityMag)
       const touchdownSpeed = ballistic.toFixed(2)
@@ -1374,16 +1375,19 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     }
 
     let projection: GuidanceDebug['projection']
-    const singleEngineApproach = zhuque3Landing && engineCount === lowCount
+    const singleEngineApproach = singleEngineFlare && engineCount === lowCount
     if (singleEngineApproach || (!stage && (altitude < TERMINAL_ALTITUDE || floorMargin <= 0 || margin > 0))) {
       terminalMode = true
       let verticalAccelCmd: number
       if (singleEngineApproach) {
         // 单机最低推重比小于 1，用下降率闭环给横向修正和扶正留出时间。
         const speedSlope = 0.24
-        const brakingSpeed = Math.sqrt(TERMINAL_TARGET_TOUCHDOWN_SPEED ** 2 + 2 * finalDecel * altitude)
-        const approachSpeed = TERMINAL_TARGET_TOUCHDOWN_SPEED + speedSlope * altitude
-        const targetSpeed = Math.min(brakingSpeed, approachSpeed)
+        const targetContactSpeed = netMission ? 1.1 : TERMINAL_TARGET_TOUCHDOWN_SPEED
+        // 横向还在归中时，先把下降率收敛到龙门架上方的等待高度。
+        const offset = netMission ? 85 * clamp((Math.hypot(r.x + 1.5 * v.x, r.y + 1.5 * v.y) - 0.6) / 10, 0, 1) : 0
+        const brakingSpeed = Math.sqrt(targetContactSpeed ** 2 + 2 * finalDecel * altitude)
+        const approachSpeed = targetContactSpeed + speedSlope * (netMission ? altitude - offset : altitude)
+        const targetSpeed = netMission ? Math.max(-5, Math.min(brakingSpeed, approachSpeed)) : Math.min(brakingSpeed, approachSpeed)
         const targetDecel = brakingSpeed < approachSpeed ? finalDecel : speedSlope * targetSpeed
         verticalAccelCmd = Math.max(0, gravityMag + targetDecel + 0.85 * (vertical.verticalSpeed - targetSpeed))
       } else {
@@ -1397,11 +1401,18 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       const lateralCap = Math.min(lateralCapByAngle, lateralCapByMagnitude)
       const positionGain = singleEngineApproach ? 0.05 : 0
       const velocityGain = singleEngineApproach ? 0.38 : TERMINAL_LATERAL_KP
-      const lateralCmd = V.clampMagnitude(
-        V.create(-velocityGain * v.x - positionGain * r.x - windDistX,
-          -velocityGain * v.y - positionGain * r.y - windDistY, 0),
-        lateralCap,
-      )
+      let lateral: Vec3
+      if (netMission && singleEngineApproach) {
+        const error = V.create(r.x + 1.5 * v.x, r.y + 1.5 * v.y, 0)
+        const distance = V.length(error)
+        const desiredSpeed = Math.min(28, Math.sqrt(2 * 0.9 * distance), 0.22 * distance)
+        const desired = distance > 0 ? V.scale(error, -desiredSpeed / distance) : V.zero()
+        lateral = V.create(0.75 * (desired.x - v.x) - windDistX, 0.75 * (desired.y - v.y) - windDistY, 0)
+      } else {
+        lateral = V.create(-velocityGain * v.x - positionGain * r.x - windDistX,
+          -velocityGain * v.y - positionGain * r.y - windDistY, 0)
+      }
+      const lateralCmd = V.clampMagnitude(lateral, lateralCap)
       aCmd = {
         x: lateralCmd.x,
         y: lateralCmd.y,

@@ -14,6 +14,7 @@ import { updateRcs } from './rcs'
 
 export function createActuatorState(spec?: VehicleSpec): ActuatorState {
   return {
+    ...(spec?.hooks ? { hookDeployRatio: 0 } : {}),
     ...(spec?.flaps ? { flapActual: [Math.PI/4, Math.PI/4, Math.PI/4, Math.PI/4] as [number, number, number, number] } : {}),
     throttleActual: 0,
     enginesFiring: 0,
@@ -73,6 +74,9 @@ export function updateActuator(
   )
 
   return {
+    ...(spec.hooks ? {
+      hookDeployRatio: Math.min(1, (current.hookDeployRatio ?? 0) + (cmd.deployHooks ? dt / spec.hooks.deployDuration : 0)),
+    } : {}),
     ...(spec.flaps && current.flapActual ? { flapActual: updateFlaps(current.flapActual, cmd.flap ?? current.flapActual, dt, spec) } : {}),
     throttleActual: engine.throttleActual,
     enginesFiring: engine.enginesFiring,

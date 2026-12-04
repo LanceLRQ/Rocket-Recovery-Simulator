@@ -706,7 +706,7 @@ function scenerySites(config: WorldSceneryConfig) {
   const starbase = config.site === 'STARBASE'
   const sites = {
     ...config,
-    vehicle: config.vehicle ?? (starbase ? 'SUPER_HEAVY' : config.site === 'JIUQUAN' ? 'zhuque3' : 'FALCON9'),
+    vehicle: config.vehicle ?? (starbase ? 'SUPER_HEAVY' : config.site === 'JIUQUAN' ? 'zhuque3' : config.site === 'WENCHANG' ? 'CZ10B' : 'FALCON9'),
     recoveryMode: starbase ? 'TOWER_CATCH' as const : config.recoveryMode,
   }
   return { launch: launchSiteFor(sites), target: targetSiteFor(sites), vehicle: sites.vehicle }

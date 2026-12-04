@@ -58,7 +58,7 @@ export type Phase =
   | 'LANDING_BURN'
   | 'LEG_DEPLOY'
   | 'TOUCHDOWN'
-  /** 塔臂捕获终局：捕获销落上导轨，箭体随滑车短行程缓冲后锁止。 */
+  /** 捕获终局：挂载点锁扣后，箭体随捕获机构缓冲。 */
   | 'CATCH'
   | 'FAILED'
 
@@ -86,17 +86,17 @@ export const PHASES: readonly Phase[] = [
   'FAILED',
 ] as const
 
-/** 回收剖面：返回发射场 / 海上驳船 / 发射塔夹臂捕获。 */
-export type RecoveryMode = 'RTLS' | 'ASDS' | 'TOWER_CATCH'
+/** 回收剖面：返回发射场、驳船着陆、塔臂捕获或驳船网捕。 */
+export type RecoveryMode = 'RTLS' | 'ASDS' | 'TOWER_CATCH' | 'NET_CATCH'
 
 /** 箭型。参数见 `vehicle/spec.ts::vehicleSpec`。 */
-export type VehicleId = 'FALCON9' | 'SUPER_HEAVY' | 'STARSHIP' | 'zhuque3'
+export type VehicleId = 'FALCON9' | 'SUPER_HEAVY' | 'STARSHIP' | 'zhuque3' | 'CZ10B'
 
 /**
  * 任务 = 箭型 + 回收方式（docs/13 §4.1）。UI 只暴露这几个组合，默认配置见
  * `vehicle/missions.ts::missionConfig`。
  */
-export type MissionId = 'F9_RTLS' | 'F9_ASDS' | 'SH_CATCH' | 'SHIP_CATCH' | 'ZQ3_DOWNRANGE' | 'ZQ3_RTLS'
+export type MissionId = 'F9_RTLS' | 'F9_ASDS' | 'SH_CATCH' | 'SHIP_CATCH' | 'ZQ3_DOWNRANGE' | 'ZQ3_RTLS' | 'CZ10B_NET_CATCH'
 
 /**
  * 点火台数，0 表示关机。合法取值随箭型而定（`VehicleSpec.engineCounts`），
@@ -113,7 +113,7 @@ export type TouchdownVerdict =
   | 'TIPPED_OVER'
   | 'OUT_OF_FUEL'
 
-/** 塔臂捕获判决（docs/13 §7.8），按严重程度排序。 */
+/** 塔臂或网系捕获的判决，按严重程度排序。 */
 export type CatchVerdict =
   | 'CAUGHT'
   /** 夹住了，但下沉速度、横速或倾角超出缓冲能力 */
@@ -336,6 +336,8 @@ export interface ActuatorCommand {
   deployGridfins: boolean
   /** 着陆腿展开指令 */
   deployLegs: boolean
+  /** 捕获挂钩展开指令。 */
+  deployHooks?: boolean
 }
 
 /** 执行机构的实际状态（经一阶滞后与速率限幅后），直接参与力/力矩计算。 */
@@ -356,6 +358,8 @@ export interface ActuatorState {
   rcsFiring: boolean
   /** 着陆腿展开比例 [0, 1] */
   legDeployRatio: number
+  /** 捕获挂钩展开比例，0 为贴壁收拢，1 为完全伸出。 */
+  hookDeployRatio?: number
   /**
    * 栅格翼展开比例 [0, 1]，与 legDeployRatio 同构。
    *
@@ -491,7 +495,34 @@ export interface CatchMechanismState {
   quickDisconnectAngle: number
 }
 
-/** 仿真配置，全部由参数面板开放调节。 */
+export type NetCatchStage = 'STANDBY' | 'TRACKING' | 'CINCHING' | 'TENSIONED' | 'DAMPING' | 'SUSPENDED' | 'FAILED'
+
+/** 驳船网系机构的仿真快照。 */
+export interface NetCatchMechanismState {
+  /** 网系收紧与悬吊阶段。 */
+  stage: NetCatchStage
+  /** 钢索收紧比例 [0, 1]，对应 18 m 至 5.6 m 正方形开口。 */
+  cinchRatio: number
+  /** 井字框中心相对甲板中心的水平 ENU 偏移 (m)。 */
+  netCenterOffset: { x: number; y: number }
+  /** 捕获面中央当前离甲板高度 (m)。 */
+  netHeight: number
+  /** 锁扣后捕获点的垂直下沉量 (m)。 */
+  hookDrop: number
+  /** 角柱液压滑车同步下移量 (m)。 */
+  carriageDrop: number
+  /** 钢索张力相对静载的比例 [0, 1.5]。 */
+  tensionRatio: number
+  /** 悬吊钟摆在两个方向上的角位移 (rad)。 */
+  pendulumPitch: number
+  pendulumRoll: number
+  /** 四个捕获挂钩已锁扣钢索。 */
+  hookEngaged: boolean
+  /** 从触网开始的缓冲时间 (s)。 */
+  settleElapsed: number
+}
+
+/** 仿真配置。 */
 export interface SimConfig {
   /** 飞船 EI 初始着陆推进剂 (kg)，0～贮箱容量；缺省满箱，仅初始化/重跑消费。 */
   initialPropellantMass?: number
@@ -507,6 +538,8 @@ export interface SimConfig {
   }
   /** 箭型 */
   vehicle: VehicleId
+  /** 箭型构型标识，缺省使用规格的默认构型。 */
+  variantId?: string
   /** 启动仿真前的墙钟倒计时 (s)，缺省沿用箭型默认值，0 直接启动。 */
   countdownDurationS?: number
   /** 回收剖面 */

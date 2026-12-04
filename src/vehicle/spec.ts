@@ -17,6 +17,7 @@ import { FALCON9_SPEC } from './falcon9'
 import { STARSHIP_SPEC } from './starship'
 import { SUPER_HEAVY_SPEC } from './superHeavy'
 import { ZHUQUE3_SPEC } from './zhuque3'
+import { CZ10B_SPEC } from './cz10b'
 
 export interface EngineSpec {
   /** 总台数 */
@@ -141,8 +142,17 @@ export interface AeroTableSpec {
   xcpRatio: readonly number[]
 }
 
+export interface VehicleVariantMeta {
+  readonly id: string
+  readonly label: BilingualText
+  readonly totalLength: number
+  readonly fairingLength?: number
+}
+
 export interface VehicleSpec {
   id: VehicleId
+  defaultVariant?: string
+  variants?: readonly VehicleVariantMeta[]
   /** 全长（含上面级）(m)。减去本箭体长度即上面级堆叠段的跨度 */
   totalLength: number
   /** 本箭体长度 (m) */
@@ -185,6 +195,7 @@ export interface VehicleSpec {
   flaps?: { rate: number; frontArea: number; aftArea: number }
   rcs: RcsSpec
   landingLegs: LandingLegSpec
+  hooks?: { count: number; span: number; height: number; deployDuration: number }
   upperStage: UpperStageSpec
   /** 整流罩与载荷的合计质量 (kg)，分离时随上面级一并移除 */
   payloadMass: number
@@ -198,6 +209,7 @@ const SPECS: Record<VehicleId, VehicleSpec> = {
   FALCON9: FALCON9_SPEC,
   SUPER_HEAVY: SUPER_HEAVY_SPEC,
   zhuque3: ZHUQUE3_SPEC,
+  CZ10B: CZ10B_SPEC,
 }
 
 export function vehicleSpec(id: VehicleId): VehicleSpec {

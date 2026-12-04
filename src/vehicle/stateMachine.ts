@@ -14,6 +14,7 @@ import { DEG, V, Q } from '@/core/math'
 import { ENTRY_TARGET_SPEED, PHASE_TRIGGERS } from '@/core/constants'
 import { launchSiteFor, siteDatumEquals, surfaceElevationOf, targetSiteFor } from '@/core/sites'
 import { contactSurfaceHeight } from '@/core/towerGeometry'
+import { netContactSurfaceHeight } from '@/core/netGeometry'
 import { tipsOver, vehicleSpec, type VehicleSpec } from './spec'
 
 export interface StateMachineOptions {
@@ -241,6 +242,13 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
         return { phase: state.phase, events }
       }
 
+      if (config.recoveryMode === 'NET_CATCH') {
+        const verdict = options.catchResult?.() ?? null
+        if (verdict === 'CAUGHT' || verdict === 'HARD_CATCH') return goTo('CATCH', `Catch - ${verdict}`)
+        if (verdict === 'TOWER_STRIKE') return goTo('TOUCHDOWN', 'Strike - TOWER_STRIKE')
+        if (verdict === 'MISSED_ARMS') return goTo(state.phase, 'Missed Net')
+      }
+
       // 撞地检测对所有飞行中的阶段生效，而不只是 LEG_DEPLOY。
       //
       // 任何一段失控都可能让箭体在预期之外的阶段落地——上升段推力异常、翻转
@@ -267,7 +275,9 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
       const onGround =
         config.recoveryMode === 'TOWER_CATCH'
           ? derived.terminalHeight <= contactSurfaceHeight(derived.enuPosition.x, derived.enuPosition.y)
-          : derived.altitude <= surfaceElevation
+          : derived.altitude <= (config.recoveryMode === 'NET_CATCH' && !onPad
+            ? surfaceElevation + netContactSurfaceHeight(derived.enuPosition.x, derived.enuPosition.y)
+            : surfaceElevation)
       if (
         onGround &&
         (!onPad || derived.verticalSpeed < 0) &&
@@ -326,7 +336,11 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
             Math.max(0, derived.groundSpeed ** 2 - derived.verticalSpeed ** 2),
           )
           const flightPathDeviation = Math.atan2(horizontalSpeed, derived.verticalSpeed)
-          if (flightPathDeviation > config.gravityTurnTrigger) {
+          // 长十乙按发射场净空接管引力转弯，避免近地风扰提前跨过航迹角门限。
+          const turnReady = config.vehicle === 'CZ10B'
+            ? derived.altitude - launchElevation > 3_650
+            : flightPathDeviation > config.gravityTurnTrigger
+          if (turnReady) {
             return goTo('GRAVITY_TURN', 'Gravity Turn')
           }
           // 兜底：姿态固定偏置 θ 时速度矢量偏角只能渐近到某个上限，若把阈值
@@ -455,7 +469,7 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
         }
 
         case 'LANDING_BURN':
-          if (derived.terminalHeight < LEG_DEPLOY_ALTITUDE) return goTo('LEG_DEPLOY', 'Leg Deploy')
+          if (config.recoveryMode !== 'NET_CATCH' && derived.terminalHeight < LEG_DEPLOY_ALTITUDE) return goTo('LEG_DEPLOY', 'Leg Deploy')
           break
 
         case 'LEG_DEPLOY':

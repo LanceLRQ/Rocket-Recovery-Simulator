@@ -9,6 +9,8 @@ const TQ12A_RECOVERY_NOZZLES = [0, 1, 5] // 中心机与一对对称的可摆动
 
 export const ZHUQUE3_SPEC: VehicleSpec = {
   id: 'zhuque3',
+  defaultVariant: 'zq3-baseline-66.1m',
+  variants: [{ id: 'zq3-baseline-66.1m', label: ['基础构型 (66.1 m)', 'Baseline Config (66.1 m)'], totalLength: 66.1 }],
   totalLength: 66.1,
   length: 45.5,
   diameter: 4.5,

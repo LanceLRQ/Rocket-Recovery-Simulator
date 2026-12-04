@@ -172,6 +172,7 @@ export function estimateBoostbackDeltaV(derived: DerivedState, recoveryMode: Rec
  * 之后——先有几何估算，再在这里把两项加总。
  */
 function budgetBoostbackDeltaV(derived: DerivedState, ctx: GuidanceContext): number {
+  if (ctx.config.recoveryMode === 'NET_CATCH') return 0
   if (ctx.config.recoveryMode === 'ASDS') return 50
   const horizontalSpeed = Math.hypot(derived.enuVelocity.x, derived.enuVelocity.y)
   const launchSite = launchSiteFor(ctx.config)
@@ -336,7 +337,7 @@ export interface AscentGuidance {
 }
 
 export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
-  const courseSite = ctx.config.vehicle === 'zhuque3' ? launchSiteFor(ctx.config) : undefined
+  const courseSite = ctx.config.vehicle === 'zhuque3' || ctx.config.vehicle === 'CZ10B' ? launchSiteFor(ctx.config) : undefined
 
   function mecoBudget(derived: DerivedState): MecoBudgetResult {
     return computeMecoPropellantBudget(derived, ctx)

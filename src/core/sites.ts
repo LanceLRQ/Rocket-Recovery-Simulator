@@ -21,6 +21,23 @@ export const JIUQUAN_RTLS_PAD = {
   biome: 'gobi_desert', padShape: 'square', padHalfSize: 30,
 } as const satisfies Site
 
+export const HAINAN_LC2: Site = {
+  name: '海南商发 LC-2', latitude: 19.60081, longitude: 110.93575,
+  elevation: 10, surfaceElevation: 10, biome: 'coastal',
+}
+
+export const LINGHANGZHE_SEED: Site = {
+  name: '领航者', latitude: 17.538, longitude: 112.89,
+  elevation: 0, surfaceElevation: 0, biome: 'coastal', padShape: 'ship', padHalfSize: 25,
+}
+
+/** 标称无风弹道解算，第三次试飞在捕获面锁扣，偏差 0.450 m。 */
+export const LINGHANGZHE_SOLVED: Site = {
+  ...LINGHANGZHE_SEED,
+  latitude: 17.538006032462086,
+  longitude: 112.88999430170303,
+}
+
 export const MISSION_PROFILES: Readonly<Record<MissionId, Pick<SimConfig, 'vehicle' | 'recoveryMode' | 'launchSite' | 'targetSite'>>> = {
   F9_RTLS: { vehicle: 'FALCON9', recoveryMode: 'RTLS' },
   F9_ASDS: { vehicle: 'FALCON9', recoveryMode: 'ASDS' },
@@ -28,6 +45,7 @@ export const MISSION_PROFILES: Readonly<Record<MissionId, Pick<SimConfig, 'vehic
   SHIP_CATCH: { vehicle: 'STARSHIP', recoveryMode: 'TOWER_CATCH' },
   ZQ3_DOWNRANGE: { vehicle: 'zhuque3', recoveryMode: 'ASDS', launchSite: JIUQUAN_LC96B, targetSite: MINQIN_LP },
   ZQ3_RTLS: { vehicle: 'zhuque3', recoveryMode: 'RTLS', launchSite: JIUQUAN_LC96B, targetSite: JIUQUAN_RTLS_PAD },
+  CZ10B_NET_CATCH: { vehicle: 'CZ10B', recoveryMode: 'NET_CATCH', launchSite: HAINAN_LC2, targetSite: LINGHANGZHE_SOLVED },
 }
 
 const VEHICLE_SITES: Record<VehicleId, { launch: Site; targets: Partial<Record<RecoveryMode, Site>> }> = {
@@ -35,6 +53,7 @@ const VEHICLE_SITES: Record<VehicleId, { launch: Site; targets: Partial<Record<R
   SUPER_HEAVY: { launch: STARBASE_SITES.mount, targets: { TOWER_CATCH: STARBASE_SITES.catch } },
   STARSHIP: { launch: STARBASE_SITES.mount, targets: { TOWER_CATCH: STARBASE_SITES.catch } },
   zhuque3: { launch: JIUQUAN_LC96B, targets: { RTLS: JIUQUAN_RTLS_PAD, ASDS: MINQIN_LP } },
+  CZ10B: { launch: HAINAN_LC2, targets: { NET_CATCH: LINGHANGZHE_SOLVED } },
 }
 
 /** 发射工位为起飞时箭底所在位置。 */
@@ -45,6 +64,13 @@ export function launchSiteFor(config: Pick<SimConfig, 'vehicle' | 'launchSite'> 
 
 /** 回收目标为 ENU 原点。任务可覆盖固定站点，ASDS 也可按当次弹道布放。 */
 export function targetSiteFor(config: Pick<SimConfig, 'vehicle' | 'recoveryMode' | 'targetSite' | 'droneShipSite'>): GeodeticSite & Partial<Pick<Site, 'biome' | 'padShape' | 'padHalfSize'>> {
+  if (config.vehicle === 'CZ10B' && config.recoveryMode === 'NET_CATCH' && config.droneShipSite) {
+    const ship = config.droneShipSite
+    return {
+      ...LINGHANGZHE_SOLVED, name: ship.name, latitude: ship.latitude, longitude: ship.longitude,
+      elevation: ship.elevation, surfaceElevation: ship.elevation,
+    }
+  }
   if (config.targetSite) return config.targetSite
   if (config.vehicle === 'FALCON9' && config.recoveryMode === 'ASDS' && config.droneShipSite) {
     const ship = config.droneShipSite

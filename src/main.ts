@@ -148,7 +148,8 @@ async function runPlacement<T extends LobbySolver>(action: T, apply: (result: Wo
 
 function solvePlacement(action: LobbySolver): void {
   if (action === 'solveDroneShipSite') {
-    if (config.vehicle !== 'FALCON9' || config.recoveryMode !== 'ASDS') return
+    if (!(config.vehicle === 'FALCON9' && config.recoveryMode === 'ASDS')
+      && !(config.vehicle === 'CZ10B' && config.recoveryMode === 'NET_CATCH')) return
     void runPlacement(action, result => {
       updateDraft({ ...config, droneShipSite: result.site })
       const coordinates = `${result.site.latitude.toFixed(3)}°, ${result.site.longitude.toFixed(3)}°`

@@ -1,7 +1,7 @@
 import { SITES } from '@/core/constants'
 import { DEG } from '@/core/math'
-import { JIUQUAN_LC96B } from '@/core/sites'
-import { bi, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
+import { HAINAN_LC2, JIUQUAN_LC96B, LINGHANGZHE_SOLVED } from '@/core/sites'
+import { bi, NET_CATCH_LABEL, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
 import type { CameraMode } from '@/render'
 import { defaultCountdownDurationS, formatCountdownClock, parseCountdownInput } from '@/sim/launchCountdown'
 import type { MissionId, SimConfig, VehicleId } from '@/types'
@@ -164,6 +164,25 @@ export const MISSION_MODULES = {
     ],
     defaultCamera: 'CHASE',
   }, ['9 台天鹊-12A（TQ-12A）', '9 Tianque-12A (TQ-12A)'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
+  CZ10B: makeModule({
+    vehicle: 'CZ10B', title: '长征十号乙', code: 'Long March 10B',
+    site: {
+      ...HAINAN_LC2,
+      name: ['海南商发 LC-2', 'Hainan Commercial LC-2'],
+      description: ['海南商发 · LC-2 发射工位', 'Hainan Commercial · LC-2 Launch Pad'],
+    },
+    profiles: [{
+      id: 'CZ10B_NET_CATCH', label: NET_CATCH_LABEL, recovery: NET_CATCH_LABEL,
+      target: ['南海 · 领航者', 'South China Sea · Linghangzhe'], extraFields: ['solveDroneShipSite'],
+    }],
+    manufacturer: { country: 'CN', name: ['中国航天科技集团', 'CASC'] },
+    thumbnail: new URL('../assets/vehicles/zhuque3.svg', import.meta.url).href,
+    parameterGroups: [
+      { title: MISSION_GROUP, fields: ['countdownDurationS'] },
+      { title: ENVIRONMENT_GROUP, fields: ['windEnabled', 'windSpeed'] },
+    ],
+    defaultCamera: 'CHASE',
+  }, ['7 台 YF-100K / YF-100N', '7 YF-100K / YF-100N'], ['液氧 / 煤油', 'LOX / Kerosene']),
 } satisfies Record<VehicleId, MissionModule>
 
 type NumberKey = 'throttleMin' | 'thrustScale' | 'windSpeed' | 'windEstimateScale' | 'catchSwitchSpeed' | 'catchDivertOffset' |
@@ -195,6 +214,7 @@ const MASS_RANGES = {
   SUPER_HEAVY: { dryMass: [200_000, 300_000, 1000], payloadMass: [0, 100_000, 1000] },
   STARSHIP: { dryMass: [100_000, 150_000, 1000], payloadMass: [0, 0, 1] },
   zhuque3: { dryMass: [38_000, 42_000, 100], payloadMass: [0, 10_000, 500] },
+  CZ10B: { dryMass: [43_000, 47_000, 100], payloadMass: [0, 16_000, 500] },
 } as const
 
 const RANGES = {
@@ -218,9 +238,10 @@ const ENTRY_FIELDS = {
 } as const
 
 function describeDroneSite(config: SimConfig): string {
-  const site = config.droneShipSite
+  const preset = config.vehicle === 'CZ10B' ? LINGHANGZHE_SOLVED : SITES.droneShipSolved
+  const site = config.droneShipSite ?? (config.vehicle === 'CZ10B' ? preset : null)
   if (!site) return bi('固定默认位置', 'Fixed Default Position')
-  const isDefault = site.latitude === SITES.droneShipSolved.latitude && site.longitude === SITES.droneShipSolved.longitude
+  const isDefault = site.latitude === preset.latitude && site.longitude === preset.longitude
   return `${site.latitude.toFixed(3)}°, ${site.longitude.toFixed(3)}°${isDefault ? bi(' · 预置解', ' · Preset solution') : ''}`
 }
 

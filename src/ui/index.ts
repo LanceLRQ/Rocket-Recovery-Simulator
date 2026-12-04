@@ -128,6 +128,7 @@ const TASK_NAMES: Record<SimConfig['vehicle'], string> = {
   STARSHIP: 'STARSHIP · TOWER CATCH',
   SUPER_HEAVY: 'SUPER HEAVY · TOWER CATCH',
   zhuque3: 'ZHUQUE-3 · BOOSTER RECOVERY',
+  CZ10B: 'LONG MARCH 10B · NET CATCH',
 }
 
 /** 阶段计数排除 FAILED——它是异常终态，不是标称时间线上的第 N 步。 */

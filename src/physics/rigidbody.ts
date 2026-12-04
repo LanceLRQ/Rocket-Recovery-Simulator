@@ -22,6 +22,7 @@ import { engineThrust, engineIsp, massFlowRate, vehicleSpec, type VehicleSpec } 
 import { rcsMassFlowRate } from '@/vehicle/rcs'
 import { stagnationHeatFlux } from './heating'
 import { G0 } from '@/core/constants'
+import { NET_GANTRY } from '@/core/netGeometry'
 import { launchSiteFor, surfaceElevationOf } from '@/core/sites'
 import {
   enuVectorToEci,
@@ -338,7 +339,9 @@ export function deriveState(
       gLoad: V.length(nonGravityForce) / massProps.mass / G0,
     } : {}),
     altitude,
-    terminalHeight: altitude - surfaceElevationOf(targetSite),
+    terminalHeight: config.recoveryMode === 'NET_CATCH'
+      ? altitude - surfaceElevationOf(targetSite) - (NET_GANTRY.netPlaneHeight - vehicleSpec(config.vehicle).hooks!.height)
+      : altitude - surfaceElevationOf(targetSite),
     downrange,
     speed,
     groundSpeed,

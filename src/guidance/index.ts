@@ -195,6 +195,7 @@ export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidanc
         return ascent.compute(state, derived)
 
       case 'BOOSTBACK':
+        if (ctx.config.recoveryMode === 'NET_CATCH') return idleCommand(state.phase, state, ['网捕任务沿下程滑行', 'Net catch coasts downrange'])
         return ctx.config.recoveryMode === 'ASDS'
           ? idleCommand(state.phase, state, ['ASDS 剖面跳过返场燃烧', 'ASDS profile skips the boostback burn'])
           : boostback.compute(state, derived)
@@ -242,6 +243,13 @@ export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidanc
         return idleCommand(state.phase, state, ['已触地', 'Touchdown'])
 
       case 'CATCH':
+        if (ctx.config.recoveryMode === 'NET_CATCH') {
+          return {
+            ...idleCommand(state.phase, state, ['挂钩已锁扣，钢索缓冲', 'Hooks engaged, net damping']),
+            qCmd: state.q,
+            omegaCmdEci: Q.rotate(state.q, state.w),
+          }
+        }
         // 箭体姿态由夹臂约束，在惯性系中随塔架一起自转。
         return {
           ...idleCommand(state.phase, state, ['夹臂已锁止，关机并完成液压缓冲', 'Catch arms locked, engines off, hydraulic damping complete']),

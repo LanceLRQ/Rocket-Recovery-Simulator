@@ -54,7 +54,7 @@ it('只在语言变化时同步通知订阅者，退订后停止通知', async (
   expect(listener).toHaveBeenCalledTimes(1)
 })
 
-it('已创建的任务资料随语言同步更新四种载具的站点与朱雀参数帮助', async () => {
+it('已创建的任务资料随语言同步更新载具站点与朱雀参数帮助', async () => {
   const { setLocale } = await import('./i18n')
   const { MISSION_MODULES, missionLobbyModel } = await import('@/app/missionModules')
   const { missionConfig } = await import('@/vehicle/missions')
@@ -63,12 +63,14 @@ it('已创建的任务资料随语言同步更新四种载具的站点与朱雀�
   const model = missionLobbyModel(missionConfig('ZQ3_DOWNRANGE'))
   const landingHelp = () => model.groups[0]!.fields.find(field => field.id === 'landingEngineCount')!.help
 
-  expect(siteNames()).toEqual(['卡纳维拉尔角 LC-39A', '博卡奇卡 Starbase', '博卡奇卡 Starbase', '酒泉 LC-96B'])
+  expect(siteNames()).toEqual(['卡纳维拉尔角 LC-39A', '博卡奇卡 Starbase', '博卡奇卡 Starbase', '酒泉 LC-96B', '海南商发 LC-2'])
+  expect(MISSION_MODULES.CZ10B.profiles[0]?.label).toBe('网系捕获')
   expect(model.recoveryHelp.effectUp).toContain('民勤')
   expect(landingHelp().summary).toContain('天鹊-12A')
   setLocale('en')
-  expect(siteNames()).toEqual(['Cape Canaveral LC-39A', 'Boca Chica Starbase', 'Boca Chica Starbase', 'Jiuquan LC-96B'])
+  expect(siteNames()).toEqual(['Cape Canaveral LC-39A', 'Boca Chica Starbase', 'Boca Chica Starbase', 'Jiuquan LC-96B', 'Hainan Commercial LC-2'])
   expect(MISSION_MODULES.zhuque3.profiles[0]?.target).toContain('Minqin')
+  expect(MISSION_MODULES.CZ10B.profiles[0]?.label).toBe('Net Catch')
   expect(model.recoveryHelp.effectUp).toContain('Minqin')
   expect(landingHelp().summary).toContain('TQ-12A')
   setLocale('zh')

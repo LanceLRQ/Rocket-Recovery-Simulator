@@ -220,6 +220,8 @@ export function createController(config: SimConfig): Controller {
       // 与传给 allocateControl 的 gridfinDeployed 同源：级间分离后即展开。
       deployGridfins: gridfinDeployed,
       deployLegs: LEG_DEPLOY_PHASES.has(cmd.phase),
+      ...(config.recoveryMode === 'NET_CATCH' && cmd.phase === 'LANDING_BURN' && derived.terminalHeight < 350
+        ? { deployHooks: true } : {}),
     }
   }
 

@@ -15,7 +15,7 @@ import type {
   VehicleId,
 } from '@/types'
 import type { StopReason } from '@/sim/simulation'
-import { bi, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
+import { bi, NET_CATCH_LABEL, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
 import { RAD } from '@/core/math'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import type { VehicleSpec } from '@/vehicle/spec'
@@ -138,10 +138,17 @@ export const VERDICT_LABELS: Record<FlightVerdict, BilingualText> = {
   TOWER_STRIKE: ['撞塔', 'Tower Strike'],
 }
 
+const NET_VERDICT_LABELS: Partial<Record<FlightVerdict, BilingualText>> = {
+  CAUGHT: ['网捕成功', 'Successful Net Catch'],
+  MISSED_ARMS: ['脱网', 'Missed Net'],
+  TOWER_STRIKE: ['撞龙门架', 'Gantry Strike'],
+}
+
 const RECOVERY_LABELS: Record<RecoveryMode, BilingualText> = {
   RTLS: ['返场着陆 (RTLS)', 'Return to Launch Site (RTLS)'],
   ASDS: ['海上驳船 (ASDS)', 'Drone Ship (ASDS)'],
   TOWER_CATCH: ['塔臂捕获', 'Tower Catch'],
+  NET_CATCH: NET_CATCH_LABEL,
 }
 
 const STOP_REASON_LABELS: Record<Exclude<StopReason, null>, BilingualText> = {
@@ -273,7 +280,9 @@ export function createStatusBar(): StatusBarPanel {
   let previousDetail = ''
 
   function update(data: StatusBarUpdate): void {
-    phase.textContent = `${bi('阶段：', 'Phase: ')}${phaseLabel(data.phase)}`
+    const netCatch = data.recoveryMode === 'NET_CATCH'
+    const phaseName = netCatch && data.phase === 'CATCH' ? bi(...NET_CATCH_LABEL) : phaseLabel(data.phase)
+    phase.textContent = `${bi('阶段：', 'Phase: ')}${phaseName}`
     const recovery = data.vehicle === 'zhuque3'
       ? ZQ3_RECOVERY_LABELS[data.recoveryMode === 'ASDS' ? 'ZQ3_DOWNRANGE' : 'ZQ3_RTLS']
       : RECOVERY_LABELS[data.recoveryMode]
@@ -299,17 +308,18 @@ export function createStatusBar(): StatusBarPanel {
         : verdict === 'HARD_LANDING' || verdict === 'HARD_CATCH' ? 'hard' : 'fail'
       verdictBanner.style.display = ''
       verdictBanner.className = `ui-verdict ui-verdict--${severity}`
+      const verdictLabel = (netCatch ? NET_VERDICT_LABELS[verdict] : undefined) ?? VERDICT_LABELS[verdict]
       verdictTitle.textContent = verdict === 'SUCCESS'
         ? bi('TOUCHDOWN CONFIRMED · 成功着陆', 'TOUCHDOWN CONFIRMED')
-        : bi(...VERDICT_LABELS[verdict])
+        : bi(...verdictLabel)
 
-      // 捕获保留沿臂和闭合轴两个方向的偏差。
+      // 网捕偏差量到井字框中心，塔臂捕获沿导轨的两轴显示。
       const metrics = [
         [bi('垂速', 'Vertical Speed'), `${formatNumber(outcome.verticalSpeed, 1)} m/s`],
         [bi('横速', 'Horizontal Speed'), `${formatNumber(outcome.horizontalSpeed, 1)} m/s`],
         ...(offset ? [
-          [bi('闭合轴偏差', 'Closing-axis Error'), `${formatNumber(offset.closing, 2)} m`],
-          [bi('沿臂偏差', 'Along-arm Error'), `${formatNumber(offset.alongArm, 2)} m`],
+          [netCatch ? bi('向东偏差', 'East Offset') : bi('闭合轴偏差', 'Closing-axis Error'), `${formatNumber(offset.closing, 2)} m`],
+          [netCatch ? bi('向北偏差', 'North Offset') : bi('沿臂偏差', 'Along-arm Error'), `${formatNumber(offset.alongArm, 2)} m`],
         ] : [[bi('偏差', 'Landing Error'), `${formatNumber(outcome.targetMiss, 1)} m`]]),
         [bi('倾角', 'Tilt'), `${formatDegrees(outcome.tiltAngle, 1)}°`],
         [bi('余料', 'Propellant'), outcome.propellantRemaining >= 1000

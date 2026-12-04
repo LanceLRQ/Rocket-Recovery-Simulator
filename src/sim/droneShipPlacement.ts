@@ -43,6 +43,7 @@
 
 import type { GeodeticSite, SimConfig } from '@/types'
 import { EARTH, SITES } from '@/core/constants'
+import { LINGHANGZHE_SEED } from '@/core/sites'
 import { createSimulation } from './simulation'
 
 const DEG = Math.PI / 180
@@ -74,7 +75,7 @@ export interface DroneShipPlacementResult {
 
 export interface DroneShipPlacementOptions {
   onProgress?: (iteration: number, residualM: number) => void
-  /** 收敛判据：落点偏移小于此值即停 (m)，默认 100 */
+  /** 收敛判据 (m)，驳船着陆默认 100，网捕默认 1 且须成功锁扣。 */
   tolerance?: number
   /** 迭代次数上限，默认 6 */
   maxIterations?: number
@@ -108,11 +109,21 @@ export function offsetSite(base: GeodeticSite, eastM: number, northM: number, na
   }
 }
 
-/** 用给定驳船站点跑一次全流程，返回触地点相对该站点的 ENU 偏移 (m)。 */
-function impactOffset(config: SimConfig, site: GeodeticSite): { east: number; north: number } {
-  const sim = createSimulation({ ...config, recoveryMode: 'ASDS', droneShipSite: site })
-  for (let i = 0; i < MAX_STEPS && sim.stopReason === null; i++) sim.step()
-  return { east: sim.derived.enuPosition.x, north: sim.derived.enuPosition.y }
+/** 用给定驳船站点跑至接触面，返回相对站点的 ENU 偏移 (m)。 */
+function impactOffset(config: SimConfig, site: GeodeticSite) {
+  const recoveryMode = config.vehicle === 'CZ10B' ? 'NET_CATCH' : 'ASDS'
+  const sim = createSimulation({ ...config, recoveryMode, droneShipSite: site })
+  for (let i = 0; i < MAX_STEPS && sim.stopReason === null; i++) {
+    sim.step()
+    // 站点布放量到捕获面，悬吊后的钟摆位移不应混入残差。
+    if (recoveryMode === 'NET_CATCH' && (sim.state.phase === 'CATCH'
+      || sim.netCatchMechanism?.stage === 'FAILED')) break
+  }
+  return {
+    east: sim.derived.enuPosition.x,
+    north: sim.derived.enuPosition.y,
+    reachedTargetSurface: recoveryMode === 'ASDS' || sim.state.phase === 'CATCH',
+  }
 }
 
 /**
@@ -150,10 +161,11 @@ export function solveDroneShipSite(
   options: DroneShipPlacementOptions = {},
 ): DroneShipPlacementResult {
   if (config.vehicle === 'zhuque3') throw new Error('朱雀三号的回收目标是固定场坪')
-  const tolerance = options.tolerance ?? 100
+  const netMission = config.vehicle === 'CZ10B'
+  const tolerance = options.tolerance ?? (netMission ? 1 : 100)
   const maxIterations = options.maxIterations ?? 6
   const stallLimit = options.stallLimit ?? 2
-  let site = options.seed ?? (SITES.droneShip as GeodeticSite)
+  let site: GeodeticSite = options.seed ?? (netMission ? LINGHANGZHE_SEED : SITES.droneShip)
 
   // 全程最优而非最后一次：残差沿轨迹**不单调**，迭代越多不代表站点越好。
   let bestSite = site
@@ -176,7 +188,7 @@ export function solveDroneShipSite(
 
     // 达标即停。这一支返回的是**当前**站点而非历史最优：当前站点已经满足调用方
     // 提出的容差，交一个更早的、残差更小但仍在同一量级的站点没有意义。
-    if (residual < tolerance) {
+    if (offset.reachedTargetSurface && residual < tolerance) {
       return { site, residual, iterations, converged: true, stalled: false }
     }
 

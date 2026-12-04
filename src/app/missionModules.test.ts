@@ -4,13 +4,13 @@ import { MISSIONS, missionConfig } from '@/vehicle/missions'
 import { MISSION_MODULES, missionLobbyModel } from './missionModules'
 
 describe('任务模块', () => {
-  it('四种载具各自登记缩略图、标称规格、场站和可执行任务', () => {
+  it('各载具登记缩略图、标称规格、场站和可执行任务', () => {
     const modules = Object.values(MISSION_MODULES)
-    expect(modules.map(module => module.vehicle)).toEqual(['FALCON9', 'SUPER_HEAVY', 'STARSHIP', 'zhuque3'])
+    expect(modules.map(module => module.vehicle)).toEqual(['FALCON9', 'SUPER_HEAVY', 'STARSHIP', 'zhuque3', 'CZ10B'])
     expect(modules.flatMap(module => module.profiles.map(profile => profile.id))).toEqual(MISSIONS)
-    expect(modules.map(module => module.defaultCamera)).toEqual(['CHASE', 'CHASE', 'CHASE', 'CHASE'])
-    expect(modules.map(module => module.site.name)).toEqual(['卡纳维拉尔角 LC-39A', '博卡奇卡 Starbase', '博卡奇卡 Starbase', '酒泉 LC-96B'])
-    expect(new Set(modules.map(module => module.thumbnail)).size).toBe(4)
+    expect(modules.map(module => module.defaultCamera)).toEqual(['CHASE', 'CHASE', 'CHASE', 'CHASE', 'CHASE'])
+    expect(modules.map(module => module.site.name)).toEqual(['卡纳维拉尔角 LC-39A', '博卡奇卡 Starbase', '博卡奇卡 Starbase', '酒泉 LC-96B', '海南商发 LC-2'])
+    expect(new Set(modules.filter(module => module.vehicle !== 'CZ10B').map(module => module.thumbnail)).size).toBe(4)
     for (const module of modules) {
       expect(module.specs).toHaveLength(4)
       expect(module.specs.every(spec => spec.label && spec.value)).toBe(true)
@@ -36,6 +36,7 @@ describe('任务模块', () => {
     expect(keys('F9_RTLS')).toContain('landingEngineCount')
     expect(keys('F9_RTLS')).not.toContain('solveDroneShipSite')
     expect(keys('F9_ASDS')).toContain('solveDroneShipSite')
+    expect(keys('CZ10B_NET_CATCH')).toContain('solveDroneShipSite')
     expect(keys('ZQ3_DOWNRANGE')).not.toContain('solveDroneShipSite')
     expect(keys('ZQ3_RTLS')).not.toContain('solveDroneShipSite')
     expect(keys('SH_CATCH')).toEqual(expect.arrayContaining(['launchAzimuth', 'catchSwitchSpeed', 'catchDivertOffset']))

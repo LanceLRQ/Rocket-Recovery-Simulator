@@ -75,6 +75,7 @@ const SHOWCASE_SPANS: Record<RenderVehicle, number> = {
   SUPER_HEAVY: BOOSTER_LENGTH + SHIP_LENGTH,
   STARSHIP: SHIP_LENGTH,
   zhuque3: ZHUQUE3_LENGTH,
+  CZ10B: ZHUQUE3_LENGTH,
 }
 
 export function createVehicleModel(vehicle: RenderVehicle, steelEnvironment?: THREE.Texture): VehicleModel {
@@ -85,6 +86,7 @@ export function createVehicleModel(vehicle: RenderVehicle, steelEnvironment?: TH
       return new SuperHeavyModel()
     case 'STARSHIP':
       return new StarshipModel()
+    case 'CZ10B': // M1 暂用既有箭体模型。
     case 'zhuque3':
       return new Zhuque3Model(steelEnvironment)
   }

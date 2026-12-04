@@ -107,4 +107,18 @@ export const MISSION_MILESTONE_TIMES = {
     LANDING_BURN: 476.26,
     TOUCHDOWN: 509.51,
   },
+  /** 领航者标称无风仿真，CATCH 时挂钩锁扣，随后缓冲 4.8 s。 */
+  CZ10B_NET_CATCH: {
+    LIFTOFF: 0,
+    PITCH_KICK: 22.04,
+    GRAVITY_TURN: 52.70,
+    MECO: 154.99,
+    SEPARATION: 159.00,
+    FLIP: 159.01,
+    COAST: 177.18,
+    ENTRY_BURN: 335.15,
+    AERO_DESCENT: 370.80,
+    LANDING_BURN: 443.51,
+    CATCH: 544.16,
+  },
 } as const satisfies Record<MissionId, Partial<Record<Phase, number>>>
