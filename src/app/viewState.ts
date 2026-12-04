@@ -10,7 +10,7 @@ export interface ViewLocation {
 
 export function readViewLocation(hash: string): ViewLocation {
   const [segment, id] = hash.slice(1).split('/')
-  return { view: segment === 'sim' ? 'SIMULATION' : 'HOME', mission: MISSIONS.find(mission => mission === id) ?? 'F9_RTLS' }
+  return { view: segment === 'sim' ? 'SIMULATION' : 'HOME', mission: MISSIONS.find(mission => mission === id) ?? 'CZ10B_NET_CATCH' }
 }
 
 export function viewHash(view: AppView, mission: MissionId): string {

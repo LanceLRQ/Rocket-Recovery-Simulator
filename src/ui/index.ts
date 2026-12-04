@@ -37,6 +37,7 @@ import { CAMERA_BUTTONS, createCameraBar } from './cameraBar'
 import { createDecisionLogModal, EXPORT_DEFS, type ExportKind } from './decisionLogModal'
 import { createHelpModal } from './helpModal'
 import { createDisclaimerModal } from './disclaimerModal'
+import { createVehicleSpecModal } from './vehicleSpecModal'
 import { createHudVisibility, HUD_MODULES } from './hudVisibility'
 import { createHomeLobby, type HomeLobbyModel, type HomeLobbyOptions, type SolveStatus, type ViewPreferences } from './homeLobby'
 import { bindLocale, createLanguageToggle, el, refreshLocalized } from './localizedDom'
@@ -100,7 +101,7 @@ export interface UiCallbacks {
 export type { ExportKind }
 
 type ViewMode = 'HOME' | 'SIMULATION'
-type UiHomeOptions = Omit<HomeLobbyOptions, 'callbacks' | 'guideButton'> & {
+type UiHomeOptions = Omit<HomeLobbyOptions, 'callbacks' | 'guideButton' | 'specsButton'> & {
   callbacks: Omit<HomeLobbyOptions['callbacks'], 'onNightModeChange' | 'onRenderQualityChange' | 'onCameraShakeChange'>
 }
 
@@ -321,10 +322,14 @@ export function createUi(
   const hud = createHudVisibility(window.innerWidth > 900, renderHud)
   const help = createHelpModal()
   const disclaimer = createDisclaimerModal()
+  const specs = createVehicleSpecModal()
+  const infoDialogs = [disclaimer, specs, help]
+  const getVehicle = () => currentConfig.vehicle
   const simulatorDisclaimer = disclaimer.createTrigger('ui-button')
   const lobbyDisclaimer = homeOptions ? disclaimer.createTrigger('lobby-preview__button') : undefined
-  actions.append(hud.menu, createLanguageToggle(), help.createTrigger('?', 'ui-button ui-top__help'), simulatorDisclaimer)
-  root.append(hud.hint, help.element, disclaimer.element)
+  actions.append(hud.menu, createLanguageToggle(), specs.createTrigger('ui-button', getVehicle),
+    help.createTrigger('?', 'ui-button ui-top__help'), simulatorDisclaimer)
+  root.append(hud.hint, help.element, disclaimer.element, specs.element)
 
   const countdown = el('div', 'ui-countdown')
   const countdownStatus = el('div', 'ui-countdown__announce')
@@ -503,6 +508,7 @@ export function createUi(
     ...homeOptions,
     guideButton: help.createTrigger(['操作指南 ?', 'Guide ?'], 'lobby-preview__button'),
     disclaimerButton: lobbyDisclaimer,
+    specsButton: specs.createTrigger('lobby-text-button', getVehicle),
     callbacks: {
       ...homeOptions.callbacks,
       onNightModeChange,
@@ -554,6 +560,7 @@ export function createUi(
     if (next !== view) {
       help.close()
       disclaimer.close()
+      specs.close()
     }
     view = next
     root.dataset.view = view
@@ -579,7 +586,7 @@ export function createUi(
 
   function onInfoDialogKeyDown(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
-    const openModal = disclaimer.element.open ? disclaimer : help.element.open ? help : undefined
+    const openModal = infoDialogs.find(modal => modal.element.open)
     if (openModal && event.key === 'Escape') {
       event.preventDefault()
       event.stopImmediatePropagation()
@@ -589,13 +596,13 @@ export function createUi(
     const question = event.key === '?' || (event.shiftKey && (event.key === '/' || event.code === 'Slash'))
     if (event.key !== 'F1' && (!question || isTypingTarget(event.target))) return
     event.preventDefault()
-    if (event.repeat || disclaimer.element.open) return
+    if (event.repeat || (openModal && openModal !== help)) return
     if (help.element.open) help.close()
     else help.open()
   }
 
   function onKeyDown(event: KeyboardEvent): void {
-    if (view !== 'SIMULATION' || help.element.open || disclaimer.element.open || event.defaultPrevented || event.isComposing ||
+    if (view !== 'SIMULATION' || infoDialogs.some(modal => modal.element.open) || event.defaultPrevented || event.isComposing ||
       event.ctrlKey || event.metaKey || event.altKey ||
       (event.key !== 'Escape' && isTypingTarget(event.target))) return
     if (summaryDialog.open) {
@@ -730,6 +737,7 @@ export function createUi(
     window.removeEventListener('resize', onResize)
     help.close()
     disclaimer.close()
+    specs.close()
     hud.dispose()
     backdrop.dispose()
     readouts.dispose()

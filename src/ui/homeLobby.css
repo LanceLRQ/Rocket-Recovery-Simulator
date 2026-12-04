@@ -179,7 +179,7 @@
 .lobby-setup__header { padding: clamp(10px, 1.35vw, 22px) clamp(12px, 1.5vw, 22px) 11px; border-bottom: 1px solid var(--hair); }
 .lobby-setup__heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 2px 8px; }
 .lobby-setup__title { margin: 0; font-size: clamp(23px, 2.3vw, 34px); line-height: 1.12; }
-.lobby-setup__tools { display: flex; gap: 6px; }
+.lobby-setup__tools { display: flex; flex-wrap: wrap; gap: 6px; }
 .home-lobby .lobby-text-button { min-height: 28px; padding: 3px 5px; color: var(--ink-2); font-size: 12px; }
 .home-lobby .lobby-text-button:hover { color: var(--ink); }
 .lobby-profile { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 9px; }

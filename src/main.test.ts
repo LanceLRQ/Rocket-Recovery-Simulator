@@ -122,7 +122,20 @@ it('飞行中切换语言保留倒计时、飞行时间和已打开的决策日�
   expect(preview.setCameraMode).toHaveBeenCalledTimes(cameraChanges)
 })
 
-it('大厅待机，启动自动建压；地面倒计时按墙钟，节点闹钟仍让 16× 降回 1×', async () => {
+it.each(['/', '#home/INVALID', '#sim/INVALID'])('%s 缺少有效任务时选择长征十号乙网系回收', async (url) => {
+  history.replaceState(null, '', url)
+  await import('./main')
+  expect(get('.ui-top__mission').textContent).toBe('LONG MARCH 10B · 海上网系回收')
+  if (url.startsWith('#sim/')) {
+    expect(get('.ui-root').dataset.view).toBe('SIMULATION')
+  } else {
+    expect(get('.ui-root').dataset.view).toBe('HOME')
+    expect(get('.lobby-vehicle[aria-pressed="true"]').dataset.vehicle).toBe('CZ10B')
+  }
+})
+
+it('猎鹰 9 号大厅待机，启动自动建压；地面倒计时按墙钟，节点闹钟仍让 16× 降回 1×', async () => {
+  history.replaceState(null, '', '#home/F9_RTLS')
   await import('./main')
   expect(get('.ui-root').dataset.view).toBe('HOME')
   const [atPad] = renderFrame()
@@ -319,6 +332,7 @@ it('Hash 直达与前后导航恢复剖面，打开打靶时保持待机', async
 })
 
 it('直选朱雀场坪同步展台和参数，切换语言保留同一剖面与展台', async () => {
+  history.replaceState(null, '', '#home/F9_RTLS')
   await import('./main')
   const { resetLocaleForTests } = await import('@/i18n')
   onTestFinished(resetLocaleForTests)
@@ -437,6 +451,7 @@ it('星舰 EI 解算读取当前草稿并将迭代结果回填大厅', async () 
 })
 
 it('载入打靶样本直接进入该发 3D 倒计时，返回保留草稿并取消打靶', async () => {
+  history.replaceState(null, '', '#home/F9_RTLS')
   let progress!: (update: MonteCarloProgress) => void
   let cancel!: (error: DOMException) => void
   const promise = new Promise((_, reject) => { cancel = reject })

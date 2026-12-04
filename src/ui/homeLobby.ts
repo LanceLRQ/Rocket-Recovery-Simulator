@@ -55,6 +55,7 @@ export interface HomeLobbyOptions {
   vehicles: readonly LobbyVehicle[]
   guideButton?: HTMLButtonElement
   disclaimerButton?: HTMLButtonElement
+  specsButton?: HTMLButtonElement
   callbacks: {
     onMissionChange(mission: MissionId): void
     onConfigChange(patch: Partial<SimConfig>): void
@@ -77,7 +78,7 @@ function button(className: string, label: string | BilingualText, onClick: () =>
   return node
 }
 
-export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton, callbacks }: HomeLobbyOptions) {
+export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton, specsButton, callbacks }: HomeLobbyOptions) {
   const id = `lobby-${++nextLobbyId}`
   const element = el('section', 'home-lobby')
   bindLocale(element, ['任务大厅', 'Mission Lobby'], 'aria-label')
@@ -159,6 +160,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   collapse.setAttribute('aria-controls', setup.id)
   const heading = el('div', 'lobby-setup__heading')
   const headingTools = el('div', 'lobby-setup__tools')
+  if (specsButton) headingTools.append(specsButton)
   headingTools.append(reset, collapse)
   heading.append(setupTitle, headingTools)
   const profileRow = el('div', 'lobby-profile')

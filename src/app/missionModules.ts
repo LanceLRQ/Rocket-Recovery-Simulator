@@ -34,8 +34,9 @@ interface MissionProfile {
 interface MissionModule {
   vehicle: VehicleId
   title: string
+  titleCopy: BilingualText
   code: string
-  site: { name: string; latitude: number; longitude: number; description: string }
+  site: { name: string; nameCopy: BilingualText; latitude: number; longitude: number; description: string }
   profiles: readonly MissionProfile[]
   specs: readonly { label: string; value: string }[]
   badge: string
@@ -45,8 +46,8 @@ interface MissionModule {
   defaultCamera: Exclude<CameraMode, 'SHOWCASE'>
 }
 
-type MissionDefinition = Omit<MissionModule, 'specs' | 'badge' | 'site' | 'profiles' | 'parameterGroups'> & {
-  site: Omit<MissionModule['site'], 'name' | 'description'> & { name: BilingualText; description: BilingualText }
+type MissionDefinition = Omit<MissionModule, 'titleCopy' | 'specs' | 'badge' | 'site' | 'profiles' | 'parameterGroups'> & {
+  site: Omit<MissionModule['site'], 'name' | 'nameCopy' | 'description'> & { name: BilingualText; description: BilingualText }
   profiles: readonly (Omit<MissionProfile, 'label' | 'cardLabel' | 'recovery' | 'target'> & {
     label: BilingualText; cardLabel?: BilingualText; recovery: BilingualText; target: BilingualText
   })[]
@@ -64,8 +65,9 @@ function makeModule(
   const engineCount = metadata.vehicle === 'STARSHIP' ? spec.engineLayout.reduce((sum, ring) => sum + ring.count, 0) : ascent
   return {
     ...metadata,
+    titleCopy: [title, metadata.code],
     get title() { return bi(title, metadata.code) },
-    get site() { return { ...site, name: bi(...site.name), description: bi(...site.description) } },
+    get site() { return { ...site, name: bi(...site.name), nameCopy: site.name, description: bi(...site.description) } },
     get profiles() {
       return profiles.map(profile => ({
         ...profile, label: bi(...profile.label), cardLabel: bi(...(profile.cardLabel ?? profile.label)),
@@ -94,6 +96,53 @@ const TOWER_CATCH = ['塔臂捕获', 'Tower Catch'] as const
 const SPACEX = { country: 'US', name: ['SpaceX', 'SpaceX'] } as const
 
 export const MISSION_MODULES = {
+  CZ10B: makeModule({
+    vehicle: 'CZ10B', title: '长征十号乙', code: 'Long March 10B',
+    site: {
+      ...HAINAN_LC2,
+      name: ['海南商业航天发射场 LC-2', 'Hainan Commercial Space Launch Site LC-2'],
+      description: ['海南商发 · LC-2 发射工位', 'Hainan · LC-2 Launch Pad'],
+    },
+    profiles: [{
+      id: 'CZ10B_NET_CATCH', label: NET_CATCH_MISSION_LABEL, recovery: NET_CATCH_MISSION_LABEL,
+      target: ['南海下程 · “领航者”号网系回收平台', 'South China Sea downrange · Linghangzhe Net-Catch Platform'],
+      extraFields: ['solveDroneShipSite'],
+    }],
+    manufacturer: { country: 'CN', name: ['中国航天科技集团一院', 'CALT / CASC'] },
+    thumbnail: new URL('../assets/vehicles/cz10b.svg', import.meta.url).href,
+    parameterGroups: [
+      { title: MISSION_GROUP, fields: ['countdownDurationS', 'landingEngineCount', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
+      { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
+      { title: GUIDANCE_GROUP, fields: ['catchSwitchSpeed', ...ASCENT, ...ATTITUDE], advanced: true },
+    ],
+    defaultCamera: 'CHASE',
+  }, ['7 台 YF-100K / YF-100N', '7 YF-100K / YF-100N'], ['液氧 / 煤油', 'LOX / Kerosene']),
+  zhuque3: makeModule({
+    vehicle: 'zhuque3', title: '朱雀三号', code: 'Zhuque-3',
+    site: {
+      ...JIUQUAN_LC96B,
+      name: ['酒泉 LC-96B', 'Jiuquan LC-96B'],
+      description: ['酒泉 · LC-96B 发射工位', 'Jiuquan · LC-96B Launch Pad'],
+    },
+    profiles: [
+      {
+        id: 'ZQ3_DOWNRANGE', label: ZQ3_RECOVERY_LABELS.ZQ3_DOWNRANGE, recovery: ZQ3_RECOVERY_LABELS.ZQ3_DOWNRANGE,
+        cardLabel: ['民勤下航程', 'Minqin Downrange'], target: ['民勤 60 m × 60 m 方形着陆坪', 'Minqin Square Landing Pad · 60 m × 60 m'],
+      },
+      {
+        id: 'ZQ3_RTLS', label: ZQ3_RECOVERY_LABELS.ZQ3_RTLS, recovery: ZQ3_RECOVERY_LABELS.ZQ3_RTLS,
+        cardLabel: ['酒泉返场', 'Jiuquan RTLS'], target: ['酒泉 60 m × 60 m 方形返场坪', 'Jiuquan RTLS Square Pad · 60 m × 60 m'],
+      },
+    ],
+    manufacturer: { country: 'CN', name: ['蓝箭航天', 'LandSpace'] },
+    thumbnail: new URL('../assets/vehicles/zhuque3.svg', import.meta.url).href,
+    parameterGroups: [
+      { title: MISSION_GROUP, fields: ['countdownDurationS', 'landingEngineCount', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
+      { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
+      { title: GUIDANCE_GROUP, fields: [...ASCENT, ...ATTITUDE], advanced: true },
+    ],
+    defaultCamera: 'CHASE',
+  }, ['9 台天鹊-12A（TQ-12A）', '9 Tianque-12A (TQ-12A)'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
   FALCON9: makeModule({
     vehicle: 'FALCON9', title: '猎鹰 9 号', code: 'Falcon 9',
     site: {
@@ -138,53 +187,6 @@ export const MISSION_MODULES = {
     ],
     defaultCamera: 'CHASE',
   }, ['3 台 Raptor + 3 台真空型', '3 Raptor + 3 vacuum Raptor'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
-  zhuque3: makeModule({
-    vehicle: 'zhuque3', title: '朱雀三号', code: 'Zhuque-3',
-    site: {
-      ...JIUQUAN_LC96B,
-      name: ['酒泉 LC-96B', 'Jiuquan LC-96B'],
-      description: ['酒泉 · LC-96B 发射工位', 'Jiuquan · LC-96B Launch Pad'],
-    },
-    profiles: [
-      {
-        id: 'ZQ3_DOWNRANGE', label: ZQ3_RECOVERY_LABELS.ZQ3_DOWNRANGE, recovery: ZQ3_RECOVERY_LABELS.ZQ3_DOWNRANGE,
-        cardLabel: ['民勤下航程', 'Minqin Downrange'], target: ['民勤 60 m × 60 m 方形着陆坪', 'Minqin Square Landing Pad · 60 m × 60 m'],
-      },
-      {
-        id: 'ZQ3_RTLS', label: ZQ3_RECOVERY_LABELS.ZQ3_RTLS, recovery: ZQ3_RECOVERY_LABELS.ZQ3_RTLS,
-        cardLabel: ['酒泉返场', 'Jiuquan RTLS'], target: ['酒泉 60 m × 60 m 方形返场坪', 'Jiuquan RTLS Square Pad · 60 m × 60 m'],
-      },
-    ],
-    manufacturer: { country: 'CN', name: ['蓝箭航天', 'LandSpace'] },
-    thumbnail: new URL('../assets/vehicles/zhuque3.svg', import.meta.url).href,
-    parameterGroups: [
-      { title: MISSION_GROUP, fields: ['countdownDurationS', 'landingEngineCount', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
-      { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
-      { title: GUIDANCE_GROUP, fields: [...ASCENT, ...ATTITUDE], advanced: true },
-    ],
-    defaultCamera: 'CHASE',
-  }, ['9 台天鹊-12A（TQ-12A）', '9 Tianque-12A (TQ-12A)'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
-  CZ10B: makeModule({
-    vehicle: 'CZ10B', title: '长征十号乙', code: 'Long March 10B',
-    site: {
-      ...HAINAN_LC2,
-      name: ['海南商业航天发射场 LC-2', 'Hainan Commercial Space Launch Site LC-2'],
-      description: ['海南商发 · LC-2 发射工位', 'Hainan · LC-2 Launch Pad'],
-    },
-    profiles: [{
-      id: 'CZ10B_NET_CATCH', label: NET_CATCH_MISSION_LABEL, recovery: NET_CATCH_MISSION_LABEL,
-      target: ['南海下程 · “领航者”号网系回收平台', 'South China Sea downrange · Linghangzhe Net-Catch Platform'],
-      extraFields: ['solveDroneShipSite'],
-    }],
-    manufacturer: { country: 'CN', name: ['中国航天科技集团一院', 'CALT / CASC'] },
-    thumbnail: new URL('../assets/vehicles/cz10b.svg', import.meta.url).href,
-    parameterGroups: [
-      { title: MISSION_GROUP, fields: ['countdownDurationS', 'landingEngineCount', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
-      { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
-      { title: GUIDANCE_GROUP, fields: ['catchSwitchSpeed', ...ASCENT, ...ATTITUDE], advanced: true },
-    ],
-    defaultCamera: 'CHASE',
-  }, ['7 台 YF-100K / YF-100N', '7 YF-100K / YF-100N'], ['液氧 / 煤油', 'LOX / Kerosene']),
 } satisfies Record<VehicleId, MissionModule>
 
 type NumberKey = 'throttleMin' | 'thrustScale' | 'windSpeed' | 'windEstimateScale' | 'catchSwitchSpeed' | 'catchDivertOffset' |

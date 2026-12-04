@@ -27,30 +27,31 @@ it('载具轨道单行滚动，每张卡片都显示 SVG 缩略图、国旗和�
   const { root } = mount()
   const dock = root.querySelector('nav.lobby-dock')!
   const cards = [...dock.querySelectorAll('.lobby-card')]
-  expect(cards).toHaveLength(5)
+  expect(cards.map(card => card.querySelector<HTMLButtonElement>('[data-vehicle]')?.dataset.vehicle))
+    .toEqual(['CZ10B', 'zhuque3', 'FALCON9', 'SUPER_HEAVY', 'STARSHIP'])
   const thumbnails = cards.map(card => card.querySelector<HTMLImageElement>('img.lobby-vehicle__thumbnail')?.src)
   expect(thumbnails).toEqual(Object.values(MISSION_MODULES).map(module => module.thumbnail))
   expect(new Set(thumbnails).size).toBe(5)
-  const cz10b = cards[4]!
+  const cz10b = cards[0]!
   expect(cz10b.querySelector('svg[data-country="CN"]')).not.toBeNull()
   expect(cz10b.querySelector('.lobby-vehicle__manufacturer')?.textContent).toBe('中国航天科技集团一院')
   expect(cz10b.querySelector('[data-profile="CZ10B_NET_CATCH"]')?.textContent).toBe('海上网系回收')
   expect(thumbnails.every(url => /^(data:image\/svg\+xml[,;])|\.svg$/.test(url ?? ''))).toBe(true)
-  for (const card of cards.slice(0, 3)) {
+  for (const card of cards.slice(2)) {
     const flag = card.querySelector('svg[data-country="US"]')!
     expect(flag.getAttribute('viewBox')).toBe('0 0 1900 1000')
     expect(flag.querySelectorAll('rect')).toHaveLength(14)
     expect(flag.querySelectorAll('polygon')).toHaveLength(50)
     expect(card.querySelector('.lobby-vehicle__manufacturer')?.textContent).toBe('SpaceX')
   }
-  const landSpace = cards[3]!
+  const landSpace = cards[1]!
   const china = landSpace.querySelector('svg[data-country="CN"]')!
   expect(china.getAttribute('viewBox')).toBe('0 0 30 20')
   expect(china.querySelector('rect')?.getAttribute('fill')).toBe('#de2910')
   expect(china.querySelector('g')?.getAttribute('fill')).toBe('#ffde00')
   expect(china.querySelectorAll('polygon')).toHaveLength(5)
   expect(landSpace.querySelector('.lobby-vehicle__manufacturer')?.textContent).toBe('蓝箭航天')
-  expect(cards.map(card => card.querySelectorAll('button[data-profile]').length)).toEqual([2, 1, 1, 2, 1])
+  expect(cards.map(card => card.querySelectorAll('button[data-profile]').length)).toEqual([1, 2, 2, 1, 1])
 
   const css = readFileSync('src/ui/homeLobby.css', 'utf8')
   expect(css).toMatch(/\.lobby-dock\s*\{[^}]*display:\s*flex;[^}]*overflow-x:\s*auto;[^}]*scroll-snap-type:\s*x proximity;/s)

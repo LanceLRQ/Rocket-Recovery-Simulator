@@ -208,6 +208,7 @@ body {
   align-items: center;
   gap: 10px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .ui-top__live {
@@ -690,9 +691,13 @@ body {
 /* ---- 按 HUD 可用宽度调整排布 ---- */
 
 @container topbar (width < 780px) {
-  .ui-top__left, .ui-top__actions { gap: 8px; }
+  .ui-top__left, .ui-top__actions { gap: 6px; }
   .ui-top__mission { font-size: 14px; }
   .ui-top__counters { font-size: 11px; }
+}
+
+@container topbar (width < 680px) {
+  .ui-top__live { display: none; }
 }
 
 @container topbar (width < 520px) {

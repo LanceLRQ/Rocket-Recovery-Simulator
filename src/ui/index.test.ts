@@ -776,11 +776,19 @@ describe('createUi', () => {
     expect(container.innerHTML).toBe(firstHtml)
   })
 
-  it('outcome 非 null 时终局横幅可见', () => {
+  it('触地缓冲期间保持运行，停稳后显示终局横幅', () => {
     const container = document.createElement('div')
     const ui = createUi(container, defaultSimConfig(), makeCallbacks())
+    const state = { ...makeVehicleState(), phase: 'TOUCHDOWN' as const }
+    const banner = container.querySelector<HTMLElement>('.ui-verdict')!
+    const live = container.querySelector<HTMLElement>('.ui-top__live')!
+    ui.update(makeSnapshot({ state, paused: false, outcome: null, stopReason: null }))
+    expect(live.hidden).toBe(false)
+    expect(banner.style.display).toBe('none')
+    expect(container.querySelector<HTMLDialogElement>('.ui-param-summary')!.open).toBe(false)
     ui.update(
       makeSnapshot({
+        state,
         outcome: {
           verdict: 'CRASH',
           verticalSpeed: -40,
@@ -789,12 +797,13 @@ describe('createUi', () => {
           tiltAngle: 1.2,
           propellantRemaining: 0,
         },
-        stopReason: 'FAILED',
+        stopReason: 'TOUCHDOWN',
       }),
     )
-    const banner = container.querySelector('.ui-verdict') as HTMLElement
+    expect(live.hidden).toBe(true)
     expect(banner.style.display).not.toBe('none')
     expect(banner.textContent).toContain('坠毁')
+    ui.dispose()
   })
 
   it('dispose() 清空容器且不抛出异常', () => {
