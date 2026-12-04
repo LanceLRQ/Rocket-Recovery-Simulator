@@ -162,6 +162,13 @@ export interface VehicleState {
   phase: Phase
 }
 
+/** 最近一次连续物理步的起点，供同步绘制期间只读。 */
+export interface RenderInterpolation {
+  readonly state: VehicleState
+  readonly derived: DerivedState
+  readonly alpha: number
+}
+
 /**
  * 由 VehicleState 派生的量，每个物理步重算。
  * 制导与 UI 都消费这里的数据，避免各自重复推导。

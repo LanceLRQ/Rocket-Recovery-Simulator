@@ -488,7 +488,7 @@ export interface StainlessSteelOptions {
 
 /**
  * 不锈钢箭体（docs/13 §6.3）：环向卷板逐圈拼焊，每圈钢板的色调与拉丝方向略有差异；
- * 焊缝是一道微凸的焊道，两侧带回火色（淡金到淡蓝的氧化膜）。基色是 sRGB 中灰——
+ * 焊缝微凸，两侧有轻微回火色。基色是 sRGB 中灰——
  * 金属的亮度主要来自环境反射，基色压得太亮会整根发白。
  */
 export function stainlessSteelTextures(options: StainlessSteelOptions = {}): SurfaceTextures {
@@ -499,7 +499,9 @@ export function stainlessSteelTextures(options: StainlessSteelOptions = {}): Sur
   const seed = options.seed ?? 5
   const finish = options.polished
     ? { tone: 0.76, brushU: 3, brushV: 0.12, roughness: 0.86, beadRoughness: 0.08, beadHeight: 0.28 }
-    : { tone: 0.62, brushU: 0.5, brushV: 24, roughness: 0.5, beadRoughness: 0.18, beadHeight: 1 }
+    : { tone: 0.62, brushU: 0.5, brushV: 24, roughness: 0.5, beadRoughness: 0.08, beadHeight: 0.08 }
+  const heatTint = options.polished ? 1 : 0.1
+  const ringContrast = options.polished ? 0.06 : 0.036
   const ringLines = Array.from({ length: rings }, (_, i) => i / rings)
   const columnLines = Array.from({ length: seamColumns }, (_, i) => (i + 0.37) / seamColumns)
   return surfaceTextures(
@@ -509,12 +511,12 @@ export function stainlessSteelTextures(options: StainlessSteelOptions = {}): Sur
     () => {
       const field = createField(width, height)
       const beadV = 1.6 / height
-      const tintV = 9 / height
+      const tintV = (options.polished ? 9 : 5) / height
       const beadU = 1.6 / width
       for (let y = 0; y < height; y++) {
         const v = y / height
         const ring = Math.floor(v * rings)
-        const ringTone = (hash2(ring, 0, seed) - 0.5) * 0.06
+        const ringTone = (hash2(ring, 0, seed) - 0.5) * ringContrast
         const rowDistance = distanceToLines(v, ringLines)
         for (let x = 0; x < width; x++) {
           const u = x / width
@@ -527,11 +529,11 @@ export function stainlessSteelTextures(options: StainlessSteelOptions = {}): Sur
           const blotch = tileableFbm(u, v, 3, 3, seed + 3)
           const grain = hash2(x, y, seed + 9)
           const tone = finish.tone + ringTone + (brush - 0.5) * 0.05 + (blotch - 0.5) * 0.05 + (grain - 0.5) * 0.015
-          const r = tone + heat * 0.025
-          const g = tone + heat * 0.014
-          const b = tone + 0.012 - heat * 0.008 + heat * heat * 0.02
+          const r = tone + heatTint * (heat * 0.025)
+          const g = tone + heatTint * (heat * 0.014)
+          const b = tone + 0.012 - heatTint * (heat * 0.008) + heatTint * (heat * heat * 0.02)
           setColor(field, i, r, g, b)
-          field.roughness[i] = Math.min(1, finish.roughness + (brush - 0.5) * 0.08 + (blotch - 0.5) * 0.08 + (onBead ? finish.beadRoughness : 0) + heat * 0.06)
+          field.roughness[i] = Math.min(1, finish.roughness + (brush - 0.5) * 0.08 + (blotch - 0.5) * 0.08 + (onBead ? finish.beadRoughness : 0) + heatTint * (heat * 0.06))
           field.heightField[i] = onBead ? finish.beadHeight : (brush - 0.5) * 0.04
         }
       }
@@ -908,4 +910,31 @@ export function tileableNoiseTexture(options: { size?: number; seed?: number } =
     return out
   })
   return wrapPixels(data, size, size, 'data')
+}
+
+/** 一个周期含 32 个格点。R 存三倍频地貌，G 存单层砾带；每格 8 个纹素。 */
+export const LAND_NOISE_PERIOD = 32
+export const LAND_NOISE_TEXELS_PER_CELL = 8
+export function landNoiseTexture(): THREE.DataTexture {
+  const size = LAND_NOISE_PERIOD * LAND_NOISE_TEXELS_PER_CELL
+  const data = cachedPixels('land-noise', () => {
+    const pixels = new Uint8Array(size * size * 2)
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const u = (x + 0.5) / size
+        const v = (y + 0.5) / size
+        const i = 2 * (y * size + x)
+        pixels[i] = toByte(tileableFbm(u, v, LAND_NOISE_PERIOD, 3, 471))
+        pixels[i + 1] = toByte(tileableValueNoise(u * LAND_NOISE_PERIOD, v * LAND_NOISE_PERIOD, LAND_NOISE_PERIOD, 471))
+      }
+    }
+    return pixels
+  })
+  const texture = new THREE.DataTexture(data, size, size, THREE.RGFormat)
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping
+  texture.generateMipmaps = true
+  texture.minFilter = THREE.LinearMipmapLinearFilter
+  texture.magFilter = THREE.LinearFilter
+  texture.needsUpdate = true
+  return texture
 }

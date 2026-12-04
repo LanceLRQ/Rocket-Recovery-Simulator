@@ -2,7 +2,7 @@ import { clamp, RAD } from '@/core/math'
 import type { ActuatorState, DerivedState, VehicleId } from '@/types'
 import { vehicleSpec } from '@/vehicle/spec'
 import { formatNumber } from './panels'
-import { bindLocale } from './localizedDom'
+import { bindLocale, setText } from './localizedDom'
 import './flightInstruments.css'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -71,6 +71,8 @@ export function createFlightInstruments() {
   const yawCue = element.querySelector('.ui-broadcast-attitude__yaw')!
   const pitchReadout = element.querySelector('.ui-broadcast-attitude__pitch')!
   let layoutFor: VehicleId | undefined
+  let lastEngineCount = -1
+  let firing = 0
   const dots: SVGCircleElement[] = []
 
   function update(
@@ -110,26 +112,32 @@ export function createFlightInstruments() {
       }
       body.setAttribute('d', SILHOUETTES[vehicle])
       layoutFor = vehicle
+      lastEngineCount = -1
     }
 
-    const firingNozzles = spec.firingNozzles(Math.min(actuator.enginesFiring, spec.engine.count))
-    const firing = firingNozzles.length
+    const engineCount = Math.min(actuator.enginesFiring, spec.engine.count)
+    if (lastEngineCount !== engineCount) {
+      const nozzles = spec.firingNozzles(engineCount)
+      firing = nozzles.length
+      for (let i = 0; i < dots.length; i++) {
+        dots[i]!.classList.toggle('ui-broadcast-engine__dot--lit', nozzles.includes(i))
+      }
+      // 飞船的总数包含真空机，取仪表实际描出的喷口数。
+      count.textContent = `${firing}/${dots.length}`
+      plume.setAttribute('visibility', firing > 0 ? 'visible' : 'hidden')
+      lastEngineCount = engineCount
+    }
     const throttle = clamp(actuator.throttleActual, 0, 1)
     const tvcActive = Math.hypot(actuator.gimbalPitch, actuator.gimbalYaw) > 0.001
     engine.classList.toggle('ui-broadcast-engine--throttling', firing > 0 && (throttle < 1 || tvcActive))
-    throttleArc.setAttribute('stroke-dashoffset', String(100 - 100 * throttle))
-    for (const [index, dot] of dots.entries()) {
-      dot.classList.toggle('ui-broadcast-engine__dot--lit', firingNozzles.includes(index))
-    }
-    // 飞船布局含真空机，仿真只驱动海平面机，所以总数取仪表实际描出的喷口。
-    count.textContent = `${firing}/${dots.length}`
+    const offset = String(100 - 100 * throttle)
+    if (throttleArc.getAttribute('stroke-dashoffset') !== offset) throttleArc.setAttribute('stroke-dashoffset', offset)
 
     const pitchDeg = pitch * RAD
     rocket.style.transform = `rotate(${90 - pitchDeg}deg)`
     yawCue.setAttribute('cx', String(50 + 38 * Math.sin(yaw)))
     rollCue.setAttribute('transform', `translate(${3 * Math.sin(roll)} 0)`)
-    plume.setAttribute('visibility', firing > 0 ? 'visible' : 'hidden')
-    pitchReadout.textContent = `${formatNumber(pitchDeg, 1)}°`
+    setText(pitchReadout, `${formatNumber(pitchDeg, 1)}°`)
   }
 
   return { element, update }

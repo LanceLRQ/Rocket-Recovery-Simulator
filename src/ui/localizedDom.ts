@@ -2,6 +2,10 @@ import { bi, toggleLocale, type BilingualText } from '@/i18n'
 
 const translations = new WeakMap<Element, Map<string | undefined, BilingualText>>()
 
+export function setText(node: Element, text: string): void {
+  if (node.textContent !== text) node.textContent = text
+}
+
 function writeCopy(node: Element, text: BilingualText, attribute?: string): void {
   const copy = bi(...text)
   if (attribute === undefined) node.textContent = copy

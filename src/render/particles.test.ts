@@ -147,6 +147,9 @@ describe('ParticleSystem', () => {
     for (const attr of attributes) {
       expect(attr.updateRanges).toEqual([{ start: 0, count: system.liveCount * attr.itemSize }])
     }
+    const versions = attributes.map(attr => attr.version)
+    system.update(liftoffContext({ dt: 0 }))
+    expect(attributes.map(attr => attr.version)).toEqual(versions)
     system.dispose()
   })
 

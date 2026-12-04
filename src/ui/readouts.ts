@@ -8,10 +8,10 @@
  */
 
 import type { BilingualText } from '@/i18n'
-import type { DerivedState, GuidanceCommand, VehicleState } from '@/types'
+import type { DerivedState, GuidanceCommand, TelemetrySample, VehicleState } from '@/types'
 import type { TelemetryView } from '@/sim/telemetry'
 import { formatNumber } from './panels'
-import { el } from './localizedDom'
+import { el, setText } from './localizedDom'
 import './readouts.css'
 
 export interface ReadoutsPanel {
@@ -59,6 +59,8 @@ function createGuidanceRow(label: string | BilingualText, unit: string): Guidanc
 interface Sparkline {
   wrap: HTMLElement
   canvas: HTMLCanvasElement
+  latest?: TelemetrySample
+  values: number[]
 }
 
 function createSparkline(label: BilingualText): Sparkline {
@@ -66,7 +68,7 @@ function createSparkline(label: BilingualText): Sparkline {
   wrap.appendChild(el('span', 'ui-sparkline__label', label))
   const canvas = el('canvas', 'ui-sparkline__canvas')
   wrap.appendChild(canvas)
-  return { wrap, canvas }
+  return { wrap, canvas, values: [] }
 }
 
 /**
@@ -75,7 +77,8 @@ function createSparkline(label: BilingualText): Sparkline {
  * `samples()` 最多 2000 点，先按容器宽度抽稀再画——否则密集折线在窄容器里
  * 会被抖成一坨，且逐点绘制在 60 fps 下也没有必要。
  */
-function drawSparkline(canvas: HTMLCanvasElement, allValues: readonly number[]): void {
+function drawSparkline(spark: Sparkline, samples: readonly TelemetrySample[], read: (sample: TelemetrySample) => number): void {
+  const { canvas, values } = spark
   const ctx = canvas.getContext('2d')
   if (!ctx) return // jsdom 下 getContext('2d') 返回 null，测试环境必须容错
 
@@ -84,6 +87,9 @@ function drawSparkline(canvas: HTMLCanvasElement, allValues: readonly number[]):
   const height = canvas.clientHeight || 32
   const pixelWidth = Math.max(1, Math.round(width * dpr))
   const pixelHeight = Math.max(1, Math.round(height * dpr))
+  const latest = samples.at(-1)
+  if (spark.latest === latest && canvas.width === pixelWidth && canvas.height === pixelHeight) return
+  spark.latest = latest
   if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
     canvas.width = pixelWidth
     canvas.height = pixelHeight
@@ -91,16 +97,14 @@ function drawSparkline(canvas: HTMLCanvasElement, allValues: readonly number[]):
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, width, height)
 
-  if (allValues.length === 0) return
+  if (samples.length === 0) return
 
   // 按目标像素宽度抽稀，避免把上千个采样点全部逐一描点。
   const maxPoints = Math.max(20, Math.floor(width))
-  const step = Math.max(1, Math.floor(allValues.length / maxPoints))
-  const values: number[] = []
-  for (let i = 0; i < allValues.length; i += step) values.push(allValues[i]!)
-  if (values[values.length - 1] !== allValues[allValues.length - 1]) {
-    values.push(allValues[allValues.length - 1]!)
-  }
+  const step = Math.max(1, Math.floor(samples.length / maxPoints))
+  values.length = 0
+  for (let i = 0; i < samples.length; i += step) values.push(read(samples[i]!))
+  if ((samples.length - 1) % step !== 0) values.push(read(samples[samples.length - 1]!))
   if (values.length < 2) return
 
   let min = Infinity
@@ -170,16 +174,16 @@ export function createReadouts(): ReadoutsPanel {
     telemetry: TelemetryView,
   ): void {
     // 广播用对地速度，箭体停稳时读数归零。
-    speed.textContent = formatNumber(derived.groundSpeed, 1)
-    altitude.textContent = formatNumber(derived.altitude / 1000, 1)
-    descent.textContent = formatNumber(derived.verticalSpeed, 1)
-    downrange.textContent = formatNumber(derived.downrange / 1000, 1)
+    setText(speed, formatNumber(derived.groundSpeed, 1))
+    setText(altitude, formatNumber(derived.altitude / 1000, 1))
+    setText(descent, formatNumber(derived.verticalSpeed, 1))
+    setText(downrange, formatNumber(derived.downrange / 1000, 1))
 
     const debug = command.debug
-    tGo.value.textContent = formatNumber(debug.tGo, 1)
-    zem.value.textContent = formatNumber(debug.zem, 1)
-    zev.value.textContent = formatNumber(debug.zev, 1)
-    margin.value.textContent = formatNumber(debug.ignitionMargin, 1)
+    setText(tGo.value, formatNumber(debug.tGo, 1))
+    setText(zem.value, formatNumber(debug.zem, 1))
+    setText(zev.value, formatNumber(debug.zev, 1))
+    setText(margin.value, formatNumber(debug.ignitionMargin, 1))
 
     // 约束饱和时这四项同属一次决策，一起转橙——不逐字段拆分哪条约束对应
     // 哪个数字，那种精细归因意义不大，反而增加读者的解码负担。
@@ -191,9 +195,9 @@ export function createReadouts(): ReadoutsPanel {
 
     if (leftElement.hidden) return
     const samples = telemetry.samples()
-    drawSparkline(altitudeSpark.canvas, samples.map((s) => s.derived.altitude))
-    drawSparkline(speedSpark.canvas, samples.map((s) => s.derived.groundSpeed))
-    drawSparkline(propellantSpark.canvas, samples.map((s) => s.state.mProp))
+    drawSparkline(altitudeSpark, samples, s => s.derived.altitude)
+    drawSparkline(speedSpark, samples, s => s.derived.groundSpeed)
+    drawSparkline(propellantSpark, samples, s => s.state.mProp)
   }
 
   function dispose(): void {

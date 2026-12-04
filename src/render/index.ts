@@ -6,7 +6,7 @@
  */
 
 import * as THREE from 'three'
-import type { ActuatorState, CatchMechanismState, DerivedState, NetCatchMechanismState, SimConfig, Vec3, VehicleState } from '@/types'
+import type { ActuatorState, CatchMechanismState, DerivedState, NetCatchMechanismState, RenderInterpolation, SimConfig, Vec3, VehicleState } from '@/types'
 import { createSceneContext, setSunShadowForAltitude, type RenderQuality } from './scene'
 import { RocketModel, TOTAL_LENGTH as FALCON9_LENGTH } from './rocket'
 import { BOOSTER_LENGTH, SuperHeavyModel } from './superHeavy'
@@ -21,7 +21,8 @@ import { WorldScenery } from './world'
 import { TrajectoryTrail, toThreePoints } from './trajectory'
 import { CameraRig, netCatchTowerView } from './cameras'
 import type { CameraMode, CameraTarget } from './cameras'
-import { enuToThreeVector3, threeToEnuVector3 } from './adapters'
+import { enuToThreeVector3 } from './adapters'
+import { RenderPose } from './interpolation'
 import { SkyAtmosphere } from './sky'
 import { CloudLayer, CLOUD_UNIFORMS } from './clouds'
 import { ParticleSystem, type ParticleContext } from './particles'
@@ -36,7 +37,7 @@ export type { RenderQuality } from './scene'
 export type { RenderSetup } from './renderSetup'
 
 export interface Renderer {
-  render(state: VehicleState, derived: DerivedState, actuator: ActuatorState, countdownRemainingS?: number, netCatchMechanism?: NetCatchMechanismState | null): void
+  render(state: VehicleState, derived: DerivedState, actuator: ActuatorState, countdownRemainingS?: number, netCatchMechanism?: NetCatchMechanismState | null, wallDt?: number, previous?: RenderInterpolation | null): void
   /** 兼容既有演示页。 */
   update: Renderer['render']
   setCameraMode(mode: CameraMode): void
@@ -161,6 +162,10 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     }
   }
   configureSiteCameras(config.recoveryMode)
+  const pose = new RenderPose()
+  const trailPosition = new THREE.Vector3()
+  let showcaseSource: DerivedState | undefined
+  let showcaseDerived: DerivedState
   const cameraLocalUp = new THREE.Vector3()
   const showcaseCenter = new THREE.Vector3()
   const cameraTarget: CameraTarget = {
@@ -173,16 +178,14 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
 
   let lastT: number | null = null
   let lastEffectsTimeS: number | null = null
-  /**
-   * 相机阻尼用的**墙钟**上一帧时刻，与仿真时间分开记。
-   *
-   * 箭体动作（着陆腿展开插值）该跟仿真时间走——暂停时它本就不该继续动。
-   * 但相机是界面行为：`expDamp` 在 `dt <= 0` 时原样返回，若也喂仿真时间，
-   * 暂停时 dt 恒为 0，用户拖拽改了目标偏移却永远追不过去，表现为"相机完全
-   * 不响应鼠标"。即便在运行中，仿真时间还会被 timeScale 缩放，0.25 倍速下
-   * 相机跟手速度也跟着慢 4 倍。两个时钟必须分开。
-   */
-  let lastFrameMs: number | null = null
+  // 兼容未传墙钟增量的旧演示调用。主应用与内置演示直接消费各自的 RAF 增量。
+  let previousLegacyMs: number | undefined
+  function legacyWallDt(): number {
+    const now = performance.now()
+    const dt = previousLegacyMs === undefined ? 0 : (now - previousLegacyMs) / 1000
+    previousLegacyMs = now
+    return dt
+  }
 
   /**
    * 粒子系统每帧的输入。向量一次分配、每帧原地改写（60 fps 热路径）；与布景相关的
@@ -244,6 +247,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     const weatherBlend = CLOUD_UNIFORMS.uCloudWeatherBlend
     const originalWeatherBlend = weatherBlend.value
     const warmupLine = trail.createWarmupLine()
+    const historyCount = warmupLine.geometry.instanceCount
     try {
       // scene 包含 floatingOrigin.root 及其子树。阴影深度材质也需要一次实际绘制。
       scene.traverse(object => {
@@ -258,6 +262,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
       })
       active.camera.getWorldPosition(warmupLine.position)
       active.camera.getWorldQuaternion(warmupLine.quaternion)
+      warmupLine.geometry.instanceCount = Math.max(1, historyCount)
       scene.add(warmupLine)
       if (particles.liveCount === 0) geometry.instanceCount = 1
       updateAtmosphere(active.camera)
@@ -272,7 +277,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
       sun.castShadow = originalCastShadow
       weatherBlend.value = originalWeatherBlend
       scene.remove(warmupLine)
-      warmupLine.geometry.dispose()
+      warmupLine.geometry.instanceCount = historyCount
       geometry.instanceCount = instanceCount
       for (const object of hidden) object.visible = false
       for (const mesh of culled) mesh.frustumCulled = true
@@ -311,18 +316,29 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   function render(
     state: VehicleState, derived: DerivedState, actuator: ActuatorState,
     countdownRemainingS?: number, netCatchMechanism: NetCatchMechanismState | null = null,
+    wallDt = legacyWallDt(), previous: RenderInterpolation | null = null,
   ): void {
     const mode = cameraRig.getMode()
     const showcase = mode === 'SHOWCASE'
     // 船桥机位保留画面中的真实拦阻索与烧蚀甲板。
     trail.object.visible = mode !== 'TOWER' || appliedConfig.recoveryMode !== 'NET_CATCH'
+    // 历史轨迹只记录物理步，亚步长绘制不会产生额外轨迹点。
+    if (!showcase) trail.recordSample(enuToThreeVector3(derived.enuPosition, trailPosition), state.phase)
+    pose.sample(state, derived, previous)
+    state = pose.state
+    derived = pose.derived
     if (showcase && setup.vehicle === 'STARSHIP') {
       // 星舰的运行起点在 EI，大厅只把模型摆到 Starbase 台面。
-      derived = {
-        ...derived, localEnuFrame: undefined, targetEnuFrame: undefined, heatFlux: 0, altitude: world.launchElevation,
-        pitch: Math.PI / 2, yaw: 0, roll: 0, enuVelocity: { x: 0, y: 0, z: 0 },
-        enuPosition: { ...threeToEnuVector3(particleContext.launchPad), z: particleContext.launchPad.y + TOWER.mountTopHeight },
+      if (derived !== showcaseSource) {
+        const pad = particleContext.launchPad
+        showcaseSource = derived
+        showcaseDerived = {
+          ...derived, localEnuFrame: undefined, targetEnuFrame: undefined, heatFlux: 0, altitude: world.launchElevation,
+          pitch: Math.PI / 2, yaw: 0, roll: 0, enuVelocity: { x: 0, y: 0, z: 0 },
+          enuPosition: { x: pad.x, y: -pad.z, z: pad.y + TOWER.mountTopHeight },
+        }
       }
+      derived = showcaseDerived
     }
     const localGroundY = world.gobiLanding
       ? world.surfaceHeightAt(derived.enuPosition.x, -derived.enuPosition.y) : undefined
@@ -340,8 +356,6 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     world.updateNetCatch(netCatchMechanism)
     clouds.update(state.t)
 
-    if (!showcase) trail.recordSample(enuToThreeVector3(derived.enuPosition), state.phase)
-
     particleContext.phase = state.phase
     particleContext.dt = countdownRemainingS === undefined ? dt : Math.min(effectsDt, TIMING.maxFrameTime)
     particleContext.rocketBase.copy(rocket.getBasePosition())
@@ -353,19 +367,19 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     particleContext.rcsFiring = actuator.rcsFiring
     if (actuator.rcsFiring) {
       rocket.object.updateMatrixWorld()
-      rocket.getRcsMounts().forEach((mount, k) => {
+      const mounts = rocket.getRcsMounts()
+      for (let k = 0; k < mounts.length; k++) {
+        const mount = mounts[k]!
         const nozzle = rcsNozzles[k]!
         mount.getWorldPosition(nozzle.position)
         // 挂载点局部 +X 是径向朝外（rocket.ts 的约定）
         nozzle.direction.set(1, 0, 0).applyQuaternion(mount.getWorldQuaternion(rcsWorldQuaternion))
-      })
+      }
     }
     particles.update(particleContext)
 
     // 上限 0.1 s：切走标签页再切回来时两帧间隔可能是几秒，不限幅会让相机瞬移。
-    const nowMs = performance.now()
-    const cameraDt = lastFrameMs === null ? 0 : Math.min(0.1, Math.max(0, (nowMs - lastFrameMs) / 1000))
-    lastFrameMs = nowMs
+    const cameraDt = Math.min(TIMING.maxFrameTime, Math.max(0, wallDt))
 
     cameraTarget.position = rocket.getBodyPosition()
     cameraTarget.framingCenter = rocket.getFramingPosition?.()
@@ -479,6 +493,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     const padPosition = world.launchPadPosition
     configureSiteCameras(newConfig.recoveryMode)
     cameraRig.resetTracking()
+    showcaseSource = undefined
     particleContext.launchPad.copy(padPosition)
     particleContext.targetGroundY = world.touchdownGroundY
     particleContext.seaLanding = world.seaLanding

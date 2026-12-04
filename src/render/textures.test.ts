@@ -135,7 +135,11 @@ describe('表面特征确实画进了像素', () => {
     const panel = rowMean(steel.roughnessMap, 16, 1) / 255
     expect(panel).toBeGreaterThan(0.45)
     expect(panel).toBeLessThan(0.55)
-    expect(rowMean(steel.roughnessMap, 32, 1) / 255).toBeGreaterThan(panel + 0.15)
+    expect(rowMean(steel.roughnessMap, 32, 1) / 255).toBeGreaterThan(panel + 0.05)
+    expect(rowMean(steel.roughnessMap, 32, 1) / 255).toBeLessThan(panel + 0.12)
+    expect(rowMean(steel.map, 32, 0)).toBeLessThanOrEqual(rowMean(steel.map, 32, 2))
+    expect(rowMean(steel.normalMap!, 30, 2)).toBeGreaterThan(252)
+    expect(rowMean(steel.normalMap!, 30, 1)).not.toBeCloseTo(128, 0)
   })
 
   it('喷漆金属：焊缝两侧法线朝相反方向倾斜（凹槽），远离焊缝处近乎朝外', () => {

@@ -1,5 +1,8 @@
-import { describe, it, expect } from 'vitest'
-import { firingEngineIndices, perEngineIntensity } from './plume'
+import { describe, it, expect, vi } from 'vitest'
+import * as THREE from 'three'
+import type { ActuatorState, DerivedState } from '@/types'
+import { ATMOSPHERE } from '@/core/constants'
+import { PlumeSystem, firingEngineIndices, perEngineIntensity } from './plume'
 
 describe('尾焰点火台数映射', () => {
   it('台数与参与点火的发动机索引一一对应（0 = 中心机）', () => {
@@ -24,4 +27,33 @@ describe('尾焰点火台数映射', () => {
     expect(total[1]).toBeGreaterThan(total[0]!)
     expect(total[2]).toBeGreaterThan(total[1]!)
   })
+})
+
+it('多机切换清掉已关喷口，倒计时的负时间仍产生可复现的错相频闪', () => {
+  const mounts = Array.from({ length: 9 }, () => new THREE.Object3D())
+  const firingIndices = vi.fn(firingEngineIndices)
+  const plumes = new PlumeSystem({
+    getEngineExhaustMounts: () => mounts,
+    plumeProfile: { propellant: 'KEROSENE', minLength: 4, maxLength: 42, exitRadii: mounts.map(() => 0.4), firingIndices, perEngineIntensity },
+  })
+  const meshes = mounts.map(m => m.getObjectByName('engine-plume') as THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>)
+  const derived = { airDensity: ATMOSPHERE.seaLevelDensity } as DerivedState
+  const actuator = { enginesFiring: 9, throttleActual: 1 } as ActuatorState
+
+  plumes.update(derived, actuator, -1)
+  expect(meshes.every(m => m.visible)).toBe(true)
+  const intensities = meshes.map(m => m.material.uniforms.uIntensity.value)
+  expect(intensities.every(Number.isFinite)).toBe(true)
+  expect(new Set(intensities).size).toBeGreaterThan(1)
+  plumes.update(derived, actuator, -1)
+  expect(meshes.map(m => m.material.uniforms.uIntensity.value)).toEqual(intensities)
+  expect(firingIndices).toHaveBeenCalledTimes(1)
+
+  actuator.enginesFiring = 3
+  plumes.update(derived, actuator, 3)
+  expect(meshes.map((m, i) => m.visible ? i : -1).filter(i => i >= 0)).toEqual([...firingEngineIndices(3)].sort())
+  actuator.throttleActual = 0
+  plumes.update(derived, actuator, 4)
+  expect(meshes.every(m => !m.visible)).toBe(true)
+  plumes.dispose()
 })

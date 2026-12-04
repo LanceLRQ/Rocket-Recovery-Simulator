@@ -20,7 +20,7 @@ import { RAD } from '@/core/math'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import type { VehicleSpec } from '@/vehicle/spec'
 import { createTickScale } from './gauges'
-import { bindLocale, el } from './localizedDom'
+import { bindLocale, el, setText } from './localizedDom'
 import './readouts.css'
 
 export { el } from './localizedDom'
@@ -283,16 +283,16 @@ export function createStatusBar(): StatusBarPanel {
         : bi('悬吊缓冲', 'Settling')
       if (data.phase === 'TOUCHDOWN' && data.outcome?.verdict === 'TOWER_STRIKE') phaseName = bi('回收终止', 'Recovery Ended')
     }
-    phase.textContent = `${bi('阶段：', 'Phase: ')}${phaseName}`
+    setText(phase, `${bi('阶段：', 'Phase: ')}${phaseName}`)
     const recovery = data.vehicle === 'zhuque3'
       ? ZQ3_RECOVERY_LABELS[data.recoveryMode === 'ASDS' ? 'ZQ3_DOWNRANGE' : 'ZQ3_RTLS']
       : RECOVERY_LABELS[data.recoveryMode]
-    recoveryMode.textContent = bi(...recovery)
+    setText(recoveryMode, bi(...recovery))
     // 加载后仿真默认暂停，此时写"已暂停"会读成"有人把它停下了"。分开表述：
     // 还没动过的叫"待发射"，动过之后停下的才叫"已暂停"。
-    pausedBadge.textContent = data.atStart
+    setText(pausedBadge, data.atStart
       ? data.vehicle === 'STARSHIP' ? bi('待再入', 'Entry Standby') : bi('待发射', 'Standby')
-      : bi('已暂停', 'Paused')
+      : bi('已暂停', 'Paused'))
     pausedBadge.style.display = data.paused && !data.stopReason ? '' : 'none'
 
     if (data.stopReason && data.stopReason !== 'TOUCHDOWN' && data.stopReason !== 'CATCH') {

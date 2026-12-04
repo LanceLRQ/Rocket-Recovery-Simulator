@@ -7,14 +7,14 @@
  * 云盘覆盖越远，积云逐渐混入大尺度天气云带。
  *
  * 地面云影：陆地/海面着色器沿太阳方向把像素投到中层高度，查同一个密度场压暗
- * 漫反射（`cloudShadowChunk`）。共享的 uniform 对象（噪声贴图、风漂移、太阳方向）
+ * 漫反射（`CLOUD_SHADOW_GLSL`）。共享的 uniform 对象（噪声贴图、风漂移、太阳方向）
  * 是模块级单例：布景随配置重建时新材质直接引用同一份，不用逐个重新接线。
  */
 
 import * as THREE from 'three'
 import { EARTH } from '@/core/constants'
 import { WORLD_OFFSET_UNIFORM } from './floatingOrigin'
-import { SUN_DIRECTION } from './sky'
+import { EARTH_MESH_SINK_M, SUN_DIRECTION } from './sky'
 import { tileableNoiseTexture } from './textures'
 
 const LAYER_ALTITUDES_M = [1900, 2150, 2400] as const
@@ -55,15 +55,17 @@ vec4 cloudBandLimit(vec4 cyclesPerPixel) {
   return 1.0 - smoothstep(0.15, 0.65, cyclesPerPixel);
 }
 
-float cloudNoise(vec2 xz) {
+float cloudNoise(vec2 xz, vec2 dx, vec2 dy) {
   vec2 p = xz / ${CLOUD_TILE_M.toFixed(1)} + uCloudDrift;
   // 细节通道换一个旋转角采样：同一张值噪声贴图的各倍频格子都沿坐标轴，直接叠会
   // 叠出直角块（同海面色块的教训）
-  vec2 q = mat2(0.8, 0.6, -0.6, 0.8) * p;
-  vec4 a = texture2D(uCloudNoise, p);
-  vec4 b = texture2D(uCloudNoise, q * 1.7 + 0.31);
+  mat2 detailBasis = mat2(0.8, 0.6, -0.6, 0.8) * 1.7;
+  dx /= ${CLOUD_TILE_M.toFixed(1)};
+  dy /= ${CLOUD_TILE_M.toFixed(1)};
+  vec4 a = textureGrad(uCloudNoise, p, dx, dy);
+  vec4 b = textureGrad(uCloudNoise, detailBasis * p + 0.31, detailBasis * dx, detailBasis * dy);
   // 各向异性过滤仍会保留掠射方向的高频对比。按每像素覆盖的周期数逐档去除。
-  vec4 detail = cloudBandLimit(length(fwidth(p)) * vec4(4.0, 13.6, 16.0, 54.4));
+  vec4 detail = cloudBandLimit(length(abs(dx) + abs(dy)) * vec4(4.0, 13.6, 16.0, 54.4));
   return 0.5 + dot((vec4(a.r, b.g, a.b, b.a) - 0.5) * detail, vec4(0.5, 0.28, 0.14, 0.08));
 }
 
@@ -73,26 +75,31 @@ float cloudLayerDensity(float n, float layer) {
 }
 `
 
-/**
- * GLSL 片段（片元着色器里、`diffuseColor` 定好之后）：按云影压暗 `diffuseColor`。
- * 只压漫反射：云影挡的是直射阳光，天光与环境反射照旧。
- */
-export function cloudShadowChunk(worldPositionVar: string): string {
+/** 在可能剔除相邻片元之前，沿太阳方向投影并计算云影的纹理足迹。 */
+export function cloudShadowCoordinates(worldPosition: string): string {
   return `
+  float cloudRise = ${LAYER_ALTITUDES_M[MAIN_LAYER].toFixed(1)} - ${worldPosition}.y;
+  vec2 cloudXZ = ${worldPosition}.xz + uCloudSunDirection.xz / max(uCloudSunDirection.y, 0.05) * cloudRise;
+  vec2 cloudDx = dFdx(cloudXZ);
+  vec2 cloudDy = dFdy(cloudXZ);`
+}
+
+/** 云影只压漫反射，环境反射与天光沿用原来的照明。 */
+export const CLOUD_SHADOW_GLSL = /* glsl */ `
 if (uCloudShadowStrength > 0.0 && uCloudWeatherBlend < 1.0) {
-  float cloudRise = ${LAYER_ALTITUDES_M[MAIN_LAYER].toFixed(1)} - ${worldPositionVar}.y;
-  vec2 cloudXZ = ${worldPositionVar}.xz + uCloudSunDirection.xz / max(uCloudSunDirection.y, 0.05) * cloudRise;
-  float cloudShade = cloudLayerDensity(cloudNoise(cloudXZ), 1.0);
+  float cloudShade = cloudLayerDensity(cloudNoise(cloudXZ, cloudDx, cloudDy), 1.0);
   diffuseColor.rgb *= 1.0 - uCloudShadowStrength * (1.0 - uCloudWeatherBlend) * cloudShade;
 }
 `
-}
 
 const CLOUD_VERTEX_SHADER = /* glsl */ `
-varying vec3 vViewRay;
+varying vec3 vWorldRay;
+varying float vViewZ;
 
 void main() {
-  vViewRay = (inverse(projectionMatrix) * vec4(position.xy, 0.0, 1.0)).xyz;
+  vec3 viewRay = (inverse(projectionMatrix) * vec4(position.xy, 0.0, 1.0)).xyz;
+  vWorldRay = transpose(mat3(viewMatrix)) * viewRay;
+  vViewZ = viewRay.z;
   gl_Position = vec4(position.xy, 0.0, 1.0);
 }
 `
@@ -114,78 +121,96 @@ uniform float uDiscRadius;
 uniform float uLight;
 uniform vec3 uLightColor;
 uniform vec3 uHazeColor;
-varying vec3 vViewRay;
+varying vec3 vWorldRay;
+varying float vViewZ;
 
 // 用较粗的风场扭曲并拉长云带，四档周期覆盖约 30–500 km。
-vec2 weatherCloud(vec2 xz, vec2 sunXZ) {
+vec2 weatherCloud(vec2 xz, vec2 sunXZ, vec2 dx, vec2 dy) {
   vec2 p = (xz + uCloudDrift * ${CLOUD_TILE_M.toFixed(1)}) / ${CLOUD_WEATHER_TILE_M.toFixed(1)};
-  vec2 flow = texture2D(uCloudNoise, p * 0.53 + vec2(0.39, 0.71)).rg - 0.5;
+  dx /= ${CLOUD_WEATHER_TILE_M.toFixed(1)};
+  dy /= ${CLOUD_WEATHER_TILE_M.toFixed(1)};
+  vec2 flow = textureGrad(uCloudNoise, p * 0.53 + vec2(0.39, 0.71), dx * 0.53, dy * 0.53).rg - 0.5;
   mat2 rotate = mat2(0.82, 0.57, -0.57, 0.82);
   vec2 stretch = vec2(0.82, 1.85);
   vec2 q = (rotate * (p + flow * 0.44)) * stretch;
+  // 风场低频偏移；沿云带的主轴、拉伸比例和球面交点决定采样椭圆。
+  dx = (rotate * dx) * stretch;
+  dy = (rotate * dy) * stretch;
   vec4 weights = vec4(0.41, 0.32, 0.19, 0.08)
-    * cloudBandLimit(length(fwidth(q)) * vec4(4.0, 8.0, 16.0, 32.0));
-  float n = 0.5 + dot(texture2D(uCloudNoise, q) - 0.5, weights);
+    * cloudBandLimit(length(abs(dx) + abs(dy)) * vec4(4.0, 8.0, 16.0, 32.0));
+  float n = 0.5 + dot(textureGrad(uCloudNoise, q, dx, dy) - 0.5, weights);
+  if (n <= 0.46 && uCloudWeatherBlend == 1.0) discard;
   vec2 lightOffset = (rotate * sunXZ) * stretch * (32000.0 / ${CLOUD_WEATHER_TILE_M.toFixed(1)});
-  float towardSun = 0.5 + dot(texture2D(uCloudNoise, q + lightOffset) - 0.5, weights);
+  float towardSun = 0.5 + dot(textureGrad(uCloudNoise, q + lightOffset, dx, dy) - 0.5, weights);
   return vec2(smoothstep(0.46, 0.70, n), clamp((towardSun - n) * 3.0 + 0.5, 0.0, 1.0));
 }
 
 void main() {
   // 使用球心相对的 km 坐标，并用稳定的近根公式处理贴近云层时的差值。
   const float earthRadius = ${EARTH.equatorialRadius / 1000};
-  vec3 viewRay = normalize(vViewRay);
-  vec3 viewDir = transformDirectionByInverseViewMatrix(viewRay, viewMatrix);
+  // 屏幕三角形上线性变化的视线只需求导一次，在任何非一致分支之前取值。
+  vec3 rayDx = dFdx(vWorldRay);
+  vec3 rayDy = dFdy(vWorldRay);
+  float invLength = inversesqrt(dot(vWorldRay, vWorldRay));
+  vec3 viewDir = vWorldRay * invLength;
   vec3 eye = uCameraRelativeToEarth;
   float cameraRadius = earthRadius + 0.001 * uCameraAltitude;
   float shell = earthRadius + 0.001 * uAltitude;
   float closestT = -dot(eye, viewDir);
   float impact = length(cross(eye, viewDir));
-  float halfChord = sqrt(max(0.0, (shell - impact) * (shell + impact)));
+  bool inside = uCameraAltitude < uAltitude;
+  if (impact >= shell || (!inside && closestT <= 0.0)) discard;
+  // 壳内向下看的第二交点在地球背面。壳外取的近交点始终早于地表。
+  if (inside && closestT > 0.0 && impact < earthRadius - ${EARTH_MESH_SINK_M / 1000}) discard;
+  float halfChord = sqrt((shell - impact) * (shell + impact));
   float radiusDelta = 0.001 * (uCameraAltitude - uAltitude) * (cameraRadius + shell);
-  bool inside = radiusDelta < 0.0;
   float nearT = radiusDelta / max(closestT + halfChord, 0.001);
   float farT = closestT >= 0.0 ? closestT + halfChord : -radiusDelta / max(halfChord - closestT, 0.001);
   float distanceKm = clamp(inside ? farT : nearT, 0.0, cameraRadius + shell);
   vec3 cloudPoint = eye + viewDir * distanceKm;
+  float dist = distanceKm * 1000.0;
+  float discDistance = distanceKm * impact / cameraRadius * 1000.0;
+  float viewCos = (inside ? -halfChord : halfChord) / shell;
+  float edge = mix(1.0, smoothstep(0.015, 0.10, abs(viewCos)), smoothstep(5000.0, 40000.0, dist));
+  edge *= (1.0 - smoothstep(0.82 * uDiscRadius, uDiscRadius, discDistance)) * smoothstep(60.0, 400.0, dist);
+  if (edge * uLayerOpacity <= 0.0) discard;
+
+  // P = eye + t D，球面切平面约束 dot(P,dP)=0。沿 D 的归一化导数项相消。
+  float radialDot = (inside ? 1.0 : -1.0) * max(halfChord, 0.001);
+  vec2 dx = (rayDx.xz - viewDir.xz * (dot(cloudPoint, rayDx) / radialDot)) * (dist * invLength);
+  vec2 dy = (rayDy.xz - viewDir.xz * (dot(cloudPoint, rayDy) / radialDot)) * (dist * invLength);
   vec2 xz = cloudPoint.xz * 1000.0;
   vec2 sunXZ = normalize(uCloudSunDirection.xz);
   vec2 field = vec2(0.0);
   // 每次绘制共用同一混合系数，低空和 100 km 以上各自只采样所需的云场。
   if (uCloudWeatherBlend < 1.0) {
-    float n = cloudNoise(xz);
-    float towardSun = cloudNoise(xz + sunXZ * 400.0);
-    field = vec2(cloudLayerDensity(n, uLayer), clamp((towardSun - n) * 4.0 + 0.5, 0.0, 1.0));
+    float n = cloudNoise(xz, dx, dy);
+    float density = cloudLayerDensity(n, uLayer);
+    if (density == 0.0 && (uCloudWeatherBlend == 0.0 || uLayer != ${MAIN_LAYER.toFixed(1)})) discard;
+    float towardSun = cloudNoise(xz + sunXZ * 400.0, dx, dy);
+    field = vec2(density, clamp((towardSun - n) * 4.0 + 0.5, 0.0, 1.0));
   }
   if (uCloudWeatherBlend > 0.0 && uLayer == ${MAIN_LAYER.toFixed(1)}) {
-    field = mix(field, weatherCloud(xz, sunXZ), uCloudWeatherBlend);
+    field = mix(field, weatherCloud(xz, sunXZ, dx, dy), uCloudWeatherBlend);
   }
-  // 导数和纹理采样结束后再剔除未命中球壳和没有云的像素。
-  if (impact >= shell || (!inside && closestT <= 0.0) || field.x * uLayerOpacity <= 0.0) discard;
+  if (field.x <= 0.0) discard;
 
-  float dist = distanceKm * 1000.0;
   vec3 up = normalize(cloudPoint);
   float sunElevation = dot(up, uCloudSunDirection);
   float sunlight = mix(0.16, 1.0, smoothstep(-0.06, 0.45, sunElevation));
   float lit = mix(uLayer * 0.5, 1.0, uCloudWeatherBlend) * 0.6 + (1.0 - field.y) * 0.4;
   vec3 color = mix(vec3(0.40, 0.46, 0.57), vec3(0.91, 0.92, 0.94), lit) * uLightColor * (uLight * sunlight);
-  float viewCos = -dot(up, viewDir);
   float airMass = min(dist / 90000.0, 0.19 / (abs(viewCos) + 0.07));
   float towardSun = max(dot(viewDir, uCloudSunDirection), 0.0);
   vec3 haze = uHazeColor * mix(0.55, 1.0, sunlight) * mix(vec3(0.71, 0.83, 1.0), vec3(1.0), towardSun);
   color = mix(color, haze, 1.0 - exp(-airMass));
 
-  float alpha = field.x * mix(0.55, 0.80, uCloudWeatherBlend) * uLayerOpacity;
-  // 云沿切线和圆盘外缘淡入大气。
-  alpha *= mix(1.0, smoothstep(0.015, 0.10, abs(viewCos)), smoothstep(5000.0, 40000.0, dist));
-  float discDistance = 1000.0 * length(cross(cloudPoint, eye / cameraRadius));
-  alpha *= 1.0 - smoothstep(0.82 * uDiscRadius, uDiscRadius, discDistance);
-  alpha *= smoothstep(60.0, 400.0, dist);
-
+  float alpha = field.x * mix(0.55, 0.80, uCloudWeatherBlend) * uLayerOpacity * edge;
+  float viewDepth = -vViewZ * invLength * dist;
   #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
-    gl_FragDepth = log2(1.0 - viewRay.z * dist) * logDepthBufFC * 0.5;
+    gl_FragDepth = log2(1.0 + viewDepth) * logDepthBufFC * 0.5;
   #else
-    vec4 cloudClip = projectionMatrix * vec4(viewRay * dist, 1.0);
+    vec4 cloudClip = projectionMatrix * vec4(0.0, 0.0, -viewDepth, 1.0);
     gl_FragDepth = 0.5 + 0.5 * cloudClip.z / cloudClip.w;
   #endif
   gl_FragColor = vec4(color, alpha);

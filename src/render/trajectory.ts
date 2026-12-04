@@ -101,6 +101,7 @@ export class TrajectoryTrail {
   /** 所有 Line2 分段共用同一份材质：线宽/颜色模式统一，resolution 也只需设一处。 */
   private readonly historyMaterial: LineMaterial
   private readonly historyChunkGroup = new THREE.Group()
+  private readonly firstChunkGeometry = this.createChunkGeometry()
   private openChunkLine: Line2 | null = null
 
   /** 历史轨迹垂直投影到地面的淡色影线，帮助读出下游距离——与历史轨迹逐点同步。 */
@@ -128,6 +129,9 @@ export class TrajectoryTrail {
       toneMapped: false,
     })
     this.historyMaterial.resolution.set(1, 1)
+    // 预热时实绘首段，正式记录的第一对端点会覆盖这组相机前方的坐标。
+    this.firstChunkGeometry.attributes.instanceStart.setXYZ(0, -0.05, 0, -2)
+    this.firstChunkGeometry.attributes.instanceEnd.setXYZ(0, 0.05, 0, -2)
     this.historyChunkGroup.name = HISTORY_CHUNK_GROUP_NAME
     this.object.add(this.historyChunkGroup)
 
@@ -155,6 +159,8 @@ export class TrajectoryTrail {
       opacity: 0.85,
       toneMapped: false,
     })
+    this.reservePredictedPoints(128)
+    this.predictedGeometry.setDrawRange(0, 0)
     this.predictedLine = new THREE.Line(this.predictedGeometry, this.predictedMaterial)
     this.predictedLine.frustumCulled = false
     this.predictedLine.visible = false
@@ -213,30 +219,32 @@ export class TrajectoryTrail {
     this.historyMaterial.resolution.set(width, height)
   }
 
-  /** 用真实轨迹材质画一小段临时线，坐标相对于预热相机。 */
+  /** 预热用的绘制对象与第一段航迹共享实际几何缓冲，材质和缓冲均归轨迹所有。 */
   createWarmupLine(): Line2 {
-    const geometry = new LineGeometry()
-      .setPositions([-0.05, 0, -2, 0.05, 0, -2])
-      .setColors([1, 1, 1, 1, 1, 1])
-    const line = new Line2(geometry, this.historyMaterial)
+    const line = new Line2(this.firstChunkGeometry, this.historyMaterial)
     line.frustumCulled = false
     return line
   }
 
+  private createChunkGeometry(): LineGeometry {
+    const geometry = new LineGeometry()
+    for (const [startName, endName] of [['instanceStart', 'instanceEnd'], ['instanceColorStart', 'instanceColorEnd']] as const) {
+      const buffer = new THREE.InstancedInterleavedBuffer(new Float32Array((HISTORY_CHUNK_POINTS - 1) * 6), 6)
+        .setUsage(THREE.DynamicDrawUsage)
+      buffer.onUpload(() => buffer.clearUpdateRanges())
+      geometry.setAttribute(startName, new THREE.InterleavedBufferAttribute(buffer, 3, 0))
+      geometry.setAttribute(endName, new THREE.InterleavedBufferAttribute(buffer, 3, 3))
+    }
+    geometry.instanceCount = 0
+    geometry.boundingBox = new THREE.Box3()
+    geometry.boundingSphere = new THREE.Sphere()
+    return geometry
+  }
+
   private appendToActiveChunk(start: THREE.Vector3, end: THREE.Vector3, startColor: THREE.Color, endColor: THREE.Color): void {
-    const capacity = HISTORY_CHUNK_POINTS - 1
-    if (!this.openChunkLine || this.openChunkLine.geometry.instanceCount === capacity) {
-      const geometry = new LineGeometry()
-      for (const [startName, endName] of [['instanceStart', 'instanceEnd'], ['instanceColorStart', 'instanceColorEnd']] as const) {
-        const buffer = new THREE.InstancedInterleavedBuffer(new Float32Array(capacity * 6), 6)
-          .setUsage(THREE.DynamicDrawUsage)
-        buffer.onUpload(() => buffer.clearUpdateRanges())
-        geometry.setAttribute(startName, new THREE.InterleavedBufferAttribute(buffer, 3, 0))
-        geometry.setAttribute(endName, new THREE.InterleavedBufferAttribute(buffer, 3, 3))
-      }
-      geometry.instanceCount = 0
-      geometry.boundingBox = new THREE.Box3().expandByPoint(start)
-      geometry.boundingSphere = new THREE.Sphere()
+    if (!this.openChunkLine || this.openChunkLine.geometry.instanceCount === HISTORY_CHUNK_POINTS - 1) {
+      const geometry = this.openChunkLine ? this.createChunkGeometry() : this.firstChunkGeometry
+      geometry.boundingBox!.makeEmpty().expandByPoint(start)
       this.openChunkLine = new Line2(geometry, this.historyMaterial)
       this.openChunkLine.frustumCulled = false
       this.historyChunkGroup.add(this.openChunkLine)
@@ -279,6 +287,13 @@ export class TrajectoryTrail {
     this.groundLine.visible = true
   }
 
+  private reservePredictedPoints(capacity: number): void {
+    const positions = new THREE.BufferAttribute(new Float32Array(capacity * 3), 3)
+    const distances = new THREE.BufferAttribute(new Float32Array(capacity), 1)
+    this.predictedGeometry.setAttribute('position', positions.setUsage(THREE.DynamicDrawUsage))
+    this.predictedGeometry.setAttribute('lineDistance', distances.setUsage(THREE.DynamicDrawUsage))
+  }
+
   /** 预测轨迹：外部（guidance/predictor.ts 的调用方）注入 ENU 位置点序列。 */
   setPredictedPath(pointsEnu: readonly THREE.Vector3[]): void {
     const count = pointsEnu.length
@@ -286,16 +301,11 @@ export class TrajectoryTrail {
       this.predictedLine.visible = false
       return
     }
-    let posAttr = this.predictedGeometry.getAttribute('position') as THREE.BufferAttribute | undefined
-    if (!posAttr || posAttr.count < count) {
-      const capacity = Math.max(count, 128)
-      posAttr = new THREE.BufferAttribute(new Float32Array(capacity * 3), 3)
-      posAttr.setUsage(THREE.DynamicDrawUsage)
-      this.predictedGeometry.setAttribute('position', posAttr)
-      const distAttr = new THREE.BufferAttribute(new Float32Array(capacity), 1)
-      distAttr.setUsage(THREE.DynamicDrawUsage)
-      this.predictedGeometry.setAttribute('lineDistance', distAttr)
+    if (this.predictedGeometry.getAttribute('position').count < count) {
+      this.predictedGeometry.dispose()
+      this.reservePredictedPoints(count)
     }
+    const posAttr = this.predictedGeometry.getAttribute('position') as THREE.BufferAttribute
     const distAttr = this.predictedGeometry.getAttribute('lineDistance') as THREE.BufferAttribute
     const posArr = posAttr.array as Float32Array
     const distArr = distAttr.array as Float32Array
@@ -338,11 +348,15 @@ export class TrajectoryTrail {
     this.lastRecorded = null
     this.overflowWarned = false
 
-    // 历史轨迹的每一段 Line2 几何体都是独立分配的，reset 必须清空并释放，
-    // 不能像预分配缓冲区那样只归零计数——否则每次重跑都会泄漏一批分段。
+    // 保留预热过的首段，后续按需分配的段随本次飞行释放。
     for (const chunk of [...this.historyChunkGroup.children]) {
       this.historyChunkGroup.remove(chunk)
-      if (chunk instanceof Line2) chunk.geometry.dispose()
+      if (chunk instanceof Line2 && chunk.geometry !== this.firstChunkGeometry) chunk.geometry.dispose()
+    }
+    this.firstChunkGeometry.instanceCount = 0
+    for (const name of ['instanceStart', 'instanceColorStart']) {
+      const attribute = this.firstChunkGeometry.getAttribute(name) as THREE.InterleavedBufferAttribute
+      attribute.data.clearUpdateRanges()
     }
     this.openChunkLine = null
 
@@ -357,8 +371,9 @@ export class TrajectoryTrail {
 
   dispose(): void {
     for (const chunk of this.historyChunkGroup.children) {
-      if (chunk instanceof Line2) chunk.geometry.dispose()
+      if (chunk instanceof Line2 && chunk.geometry !== this.firstChunkGeometry) chunk.geometry.dispose()
     }
+    this.firstChunkGeometry.dispose()
     this.historyMaterial.dispose()
     this.groundGeometry.dispose()
     this.groundMaterial.dispose()

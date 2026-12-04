@@ -323,14 +323,14 @@ describe('WorldScenery 场景几何', () => {
     // 片元着色器：diffuseColor 被替换成按世界坐标算出的颜色，而不是保留 three
     // 默认的常量 diffuse 或退回顶点色插值
     expect(fakeShader.fragmentShader).toContain(
-      'diffuseColor.rgb = landPatchSurfaceColor(vLandWorldPosition.xz);',
+      'diffuseColor.rgb = landPatchSurfaceColor(vLandWorldPosition.xz, patchDx, patchDy, waveFootprint);',
     )
 
     // 多尺度地貌噪声：三个独立频率项都要出现在片元着色器里，少一个就是退回
     // 单一尺度（回到"整块纯色"问题的根因——采样点太稀被插值/被单一低频噪声抹平）
-    expect(fakeShader.fragmentShader).toContain('landFbm(worldXZ * uFineFrequency)')
-    expect(fakeShader.fragmentShader).toContain('landFbm(worldXZ * uMidFrequency)')
-    expect(fakeShader.fragmentShader).toContain('landFbm(worldXZ * uCoarseFrequency)')
+    expect(fakeShader.fragmentShader).toContain('landFbm(worldXZ * uFineFrequency, footprint * uFineFrequency)')
+    expect(fakeShader.fragmentShader).toContain('landFbm(worldXZ * uMidFrequency, footprint * uMidFrequency)')
+    expect(fakeShader.fragmentShader).toContain('landFbm(worldXZ * uCoarseFrequency, footprint * uCoarseFrequency)')
 
     // uniform 真的被赋值了对应的频率常量，不是只在 GLSL 文本里声明了却没接线
     expect(fakeShader.uniforms.uFineFrequency?.value).toBeCloseTo(LAND_TEXTURE_FINE_FREQUENCY, 12)
@@ -369,6 +369,11 @@ describe('WorldScenery 场景几何', () => {
       expect(mesh.receiveShadow).toBe(true)
       expect(mesh.renderOrder).toBeGreaterThan(earth.mesh.renderOrder)
       expect(mesh.renderOrder).toBeLessThan(clouds.object.children[1]!.renderOrder)
+      expect(shader.uniforms.uLandNoise).toBe(earth.shader.uniforms.uLandNoise)
+      expect(shader.uniforms.uLandNoise?.value).toMatchObject({
+        wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, generateMipmaps: true,
+        minFilter: THREE.LinearMipmapLinearFilter, format: THREE.RGFormat,
+      })
       expect(shader.uniforms.uEarthNight).toBe(earth.shader.uniforms.uEarthNight)
       expect(shader.uniforms.uEarthCenterY?.value).toBe(world.earthCenterY)
       expect(shader.fragmentShader).toContain('1.0 - smoothstep(0.60, 0.98, radiusFraction)')
@@ -446,10 +451,10 @@ describe('WorldScenery 场景几何', () => {
     expect(fakeShader.uniforms.uWorldOffset).toBe(WORLD_OFFSET_UNIFORM)
     expect(fakeShader.vertexShader).toContain('vSeaWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz + uWorldOffset;')
     expect(fakeShader.fragmentShader).toContain(
-      'diffuseColor.rgb = seaPatchSurfaceColor(vSeaWorldPosition.xz);',
+      'diffuseColor.rgb = seaPatchSurfaceColor(vSeaWorldPosition.xz, waveFootprint);',
     )
-    expect(fakeShader.fragmentShader).toContain('landFbm(colorXZ * uSeaSwellFrequency)')
-    expect(fakeShader.fragmentShader).toContain('landFbm(colorXZ * uSeaRippleFrequency)')
+    expect(fakeShader.fragmentShader).toContain('landFbm(colorXZ * uSeaSwellFrequency, footprint * uSeaSwellFrequency)')
+    expect(fakeShader.fragmentShader).toContain('landFbm(colorXZ * uSeaRippleFrequency, footprint * uSeaRippleFrequency)')
     expect(fakeShader.uniforms.uSeaRippleFrequency?.value).toBeCloseTo(SEA_RIPPLE_FREQUENCY, 12)
     expect(fakeShader.uniforms.uSeaSwellFrequency?.value).toBeCloseTo(SEA_SWELL_FREQUENCY, 12)
   })
@@ -847,13 +852,13 @@ describe('地球地平线与云壳', () => {
     const east = new THREE.Vector3()
     const raycaster = new THREE.Raycaster()
 
-    for (const [altitude, offset, inset] of [
-      [50, 0, 90], [1_000, 0, 90], [15_000, 0, 180],
-      [188_000, 0.06, 250], [240_000, 0.2, 350], [250_000, 0.38, 380],
+    for (const [altitude, offset] of [
+      [50, 0], [1_000, 0], [15_000, 0], [188_000, 0.06], [240_000, 0.2], [250_000, 0.38],
     ] as const) {
       up.set(Math.sin(offset), Math.cos(offset), 0)
       east.set(Math.cos(offset), -Math.sin(offset), 0)
-      const viewAngle = Math.acos((radius - inset) / (radius + altitude))
+      // 背景球下沉 20 m，射线瞄准其轮廓内侧 1 m。
+      const viewAngle = Math.acos((radius - 21) / (radius + altitude))
       raycaster.ray.origin.copy(up).multiplyScalar(radius + altitude).y += world.earthCenterY
       for (let i = 0; i < 12; i++) {
         const azimuth = i * Math.PI / 6 + 0.077
@@ -864,6 +869,29 @@ describe('地球地平线与云壳', () => {
         expect(hit?.face?.normal.dot(direction), `${altitude} m，方位 ${azimuth}`).toBeGreaterThan(0)
       }
     }
+    world.dispose()
+  })
+
+  it('仅在当前视口的完整地块内启用地球遮挡，隐藏地块时立即恢复底图', () => {
+    const world = new WorldScenery({ ...rtlsConfig(), site: 'STARBASE' })
+    const { mesh, shader } = compileSurface(world, 'earth')
+    const patch = world.object.getObjectByName('land-patch')!
+    const camera = new THREE.PerspectiveCamera(50, 1, 0.4)
+    camera.position.copy(world.launchPadPosition).y += 100
+    const update = () => {
+      camera.updateMatrixWorld()
+      mesh.onBeforeRender({} as THREE.WebGLRenderer, new THREE.Scene(), camera, mesh.geometry, mesh.material, new THREE.Group())
+      return shader.uniforms.uCoreCameraNear!.value
+    }
+    expect(update()).toBe(camera.near)
+    const bounds = shader.uniforms.uOpaqueCore!.value as THREE.Vector4
+    expect(bounds.z).toBeLessThan(world.launchPadPosition.y)
+    expect(bounds.w).toBeGreaterThan(world.launchPadPosition.y)
+    patch.visible = false
+    expect(update()).toBeLessThan(0)
+    patch.visible = true
+    camera.position.x += 20_000
+    expect(update()).toBeLessThan(0)
     world.dispose()
   })
 

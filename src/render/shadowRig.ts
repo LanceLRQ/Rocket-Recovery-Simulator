@@ -98,6 +98,11 @@ export function snapToShadowTexels(
   return out.copy(focus).addScaledVector(_right, du).addScaledVector(_up, dv)
 }
 
+// 法兰、冷却环和窗板贴在已有投影的实体表面，保留其受光效果即可。
+const RECEIVE_ONLY_MESHES = new Set([
+  'land-patch', 'sea-surface', 'octaweb-flanges', 'ship-aft-flanges', 'cz10b-nozzle-cooling-rings', 'lc2-service-windows',
+])
+
 /**
  * 网格的阴影参与规则（docs/12 §3 统一约定）：
  *   - `earth`：不参与。半径 6378 km 的球既进不了 400 m 的阴影窗口，也不该接收
@@ -108,6 +113,7 @@ export function snapToShadowTexels(
  *     实心黑影是错的；但贴在地面上的半透明贴花必须接收——否则塔架阴影扫过时
  *     贴花那一块保持全亮，像一块亮斑浮在阴影里。不受光照的尾焰材质接收阴影
  *     没有任何效果，统一按"只接收"处理不必再细分。
+ *   - 贴体法兰、喷管冷却环和塔身窗板只接收阴影，轮廓阴影由底板、喷管和塔身提供。
  *   - 其余网格：投影 + 接收。
  *
  * 布景重建后要对新的 world.object 重新调用一次（新网格默认都不参与阴影）。
@@ -119,7 +125,7 @@ export function applyShadowFlags(root: THREE.Object3D): void {
     if (child.name === 'earth') {
       child.castShadow = false
       child.receiveShadow = false
-    } else if (child.name === 'land-patch' || child.name === 'sea-surface' || materials.some((m) => m.transparent)) {
+    } else if (RECEIVE_ONLY_MESHES.has(child.name) || materials.some((m) => m.transparent)) {
       child.castShadow = false
       child.receiveShadow = true
     } else {

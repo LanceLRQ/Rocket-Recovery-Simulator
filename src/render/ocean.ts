@@ -32,7 +32,7 @@ const waves = [
 ] as const
 
 /**
- * GLSL：`oceanFootprint(worldPosition)` 给出本像素覆盖的海面尺寸（米）；
+ * GLSL：footprint 是调用方在地块渐隐或孔洞剔除前求得的像素覆盖尺寸（米）；
  * `oceanWaveSlope(xz, t, footprint)` 返回海面在世界 x/z 方向的坡度 (∂h/∂x, ∂h/∂z)；
  * `oceanRoughness(footprint)` 给出含亚像素浪的粗糙度。时间 t 是仿真时间（秒）——
  * 暂停时浪也停（docs/12 §2.6）。
@@ -47,10 +47,6 @@ const vec4 OCEAN_WAVE_DIR_K_SPEED[OCEAN_WAVE_COUNT] = vec4[OCEAN_WAVE_COUNT](
 const vec2 OCEAN_WAVE_LEN_AMP[OCEAN_WAVE_COUNT] = vec2[OCEAN_WAVE_COUNT](
   ${waves.map(([, length, amp]) => `vec2(${length}, ${amp})`).join(',\n  ')}
 );
-
-float oceanFootprint(vec3 worldPosition) {
-  return max(length(dFdx(worldPosition.xz)), length(dFdy(worldPosition.xz)));
-}
 
 vec2 oceanWaveSlope(vec2 xz, float t, float footprint) {
   vec2 slope = vec2(0.0);
@@ -68,19 +64,20 @@ vec2 oceanWaveSlope(vec2 xz, float t, float footprint) {
 
 float oceanRoughness(float footprint) {
   // 淡出的波的坡度方差（幅值²/2）并入 GGX：alpha² ≈ alpha₀² + 2σ²
-  float lostVariance = 0.0;
-  float f = max(footprint, 1e-4);
-  float invF = 1.0 / f;
-  for (int i = 0; i < OCEAN_WAVE_COUNT; i++) {
+  // 最短波仍有 8 像素时没有方差损失；4.4 m 及以下的四组波完全丢失时
+  // 其幅值平方和已超过 0.3⁴。中间从短波起累加，遇到完整保留的长波即可结束。
+  if (footprint <= 1.6 / 8.0) return 0.06;
+  if (footprint >= 4.4 / 3.0) return 0.3;
+  float alpha2 = 0.0036 * 0.0036;
+  float invF = 1.0 / footprint;
+  for (int i = OCEAN_WAVE_COUNT - 1; i >= 0; --i) {
     vec2 lenAmp = OCEAN_WAVE_LEN_AMP[i];
     float pixels = lenAmp.x * invF;
-    if (pixels >= 8.0) continue;
-    float lost = pixels <= 3.0 ? 1.0 : 1.0 - smoothstep(3.0, 8.0, lenAmp.x / f);
-    lostVariance += lost * lost * lenAmp.y * lenAmp.y * 0.5;
+    if (pixels >= 8.0) break;
+    float lostSlope = (1.0 - smoothstep(3.0, 8.0, pixels)) * lenAmp.y;
+    alpha2 += lostSlope * lostSlope;
   }
-  float alpha = sqrt(0.0036 * 0.0036 + 2.0 * lostVariance);
-  // 上限 0.3：再糙远海就看不出天空反射，整片发灰
-  return min(sqrt(alpha), 0.3);
+  return min(sqrt(sqrt(alpha2)), 0.3);
 }
 `
 

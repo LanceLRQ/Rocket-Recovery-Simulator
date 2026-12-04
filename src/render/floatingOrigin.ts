@@ -17,7 +17,7 @@ export class FloatingOrigin {
       draw()
       return
     }
-    const position = camera.position.clone()
+    const { x, y, z } = camera.position
     camera.getWorldPosition(WORLD_OFFSET_UNIFORM.value)
     this.root.position.copy(WORLD_OFFSET_UNIFORM.value).negate()
     camera.position.sub(WORLD_OFFSET_UNIFORM.value)
@@ -26,7 +26,7 @@ export class FloatingOrigin {
     try {
       draw()
     } finally {
-      camera.position.copy(position)
+      camera.position.set(x, y, z)
       this.root.position.set(0, 0, 0)
       WORLD_OFFSET_UNIFORM.value.set(0, 0, 0)
       this.root.updateMatrixWorld(true)

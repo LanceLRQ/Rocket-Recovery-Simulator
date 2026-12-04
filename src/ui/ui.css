@@ -10,38 +10,49 @@
   --font-body: "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
-:where(.ui-root, .ui-root *, .ui-info-modal, .ui-info-modal *) {
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+@supports not selector(::-webkit-scrollbar) {
+  :where(.ui-root, .ui-root *, .ui-info-modal, .ui-info-modal *) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
 }
 
-@supports not (scrollbar-color: auto) {
-  :where(.ui-root, .ui-root *, .ui-info-modal, .ui-info-modal *) {
-    scrollbar-width: auto;
-  }
+.ui-root::-webkit-scrollbar,
+.ui-root *::-webkit-scrollbar,
+.ui-info-modal::-webkit-scrollbar,
+.ui-info-modal *::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
 
-  :where(.ui-root, .ui-root *, .ui-info-modal, .ui-info-modal *)::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
+.ui-root::-webkit-scrollbar-track,
+.ui-root *::-webkit-scrollbar-track,
+.ui-info-modal::-webkit-scrollbar-track,
+.ui-info-modal *::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+  border-radius: 999px;
+}
 
-  :where(.ui-root, .ui-root *, .ui-info-modal, .ui-info-modal *)::-webkit-scrollbar-track {
-    background: var(--scrollbar-track);
-    border-radius: 999px;
-  }
+.ui-root::-webkit-scrollbar-thumb,
+.ui-root *::-webkit-scrollbar-thumb,
+.ui-info-modal::-webkit-scrollbar-thumb,
+.ui-info-modal *::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 999px;
+}
 
-  :where(.ui-root, .ui-root *, .ui-info-modal, .ui-info-modal *)::-webkit-scrollbar-thumb {
-    background: var(--scrollbar-thumb);
-    border-radius: 999px;
-  }
+.ui-root::-webkit-scrollbar-thumb:hover,
+.ui-root *::-webkit-scrollbar-thumb:hover,
+.ui-info-modal::-webkit-scrollbar-thumb:hover,
+.ui-info-modal *::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
 
-  :where(.ui-root, .ui-root *, .ui-info-modal, .ui-info-modal *)::-webkit-scrollbar-thumb:hover {
-    background: var(--scrollbar-thumb-hover);
-  }
-
-  :where(.ui-root, .ui-root *, .ui-info-modal, .ui-info-modal *)::-webkit-scrollbar-corner {
-    background: var(--scrollbar-track);
-  }
+.ui-root::-webkit-scrollbar-corner,
+.ui-root *::-webkit-scrollbar-corner,
+.ui-info-modal::-webkit-scrollbar-corner,
+.ui-info-modal *::-webkit-scrollbar-corner {
+  background: var(--scrollbar-track);
 }
 
 html,

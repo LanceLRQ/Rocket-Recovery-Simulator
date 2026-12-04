@@ -236,9 +236,9 @@ export class ParticleSystem {
       this.integrate(dt)
     }
     const glow = this.material.uniforms.uGlowPosition!.value as THREE.Vector3
+    if (dt > 0 || !glow.equals(context.rocketBase)) this.upload(context.rocketBase)
     glow.copy(context.rocketBase)
     this.material.uniforms.uGlowStrength!.value = context.enginesFiring > 0 ? 0.9 * context.throttle : 0
-    this.upload(context.rocketBase)
   }
 
   // ------------------------------------------------------------

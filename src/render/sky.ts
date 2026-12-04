@@ -16,6 +16,9 @@ export interface SkyColor {
  */
 export const SUN_DIRECTION = new THREE.Vector3(1, 0.6, 0.4).normalize()
 
+/** 背景球面下沉 20 m，局部地表和海面覆盖在它上方。 */
+export const EARTH_MESH_SINK_M = 20
+
 /** Rayleigh 密度标高 (m)，海平面附近密度剖面的单指数近似。 */
 export const ATMOSPHERE_SCALE_HEIGHT_M = 8_500
 
@@ -86,7 +89,7 @@ void main() {
   vec3 viewRay = (uProjectionInverse * vec4(position.xy, 0.0, 1.0)).xyz;
   // 只取相机的旋转，保持视线方向与世界平移无关。
   vViewDir = transpose(mat3(viewMatrix)) * viewRay;
-  gl_Position = vec4(position.xy, 0.0, 1.0);
+  gl_Position = vec4(position.xy, 1.0, 1.0);
 }
 `
 
@@ -253,7 +256,8 @@ export class SkyAtmosphere {
   private readonly material = new THREE.ShaderMaterial({
     vertexShader: SKY_VERTEX_SHADER,
     fragmentShader: SKY_FRAGMENT_SHADER,
-    depthTest: false,
+    depthTest: true,
+    depthFunc: THREE.EqualDepth,
     depthWrite: false,
     toneMapped: false,
     uniforms: this.uniforms,
@@ -261,8 +265,8 @@ export class SkyAtmosphere {
 
   constructor() {
     const background = new THREE.Mesh(this.geometry, this.material)
-    // 背景先画，地球和地景随后用自己的对数深度绘制。
-    background.renderOrder = -10_000
+    // r185 先按 Group.renderOrder 排不透明队列；只在深度仍为清屏值 1 的像素积分。
+    this.object.renderOrder = 10_000
     background.frustumCulled = false
     this.object.add(background)
   }

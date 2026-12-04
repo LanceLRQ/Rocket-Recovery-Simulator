@@ -176,6 +176,19 @@ describe('applyShadowFlags', () => {
     return { root, earth, land, sea, tower, plume }
   }
 
+  it('贴体小件接收阴影，箭底喷管与服务塔主体保留投影', () => {
+    const root = new THREE.Group()
+    for (const name of ['octaweb-flanges', 'ship-aft-flanges', 'cz10b-nozzle-cooling-rings', 'lc2-service-windows', 'engine-nozzle', 'lc2-enclosed-service-core']) {
+      const mesh = new THREE.Mesh(box(), new THREE.MeshStandardMaterial())
+      mesh.name = name
+      root.add(mesh)
+    }
+    applyShadowFlags(root)
+    const meshes = root.children as THREE.Mesh[]
+    expect(meshes.filter(m => m.castShadow).map(m => m.name)).toEqual(['engine-nozzle', 'lc2-enclosed-service-core'])
+    expect(meshes.every(m => m.receiveShadow)).toBe(true)
+  })
+
   it('earth 不参与；land-patch/sea-surface/半透明只接收；其余（含嵌套）投影 + 接收', () => {
     const { root, earth, land, sea, tower, plume } = build()
     // 预置成相反状态，确认函数是"设定"而不是"只开不关"

@@ -251,16 +251,48 @@ describe('TrajectoryTrail：历史轨迹分段（避免每帧全量重建几何�
     expect(colors[5]).toBeCloseTo(landingColor.b)
   })
 
-  it('reset 后清空全部分段，重新采样从一段新的开始', () => {
+  it('预热首段可跨 reset 复用，后续分段独立释放', () => {
     const trail = new TrajectoryTrail()
+    const warm = trail.createWarmupLine().geometry
+    const releaseWarm = vi.spyOn(warm, 'dispose')
     feed(trail, HISTORY_CHUNK_POINTS + 5)
+    const [first, second] = getChunkGroup(trail).children as Line2[]
+    expect(first.geometry).toBe(warm)
+    const releaseSecond = vi.spyOn(second.geometry, 'dispose')
     trail.reset()
-
-    expect(getChunkGroup(trail).children.length).toBe(0)
-
+    expect(getChunkGroup(trail).children).toHaveLength(0)
+    expect(warm.instanceCount).toBe(0)
+    expect(releaseSecond).toHaveBeenCalledOnce()
+    expect(releaseWarm).not.toHaveBeenCalled()
     feed(trail, 3)
-    expect(getChunkGroup(trail).children.length).toBe(1)
+    expect((getChunkGroup(trail).children[0] as Line2).geometry).toBe(warm)
+    expect(warm.instanceCount).toBe(2)
+    trail.dispose()
+    expect(releaseWarm).toHaveBeenCalledOnce()
   })
+})
+
+it('预测线在预热时已有缓冲，首次写入和重跑共用属性，长序列仍可扩容', () => {
+  const trail = new TrajectoryTrail()
+  const predicted = trail.object.children.find(
+    child => child instanceof THREE.Line && child.material instanceof THREE.LineDashedMaterial,
+  ) as THREE.Line
+  const position = predicted.geometry.getAttribute('position')
+  const distance = predicted.geometry.getAttribute('lineDistance')
+  expect(predicted.visible).toBe(false)
+  expect(predicted.geometry.drawRange.count).toBe(0)
+  const points = Array.from({ length: 129 }, (_, i) => new THREE.Vector3(i, 0, 0))
+  trail.setPredictedPath(points.slice(0, 100))
+  expect(predicted.geometry.getAttribute('position')).toBe(position)
+  expect(predicted.geometry.getAttribute('lineDistance')).toBe(distance)
+  trail.reset()
+  trail.setPredictedPath(points.slice(0, 2))
+  expect(predicted.geometry.getAttribute('position')).toBe(position)
+  expect(predicted.geometry.drawRange.count).toBe(2)
+  trail.setPredictedPath(points)
+  expect(predicted.geometry.drawRange.count).toBe(129)
+  expect(predicted.geometry.getAttribute('lineDistance').getX(128)).toBe(128)
+  trail.dispose()
 })
 
 describe('TrajectoryTrail：地面投影影线', () => {

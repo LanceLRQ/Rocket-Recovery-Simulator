@@ -25,16 +25,11 @@ import { Linghangzhe } from './linghangzhe'
 import { LC2_APRON_DROP, buildWenchangCommercial } from './wenchangCommercial'
 import { OCEAN_WAVES_GLSL, oceanNormalChunk } from './ocean'
 import { applySiteNightMode } from './siteLighting'
-import { CLOUD_DENSITY_GLSL, CLOUD_UNIFORMS, cloudShadowChunk } from './clouds'
+import { CLOUD_DENSITY_GLSL, CLOUD_SHADOW_GLSL, CLOUD_UNIFORMS, cloudShadowCoordinates } from './clouds'
 import { WORLD_OFFSET_UNIFORM } from './floatingOrigin'
-import { ATMOSPHERE_SCATTER_GLSL, SKY_MAX_LUMINANCE, SKY_SPACE_COLOR, SUN_DIRECTION } from './sky'
-import { tileableFbm } from './textures'
+import { ATMOSPHERE_SCATTER_GLSL, EARTH_MESH_SINK_M, SKY_MAX_LUMINANCE, SKY_SPACE_COLOR, SUN_DIRECTION } from './sky'
+import { LAND_NOISE_PERIOD, LAND_NOISE_TEXELS_PER_CELL, landNoiseTexture, tileableFbm } from './textures'
 import { ZHUQUE3_NOZZLE_CLEARANCE } from './zhuque3'
-
-/**
- * 地球背景球与大气同心，半径下沉 20 m，让真实球面上的陆地和驳船海面色块盖住它。
- */
-const EARTH_MESH_SINK_M = 20
 
 /** 地球球体直射高光的软上限（线性 HDR 渐近值），见 buildEarth。 */
 const EARTH_SPECULAR_KNEE = 0.8
@@ -56,6 +51,8 @@ const LAND_PATCH_RADIUS = 30_000
  */
 const LAND_PATCH_RINGS = 24
 const LAND_PATCH_SEGMENTS = 96
+// 非镂空地块中央 7.5 km 内的 alpha 恒为 1（观察距离还须小于 12 km）。
+const OPAQUE_CORE_RADIUS = LAND_PATCH_RADIUS / 4
 // scene.ts 将近景地表排在地球之后、设施与箭体之前，材质仍按 Alpha 混合。
 const EARTH_RENDER_ORDER = -2_000
 const SURFACE_PATCH_RENDER_ORDER = -1_000
@@ -202,6 +199,8 @@ export class WorldScenery {
   /** 海浪时间（仿真秒），岸线海域与驳船海面共用同一个 uniform 对象。 */
   private readonly oceanTime = { value: 0 }
   private readonly earthNight = { value: 0 }
+  private readonly opaqueCores: { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>; bounds: THREE.Vector4 }[] = []
+  private readonly landNoise = { value: landNoiseTexture() }
   private readonly surfaceAtmosphere: Record<string, THREE.IUniform>
 
   /** 星舰基地的可动机构（滑车、夹臂、加注臂），卡纳维拉尔角布景为 null */
@@ -230,6 +229,7 @@ export class WorldScenery {
       ? { padShape: target.padShape ?? 'circle', padHalfSize: target.padHalfSize ?? RECOVERY_GEOMETRY.padRadiusM }
       : null
     this.surfaceAtmosphere = {
+      uLandNoise: this.landNoise,
       uEarthNight: this.earthNight,
       uEarthCenterY: { value: this.earthCenterY },
       uEarthSunDirection: { value: SUN_DIRECTION },
@@ -317,13 +317,31 @@ export class WorldScenery {
     this.disposables.push({ geometry, material, textures })
   }
 
+  /** 取相交三角形的高度界。内圈边界再向外多取一圈，涵盖经向边和对角线。 */
+  private registerOpaqueCore(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>, center: THREE.Vector3): void {
+    const positions = mesh.geometry.getAttribute('position')
+    let bottom = Infinity
+    let top = -Infinity
+    const limit = OPAQUE_CORE_RADIUS + 2 * LAND_PATCH_RADIUS / LAND_PATCH_RINGS
+    for (let i = 0; i < positions.count; i++) {
+      if (Math.hypot(positions.getX(i) - center.x, positions.getZ(i) - center.z) > limit) continue
+      const y = positions.getY(i) + mesh.position.y
+      bottom = Math.min(bottom, y)
+      top = Math.max(top, y)
+    }
+    this.opaqueCores.push({ mesh, bounds: new THREE.Vector4(center.x, center.z, bottom - 1, top + 1) })
+  }
+
   private buildEarth(site: GeodeticSite): void {
     const geometry = buildEarthGeometry()
     const { colorMap, waterMap } = buildEarthSurfaceTextures()
     const enuToEcef = enuToEcefMatrix(site)
-    const earthTextures: THREE.Texture[] = [colorMap, waterMap]
+    const earthTextures: THREE.Texture[] = [colorMap, waterMap, this.landNoise.value]
     const earthWaterMap = { value: waterMap as THREE.Texture }
     const earthSatellite = { value: 0 }
+    // xy = 内圈圆心的 xz，zw = 网格在内圈的最低/最高 y。
+    const core = { value: new THREE.Vector4() }
+    const cameraNear = { value: -1 }
     const material = new THREE.MeshStandardMaterial({
       map: colorMap,
       fog: false, // 地球使用球面空气透视，场景雾按近景设施的尺度整定。
@@ -340,11 +358,17 @@ export class WorldScenery {
       shader.uniforms.uEnuToEcef = { value: enuToEcef }
       shader.uniforms.uEarthWaterMap = earthWaterMap
       shader.uniforms.uEarthSatellite = earthSatellite
+      shader.uniforms.uOpaqueCore = core
+      shader.uniforms.uCoreCameraNear = cameraNear
       shader.fragmentShader = shader.fragmentShader
+        .replace('#include <lights_fragment_begin>', SURFACE_LIGHTS_BEGIN)
+        .replace('#include <lights_physical_fragment>', SURFACE_PHYSICAL)
         .replace('#include <common>', `#include <common>
           uniform mat3 uEnuToEcef;
           uniform sampler2D uEarthWaterMap;
           uniform float uEarthSatellite;
+          uniform vec4 uOpaqueCore;
+          uniform float uCoreCameraNear;
           uniform mat4 projectionMatrix;
           ${SURFACE_ATMOSPHERE_GLSL}
           ${LAND_PATCH_NOISE_GLSL}
@@ -388,7 +412,21 @@ export class WorldScenery {
           earthUvDx.x -= round(earthUvDx.x);
           earthUvDy.x -= round(earthUvDy.x);
           float surfaceFootprintKm = max(length(dFdx(surfacePoint)), length(dFdy(surfacePoint)));
+          vec3 surfaceWorldPosition = surfacePoint * 1000.0 + vec3(0.0, uEarthCenterY, 0.0);
+          ${cloudShadowCoordinates('surfaceWorldPosition')}
+          vec3 baseSurfaceNormal = mat3(viewMatrix) * surfaceNormal;
+          vec3 surfaceNormalDxy = max(abs(dFdx(baseSurfaceNormal)), abs(dFdy(baseSurfaceNormal)));
           if (!hitSurface) discard;
+          if (uCoreCameraNear > 0.0 && towardCamera.y > 0.0) {
+            vec3 cameraWorld = cameraPosition + uWorldOffset;
+            float atNearY = cameraWorld.y - towardCamera.y * uCoreCameraNear / viewRay.z;
+            float t = (cameraWorld.y - uOpaqueCore.z) / towardCamera.y;
+            vec2 endXZ = cameraWorld.xz - uOpaqueCore.xy - towardCamera.xz * t;
+            // 两端都在凸圆盘内。近裁剪面高于整个网格，终点低于整个网格，
+            // 且终点仍在地球前、羽化距离内：中途必有一个全不透明的正面交点。
+            if (atNearY > uOpaqueCore.w && t < min(11900.0, distanceKm * 1000.0 - 1.0)
+                && dot(endXZ, endXZ) < ${OPAQUE_CORE_RADIUS ** 2}.0) discard;
+          }
         `)
         .replace('#include <map_fragment>', `
           diffuseColor *= textureGrad(map, earthUv, earthUvDx, earthUvDy);
@@ -396,16 +434,15 @@ export class WorldScenery {
           float detailWeight = (1.0 - smoothstep(0.05, 0.45, waterMask)) * (1.0 - smoothstep(70.0, 120.0, distanceKm));
           if (uEarthSatellite > 0.0 && detailWeight > 0.0) {
             vec2 detailUv = mat2(0.8, 0.6, -0.6, 0.8) * surfacePoint.xz;
-            float fine = (landValueNoise(detailUv / 0.65) - 0.5) * (1.0 - smoothstep(0.08, 0.33, surfaceFootprintKm));
-            float mid = (landValueNoise(detailUv / 1.8 + 17.0) - 0.5) * (1.0 - smoothstep(0.23, 0.9, surfaceFootprintKm));
+            float fine = (landValueNoise(detailUv / 0.65, surfaceFootprintKm / 0.65) - 0.5) * (1.0 - smoothstep(0.08, 0.33, surfaceFootprintKm));
+            float mid = (landValueNoise(detailUv / 1.8 + 17.0, surfaceFootprintKm / 1.8) - 0.5) * (1.0 - smoothstep(0.23, 0.9, surfaceFootprintKm));
             diffuseColor.rgb *= 1.0 + detailWeight * (fine * 0.10 + mid * 0.07);
           }
-          vec3 surfaceWorldPosition = surfacePoint * 1000.0 + vec3(0.0, uEarthCenterY, 0.0);
-          ${cloudShadowChunk('surfaceWorldPosition')}
+          ${CLOUD_SHADOW_GLSL}
         `)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.88, 0.32, waterMask);')
         .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
-          normal = mat3(viewMatrix) * surfaceNormal;
+          normal = baseSurfaceNormal;
           nonPerturbedNormal = normal;
         `)
         .replace(
@@ -419,6 +456,20 @@ export class WorldScenery {
     }
     const mesh = new THREE.Mesh(geometry, material)
     mesh.name = 'earth'
+    mesh.onBeforeRender = (_renderer, _scene, camera) => {
+      cameraNear.value = -1
+      if (!(camera instanceof THREE.PerspectiveCamera)) return
+      const x = camera.matrixWorld.elements[12] + WORLD_OFFSET_UNIFORM.value.x
+      const z = camera.matrixWorld.elements[14] + WORLD_OFFSET_UNIFORM.value.z
+      for (const { mesh: patch, bounds } of this.opaqueCores) {
+        if (!patch.visible || !patch.layers.test(camera.layers) || !patch.material.visible || patch.material.opacity < 1 || patch.material.wireframe) continue
+        if ((x - bounds.x) ** 2 + (z - bounds.y) ** 2 < OPAQUE_CORE_RADIUS ** 2) {
+          core.value.copy(bounds)
+          cameraNear.value = camera.near
+          break
+        }
+      }
+    }
     mesh.renderOrder = EARTH_RENDER_ORDER
     mesh.frustumCulled = false
     mesh.position.y = this.earthCenterY + EARTH.equatorialRadius
@@ -499,6 +550,7 @@ export class WorldScenery {
     mesh.renderOrder = SURFACE_PATCH_RENDER_ORDER
     mesh.receiveShadow = true
     this.object.add(mesh)
+    this.registerOpaqueCore(mesh, center)
     this.track(geometry, material, [coastMask])
   }
 
@@ -647,6 +699,7 @@ export class WorldScenery {
     mesh.renderOrder = SURFACE_PATCH_RENDER_ORDER
     mesh.receiveShadow = true
     mesh.position.y = -freeboard
+    this.registerOpaqueCore(mesh, mesh.position)
     this.object.add(mesh)
     this.track(geometry, material)
   }
@@ -899,33 +952,36 @@ function buildLandPatchGeometry(patch: LandPatchSurface): THREE.BufferGeometry {
 }
 
 /**
- * 用 SphereGeometry 的闭合拓扑，在 ENU 上方加密纬线。掠射时每一段弦都要贴近
- * 解析球面，尤其是低空相机正对的极点附近。顶点直接写成相对海平面的坐标，避免
- * 在 GPU 上让 6378 km 量级的平移与顶点坐标相消，再计算近地深度。
+ * 网格覆盖解析球的投影，片元负责实际交点、地表纹理和深度。每条纬带沿法线
+ * 外扩到包住球面，因此可减少面数而不在地平线露缝。近极点加密以限制贴地时的过绘。
  */
 function buildEarthGeometry(): THREE.SphereGeometry {
   const radius = EARTH.equatorialRadius - EARTH_MESH_SINK_M
-  const widthSegments = 256
-  const heightSegments = 192
+  const widthSegments = 96
+  const heightSegments = 64
   const geometry = new THREE.SphereGeometry(radius, widthSegments, heightSegments)
   const position = geometry.getAttribute('position')
-  const normal = geometry.getAttribute('normal')
-  const uv = geometry.getAttribute('uv')
+  const latitudes = Array.from({ length: heightSegments + 1 }, (_, i) => {
+    const angle = Math.PI * i / heightSegments
+    return angle - 0.9 * Math.sin(angle)
+  })
+  const halfLongitudeTangent = Math.tan(Math.PI / widthSegments)
+  const bandScales = latitudes.slice(1).map((theta, i) => {
+    const prev = latitudes[i]!
+    const mid = 0.5 * (theta + prev)
+    // 一块经纬四边形的平面到单位球心的距离是下面这个比例的倒数。
+    return Math.hypot(1, Math.sin(mid) * halfLongitudeTangent) / Math.cos(0.5 * (theta - prev))
+  })
 
   for (let row = 0; row <= heightSegments; row++) {
-    const angle = Math.PI * row / heightSegments
-    const theta = angle - 0.65 * Math.sin(angle)
+    const theta = latitudes[row]!
+    const scale = Math.max(bandScales[row - 1] ?? 1, bandScales[row] ?? 1)
     const radial = row === 0 || row === heightSegments ? 0 : Math.sin(theta)
-    const up = Math.cos(theta)
-    const y = -EARTH_MESH_SINK_M - 2 * radius * Math.sin(theta / 2) ** 2
+    const y = -EARTH_MESH_SINK_M + radius * ((scale - 1) - 2 * scale * Math.sin(theta / 2) ** 2)
     for (let col = 0; col <= widthSegments; col++) {
       const phi = 2 * Math.PI * (col % widthSegments) / widthSegments
-      const x = -Math.cos(phi) * radial
-      const z = Math.sin(phi) * radial
-      const i = row * (widthSegments + 1) + col
-      position.setXYZ(i, radius * x, y, radius * z)
-      normal.setXYZ(i, x, up, z)
-      uv.setY(i, 1 - theta / Math.PI)
+      position.setXYZ(row * (widthSegments + 1) + col,
+        -radius * scale * Math.cos(phi) * radial, y, radius * scale * Math.sin(phi) * radial)
     }
   }
   return geometry
@@ -1023,6 +1079,15 @@ export function buildEarthSurfaceTextures(): { colorMap: THREE.DataTexture; wate
   return { colorMap, waterMap }
 }
 
+// r185 用几何法线的像素导数修正 GGX 粗糙度。地表的导数在遮挡、孔洞和渐隐剔除前计算。
+const SURFACE_PHYSICAL = THREE.ShaderChunk.lights_physical_fragment
+  .replace('max( abs( dFdx( nonPerturbedNormal ) ), abs( dFdy( nonPerturbedNormal ) ) )', 'surfaceNormalDxy')
+
+// 所有场站聚光灯白天强度为零。r185 仍会逐盏执行 RE_Direct；夜间沿用完整的 PBR。
+const SURFACE_LIGHTS_BEGIN = THREE.ShaderChunk.lights_fragment_begin
+  .replace('SpotLight spotLight;', 'if (uEarthNight > 0.0) {\n SpotLight spotLight;')
+  .replace(/#endif\s*#if \( NUM_DIR_LIGHTS/, '}\n#endif\n#if ( NUM_DIR_LIGHTS')
+
 /** 球面近地光程及掠射散射，地球与近景面片使用同一套昼夜光照。 */
 const SURFACE_ATMOSPHERE_GLSL = /* glsl */ `
 uniform float uEarthNight;
@@ -1065,6 +1130,16 @@ vec3 surfaceAerialPerspective(vec3 color, vec3 eye, vec3 surfaceNormal, vec3 tow
 
 function injectSurfacePatch(shader: { fragmentShader: string }, worldPosition: string): void {
   shader.fragmentShader = shader.fragmentShader
+    .replace('#include <lights_fragment_begin>', SURFACE_LIGHTS_BEGIN)
+    .replace('#include <lights_physical_fragment>', SURFACE_PHYSICAL)
+    .replace('#include <logdepthbuf_fragment>', `#include <logdepthbuf_fragment>
+      vec3 baseSurfaceNormal = normalize(vNormal);
+      vec3 surfaceNormalDxy = max(abs(dFdx(baseSurfaceNormal)), abs(dFdy(baseSurfaceNormal)));
+      vec2 patchDx = dFdx(${worldPosition}.xz);
+      vec2 patchDy = dFdy(${worldPosition}.xz);
+      float waveFootprint = max(length(patchDx), length(patchDy));
+      ${cloudShadowCoordinates(worldPosition)}
+    `)
     .replace('#include <common>', `#include <common>
       uniform vec2 uPatchCenter;
       uniform float uPatchRadius;
@@ -1090,39 +1165,15 @@ function injectSurfacePatch(shader: { fragmentShader: string }, worldPosition: s
     `)
 }
 
-/**
- * 噪声函数：sin 哈希 + 双线性值噪声，按世界坐标逐像素采样（GLSL 不能 import
- * TS，这是 onBeforeCompile 这条路子的固有限制，见 sky.ts 头部注释同类说明）。
- * landFbm 固定 3 个倍频，不用可变长度循环——避免不同 GLSL/WebGL 版本对变量
- * 边界循环的兼容性差异，装饰性噪声不需要更多倍频。
- */
+// 噪声的世界尺度由调用方提供。传入分支前求出的像素足迹，岸线两侧也能稳定选 mip。
 const LAND_PATCH_NOISE_GLSL = /* glsl */ `
-float landHash(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+uniform sampler2D uLandNoise;
+vec2 landNoise(vec2 p, float footprint) {
+  float lod = log2(max(1.0, footprint * ${LAND_NOISE_TEXELS_PER_CELL.toFixed(1)}));
+  return textureLod(uLandNoise, p / ${LAND_NOISE_PERIOD.toFixed(1)}, lod).rg;
 }
-float landValueNoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float n00 = landHash(i);
-  float n10 = landHash(i + vec2(1.0, 0.0));
-  float n01 = landHash(i + vec2(0.0, 1.0));
-  float n11 = landHash(i + vec2(1.0, 1.0));
-  return mix(mix(n00, n10, u.x), mix(n01, n11, u.x), u.y);
-}
-float landFbm(vec2 p) {
-  float sum = 0.0;
-  float amplitude = 0.5;
-  float frequency = 1.0;
-  float normalizer = 0.0;
-  for (int i = 0; i < 3; i++) {
-    sum += landValueNoise(p * frequency) * amplitude;
-    normalizer += amplitude;
-    amplitude *= 0.5;
-    frequency *= 2.0;
-  }
-  return sum / normalizer;
-}
+float landFbm(vec2 p, float footprint) { return landNoise(p, footprint).r; }
+float landValueNoise(vec2 p, float footprint) { return landNoise(p, footprint).g; }
 `
 
 const GOBI_PATCH_COLOR_GLSL = /* glsl */ `
@@ -1135,8 +1186,8 @@ uniform float uApronHalfSize;
 vec3 gobiSurfaceColor(vec2 local, float footprint) {
   // 公里级的沙丘色差、几十米砾带与地面机位可见的风蚀沟纹。
   vec2 wind = mat2(0.86, -0.51, 0.51, 0.86) * local;
-  float dunes = landFbm(wind * vec2(0.00068, 0.00023) + 3.7 * uGobiSeed);
-  float beds = landValueNoise(wind * vec2(0.053, 0.012) + uGobiSeed);
+  float dunes = landFbm(wind * vec2(0.00068, 0.00023) + 3.7 * uGobiSeed, footprint * 0.00068);
+  float beds = landValueNoise(wind * vec2(0.053, 0.012) + uGobiSeed, footprint * 0.053);
   float bedWeight = 1.0 - smoothstep(7.0, 36.0, footprint);
   float sand = smoothstep(0.26, 0.76, 0.73 * dunes + 0.27 * mix(0.5, beds, bedWeight));
   vec3 color = mix(uGobiGravel, uGobiSand, sand);
@@ -1144,10 +1195,10 @@ vec3 gobiSurfaceColor(vec2 local, float footprint) {
   // 按片元覆盖范围淡出高频，俯视拉远时砾石不会跳变成摩尔纹。
   float ripplesKeep = 1.0 - smoothstep(0.14, 0.55, footprint);
   float gravelKeep = 1.0 - smoothstep(0.027, 0.16, footprint);
-  float phase = wind.x * 5.5 + 6.0 * landValueNoise(wind * vec2(0.18, 0.037));
+  float phase = wind.x * 5.5 + 6.0 * landValueNoise(wind * vec2(0.18, 0.037), footprint * 0.18);
   float ripples = sin(phase) * ripplesKeep;
-  float coarse = landValueNoise(local * 2.4);
-  float grain = landValueNoise(local * 10.0 + vec2(17.0, 4.0));
+  float coarse = landValueNoise(local * 2.4, footprint * 2.4);
+  float grain = landValueNoise(local * 10.0 + vec2(17.0, 4.0), footprint * 10.0);
   float stones = smoothstep(0.57, 0.83, coarse);
   return color * (1.0 + 0.10 * ripples + gravelKeep * (0.32 * (grain - 0.5) - 0.34 * stones));
 }
@@ -1180,7 +1231,7 @@ function injectGobiPatchShaderCode(shader: { vertexShader: string; fragmentShade
       vec2 fromTarget = abs(vGobiWorldPosition.xz);
       if (max(fromTarget.x, fromTarget.y) < uApronHalfSize) discard;
       diffuseColor.rgb = gobiSurfaceColor(vGobiLocal, gobiFootprint);
-      ${cloudShadowChunk('vGobiWorldPosition')}
+      ${CLOUD_SHADOW_GLSL}
     `)
     .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
       vec3 gobiSpecular = clamp(reflectedLight.directSpecular, 0.0, 16.0);
@@ -1233,16 +1284,15 @@ float landContrast(float noise) {
   return smoothstep(0.285, 0.715, noise);
 }
 
-vec3 landPatchSurfaceColor(vec2 worldXZ) {
+vec3 landPatchSurfaceColor(vec2 worldXZ, vec2 dx, vec2 dy, float footprint) {
   vec2 offset = worldXZ - uPatchCenter;
-  float footprint = max(length(dFdx(worldXZ)), length(dFdy(worldXZ)));
 
   // 岸线：coastline.ts 烘焙的有符号距离（陆地正、水域负），再叠一档几百米波长的
   // 噪声把多边形直边揉弯。
-  vec4 mask = texture2D(uCoastMask, 0.5 + offset / (2.0 * uPatchRadius));
+  vec4 mask = textureGrad(uCoastMask, 0.5 + offset / (2.0 * uPatchRadius), dx / (2.0 * uPatchRadius), dy / (2.0 * uPatchRadius));
   float coastDistM = (mask.r * 255.0 - 128.0) / 127.0 * uCoastMaskRange;
   if (coastDistM < uCoastWiggleM + 120.0) {
-    coastDistM += (landFbm(worldXZ * uCoastWiggleFrequency) - 0.5) * 2.0 * uCoastWiggleM;
+    coastDistM += (landFbm(worldXZ * uCoastWiggleFrequency, footprint * uCoastWiggleFrequency) - 0.5) * 2.0 * uCoastWiggleM;
   }
   // 水陆交界 30 m 内软过渡，避免一条锯齿硬边
   landPatchLandness = smoothstep(-15.0, 15.0, coastDistM);
@@ -1257,12 +1307,12 @@ vec3 landPatchSurfaceColor(vec2 worldXZ) {
       : mix(uShallowSeaColor, uOceanDeepColor, depthT);
   }
   if (landPatchLandness > 0.0) {
-    float fineN = mix(0.5, landFbm(worldXZ * uFineFrequency), 1.0 - smoothstep(0.12, 0.5, footprint * uFineFrequency));
-    float midN = mix(0.5, landFbm(worldXZ * uMidFrequency), 1.0 - smoothstep(0.12, 0.5, footprint * uMidFrequency));
-    float coarseN = landFbm(worldXZ * uCoarseFrequency);
+    float fineN = mix(0.5, landFbm(worldXZ * uFineFrequency, footprint * uFineFrequency), 1.0 - smoothstep(0.12, 0.5, footprint * uFineFrequency));
+    float midN = mix(0.5, landFbm(worldXZ * uMidFrequency, footprint * uMidFrequency), 1.0 - smoothstep(0.12, 0.5, footprint * uMidFrequency));
+    float coarseN = landFbm(worldXZ * uCoarseFrequency, footprint * uCoarseFrequency);
     float inlandNoise = midN * 0.7 + fineN * 0.3;
     vec3 land = mix(uVegetationColor, uWetlandColor, landContrast(inlandNoise));
-    float sandPatch = landContrast(landFbm(worldXZ * uCoarseFrequency + 17.0));
+    float sandPatch = landContrast(landFbm(worldXZ * uCoarseFrequency + 17.0, footprint * uCoarseFrequency));
     float beach = 1.0 - smoothstep(25.0, 110.0, coastDistM);
     land = mix(land, uSandColor, max(beach * 0.85, sandPatch * 0.4));
     color = mix(color, land, landPatchLandness);
@@ -1300,13 +1350,12 @@ export function injectLandPatchShaderCode(shader: { vertexShader: string; fragme
     )
     .replace(
       '#include <color_fragment>',
-      `#include <color_fragment>\ndiffuseColor.rgb = landPatchSurfaceColor(vLandWorldPosition.xz);\n${cloudShadowChunk('vLandWorldPosition')}`,
+      `#include <color_fragment>\ndiffuseColor.rgb = landPatchSurfaceColor(vLandWorldPosition.xz, patchDx, patchDy, waveFootprint);\n${CLOUD_SHADOW_GLSL}`,
     )
     // 水面低粗糙度（随距离抬高，见 ocean.ts）：吃环境贴图得到天空反射与菲涅尔，陆地保持哑光
     .replace(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
-       float waveFootprint = oceanFootprint(vLandWorldPosition);
        if (landPatchLandness < 1.0) {
          roughnessFactor = mix(oceanRoughness(waveFootprint), roughnessFactor, landPatchLandness);
        }`,
@@ -1331,9 +1380,7 @@ export function injectLandPatchShaderCode(shader: { vertexShader: string; fragme
 
 /**
  * 海面主色函数：两个独立尺度的噪声（细碎涟漪 + 大尺度涌浪）叠加出明暗变化，
- * 不是纯色平面。噪声函数复用 `LAND_PATCH_NOISE_GLSL`（landHash/landValueNoise/
- * landFbm 与陆地色块共用同一份手写 GLSL 噪声实现，见该常量注释——GLSL 不能
- * import TS，两处各自的 onBeforeCompile 独立注入，互不干扰）。
+ * 与陆地共用一张预滤波噪声贴图。
  *
  * 涌浪尺度（~300 m）决定深浅色的大块分布，涟漪尺度（~25 m）叠加在明暗上做
  * 细节——同陆地色块 landContrast 的教训：直接拿原始 fbm（分布挤在中值附近）
@@ -1351,27 +1398,27 @@ uniform float uOceanTime;
 /** 本像素的白沫覆盖率 [0,1]：船体四周的一圈白浪 + 浪尖零星碎浪。粗糙度注入也读它。 */
 float seaFoam = 0.0;
 
-vec3 seaPatchSurfaceColor(vec2 worldXZ) {
+vec3 seaPatchSurfaceColor(vec2 worldXZ, float footprint) {
   // 值噪声的格子沿坐标轴排列，从几公里高空俯视会拼出一块块直角迷宫纹（实机截图）：
   // 采样域转一个角度并不做对比度拉伸，只留柔和的深浅起伏
   vec2 colorXZ = mat2(0.8, 0.6, -0.6, 0.8) * worldXZ;
-  float swell = landFbm(colorXZ * uSeaSwellFrequency);
+  float swell = landFbm(colorXZ * uSeaSwellFrequency, footprint * uSeaSwellFrequency);
   vec3 color = mix(uSeaDeepColor, uSeaShallowColor, 0.38 + swell * 0.24);
 
   // 涟漪只调明暗（±12%），不改变色相——真实水面近距离看是同一片水在闪，
   // 不是深浅两种颜色的马赛克。像素覆盖超过几米就淡出：远处的细节交给海浪法线
-  float ripple = landContrast(landFbm(colorXZ * uSeaRippleFrequency));
-  float rippleKeep = 1.0 - smoothstep(1.0, 3.0, oceanFootprint(vSeaWorldPosition));
+  float ripple = landContrast(landFbm(colorXZ * uSeaRippleFrequency, footprint * uSeaRippleFrequency));
+  float rippleKeep = 1.0 - smoothstep(1.0, 3.0, footprint);
   color *= 1.0 + (ripple - 0.5) * 0.24 * rippleKeep;
 
   // 船体四周白浪：贴着船壳 1~7 m 内，被噪声撕成断续的一圈、向外淡出（整圈实心时
   // 像船浮在冰上，实机截图）
   vec2 outside = max(abs(worldXZ) - uShipFoamHalfExtent, vec2(0.0));
   float hullDistance = length(outside);
-  float churn = landFbm(worldXZ * 0.22 + vec2(uOceanTime * 0.35, -uOceanTime * 0.2));
+  float churn = landFbm(worldXZ * 0.22 + vec2(uOceanTime * 0.35, -uOceanTime * 0.2), footprint * 0.22);
   float wake = (1.0 - smoothstep(1.0, 7.0, hullDistance)) * smoothstep(0.45, 0.7, churn) * 0.8;
   // 浪尖碎浪：低频涌浪噪声的高位 × 高频噪声，只留零星小块
-  float crest = smoothstep(0.74, 0.84, landFbm(worldXZ * 0.02 + uOceanTime * 0.01)) * smoothstep(0.66, 0.86, landFbm(worldXZ * 0.35));
+  float crest = smoothstep(0.74, 0.84, landFbm(worldXZ * 0.02 + uOceanTime * 0.01, footprint * 0.02)) * smoothstep(0.66, 0.86, landFbm(worldXZ * 0.35, footprint * 0.35));
   if (uShipPropWash.x > 0.0) {
     vec2 washOffset = abs(worldXZ) - uShipPropWash;
     float washRadius = length(washOffset * vec2(1.0, 0.58));
@@ -1410,13 +1457,12 @@ export function injectSeaPatchShaderCode(shader: { vertexShader: string; fragmen
     )
     .replace(
       '#include <color_fragment>',
-      `#include <color_fragment>\ndiffuseColor.rgb = seaPatchSurfaceColor(vSeaWorldPosition.xz);\n${cloudShadowChunk('vSeaWorldPosition')}`,
+      `#include <color_fragment>\ndiffuseColor.rgb = seaPatchSurfaceColor(vSeaWorldPosition.xz, waveFootprint);\n${CLOUD_SHADOW_GLSL}`,
     )
     // 白沫是哑光的，其余水面按距离给粗糙度（ocean.ts）
     .replace(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
-       float waveFootprint = oceanFootprint(vSeaWorldPosition);
        roughnessFactor = mix(oceanRoughness(waveFootprint), 0.9, seaFoam);`,
     )
     .replace(

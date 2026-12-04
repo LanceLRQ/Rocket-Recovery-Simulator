@@ -372,7 +372,7 @@ function frame(nowMs: number): void {
 
   const { state, derived, actuator, mechanism }: DemoSample = scenario.demo.sample(missionTime)
   renderer.setCatchMechanism(mechanism)
-  renderer.update(state, derived, actuator)
+  renderer.update(state, derived, actuator, undefined, null, wallDt)
 
   speedLabel.textContent = `播放倍速 ${playbackSpeed.toFixed(2)}x`
   statusLine.textContent =

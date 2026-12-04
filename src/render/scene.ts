@@ -194,6 +194,7 @@ export function createSceneContext(container: HTMLElement): SceneContext {
     // 画布本身不开 MSAA：场景画进 postprocessing.ts 的 MSAA 渲染目标，画布只
     // 接收最后一张全屏三角形，默认帧缓冲再开多重采样纯属浪费显存带宽。
     antialias: false,
+    depth: false, // 画布只写输出三角形；场景深度由离屏 MSAA 目标持有。
     logarithmicDepthBuffer: true,
     powerPreference: 'high-performance',
   })

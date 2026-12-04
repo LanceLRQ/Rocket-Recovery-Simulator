@@ -69,7 +69,8 @@ void main() {
   vec3 p = vec3(position.x * uExitRadius * shape, -s * uLength, position.z * uExitRadius * shape);
 
   vS = s;
-  vAngle = atan(position.z, position.x) / 6.2831853 + 0.5;
+  // CylinderGeometry 的周向 UV 从 +Z 向 +X 增长，重复采样自动跨过接缝。
+  vAngle = 0.75 - uv.x;
   vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
   vec3 viewNormal = normalMatrix * vec3(position.x, 0.0, position.z);
   vViewNormal = viewNormal / max(length(viewNormal), 1e-5);
@@ -83,7 +84,6 @@ const PLUME_FRAGMENT_SHADER = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
 uniform float uIntensity;
-uniform float uExpansion;
 uniform float uDiamondCount;
 uniform float uDiamondStrength;
 uniform float uTime;
@@ -104,7 +104,6 @@ void main() {
 
   // 湍流：噪声沿轴向尾端流动（仿真时间驱动，暂停即冻结）
   float turbulence = texture2D(uNoise, vec2(vAngle * 2.0, vS * 2.5 - uTime * 3.0)).g;
-  float flicker = texture2D(uNoise, vec2(uTime * 0.7, 0.37)).b;
 
   float tail = 1.0 - smoothstep(0.45, 1.0, vS);
   float core = exp(-vS * 8.0);
@@ -118,7 +117,7 @@ void main() {
              + uCoreColor * (core * 2.5 + diamonds * 2.0);
   // 真空大泡又宽又薄：单位面积亮度按膨胀程度降下来——但不能降太多，高空再入燃烧
   // 的尾焰在实拍里是一团清晰可见的大火球（降到 0.35 时实机只剩一缕淡烟）
-  color *= body * uIntensity * (0.85 + 0.3 * flicker) * mix(1.0, 0.65, uExpansion);
+  color *= body * uIntensity;
   gl_FragColor = vec4(color, 1.0);
 }
 `
@@ -171,17 +170,34 @@ export class PlumeSystem {
   private readonly noise: THREE.DataTexture
   private readonly plumeMeshes: THREE.Mesh[]
   private readonly plumeMaterials: THREE.ShaderMaterial[]
+  private readonly flickerRow: Float32Array
+  private firingCount = -1
+  private firingIndices: readonly number[] = []
   private readonly engineLight: THREE.PointLight
   private readonly vehicle: PlumeSource
 
   constructor(vehicle: PlumeSource) {
     this.vehicle = vehicle
-    this.geometry = new THREE.CylinderGeometry(1, 1, 1, 28, 48, true)
+    this.geometry = new THREE.CylinderGeometry(1, 1, 1, 20, 24, true)
     this.geometry.translate(0, -0.5, 0)
     this.noise = tileableNoiseTexture({ size: 256, seed: 211 })
 
+    // 原片元采样的纵坐标固定在 0.37。预插值蓝通道的两行，每台发动机每帧只需一次横向线性插值。
+    const { width, height } = this.noise.image
+    const data = this.noise.image.data!
+    const row = 0.37 * height - 0.5
+    const y = Math.floor(row)
+    this.flickerRow = new Float32Array(width)
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4 + 2
+      this.flickerRow[x] = lerp(data[i]!, data[i + 4 * width]!, row - y) / 255
+    }
+
     const exhaustMounts = vehicle.getEngineExhaustMounts()
     const { exitRadii, minLength, propellant, palette } = vehicle.plumeProfile
+    // 顶点着色器拉伸几何。用最大真空焰长和半径包住所有挂点的局部尾焰，供视锥裁剪。
+    const halfLength = vehicle.plumeProfile.maxLength * LENGTH_VACUUM_BOOST / 2
+    this.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, -halfLength, 0), Math.hypot(halfLength, 8 * Math.max(...exitRadii)))
     const colors = PLUME_COLORS[palette ?? propellant]
     this.plumeMeshes = []
     this.plumeMaterials = []
@@ -208,9 +224,6 @@ export class PlumeSystem {
       })
       const mesh = new THREE.Mesh(this.geometry, material)
       mesh.name = 'engine-plume'
-      // 外形在顶点着色器里拉伸，几何包围盒只有单位大小：不关视锥裁剪的话，喷口
-      // 一出画面整根尾焰就消失
-      mesh.frustumCulled = false
       mesh.visible = false
       mount.add(mesh)
       this.plumeMeshes.push(mesh)
@@ -234,27 +247,34 @@ export class PlumeSystem {
     const profile = this.vehicle.plumeProfile
     const colors = PLUME_COLORS[profile.palette ?? profile.propellant]
     const length = lerp(profile.minLength, profile.maxLength, throttle) * lerp(LENGTH_VACUUM_BOOST, 1, densityRatio)
-    const firingIndices = profile.firingIndices(actuator.enginesFiring)
-    const firing = new Set(firingIndices)
-    const intensity = (0.6 + 0.6 * throttle) * profile.perEngineIntensity(actuator.enginesFiring)
+    if (actuator.enginesFiring !== this.firingCount) {
+      for (const i of this.firingIndices) this.plumeMeshes[i]!.visible = false
+      this.firingCount = actuator.enginesFiring
+      this.firingIndices = profile.firingIndices(actuator.enginesFiring)
+    }
+    const intensity = (0.6 + 0.6 * throttle) * profile.perEngineIntensity(actuator.enginesFiring) * lerp(1, 0.65, expansion)
 
-    for (let i = 0; i < this.plumeMeshes.length; i++) {
+    for (const i of this.firingIndices) {
       const mesh = this.plumeMeshes[i]!
-      const active = firing.has(i) && throttle > 0
-      mesh.visible = active
-      if (!active) continue
+      mesh.visible = throttle > 0
+      if (!mesh.visible) continue
       const u = this.plumeMaterials[i]!.uniforms as PlumeUniforms
       u.uLength.value = length
       u.uExpansion.value = expansion
       u.uDiamondStrength.value = densityRatio
-      u.uIntensity.value = intensity
-      u.uTime.value = time + i * 0.37 // 各台相位错开，免得多台同步闪烁
+      const phase = time + i * 0.37 // 各台相位错开，免得多台同步闪烁
+      u.uTime.value = phase
+      const x = phase * 0.7 * this.flickerRow.length - 0.5
+      const left = Math.floor(x)
+      const mask = this.flickerRow.length - 1 // 噪声宽度为 256，按纹理的 RepeatWrapping 取样
+      const flicker = lerp(this.flickerRow[left & mask]!, this.flickerRow[(left + 1) & mask]!, x - left)
+      u.uIntensity.value = intensity * (0.85 + 0.3 * flicker)
       u.uCoreColor.value.lerpColors(colors.vacuumCore, colors.seaCore, densityRatio)
       u.uBodyColor.value.lerpColors(colors.vacuumBody, colors.seaBody, densityRatio)
     }
 
     this.engineLight.intensity =
-      firingIndices.length > 0 ? ENGINE_LIGHT_INTENSITY * throttle * Math.sqrt(firingIndices.length) : 0
+      ENGINE_LIGHT_INTENSITY * throttle * Math.sqrt(this.firingIndices.length)
   }
 
   dispose(): void {

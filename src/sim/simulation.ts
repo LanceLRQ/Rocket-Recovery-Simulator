@@ -23,6 +23,7 @@ import type {
   GuidanceCommand,
   NetCatchMechanismState,
   Phase,
+  RenderInterpolation,
   SimConfig,
   Vec3,
   VehicleState,
@@ -73,6 +74,7 @@ import { createTouchdownSettle } from './touchdownSettle'
 export type StopReason = 'TOUCHDOWN' | 'CATCH' | 'FAILED' | 'NUMERICAL' | null
 
 export interface Simulation {
+  readonly renderInterpolation: RenderInterpolation | null
   readonly state: VehicleState
   readonly derived: DerivedState
   readonly actuator: ActuatorState
@@ -253,6 +255,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
 
   let tick = 0
   let prediction: { tick: number; phase: Phase; points: readonly Vec3[] } | undefined
+  let canInterpolate = false
   let accumulator = 0
   let paused = false
   let stopReason: StopReason = null
@@ -551,6 +554,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     }
 
     tick = 0
+    canInterpolate = false
     accumulator = 0
     stopReason = null
     failureNote = null
@@ -573,8 +577,10 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
   }
 
   initFlight(config)
+  const renderFrom = { state: state!, derived: derived!, alpha: 0 }
 
   function step(): void {
+    canInterpolate = false
     if (stopReason !== null) return
 
     tick++
@@ -771,10 +777,17 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
 
     let steps = 0
     while (steps < MAX_STEPS_PER_ADVANCE && accumulator >= TIMING.physicsDt - ACCUMULATOR_EPSILON && stopReason === null) {
+      renderFrom.state = state
+      renderFrom.derived = derived
       step()
       accumulator -= TIMING.physicsDt
       steps++
     }
+    if (steps === MAX_STEPS_PER_ADVANCE && accumulator >= TIMING.physicsDt) {
+      accumulator %= TIMING.physicsDt
+    }
+    if (steps > 0) canInterpolate = renderFrom.state.phase === state.phase && stopReason === null
+    renderFrom.alpha = clamp(accumulator / TIMING.physicsDt, 0, 1)
     return steps
   }
 
@@ -792,6 +805,9 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
   }
 
   return {
+    get renderInterpolation() {
+      return canInterpolate ? renderFrom : null
+    },
     get state() {
       return state
     },
@@ -829,6 +845,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     stepBy,
 
     setPaused(p: boolean) {
+      if (p) canInterpolate = false
       paused = p
     },
     get paused() {
