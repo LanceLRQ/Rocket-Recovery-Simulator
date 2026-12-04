@@ -14,7 +14,7 @@ function asdsConfig(overrides: Partial<SimConfig> = {}): SimConfig {
 /** 跑完一次全流程，返回触地点相对目标站点的 ENU 偏移量 (m)。 */
 function missOf(config: SimConfig): number {
   const sim = createSimulation(config)
-  for (let i = 0; i < 400_000 && sim.stopReason === null; i++) sim.step()
+  for (let i = 0; i < 400_000 && sim.stopReason === null && sim.state.phase !== 'TOUCHDOWN'; i++) sim.step()
   return Math.hypot(sim.derived.enuPosition.x, sim.derived.enuPosition.y)
 }
 

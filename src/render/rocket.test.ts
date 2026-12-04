@@ -23,6 +23,27 @@ const STAGE1_LENGTH = 42.6
 // 测试独立复制一份避免 import 私有常量。
 const GROUND_CLEARANCE = 2.1
 
+it('停稳时 Falcon 9 四个脚垫随支柱压缩贴住甲板', () => {
+  const rocket = new RocketModel()
+  const box = new THREE.Box3()
+  for (const compression of [0.08, 0.32, 0.16, 0]) {
+    rocket.update(
+      makeVehicleState({ phase: 'TOUCHDOWN' }),
+      makeDerivedState({
+        enuPosition: { x: 0, y: 0, z: -3.005 },
+        pitch: Math.PI / 2 - compression * 0.16,
+        groundContact: { surfaceY: -3, compression, upright: true },
+      }),
+      makeActuatorState({ legDeployRatio: 1 }), 1 / 60,
+    )
+    rocket.object.updateMatrixWorld(true)
+    const feet = rocket.object.getObjectsByProperty('name', 'leg-foot')
+    expect(feet).toHaveLength(4)
+    for (const foot of feet) expect(box.setFromObject(foot, true).min.y).toBeCloseTo(-3, 5)
+  }
+  rocket.dispose()
+})
+
 /**
  * 从场景树里捞出四条着陆腿的脚底与其安装点的**世界坐标**。
  *

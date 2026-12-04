@@ -103,11 +103,19 @@ describe('异高程场坪基准', () => {
     expect(prediction.at(-1)?.z).toBe(0)
     expect(prediction.every(point => point.z >= 0)).toBe(true)
 
-    sim.stepBy(0.1)
-    expect(sim.stopReason).toBe('TOUCHDOWN')
+    while (!sim.touchdownPosition && sim.state.t < 0.1) sim.step()
+    expect(sim.state.phase).toBe('TOUCHDOWN')
+    expect(sim.stopReason).toBeNull()
     expect(sim.derived.altitude).toBeCloseTo(1250, 6)
     expect(sim.derived.terminalHeight).toBeCloseTo(0, 6)
     expect(sim.derived.enuPosition.z).toBeCloseTo(0, 6)
+    sim.stepBy(2.5)
+    expect(sim.stopReason).toBe('TOUCHDOWN')
+    expect(sim.outcome?.verdict).toBe('CRASH')
+    expect(sim.derived.altitude).toBeCloseTo(1250 + FALCON9_SPEC.diameter / 2, 6)
+    expect(sim.derived.groundSpeed).toBeLessThan(1e-8)
+    expect(sim.actuator.enginesFiring).toBe(0)
+    expect(sim.actuator.throttleActual).toBe(0)
   })
 
   it('弹道与点火预报按 MSL 采样，在目标 AGL 零面结束', () => {

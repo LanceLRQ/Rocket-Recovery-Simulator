@@ -134,6 +134,7 @@ export class ParticleSystem {
   private readonly positionSize: THREE.InstancedBufferAttribute
   private readonly colorAlpha: THREE.InstancedBufferAttribute
   private readonly spin: THREE.InstancedBufferAttribute
+  private readonly instanceAttributes: readonly THREE.InstancedBufferAttribute[]
 
   // 每粒子状态（结构数组）
   private readonly px = new Float32Array(MAX_PARTICLES)
@@ -152,6 +153,7 @@ export class ParticleSystem {
   private readonly drag = new Float32Array(MAX_PARTICLES)
   private readonly spinRate = new Float32Array(MAX_PARTICLES)
   private readonly followsRocket = new Uint8Array(MAX_PARTICLES)
+  private readonly landingDust = new Uint8Array(MAX_PARTICLES)
   private readonly rcsRight = new THREE.Vector3()
   private readonly rcsUp = new THREE.Vector3()
   private count = 0
@@ -169,7 +171,8 @@ export class ParticleSystem {
     this.positionSize = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 4), 4)
     this.colorAlpha = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 4), 4)
     this.spin = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 2), 2)
-    for (const attribute of [this.positionSize, this.colorAlpha, this.spin]) attribute.setUsage(THREE.DynamicDrawUsage)
+    this.instanceAttributes = [this.positionSize, this.colorAlpha, this.spin]
+    for (const attribute of this.instanceAttributes) attribute.setUsage(THREE.DynamicDrawUsage)
     this.geometry.setAttribute('iPositionSize', this.positionSize)
     this.geometry.setAttribute('iColorAlpha', this.colorAlpha)
     this.geometry.setAttribute('iSpin', this.spin)
@@ -218,6 +221,18 @@ export class ParticleSystem {
     const dt = context.dt
     if (dt > 0) {
       this.emitAll(context)
+      if (context.phase === 'TOUCHDOWN' || context.phase === 'FAILED') {
+        // 保留当前透明度与尺寸，将近地扬尘的剩余寿命压进接触缓冲窗口。
+        for (let i = 0; i < this.count; i++) {
+          const remaining = this.life[i]! - this.age[i]!
+          if (this.landingDust[i] && remaining > 1.4) {
+            const ratio = 1.4 / remaining
+            this.life[i]! *= ratio
+            this.age[i]! *= ratio
+            this.landingDust[i] = 0
+          }
+        }
+      }
       this.integrate(dt)
     }
     const glow = this.material.uniforms.uGlowPosition!.value as THREE.Vector3
@@ -339,17 +354,27 @@ export class ParticleSystem {
 
     // 短命冷气羽流以箭底为平移基准，高速飞行时仍从喷口连成锥形。
     if (c.rcsFiring) {
-      const thin = THREE.MathUtils.clamp(c.altitude / 45_000, 0, 1)
+      const { lerp, smoothstep } = THREE.MathUtils
+      const highAlt = smoothstep(c.altitude, 2_000, 30_000)
+      const rate = lerp(52, 150, highAlt)
+      const startSize = lerp(0.55, 1.35, highAlt)
+      const endSize = lerp(1.3, 8.2, highAlt)
+      const lifeMin = lerp(0.18, 0.52, highAlt)
+      const lifeVariation = lerp(0.10, 0.28, highAlt)
+      const alpha = lerp(0.05, 0.12, highAlt)
+      const speedMin = lerp(20, 26, highAlt)
+      const coneSpread = lerp(0.04, 0.18, highAlt)
+      const drag = lerp(2.5, 1.6, highAlt)
       c.rcsNozzles.forEach((nozzle, k) => {
         const { direction, position } = nozzle
         const right = this.rcsRight.set(0, 1, 0)
         if (Math.abs(direction.y) > 0.9) right.set(1, 0, 0)
         right.cross(direction).normalize()
         const up = this.rcsUp.crossVectors(direction, right)
-        this.emit(`rcs${k}`, 150, c.dt, () => {
-          const speed = 26 + this.random() * 12
+        this.emit(`rcs${k}`, rate, c.dt, () => {
+          const speed = speedMin + this.random() * 12
           const angle = this.random() * Math.PI * 2
-          const spread = Math.sqrt(this.random()) * speed * (0.08 + thin * 0.1)
+          const spread = Math.sqrt(this.random()) * speed * coneSpread
           const lateral = Math.cos(angle) * spread
           const vertical = Math.sin(angle) * spread
           return {
@@ -359,15 +384,15 @@ export class ParticleSystem {
             vx: direction.x * speed + right.x * lateral + up.x * vertical,
             vy: direction.y * speed + right.y * lateral + up.y * vertical,
             vz: direction.z * speed + right.z * lateral + up.z * vertical,
-            life: 0.52 + this.random() * 0.28,
-            startSize: 1.35,
-            endSize: 4.2 + thin * 4,
+            life: lifeMin + this.random() * lifeVariation,
+            startSize,
+            endSize,
             r: 0.95,
             g: 0.97,
             b: 1,
-            alpha: 0.14 - thin * 0.035,
+            alpha,
             buoyancy: 0,
-            drag: 2.5 - thin * 0.9,
+            drag,
           }
         }, true)
       })
@@ -399,6 +424,7 @@ export class ParticleSystem {
       this.buoyancy[i] = e.buoyancy
       this.drag[i] = e.drag
       this.followsRocket[i] = Number(followsRocket)
+      this.landingDust[i] = Number(key === 'touchdown')
       this.spinRate[i] = (this.random() - 0.5) * 0.6
       this.spin.setXY(i, this.random() * Math.PI * 2, this.random())
     }
@@ -445,11 +471,15 @@ export class ParticleSystem {
     this.buoyancy[i] = this.buoyancy[last]!
     this.drag[i] = this.drag[last]!
     this.followsRocket[i] = this.followsRocket[last]!
+    this.landingDust[i] = this.landingDust[last]!
     this.spinRate[i] = this.spinRate[last]!
     this.spin.setXY(i, this.spin.getX(last), this.spin.getY(last))
   }
 
   private upload(rocketBase: THREE.Vector3): void {
+    this.geometry.instanceCount = this.count
+    if (this.count === 0) return
+
     for (let i = 0; i < this.count; i++) {
       const t = this.age[i]! / this.life[i]!
       // 尺寸先快后慢地长大（膨胀的烟团），透明度淡入后线性淡出
@@ -466,10 +496,11 @@ export class ParticleSystem {
       )
       this.colorAlpha.setXYZW(i, this.color[i * 3]!, this.color[i * 3 + 1]!, this.color[i * 3 + 2]!, this.alpha0[i]! * fade)
     }
-    this.geometry.instanceCount = this.count
-    this.positionSize.needsUpdate = true
-    this.colorAlpha.needsUpdate = true
-    this.spin.needsUpdate = true
+    for (const attribute of this.instanceAttributes) {
+      attribute.clearUpdateRanges()
+      attribute.addUpdateRange(0, this.count * attribute.itemSize)
+      attribute.needsUpdate = true
+    }
   }
 
   dispose(): void {

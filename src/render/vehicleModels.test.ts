@@ -69,6 +69,41 @@ function boxOf(root: THREE.Object3D, name: string): THREE.Box3 {
 }
 
 it.each([
+  ['猎鹰 9 号', RocketModel, 'LIFTOFF'],
+  ['超重型助推器', SuperHeavyModel, 'LIFTOFF'],
+  ['朱雀三号', Zhuque3Model, 'LIFTOFF'],
+  ['长征十号乙', CZ10BModel, 'LIFTOFF'],
+  ['星舰上面级', StarshipModel, 'HYPERSONIC_ENTRY'],
+] as const)('%s 的模型鼻轴和腹轴连续穿过上下两个竖直极点', (_, Model, phase) => {
+  const model = new Model()
+  const s = sample(phase)
+  s.state.r.x = 6.4e6
+  const zAxis = new THREE.Vector3(0, 0, 1)
+  for (const pole of [Math.PI / 2, -Math.PI / 2]) {
+    let previous: THREE.Quaternion | undefined
+    for (const offset of [-0.06, -0.04, -0.00005, 0, 0.00005, 0.04, 0.06]) {
+      const angle = pole + offset
+      const east = Math.cos(angle)
+      const up = Math.sin(angle)
+      s.derived.pitch = Math.asin(up)
+      s.derived.yaw = Math.sign(east) * Math.PI / 2
+      s.derived.targetEnuFrame = {
+        nose: { x: east, y: 0, z: up },
+        belly: { x: 0, y: -1, z: 0 },
+        up: { x: 0, y: 0, z: 1 },
+      }
+      model.update(s.state, s.derived, s.actuator, 0)
+      const q = model.getBodyQuaternion()
+      const expected = new THREE.Quaternion().setFromAxisAngle(zAxis, angle - Math.PI / 2)
+      expect(q.angleTo(expected)).toBeLessThan(1e-7)
+      if (previous) expect(q.angleTo(previous)).toBeLessThan(0.05)
+      previous = q.clone()
+    }
+  }
+  model.dispose()
+})
+
+it.each([
   ['猎鹰 9 号', RocketModel, ['engine-nozzle', 'octaweb-flanges']],
   ['超重型助推器', SuperHeavyModel, ['booster-nozzle', 'booster-engine-shrouds', 'booster-chines', 'booster-stringers', 'hot-stage-ring']],
   ['星舰上面级', StarshipModel, ['ship-sl-nozzle', 'ship-rvac-nozzle', 'ship-aft-flanges', 'ship-hinge-windward', 'ship-hinge-leeward', 'ship-raceway', 'ship-payload-door']],
@@ -272,6 +307,17 @@ it('朱雀三号四腿收起时跨过固定拱罩，展开全程保持有效几�
   }, 0)
   model.object.updateMatrixWorld(true)
   for (const leg of legs) expect(bounds.setFromObject(leg, true).min.y).toBeCloseTo(0, 6)
+  for (const compression of [0.08, 0.32, 0.16, 0]) {
+    model.update({ ...s.state, phase: 'TOUCHDOWN' }, {
+      ...s.derived,
+      pitch: Math.PI / 2 - compression * 0.16,
+      groundContact: { surfaceY: 0, compression, upright: true },
+    }, { ...s.actuator, legDeployRatio: 1 }, 1 / 60)
+    model.object.updateMatrixWorld(true)
+    for (const leg of legs) {
+      expect(bounds.setFromObject(leg.getObjectByName('zq3-foot')!, true).min.y).toBeCloseTo(0, 5)
+    }
+  }
   model.dispose()
 })
 
@@ -470,7 +516,7 @@ it('长征十号乙使用首飞构型，喷口索引与捕获机构分别跟随�
   expect(mounts).toHaveLength(7)
   expect(mounts[0]!.getWorldPosition(new THREE.Vector3()).toArray()).toEqual([0, 0, 0])
   expect(model.plumeProfile.propellant).toBe('KEROSENE')
-  expect(model.plumeProfile.firingIndices(3)).toEqual([0, 1, 4])
+  expect(model.plumeProfile.firingIndices(3)).toEqual([0, 2, 5])
   const firstHook = model.object.getObjectByName('cz10b-capture-hook')!
   model.object.updateMatrixWorld(true)
   expect(new THREE.Box3().setFromObject(firstHook, true).max.y).toBeCloseTo(35, 1)

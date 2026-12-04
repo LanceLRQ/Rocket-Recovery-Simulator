@@ -6,10 +6,20 @@ import type { VehicleSpec } from './spec'
 const MAIDEN_VARIANT = 'cz10b-maiden-63.6m'
 const NOZZLES: Readonly<Partial<Record<number, readonly number[]>>> = {
   7: [0, 1, 2, 3, 4, 5, 6],
-  3: [0, 1, 4],
+  3: [0, 2, 5],
   2: [1, 4],
   1: [0],
 }
+
+const OUTER = ['外圈', 'Outer'] as const
+const YF_100N = { code: 'N', model: 'YF-100N', gimballed: true, restartable: true, role: OUTER }
+const YF_100P = { code: 'P', model: 'YF-100P', gimballed: false, restartable: true, role: OUTER }
+const YF_100L = { code: 'L', model: 'YF-100L', gimballed: false, restartable: false, role: OUTER }
+const ENGINE_NOZZLES = [
+  { ...YF_100N, role: ['中心', 'Center'] },
+  YF_100N, YF_100P, YF_100L, YF_100N, YF_100P, YF_100L,
+] as const satisfies NonNullable<VehicleSpec['engineNozzles']>
+const GIMBALLED_NOZZLES = ENGINE_NOZZLES.flatMap((nozzle, index) => nozzle.gimballed ? [index] : [])
 
 export const CZ10B_SPEC: VehicleSpec = {
   id: 'CZ10B',
@@ -28,8 +38,8 @@ export const CZ10B_SPEC: VehicleSpec = {
   tank: { bottomOffset: 3.5, lengthRatio: 0.80 },
   engine: {
     count: 7,
-    gimballedCount: 3,
-    gimballedNozzles: [0, 1, 4],
+    gimballedCount: GIMBALLED_NOZZLES.length,
+    gimballedNozzles: GIMBALLED_NOZZLES,
     thrustSeaLevel: 1_250_000,
     thrustVacuum: 1_375_000,
     ispSeaLevel: 301.8,
@@ -45,10 +55,15 @@ export const CZ10B_SPEC: VehicleSpec = {
     shutdownDelay: 0.25,
   },
   engineCounts: [7, 3, 2, 1],
-  engineUsage: { ascent: 7, flip: 1, boostback: 2, entry: 3, landingLow: 1, landingHigh: 3 },
+  engineUsage: { ascent: 7, flip: 1, boostback: 2, entry: 2, landingLow: 1, landingHigh: 3 },
+  engineNozzles: ENGINE_NOZZLES,
   firingNozzles: count => NOZZLES[count] ?? [],
   engineLayout: [{ radius: 0, count: 1 }, { radius: 1, count: 6 }],
-  engineDisplay: { name: ['YF-100K / YF-100N', 'YF-100K / YF-100N'], tvc: ['3 台可摆动（中心 + 2 外环）', '3 gimballed (center + 2 outer)'] },
+  engineDisplay: {
+    name: ['YF-100N / P / L', 'YF-100N / P / L'],
+    tvc: ['3N 摆动复燃 · 2P 固定复燃 · 2L 固定单次', '3N gimbal/restart · 2P fixed/restart · 2L fixed/once'],
+    sequence: '7 → 2N → 1N+2P → 1N',
+  },
   gridFin: {
     // 仿真有效面积，给气动下降段预留横风配平力矩。
     count: 4, area: 5.5, maxDeflect: 24 * DEG, rate: 30 * DEG,
@@ -82,7 +97,8 @@ export function cz10bConfig(recoveryMode: SimConfig['recoveryMode']): SimConfig 
     launchAzimuth: 138 * DEG,
     pitchKickAngle: 4.5 * DEG,
     ascentPropellantReserve: 72_000,
-    entryBurnAltitude: 68_000,
+    // 两台外圈 N 提前点火，为气动下降交接前的减速留出时间。
+    entryBurnAltitude: 79_400,
     entryTargetSpeed: 500,
     landingEngineCount: 3,
     throttleMin: CZ10B_SPEC.engine.throttleMin,

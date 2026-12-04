@@ -7,7 +7,8 @@
 
 import { describe, expect, it } from 'vitest'
 import type { FlightEvent, SimConfig } from '@/types'
-import { TIMING, TOWER } from '@/core/constants'
+import { EARTH, TIMING, TOWER } from '@/core/constants'
+import { Q, V } from '@/core/math'
 import { CATCH_LIMITS } from './catch'
 import { SUPER_HEAVY_SPEC, superHeavyCatchConfig } from '@/vehicle/superHeavy'
 import { createSimulation } from './simulation'
@@ -32,12 +33,20 @@ describe('超重塔臂捕获 · 标称', () => {
   sim.step()
   const firstBufferStep = sim.derived
   const carriageAtBufferStep = sim.catchMechanism!
-  sim.stepBy(2)
+  sim.stepBy(1.2 - TIMING.physicsDt)
+  const stopAtEndOfStroke = sim.stopReason
+  const carriageAfterStroke = sim.catchMechanism!
+  sim.stepBy(0.8)
   const outcome = sim.outcome!
   const events = sim.telemetry.events()
 
   it('判决 CAUGHT，锁止当步与缓冲期间均贴合导轨，停稳后结束仿真', () => {
     expect(sim.stopReason).toBe('CATCH')
+    expect(stopAtEndOfStroke).toBeNull()
+    expect(sim.catchMechanism!.carriageHeight).toBe(carriageAfterStroke.carriageHeight)
+    expect(sim.actuator.enginesFiring).toBe(0)
+    expect(sim.actuator.throttleActual).toBe(0)
+    expect(V.length(V.sub(Q.rotate(sim.state.q, sim.state.w), V.create(0, 0, EARTH.rotationRate)))).toBeLessThan(1e-8)
     expect(outcome.verdict).toBe('CAUGHT')
     expect(Math.abs(outcome.catchOffset!.closing)).toBeLessThan(CATCH_LIMITS.closingOffset)
     expect(Math.abs(outcome.catchOffset!.alongArm)).toBeLessThan(CATCH_LIMITS.alongArmOffset)
@@ -52,7 +61,7 @@ describe('超重塔臂捕获 · 标称', () => {
     expect(firstBufferStep.enuPosition.z).toBeLessThan(atCatch.enuPosition.z)
     expect(firstBufferStep.enuPosition.z + SUPER_HEAVY_SPEC.catchPinHeight! + TOWER.catchPlaneHeight)
       .toBeCloseTo(carriageAtBufferStep.carriageHeight, 8)
-    expect(sim.state.t - eventTime(events, 'Catch')).toBeCloseTo(1.2, 3)
+    expect(sim.state.t - eventTime(events, 'Catch')).toBeCloseTo(2, 3)
     expect(sim.derived.enuPosition.z).toBeCloseTo(-0.8, 8)
     expect(sim.derived.groundSpeed).toBeCloseTo(0, 8)
     expect(sim.derived.pitch).toBeCloseTo(Math.PI / 2, 9)

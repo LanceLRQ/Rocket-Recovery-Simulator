@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { G0 } from '@/core/constants'
+import { resetLocaleForTests, toggleLocale } from '@/i18n'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import { CZ10B_SPEC } from '@/vehicle/cz10b'
 import { STARSHIP_SPEC } from '@/vehicle/starship'
@@ -9,6 +10,7 @@ import { SUPER_HEAVY_SPEC } from '@/vehicle/superHeavy'
 import { ZHUQUE3_SPEC } from '@/vehicle/zhuque3'
 import type { ActuatorState } from '@/types'
 import { createEngineDiagramPanel } from './engineDiagram'
+import { refreshLocalized } from './localizedDom'
 
 it('朱雀工程机盘把中心机和四台交错外圈机标为可摆动，三机回收全部可摆动', () => {
   const panel = createEngineDiagramPanel()
@@ -37,14 +39,17 @@ function makeActuatorState(overrides: Partial<ActuatorState> = {}): ActuatorStat
   }
 }
 
-it('长征十号乙点阵由中心机和对称六外环组成，三机回收只点亮可摆动喷口', () => {
+it('长征十号乙点阵标出三种型号及每一组实际点火喷口', () => {
   const panel = createEngineDiagramPanel()
   panel.update(makeActuatorState({ enginesFiring: 3 }), CZ10B_SPEC)
   const lights = [...panel.element.querySelectorAll<HTMLElement>('.ui-engine-light')]
   expect(lights).toHaveLength(7)
+  expect(lights.map(light => light.textContent)).toEqual(['N', 'N', 'P', 'L', 'N', 'P', 'L'])
+  expect(lights.map(light => light.dataset.engineCode)).toEqual(lights.map(light => light.textContent))
   expect(lights[0].classList.contains('ui-engine-light--center')).toBe(true)
   const offsets = lights.map(light => [parseFloat(light.style.left) - 50, parseFloat(light.style.top) - 50])
   expect(offsets[0]).toEqual([0, 0])
+  expect(offsets[1]).toEqual([0, -38])
   for (const [index, [x, y]] of offsets.slice(1).entries()) {
     const [oppositeX, oppositeY] = offsets[1 + (index + 3) % 6]
     expect(Math.hypot(x, y)).toBeCloseTo(38)
@@ -53,11 +58,22 @@ it('长征十号乙点阵由中心机和对称六外环组成，三机回收只�
   }
   expect(lights.flatMap((light, index) => light.classList.contains('ui-engine-light--gimballed') ? [index] : []))
     .toEqual([0, 1, 4])
-  expect(lights.flatMap((light, index) => light.classList.contains('ui-engine-light--on') ? [index] : []))
-    .toEqual([0, 1, 4])
-  expect(panel.element.textContent).toContain('7 / 3 / 2 / 1 编组')
-  panel.update(makeActuatorState({ enginesFiring: 7 }), CZ10B_SPEC)
-  expect(panel.element.querySelectorAll('.ui-engine-light--on')).toHaveLength(7)
+  for (const [count, expected] of [[7, [0, 1, 2, 3, 4, 5, 6]], [2, [1, 4]], [3, [0, 2, 5]], [1, [0]], [0, []]] as const) {
+    panel.update(makeActuatorState({ enginesFiring: count }), CZ10B_SPEC)
+    expect(lights.flatMap((light, index) => light.classList.contains('ui-engine-light--on') ? [index] : []))
+      .toEqual(expected)
+  }
+  expect(panel.element.textContent).toContain('7 → 2N → 1N+2P → 1N')
+  expect(readEngineRowValue(panel.element, '1 · YF-100N 中心')).toBe('0%')
+  expect(readEngineRowValue(panel.element, '4 · YF-100L 外圈')).toBe('0%')
+  toggleLocale()
+  try {
+    refreshLocalized(panel.element)
+    expect(readEngineRowValue(panel.element, '1 · YF-100N Center')).toBe('0%')
+    expect(readEngineRowValue(panel.element, '3 · YF-100P Outer')).toBe('0%')
+  } finally {
+    resetLocaleForTests()
+  }
 })
 
 /** 按台号标签（"M1".."M9"）读取该台节流行的百分比文本。 */

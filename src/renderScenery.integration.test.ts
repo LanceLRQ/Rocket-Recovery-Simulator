@@ -148,7 +148,10 @@ describe('朱雀三号渲染模型', () => {
   it('具有独立的上下级、面对称边条翼、四舵四腿和九喷口', () => {
     const sim = createSimulation(missionConfig('ZQ3_RTLS'))
     const rocket = createVehicleModel(renderSetupFor(missionConfig('ZQ3_RTLS')).vehicle)
-    const derived = { ...sim.derived, enuPosition: { x: 0, y: 0, z: 0 }, enuVelocity: { x: 0, y: 0, z: 0 }, pitch: Math.PI / 2, yaw: 0, roll: 0 }
+    const derived = {
+      ...sim.derived, localEnuFrame: undefined, targetEnuFrame: undefined,
+      enuPosition: { x: 0, y: 0, z: 0 }, enuVelocity: { x: 0, y: 0, z: 0 }, pitch: Math.PI / 2, yaw: 0, roll: 0,
+    }
     rocket.update(sim.state, derived, sim.actuator, 0)
 
     const count = (name: string) => rocket.object.getObjectsByProperty('name', name).length
@@ -248,6 +251,32 @@ describe('朱雀三号渲染模型', () => {
     plume.dispose()
     rocket.dispose()
   })
+})
+
+it('长征十号乙按箭底机盘的方位点亮尾焰，只有 N 型喷管可摆动', () => {
+  const config = missionConfig('CZ10B_NET_CATCH')
+  const sim = createSimulation(config)
+  const rocket = createVehicleModel(config.vehicle)
+  const plume = new PlumeSystem(rocket)
+  const nozzles = rocket.getEngineExhaustMounts()
+  const pivots = nozzles.map(nozzle => nozzle.parent!)
+  const radius = pivots[1]!.position.z
+  expect(radius).toBeGreaterThan(0)
+  for (const [index, pivot] of pivots.entries()) {
+    const radians = (index - 1) * Math.PI / 3
+    expect(pivot.position.x).toBeCloseTo(index === 0 ? 0 : radius * Math.sin(radians))
+    expect(pivot.position.z).toBeCloseTo(index === 0 ? 0 : radius * Math.cos(radians))
+  }
+  for (const [enginesFiring, expected] of [[7, [0, 1, 2, 3, 4, 5, 6]], [2, [1, 4]], [3, [0, 2, 5]], [1, [0]]] as const) {
+    const actuator = { ...sim.actuator, enginesFiring, throttleActual: 0.5, gimbalPitch: 0.05, gimbalYaw: 0.02 }
+    rocket.update(sim.state, sim.derived, actuator, 0)
+    plume.update(sim.derived, actuator, sim.state.t)
+    expect(nozzles.flatMap((nozzle, index) => nozzle.getObjectByName('engine-plume')?.visible ? [index] : []))
+      .toEqual(expected)
+    expect(pivots.flatMap((pivot, index) => pivot.rotation.x !== 0 ? [index] : [])).toEqual([0, 1, 4])
+  }
+  plume.dispose()
+  rocket.dispose()
 })
 
 it('长征十号乙初始喷口与 LC-2 台面对齐', () => {

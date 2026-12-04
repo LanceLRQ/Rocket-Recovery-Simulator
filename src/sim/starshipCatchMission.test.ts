@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { writeFileSync } from 'node:fs'
-import { TOWER } from '@/core/constants'
+import { EARTH, TOWER } from '@/core/constants'
 import { Q, DEG, V } from '@/core/math'
 import { createGuidanceFrames } from '@/physics'
 import { createSimulation } from './simulation'
@@ -56,9 +56,12 @@ for (const dryMass of [120000, 100000, 150000]) {
     expect(sim.stopReason).toBe('CATCH')
     expect(maxPinHeightError).toBeLessThan(1e-8)
     const catchEvent = sim.telemetry.events().find(event => event.phase === 'CATCH')!
-    expect(sim.state.t - catchEvent.t).toBeCloseTo(1.2, 3)
+    expect(sim.state.t - catchEvent.t).toBeCloseTo(2, 3)
     expect(sim.derived.enuPosition.z).toBeCloseTo(-0.8, 8)
     expect(sim.derived.groundSpeed).toBeCloseTo(0, 8)
+    expect(sim.actuator.enginesFiring).toBe(0)
+    expect(sim.actuator.throttleActual).toBe(0)
+    expect(V.length(V.sub(Q.rotate(sim.state.q, sim.state.w), V.create(0, 0, EARTH.rotationRate)))).toBeLessThan(1e-8)
     expect(sim.state.mProp).toBeGreaterThan(0)
     expect(sim.telemetry.events().some(e => ['LIFTOFF', 'BOOSTBACK', 'ENTRY_BURN', 'LEG_DEPLOY'].includes(e.phase))).toBe(false)
   }, 60000)

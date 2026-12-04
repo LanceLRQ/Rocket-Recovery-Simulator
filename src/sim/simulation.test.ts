@@ -1,8 +1,97 @@
 import { describe, it, expect } from 'vitest'
-import { SITES, TIMING } from '@/core/constants'
+import { EARTH, SITES, TIMING } from '@/core/constants'
+import { DEG, Q, V } from '@/core/math'
+import { surfaceElevationOf, targetSiteFor } from '@/core/sites'
+import { enuVectorToEci, siteEciPosition, siteEciVelocity } from '@/physics'
 import { defaultSimConfig } from '@/vehicle/falcon9'
 import { starshipCatchConfig } from '@/vehicle/starship'
 import { createSimulation } from './simulation'
+
+describe('触地后的停稳', () => {
+  it.each(['RTLS', 'ASDS'] as const)('猎鹰 %s 保留触地读数，连续停稳后才公布判决', (recoveryMode) => {
+    const sim = createSimulation({ ...defaultSimConfig(), recoveryMode })
+    while (sim.state.phase !== 'TOUCHDOWN' && sim.stopReason === null && sim.state.t < 900) sim.step()
+    expect(sim.state.phase).toBe('TOUCHDOWN')
+    expect(sim.stopReason).toBeNull()
+    expect(sim.outcome).toBeNull()
+    expect(sim.predictedPathEnu()).toHaveLength(0)
+    const touchdown = sim.state.t
+    const atContact = {
+      verdict: 'SUCCESS',
+      verticalSpeed: sim.derived.verticalSpeed,
+      horizontalSpeed: Math.hypot(sim.derived.enuVelocity.x, sim.derived.enuVelocity.y),
+      targetMiss: Math.hypot(sim.derived.enuPosition.x, sim.derived.enuPosition.y),
+      tiltAngle: V.angleBetween(Q.rotate(sim.state.q, V.create(1)), V.normalize(sim.state.r)),
+      propellantRemaining: sim.state.mProp,
+    }
+    let lastMotion = touchdown
+    let lastThrottle = sim.actuator.throttleActual
+    while (sim.stopReason === null && sim.state.t - touchdown < 6.01) {
+      sim.step()
+      expect(sim.command.engineCount).toBe(0)
+      expect(sim.actuator.rcsFiring).toBe(false)
+      expect(sim.actuator.throttleActual).toBeLessThanOrEqual(lastThrottle)
+      lastThrottle = sim.actuator.throttleActual
+      if (sim.actuator.enginesFiring !== 0 || lastThrottle > 1e-4 || Math.abs(sim.derived.verticalSpeed) >= 0.03
+        || Math.hypot(sim.derived.enuVelocity.x, sim.derived.enuVelocity.y) >= 0.03
+        || Math.PI / 2 - sim.derived.pitch >= 0.15 * DEG || V.length(sim.state.w) >= 0.25 * DEG) {
+        lastMotion = sim.state.t
+      }
+    }
+    expect(sim.state.t - touchdown).toBeGreaterThanOrEqual(1.8 - 1e-9)
+    expect(sim.state.t - lastMotion).toBeGreaterThanOrEqual(1 - 1e-9)
+    expect(sim.stopReason).toBe('TOUCHDOWN')
+    expect(sim.outcome).toEqual(atContact)
+    expect(sim.telemetry.events().filter(event => event.phase === 'TOUCHDOWN')).toHaveLength(1)
+    expect(sim.derived.altitude).toBe(surfaceElevationOf(targetSiteFor(sim.config)))
+    expect(sim.derived.groundSpeed).toBeLessThan(0.05)
+    expect(Math.abs(sim.derived.verticalSpeed)).toBeLessThan(0.05)
+    expect(Math.PI / 2 - sim.derived.pitch).toBeLessThan(0.2 * DEG)
+    expect(V.length(sim.state.w)).toBeLessThan(0.3 * DEG)
+    expect(sim.actuator.throttleActual).toBe(0)
+    expect(sim.actuator.enginesFiring).toBe(0)
+    sim.reset()
+    expect(sim.stepBy(0.1)).toBe(20)
+    expect(sim.state.phase).toBe('LIFTOFF')
+  }, 20_000)
+
+  it('越过支撑极限后沿初始倾斜方向倒下，平躺停稳一秒后结束', () => {
+    const sim = createSimulation(defaultSimConfig())
+    sim.stepBy(5) // 先释放发射台压紧装置。
+    const t = sim.state.t
+    const target = targetSiteFor(sim.config)
+    const site = { ...target, elevation: surfaceElevationOf(target) + 0.002 }
+    const axis = { x: Math.sin(25 * DEG), y: 0, z: Math.cos(25 * DEG) }
+    sim.state.r = siteEciPosition(site, t)
+    sim.state.v = V.add(siteEciVelocity(site, t), enuVectorToEci({ x: 0.2, y: 0, z: -1 }, site, t))
+    sim.state.q = Q.fromVectors(V.create(1), enuVectorToEci(axis, site, t))
+    sim.state.w = Q.rotateInverse(sim.state.q, V.create(0, 0, EARTH.rotationRate))
+    sim.state.phase = 'LEG_DEPLOY'
+    sim.step()
+    expect(sim.state.phase).toBe('TOUCHDOWN')
+    expect(sim.stopReason).toBeNull()
+
+    const touchdown = sim.state.t
+    let lastMotion = touchdown
+    let sawFalling = false
+    while (sim.stopReason === null && sim.state.t - touchdown < 8.01) {
+      sim.step()
+      const tilt = Math.PI / 2 - sim.derived.pitch
+      sawFalling ||= tilt > 40 * DEG && tilt < 80 * DEG
+      if (Math.abs(tilt - Math.PI / 2) >= 0.15 * DEG || V.length(sim.state.w) >= 0.25 * DEG) {
+        lastMotion = sim.state.t
+      }
+    }
+    expect(sawFalling).toBe(true)
+    expect(sim.state.t - lastMotion).toBeGreaterThanOrEqual(1 - 1e-9)
+    expect(sim.stopReason).toBe('TOUCHDOWN')
+    expect(sim.outcome?.verdict).toBe('TIPPED_OVER')
+    expect(sim.derived.pitch).toBeCloseTo(0, 4)
+    expect(sim.derived.targetEnuFrame!.nose.x).toBeGreaterThan(0.99)
+    expect(sim.derived.groundSpeed).toBeLessThan(1e-8)
+    expect(sim.actuator.enginesFiring).toBe(0)
+  })
+})
 
 describe('预测轨迹缓存', () => {
   it('暂停时复用轨迹，推进满 0.2 s 时刷新', () => {
@@ -355,7 +444,7 @@ describe('createSimulation：发射台单边接触约束（压紧装置）', () 
       if (sim.state.phase !== 'LIFTOFF' && sim.state.phase !== 'TOUCHDOWN' && sim.state.phase !== 'FAILED') {
         leftLiftoffPhase = true
       }
-      if (sim.derived.altitude < SITES.launchPad.elevation) {
+      if (!wentBelowPad && sim.derived.altitude < SITES.launchPad.elevation) {
         wentBelowPad = true
         // 闩锁已释放，不应被重新钉死——竖直速度必须非零
         expect(Math.abs(sim.derived.verticalSpeed)).toBeGreaterThan(1e-6)

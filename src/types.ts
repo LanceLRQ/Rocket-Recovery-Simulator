@@ -167,6 +167,8 @@ export interface VehicleState {
  * 制导与 UI 都消费这里的数据，避免各自重复推导。
  */
 export interface DerivedState {
+  /** 触地约束使用的 ENU 地面高度与支腿压缩量 (m)。 */
+  groundContact?: { surfaceY: number; compression: number; upright: boolean }
   /** 飞船驻点热流 (W/m²)，仅遥测，不参与失效判决。 */
   heatFlux?: number
   /** 从本次 EI 初态开始积分的累计热载 (J/m²)。 */
@@ -223,7 +225,9 @@ export interface DerivedState {
   enuPosition: Vec3
   /** 相对目标着陆点的 ENU 速度 (m/s)，分量语义同 enuPosition。 */
   enuVelocity: Vec3
-  /** 飞船与长征十号乙真实姿态的目标站点 ENU 表示；演示数据可省略。 */
+  /** 箭体真实姿态的当地 ENU 表示（无极点奇点，发射台垂直对齐）；演示数据可省略。 */
+  localEnuFrame?: { nose: Vec3; belly: Vec3; up: Vec3 }
+  /** 真实姿态的目标站点 ENU 表示（用于与目标捕获塔/拦阻网严格对齐）；演示数据可省略。 */
   targetEnuFrame?: { nose: Vec3; belly: Vec3; up: Vec3 }
   /**
    * 质心距箭底的距离 (m)。

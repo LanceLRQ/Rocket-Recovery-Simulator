@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { ActuatorState, DerivedState, NetCatchMechanismState, Phase, VehicleState } from '@/types'
 import { CZ10B_SPEC as spec } from '@/vehicle/cz10b'
-import { attitudeToThreeQuaternion, enuToThreeVector3 } from './adapters'
+import { attitudeToThreeQuaternion, enuFrameToThreeQuaternion, enuToThreeVector3 } from './adapters'
 import { annularCollarGeometry, axialFairingGeometry, bellNozzleGeometry, fairingGeometry, gridFinGeometry, gridFinHousingGeometry, heatShieldGeometry, tankDomeGeometry } from './rocketGeometry'
 import { beamGeometry, mergeAll, pipeGeometry } from './structureGeometry'
 import { createCZ10BLivery } from './cz10bLivery'
@@ -118,7 +118,8 @@ export class CZ10BModel implements VehicleModel {
     }
 
     const enginePositions = spec.engineLayout.flatMap(ring => Array.from({ length: ring.count }, (_, i) => {
-      const angle = i * 2 * Math.PI / ring.count
+      // 从箭底看，以本地 +Z 为上方，与仪表机盘同序。
+      const angle = (i / ring.count) * 2 * Math.PI - Math.PI / 2
       const r = NOZZLE_RING_RADIUS * ring.radius
       return [r * Math.cos(angle), -r * Math.sin(angle)] as const
     }))
@@ -276,11 +277,11 @@ export class CZ10BModel implements VehicleModel {
 
   update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, dt: number, net?: NetCatchMechanismState | null): void {
     enuToThreeVector3(derived.enuPosition, this.booster.position)
-    if (derived.targetEnuFrame && !ATTACHED_PHASES.has(state.phase)) {
-      const nose = enuToThreeVector3(derived.targetEnuFrame.nose)
-      const belly = enuToThreeVector3(derived.targetEnuFrame.belly)
-      const lateral = new THREE.Vector3().crossVectors(nose, belly).normalize()
-      this.booster.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(lateral, nose, belly))
+    const frame = ATTACHED_PHASES.has(state.phase)
+      ? (derived.localEnuFrame ?? derived.targetEnuFrame)
+      : (derived.targetEnuFrame ?? derived.localEnuFrame)
+    if (frame) {
+      enuFrameToThreeQuaternion(frame, this.booster.quaternion)
     } else {
       this.booster.quaternion.copy(attitudeToThreeQuaternion(derived.pitch, derived.yaw, derived.roll))
     }

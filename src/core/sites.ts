@@ -31,7 +31,7 @@ export const LINGHANGZHE_SEED: Site = {
   elevation: 0, surfaceElevation: 0, biome: 'coastal', padShape: 'ship', padHalfSize: 25,
 }
 
-/** 标称无风试飞在种子船位完成软捕获，残差 0.166 m。 */
+/** 两机再入剖面复算后，标称无风在种子船位完成软捕获，残差 0.320 m。 */
 export const LINGHANGZHE_SOLVED: Site = LINGHANGZHE_SEED
 
 export const MISSION_PROFILES: Readonly<Record<MissionId, Pick<SimConfig, 'vehicle' | 'recoveryMode' | 'launchSite' | 'targetSite'>>> = {

@@ -12,7 +12,7 @@
 import type { Vec3 } from '@/types'
 import { V, clamp, smoothstep } from '@/core/math'
 import type { EngineCount } from '@/types'
-import { rcsMaxTorquePerAxis, type VehicleSpec } from '@/vehicle/spec'
+import { activeGimballedCount, rcsMaxTorquePerAxis, type VehicleSpec } from '@/vehicle/spec'
 import {
   gridfinDeflectionsForMoment,
   gridfinMoment,
@@ -170,7 +170,7 @@ export function allocateControl(input: AllocationInput): AllocationResult {
 
   // ---- 第一级：TVC（只能控制俯仰/偏航，滚转分量原样传给下一级） ----
   // 只有可摆的那几台出侧向力（超重外环 20 台固定），见 physics/rigidbody.ts computeThrust
-  const gimballedCount = Math.min(input.engineCount, input.spec.engine.gimballedCount)
+  const gimballedCount = activeGimballedCount(input.spec, input.engineCount)
   const thrust = gimballedCount * input.spec.engine.thrustSeaLevel * input.throttle * input.thrustScale
   const pitchResult = tvcAxis(input.spec, torqueCmd.y * wTvc, thrust, input.comOffset)
   const yawResult = tvcAxis(input.spec, torqueCmd.z * wTvc, thrust, input.comOffset)

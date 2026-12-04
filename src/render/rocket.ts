@@ -8,8 +8,9 @@
  */
 
 import * as THREE from 'three'
+import { plantLandingFoot } from './landingFoot'
 import type { ActuatorState, DerivedState, Phase, VehicleState } from '@/types'
-import { attitudeToThreeQuaternion, enuToThreeVector3 } from './adapters'
+import { attitudeToThreeQuaternion, enuFrameToThreeQuaternion, enuToThreeVector3 } from './adapters'
 import { falcon9FairingMap, falcon9HullMap, falcon9LegShadowMap } from './falcon9Livery'
 import {
   bellNozzleGeometry,
@@ -385,6 +386,7 @@ interface LegRig {
 
 const UP = new THREE.Vector3(0, 1, 0)
 const LEG_HINGE_AXIS = new THREE.Vector3(0, 0, 1)
+const FOOT_OFFSET = new THREE.Vector3()
 
 /** 猎鹰 9 号尾焰：9 台 Merlin 同一喷口半径，煤油推进剂。 */
 const FALCON9_PLUME: PlumeProfile = {
@@ -796,7 +798,7 @@ export class RocketModel implements VehicleModel {
    */
   getBodyPosition(): THREE.Vector3 {
     return this.bodyPositionScratch
-      .set(0, STAGE1_HALF + GROUND_CLEARANCE, 0)
+      .copy(this.hull.position)
       .applyQuaternion(this.stage1.quaternion)
       .add(this.stage1.position)
   }
@@ -812,10 +814,16 @@ export class RocketModel implements VehicleModel {
   }
 
   update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, dt: number): void {
-    const position = enuToThreeVector3(derived.enuPosition)
-    const quaternion = attitudeToThreeQuaternion(derived.pitch, derived.yaw, derived.roll)
-    this.stage1.position.copy(position)
-    this.stage1.quaternion.copy(quaternion)
+    enuToThreeVector3(derived.enuPosition, this.stage1.position)
+    const contact = derived.groundContact
+    if (contact?.upright) this.stage1.position.y = contact.surfaceY
+    this.hull.position.y = STAGE1_HALF + GROUND_CLEARANCE - (contact?.compression ?? 0)
+    const frame = derived.localEnuFrame ?? derived.targetEnuFrame
+    if (frame) {
+      enuFrameToThreeQuaternion(frame, this.stage1.quaternion)
+    } else {
+      this.stage1.quaternion.copy(attitudeToThreeQuaternion(derived.pitch, derived.yaw, derived.roll))
+    }
 
     const centerEngine = this.engines[0]!
     if (centerEngine.gimbalPivot) {
@@ -833,7 +841,8 @@ export class RocketModel implements VehicleModel {
     }
 
     this.legDeployRatioSmoothed += (actuator.legDeployRatio - this.legDeployRatioSmoothed) * Math.min(1, dt * 6)
-    this.updateLegs()
+    if (contact && actuator.legDeployRatio === 1) this.legDeployRatioSmoothed = 1
+    this.updateLegs(contact)
 
     const rate = SOOT_RATE_PER_SECOND[state.phase]
     if (rate !== undefined && actuator.enginesFiring > 0 && actuator.throttleActual > 0) {
@@ -845,13 +854,17 @@ export class RocketModel implements VehicleModel {
     this.updateStage2Separation(state.phase, state.t, derived)
   }
 
-  private updateLegs(): void {
+  private updateLegs(contact?: DerivedState['groundContact']): void {
     for (const leg of this.legs) {
       // 从收起角线性插值到展开角，中途会经过 90°（水平外展）再落到 LEG_DEPLOYED_ANGLE。
       leg.deployPivot.rotation.z =
         LEG_STOWED_ANGLE + (LEG_DEPLOYED_ANGLE - LEG_STOWED_ANGLE) * this.legDeployRatioSmoothed
       // 脚垫收起时绕脚踝折向内侧，触地前放平。
-      leg.footPivot.rotation.z = -leg.deployPivot.rotation.z - Math.PI / 2 * (1 - this.legDeployRatioSmoothed)
+      leg.footPivot.position.copy(LEG_ANKLE)
+      leg.footPivot.rotation.set(0, 0, -leg.deployPivot.rotation.z - Math.PI / 2 * (1 - this.legDeployRatioSmoothed))
+      if (contact && this.legDeployRatioSmoothed === 1) {
+        plantLandingFoot(leg.deployPivot, leg.footPivot, LEG_ANKLE, FOOT_OFFSET, LEG_ANKLE_HEIGHT, contact.surfaceY, contact.upright)
+      }
       this.updateTelescope(leg.strut, leg.deployPivot.rotation.z)
       this.updateTelescope(leg.pusher, leg.deployPivot.rotation.z)
     }
@@ -927,6 +940,7 @@ export class RocketModel implements VehicleModel {
 
   /** 重跑仿真时把二级放回一级顶部、积碳归位，恢复初始装配状态。 */
   reset(): void {
+    this.hull.position.y = STAGE1_HALF + GROUND_CLEARANCE
     this.stage2Separated = false
     this.legDeployRatioSmoothed = 0
     this.soot = SOOT_INITIAL

@@ -12,7 +12,7 @@ const ENGINE_CODE: Record<VehicleId, string> = {
   SUPER_HEAVY: 'RAPTOR',
   STARSHIP: 'RAPTOR',
   zhuque3: 'TQ-12A',
-  CZ10B: 'YF-100K/N',
+  CZ10B: 'YF-100N/P/L',
 }
 
 const BOOSTER_SILHOUETTE = 'M 46 21 H 54 V 29 L 60 26 V 34 L 54 38 V 66 L 56 71 H 44 L 46 66 V 38 L 40 34 V 26 L 46 29 Z'

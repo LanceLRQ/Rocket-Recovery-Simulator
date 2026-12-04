@@ -34,18 +34,13 @@
 .ui-engine-light--small { width: 9px; }
 .ui-engine-light--small.ui-engine-light--gimballed { width: 10px; }
 
-.ui-engine-matrix[data-vehicle='CZ10B'] .ui-engine-light--gimballed:not(.ui-engine-light--on) {
-  border-style: dashed;
-  border-color: rgba(255, 255, 255, 0.55);
-}
-
 .ui-engine-light--on {
   background: var(--brand);
   border-color: #e0f2fe;
   opacity: calc(0.42 + 0.58 * var(--engine-throttle, 0));
 }
 
-.ui-engine-light--gimballed.ui-engine-light--on::after {
+.ui-engine-light--gimballed.ui-engine-light--on:not([data-engine-code])::after {
   content: '';
   position: absolute;
   top: 50%;
@@ -55,6 +50,31 @@
   transform: translate(calc(-50% + var(--tvc-yaw, 0px)), calc(-50% + var(--tvc-pitch, 0px)));
   background: var(--bg);
   clip-path: polygon(43% 0, 57% 0, 57% 43%, 100% 43%, 100% 57%, 57% 57%, 57% 100%, 43% 100%, 43% 57%, 0 57%, 0 43%, 43% 43%);
+}
+
+.ui-engine-light[data-engine-code] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #252c36;
+  border-color: #8896a7;
+  color: #f3f8ff;
+  font: 700 11px / 1 var(--font-mono);
+}
+
+.ui-engine-light[data-engine-code='L'] { border-style: dotted; }
+
+.ui-engine-light[data-engine-code].ui-engine-light--gimballed {
+  outline: 1px solid #8896a7;
+  outline-offset: 2px;
+}
+
+.ui-engine-light[data-engine-code].ui-engine-light--on {
+  background: var(--brand);
+  border-color: #e0f2fe;
+  outline-color: #e0f2fe;
+  color: #071521;
+  opacity: 1;
 }
 
 .ui-enginediagram__legend {
@@ -69,6 +89,12 @@
 }
 
 .ui-enginediagram__type { color: var(--ink-2); }
+
+.ui-enginediagram__sequence {
+  flex-basis: 100%;
+  text-align: center;
+  color: var(--ink-2);
+}
 
 .ui-enginediagram__header {
   display: flex;

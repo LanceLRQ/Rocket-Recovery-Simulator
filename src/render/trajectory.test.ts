@@ -175,6 +175,32 @@ describe('TrajectoryTrail：历史轨迹分段（避免每帧全量重建几何�
     expect(children.length).toBeGreaterThanOrEqual(2)
   })
 
+  it('打开的分段复用几何体，只更新新线段的端点和颜色', () => {
+    const trail = new TrajectoryTrail()
+    feed(trail, 2)
+    const group = getChunkGroup(trail)
+    const line = group.children[0] as Line2
+    const geometry = line.geometry
+    const position = geometry.attributes.instanceStart as THREE.InterleavedBufferAttribute
+    const color = geometry.attributes.instanceColorStart as THREE.InterleavedBufferAttribute
+    position.data.clearUpdateRanges()
+    color.data.clearUpdateRanges()
+
+    feed(trail, 1, 2)
+
+    expect(group.children[0]).toBe(line)
+    expect(line.geometry).toBe(geometry)
+    expect(geometry.instanceCount).toBe(2)
+    expect(position.count).toBe(HISTORY_CHUNK_POINTS - 1)
+    expect(position.getX(1)).toBe(25)
+    expect(geometry.attributes.instanceEnd.getX(1)).toBe(50)
+    for (const attr of [position, color]) {
+      expect(attr.data.usage).toBe(THREE.DynamicDrawUsage)
+      expect(attr.data.updateRanges).toEqual([{ start: 6, count: 6 }])
+    }
+    trail.dispose()
+  })
+
   it('分段封顶后不再被重建：已封顶段的 Line2 对象引用在后续采样中保持不变', () => {
     const trail = new TrajectoryTrail()
     // 喂够一个分段的点数，让第一段封顶、第二段开始生成。
@@ -293,5 +319,19 @@ describe('TrajectoryTrail：地面投影影线', () => {
     const line = getGroundLine(trail)
     expect(line.visible).toBe(false)
     expect(line.geometry.drawRange.count).toBe(0)
+  })
+
+  it('只上传新增投影点，重置时丢弃尚未上传的范围', () => {
+    const trail = new TrajectoryTrail()
+    const position = getGroundLine(trail).geometry.getAttribute('position') as THREE.BufferAttribute
+    trail.recordSample(new THREE.Vector3(0, 100, 0), 'LIFTOFF')
+    position.clearUpdateRanges()
+    trail.recordSample(new THREE.Vector3(0, 130, 0), 'LIFTOFF')
+    expect(position.updateRanges).toEqual([{ start: 3, count: 3 }])
+    trail.reset()
+    expect(position.updateRanges).toEqual([])
+    trail.recordSample(new THREE.Vector3(25, 50, 0), 'LIFTOFF')
+    expect(position.updateRanges).toEqual([{ start: 0, count: 3 }])
+    trail.dispose()
   })
 })

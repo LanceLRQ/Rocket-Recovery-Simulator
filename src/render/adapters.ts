@@ -9,7 +9,7 @@
  */
 
 import * as THREE from 'three'
-import type { Vec3, Quat } from '@/types'
+import type { DerivedState, Vec3, Quat } from '@/types'
 
 // ============================================================
 // Vec3 / Quat <-> THREE 类型（纯表示转换，不涉及坐标系语义）
@@ -58,6 +58,22 @@ export function threeToEnuVector3(v: THREE.Vector3): Vec3 {
 // ============================================================
 // 箭体姿态 -> Three 四元数
 // ============================================================
+
+const frameNose = new THREE.Vector3()
+const frameBelly = new THREE.Vector3()
+const frameLateral = new THREE.Vector3()
+const frameBasis = new THREE.Matrix4()
+
+/** 网格本地 +Y 朝机头、+Z 朝腹部、+X 由两者叉乘得到。 */
+export function enuFrameToThreeQuaternion(
+  frame: NonNullable<DerivedState['targetEnuFrame']>,
+  out = new THREE.Quaternion(),
+): THREE.Quaternion {
+  enuToThreeVector3(frame.nose, frameNose)
+  enuToThreeVector3(frame.belly, frameBelly)
+  frameLateral.crossVectors(frameNose, frameBelly).normalize()
+  return out.setFromRotationMatrix(frameBasis.makeBasis(frameLateral, frameNose, frameBelly))
+}
 
 /**
  * 由 DerivedState 的 pitch/yaw/roll（“相对当地水平面”，rad）构造箭体在

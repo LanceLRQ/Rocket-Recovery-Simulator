@@ -16,7 +16,7 @@ import * as THREE from 'three'
 import type { ActuatorState, DerivedState, EngineCount, Phase, VehicleState } from '@/types'
 import { BOOSTER_CATCH_PIN_HEIGHT } from '@/core/constants'
 import { vehicleSpec } from '@/vehicle/spec'
-import { attitudeToThreeQuaternion, enuToThreeVector3 } from './adapters'
+import { attitudeToThreeQuaternion, enuFrameToThreeQuaternion, enuToThreeVector3 } from './adapters'
 import {
   annularCollarGeometry, axialFairingGeometry, catchHardpointGeometry, detailedNozzleGeometry,
   gridFinGeometry, gridFinHingeY, gridFinHousingGeometry, heatShieldGeometry, tankDomeGeometry,
@@ -311,8 +311,13 @@ export class SuperHeavyModel implements VehicleModel {
   }
 
   update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, _dt: number): void {
-    this.stage.position.copy(enuToThreeVector3(derived.enuPosition))
-    this.stage.quaternion.copy(attitudeToThreeQuaternion(derived.pitch, derived.yaw, derived.roll))
+    enuToThreeVector3(derived.enuPosition, this.stage.position)
+    const frame = derived.localEnuFrame ?? derived.targetEnuFrame
+    if (frame) {
+      enuFrameToThreeQuaternion(frame, this.stage.quaternion)
+    } else {
+      this.stage.quaternion.copy(attitudeToThreeQuaternion(derived.pitch, derived.yaw, derived.roll))
+    }
     for (const engine of this.engines) {
       if (!engine.gimbalPivot) continue
       engine.gimbalPivot.rotation.x = actuator.gimbalPitch

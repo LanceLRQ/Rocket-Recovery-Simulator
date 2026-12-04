@@ -18,7 +18,7 @@ import type {
 } from '@/types'
 import type { DerivativeFn } from '@/core/integrator'
 import { V, Q, clamp } from '@/core/math'
-import { engineThrust, engineIsp, massFlowRate, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
+import { activeGimballedCount, engineThrust, engineIsp, massFlowRate, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
 import { rcsMassFlowRate } from '@/vehicle/rcs'
 import { stagnationHeatFlux } from './heating'
 import { G0 } from '@/core/constants'
@@ -193,9 +193,9 @@ export function computeThrust(
   const perEngineThrust = engineThrust(spec, ambientPressure, config.thrustScale)
   const magnitude = perEngineThrust * actuator.enginesFiring * actuator.throttleActual
   const dirBody = tvcThrustDirection(actuator.gimbalPitch, actuator.gimbalYaw)
-  const gimballed = Math.min(actuator.enginesFiring, spec.engine.gimballedCount)
+  const gimballed = activeGimballedCount(spec, actuator.enginesFiring)
   if (gimballed === actuator.enginesFiring) return { forceBody: V.scale(dirBody, magnitude), magnitude }
-  // 超重外环固定机：只有可摆的那部分推力随 TVC 偏转，其余沿箭体轴线
+  // 只有可摆动的点火喷口随 TVC 偏转，固定机沿箭体轴线提供推力。
   const gimballedThrust = perEngineThrust * gimballed * actuator.throttleActual
   const forceBody = V.add(V.scale(dirBody, gimballedThrust), V.scale(X_AXIS, magnitude - gimballedThrust))
   return { forceBody, magnitude }
@@ -358,11 +358,16 @@ export function deriveState(
     roll,
     enuPosition,
     enuVelocity,
-    ...(config.vehicle === 'STARSHIP' || config.vehicle === 'CZ10B' ? { targetEnuFrame: {
+    localEnuFrame: {
+      nose: { x: V.dot(xAxisEci, east), y: V.dot(xAxisEci, north), z: V.dot(xAxisEci, up) },
+      belly: { x: V.dot(bodyZEci, east), y: V.dot(bodyZEci, north), z: V.dot(bodyZEci, up) },
+      up: { x: 0, y: 0, z: 1 },
+    },
+    targetEnuFrame: {
       nose: eciVectorToEnu(xAxisEci, targetSite, state.t),
       belly: eciVectorToEnu(bodyZEci, targetSite, state.t),
       up: eciVectorToEnu(up, targetSite, state.t),
-    } } : {}),
+    },
     // 直接复用 stateDynamics 已算好的质量特性，不重算——重算会与力矩计算用的
     // massProps 口径不一致，这正是 comOffset/inertia 曾经缺失时的债务成因。
     comOffset: massProps.comOffset,

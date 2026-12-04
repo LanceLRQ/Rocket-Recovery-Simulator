@@ -116,8 +116,8 @@ function impactOffset(config: SimConfig, site: GeodeticSite) {
   for (let i = 0; i < MAX_STEPS && sim.stopReason === null; i++) {
     sim.step()
     // 站点布放量到捕获面，悬吊后的钟摆位移不应混入残差。
-    if (recoveryMode === 'NET_CATCH' && (sim.state.phase === 'CATCH'
-      || sim.netCatchMechanism?.stage === 'FAILED')) break
+    if (sim.state.phase === 'TOUCHDOWN' || (recoveryMode === 'NET_CATCH' && (sim.state.phase === 'CATCH'
+      || sim.netCatchMechanism?.stage === 'FAILED'))) break
   }
   return {
     east: sim.derived.enuPosition.x,

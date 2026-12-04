@@ -84,7 +84,7 @@ describe('ParticleSystem', () => {
     expect(system.liveCount).toBe(0)
   })
 
-  it('RCS 每帧生成重叠的低透明度羽流，高空尾端更宽', () => {
+  it('低空 RCS 比真空羽流更稀疏、更紧凑、更淡，关阀后消散更快', () => {
     const run = (altitude: number) => {
       const system = new ParticleSystem()
       const context = liftoffContext({
@@ -96,24 +96,58 @@ describe('ParticleSystem', () => {
         rcsNozzles: [{ position: new THREE.Vector3(0, 10, 0), direction: new THREE.Vector3(1, 0, 0) }],
       })
       for (let i = 0; i < 24; i++) system.update(context)
-      return system
+      return { system, context }
     }
-    const low = run(0)
-    const high = run(80_000)
-    const near = positions(low)
-    const far = positions(high)
-    expect(low.liveCount).toBeGreaterThanOrEqual(56)
-    expect(high.liveCount).toBe(low.liveCount)
-    const alpha = high.object.geometry.getAttribute('iColorAlpha')
-    for (let i = 0; i < low.liveCount; i++) {
-      expect(near[4 * i]).toBeGreaterThan(0)
-      expect(near[4 * i + 3]).toBeGreaterThan(1.2)
-      expect(alpha.getW(i)).toBeLessThan(0.15)
+    const { system: low, context: lowContext } = run(2_999)
+    const { system: high, context: highContext } = run(80_000)
+    expect(low.liveCount).toBeGreaterThan(0)
+    expect(low.liveCount).toBeLessThan(high.liveCount / 3)
+    expect(high.liveCount).toBeGreaterThanOrEqual(56)
+    const plume = (system: ParticleSystem) => {
+      const p = system.object.geometry.getAttribute('iPositionSize')
+      const c = system.object.geometry.getAttribute('iColorAlpha')
+      let length = 0
+      let width = 0
+      let opacity = 0
+      for (let i = 0; i < system.liveCount; i++) {
+        length = Math.max(length, p.getX(i))
+        width = Math.max(width, p.getW(i))
+        opacity = Math.max(opacity, c.getW(i))
+      }
+      return { length, width, opacity }
     }
-    expect(far[3]).toBeGreaterThan(near[3]! + 2)
-    expect(Math.hypot(far[1]! - 10, far[2]!)).toBeGreaterThan(Math.hypot(near[1]! - 10, near[2]!))
+    const near = plume(low)
+    const far = plume(high)
+    expect(near.length).toBeLessThan(far.length / 2)
+    expect(near.width).toBeLessThan(1.5)
+    expect(far.width).toBeGreaterThan(4)
+    expect(near.opacity).toBeLessThan(far.opacity / 2)
+    expect(far.opacity).toBeGreaterThan(0.09)
+
+    for (let i = 0; i < 18; i++) {
+      low.update({ ...lowContext, rcsFiring: false })
+      high.update({ ...highContext, rcsFiring: false })
+    }
+    expect(low.liveCount).toBe(0)
+    expect(high.liveCount).toBeGreaterThan(0)
     low.dispose()
     high.dispose()
+  })
+
+  it('只标记活粒子占用的缓冲区，零粒子时不提交上传', () => {
+    const system = new ParticleSystem()
+    const attributes = ['iPositionSize', 'iColorAlpha', 'iSpin'].map(name =>
+      system.object.geometry.getAttribute(name) as THREE.InstancedBufferAttribute)
+    system.update(liftoffContext({ enginesFiring: 0 }))
+    expect(attributes.map(attr => attr.version)).toEqual([0, 0, 0])
+
+    system.update(liftoffContext())
+    expect(system.liveCount).toBeGreaterThan(0)
+    system.update(liftoffContext())
+    for (const attr of attributes) {
+      expect(attr.updateRanges).toEqual([{ start: 0, count: system.liveCount * attr.itemSize }])
+    }
+    system.dispose()
   })
 
   it('高速平移时 RCS 短羽流仍接在喷口附近，关阀后消散', () => {
@@ -153,6 +187,11 @@ describe('ParticleSystem', () => {
     expect(low.liveCount).toBeGreaterThan(0)
     const p = positions(low)
     for (let i = 0; i < low.liveCount; i++) expect(p[i * 4 + 1]!).toBeLessThan(-3 + 3)
+    const touchdown = { ...landing(0), phase: 'TOUCHDOWN' as const, enginesFiring: 0, throttle: 0 }
+    low.update(touchdown)
+    expect(low.liveCount).toBeGreaterThan(0)
+    for (let k = 0; k < 17; k++) low.update(touchdown)
+    expect(low.liveCount).toBe(0)
   })
 
   it('长时间连续发射也不超过池上限', () => {

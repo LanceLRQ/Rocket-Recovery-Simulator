@@ -46,8 +46,8 @@ import { rk4Step, isStateFinite } from '@/core/integrator'
 import { EARTH, G0, TIMING } from '@/core/constants'
 import { launchSiteFor, siteDatumEquals, surfaceElevationOf, targetSiteFor } from '@/core/sites'
 import { clamp, V, Q } from '@/core/math'
-import { catchSettleMotion } from '@/core/towerGeometry'
-import { NET_GANTRY } from '@/core/netGeometry'
+import { catchSettleMotion, contactSurfaceHeight } from '@/core/towerGeometry'
+import { NET_GANTRY, netContactSurfaceHeight } from '@/core/netGeometry'
 import { createGuidance, type Guidance, type GuidanceContext } from '@/guidance'
 import { CATCH_LANDING_DELTA_V, computeMecoPropellantBudget } from '@/guidance/ascent'
 import { shouldTriggerEntryBurn as triggerEntryBurn } from '@/guidance/entry'
@@ -67,8 +67,9 @@ import {
   type CatchState,
 } from './catch'
 import { createNetCatchState, takePendingNetVerdict, updateNetCatch, type NetCatchState } from './netCatch'
+import { createTouchdownSettle } from './touchdownSettle'
 
-/** 仿真停机原因。null 表示仍在运行。`CATCH` 表示滑车与箭体已在捕获位锁止停稳。 */
+/** 仿真停机原因。null 表示仍在运行，含触地和捕获后的缓冲。 */
 export type StopReason = 'TOUCHDOWN' | 'CATCH' | 'FAILED' | 'NUMERICAL' | null
 
 export interface Simulation {
@@ -79,6 +80,8 @@ export interface Simulation {
   readonly telemetry: TelemetryView
   /** 终局结果，未结束时为 null */
   readonly outcome: FlightOutcome | null
+  /** 首次触地的 ENU 坐标，供落点统计使用。 */
+  readonly touchdownPosition: Vec3 | null
   /** 停机原因，null 表示仍在推进 */
   readonly stopReason: StopReason
   /** 数值发散或未实现剖面触地时的原因，供诊断 */
@@ -255,6 +258,9 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
   let stopReason: StopReason = null
   let failureNote: string | null = null
   let outcome: FlightOutcome | null = null
+  let pendingTouchdownOutcome: FlightOutcome | null = null
+  let touchdownSettle: ReturnType<typeof createTouchdownSettle> | null = null
+  let catchAtRestTick: number | null = null
 
   /**
    * 发射台压紧装置：单向闩锁，一旦为 true 永不复位（除了 reset）。
@@ -410,6 +416,10 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     }
   }
 
+  function enginesOff(): boolean {
+    return actuator.enginesFiring === 0 && actuator.throttleActual <= 1e-4
+  }
+
   function pinToCarriage(capture: CatchState): void {
     const t = state.t
     const height = pinnedBaseHeight(capture, vehicleSpec(cfg.vehicle))
@@ -545,6 +555,9 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     stopReason = null
     failureNote = null
     outcome = null
+    pendingTouchdownOutcome = null
+    touchdownSettle = null
+    catchAtRestTick = null
     ignitionLatched = false
     padHoldReleased = cfg.vehicle === 'STARSHIP'
     catchState = cfg.recoveryMode === 'TOWER_CATCH' ? createCatchState(vehicleSpec(cfg.vehicle)) : null
@@ -565,6 +578,34 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     if (stopReason !== null) return
 
     tick++
+
+    if (touchdownSettle !== null) {
+      const dt = TIMING.physicsDt
+      actuator = updateActuator(actuator, actuatorCmd, dt, cfg, state.mRcs)
+      // 接触反力约束运动。关机斜坡仍按真实推力消耗剩余推进剂。
+      if (actuator.enginesFiring > 0) {
+        const { dmProp } = makeDerivativeFn(actuator, cfg)(state)
+        state = { ...state, mProp: Math.max(0, state.mProp + dmProp * dt) }
+      }
+      const settled = touchdownSettle.step(state, dt, enginesOff())
+      const previousHeatLoad = derived.heatLoad
+      const previousHeatFlux = derived.heatFlux
+      state = settled.state
+      derived = deriveState(state, actuator, cfg, targetSite)
+      if (previousHeatLoad !== undefined) {
+        derived.heatLoad = previousHeatLoad + (previousHeatFlux! + derived.heatFlux!) * 0.5 * dt
+      }
+      derived.altitude = settled.altitude
+      derived.groundContact = settled.contact
+      if (tick % TELEMETRY_STEP_INTERVAL === 0 || settled.complete) {
+        telemetry.record({ t: state.t, state, derived, actuator, debug: command.debug })
+      }
+      if (settled.complete) {
+        outcome = pendingTouchdownOutcome
+        stopReason = state.phase === 'FAILED' ? 'FAILED' : 'TOUCHDOWN'
+      }
+      return
+    }
 
     // 着陆终末段把制导提到物理步频率。10 Hz 在这里比过程本身还慢：实测箭体从
     // h=1.98m/vv=17m/s 到 h=0.09m/vv=2m/s 只用 0.2 s，一个制导周期就跨掉其中一半，
@@ -605,6 +646,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       actuatorCmd = controller.compute(state, derived, command, actuator)
     }
 
+    if (state.phase === 'CATCH') actuatorCmd.rcsTorque = V.zero()
     actuator = updateActuator(actuator, actuatorCmd, TIMING.physicsDt, cfg, state.mRcs)
 
     let nextState = rk4Step(state, TIMING.physicsDt, makeDerivativeFn(actuator, cfg))
@@ -651,6 +693,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       if (catchState !== null) updateCatch(catchState, vehicleSpec(cfg.vehicle), state, derived, TIMING.physicsDt)
     }
 
+    const phaseBeforeContact = state.phase
     const result = stateMachine.update(state, derived)
     if (result.phase === 'TOUCHDOWN' && cfg.recoveryMode !== 'TOWER_CATCH' && cfg.recoveryMode !== 'NET_CATCH') {
       const surfaceElevation = surfaceElevationOf(state.phase === 'LIFTOFF' ? launchSite : targetSite)
@@ -686,21 +729,34 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     }
 
     if (state.phase === 'CATCH' && catchState !== null) {
-      if (loweringComplete(catchState, vehicleSpec(cfg.vehicle))) {
-        outcome = buildOutcome()
-        stopReason = 'CATCH'
+      if (loweringComplete(catchState, vehicleSpec(cfg.vehicle)) && enginesOff()) {
+        catchAtRestTick ??= tick
+        if ((tick - catchAtRestTick) * TIMING.physicsDt >= 0.8) {
+          outcome = buildOutcome()
+          stopReason = 'CATCH'
+        }
+      } else {
+        catchAtRestTick = null
       }
-    } else if (state.phase === 'CATCH' && netCatchState?.mechanism.stage === 'SUSPENDED') {
+    } else if (state.phase === 'CATCH' && netCatchState?.mechanism.stage === 'SUSPENDED' && enginesOff()) {
       outcome = buildOutcome()
       stopReason = 'CATCH'
-    } else if (state.phase === 'TOUCHDOWN') {
-      outcome = buildOutcome()
-      stopReason = 'TOUCHDOWN'
+    } else if (state.phase === 'TOUCHDOWN'
+      || (state.phase === 'FAILED' && result.events.some(event => event.label === 'Ballistic Ground Impact'))) {
+      pendingTouchdownOutcome = state.phase === 'TOUCHDOWN' ? buildOutcome() : null
+      const spec = vehicleSpec(cfg.vehicle)
+      const { x, y } = derived.enuPosition
+      const onLaunchPad = phaseBeforeContact === 'LIFTOFF'
+      const surface = onLaunchPad ? surfaceElevationOf(launchSite) : surfaceElevationOf(targetSite)
+        + (cfg.recoveryMode === 'TOWER_CATCH' ? contactSurfaceHeight(x, y)
+          : cfg.recoveryMode === 'NET_CATCH' ? netContactSurfaceHeight(x, y) : 0)
+      if (state.phase === 'FAILED') failureNote = '飞船动力下降未进入捕获盒，箭体触地'
+      touchdownSettle = createTouchdownSettle(state, derived, pendingTouchdownOutcome?.verdict ?? 'CRASH', spec, targetSite, surface)
+      derived = { ...derived, groundContact: touchdownSettle.contact }
+      command = guidance.compute(state, derived)
+      actuatorCmd = { ...controller.compute(state, derived, command, actuator), rcsTorque: V.zero() }
     } else if (state.phase === 'FAILED') {
-      // 飞船未进入捕获盒的触地与数值兜底失败分开说明。
-      failureNote = failureNote ?? (result.events.some(event => event.label === 'Ballistic Ground Impact')
-        ? '飞船动力下降未进入捕获盒，箭体触地'
-        : `派生量非有限，状态机于 T+${state.t.toFixed(3)}s 判定飞行失败`)
+      failureNote = failureNote ?? `派生量非有限，状态机于 T+${state.t.toFixed(3)}s 判定飞行失败`
       stopReason = 'FAILED'
     }
   }
@@ -751,6 +807,9 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     telemetry,
     get outcome() {
       return outcome
+    },
+    get touchdownPosition() {
+      return touchdownSettle?.contactPosition ?? null
     },
     get stopReason() {
       return stopReason

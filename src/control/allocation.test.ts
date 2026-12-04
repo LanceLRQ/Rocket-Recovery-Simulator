@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Vec3 } from '@/types'
 import { V } from '@/core/math'
 import { gridfinMoment } from '@/vehicle/aeroModel'
+import { CZ10B_SPEC } from '@/vehicle/cz10b'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import { allocateControl, type AllocationInput } from './allocation'
 
@@ -23,6 +24,15 @@ function baseInput(overrides: Partial<AllocationInput> = {}): AllocationInput {
 }
 
 describe('allocateControl', () => {
+  it('长十乙三机着陆时的 TVC 权能与中心单机相同', () => {
+    const input = baseInput({ spec: CZ10B_SPEC, angularAccelCmd: V.create(0, 0.01, -0.008) })
+    const high = allocateControl({ ...input, engineCount: 3 })
+    const low = allocateControl({ ...input, engineCount: 1 })
+    expect(high.gimbalPitch).not.toBe(0)
+    expect(high.gimbalPitch).toBe(low.gimbalPitch)
+    expect(high.gimbalYaw).toBe(low.gimbalYaw)
+  })
+
   it('未饱和时，TVC 单独承担俯仰/偏航，实际达成力矩之和等于指令', () => {
     // 小角加速度指令：折算出的力矩远小于 TVC 满摆角能力，不会触发饱和
     const input = baseInput({ angularAccelCmd: V.create(0, 0.01, -0.008) })

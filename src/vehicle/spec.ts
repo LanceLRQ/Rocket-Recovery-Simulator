@@ -177,11 +177,14 @@ export interface VehicleSpec {
   /** 合法的点火台数（不含 0），从多到少 */
   engineCounts: readonly number[]
   engineUsage: EngineUsage
+  /** 型号和用途，按机盘喷口索引排列。 */
+  engineNozzles?: readonly { code: string; model: string; gimballed: boolean; restartable: boolean; role: BilingualText }[]
   /** 点火台数与喷口索引的对应关系，供尾焰和仪表消费。 */
   firingNozzles(count: EngineCount): readonly number[]
   engineDisplay: {
     name: BilingualText
     tvc: BilingualText
+    sequence?: string
     /** 可点火喷口只是布局的一部分时，显示该组的名称。 */
     activeGroup?: BilingualText
   }
@@ -214,6 +217,17 @@ const SPECS: Record<VehicleId, VehicleSpec> = {
 
 export function vehicleSpec(id: VehicleId): VehicleSpec {
   return SPECS[id]
+}
+
+/** 当前点火组内实际参与 TVC 的发动机台数。 */
+export function activeGimballedCount(spec: VehicleSpec, engineCount: number): number {
+  const { gimballedNozzles, gimballedCount } = spec.engine
+  if (gimballedNozzles === undefined) return Math.min(engineCount, gimballedCount)
+  let count = 0
+  for (const nozzle of spec.firingNozzles(engineCount)) {
+    if (gimballedNozzles.includes(nozzle)) count++
+  }
+  return count
 }
 
 // ============================================================

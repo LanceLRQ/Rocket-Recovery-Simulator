@@ -1463,8 +1463,8 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
         aCmd: gatedInputCmd,
         r,
         v,
-        // 交接前保留姿态跟踪时间，避免把最后一点横偏放大成陡峭的倾角指令。
-        tGo: netHandoff ? Math.max(1.5, tGoOut) : tGoOut,
+        // 网捕三机组由中心 N 型独立提供 TVC，交接前保留姿态跟踪时间。
+        tGo: netHandoff ? Math.max(3.25, tGoOut) : tGoOut,
         maxAccelAvail,
         coneHalfAngleRad: thrustCone,
         disturbanceLat: windMag > 1e-6 ? { x: windDistX, y: windDistY } : undefined,

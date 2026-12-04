@@ -206,12 +206,13 @@ export async function runMonteCarloBatch(
     }
     if (shouldCancel?.()) break
 
-    const { state, outcome, derived, telemetry } = simulation
+    const { state, outcome, derived, telemetry, touchdownPosition } = simulation
     const stopReason = simulation.stopReason ?? 'TIMEOUT'
     // 捕获偏差沿闭合轴和离塔轴存储，对应 +E 和 -N。用捕获瞬间的坐标，
     // 夹臂锁止会对齐箭体，落点统计仍使用接触时的偏差。
-    const eastErrorM = outcome?.catchOffset?.closing ?? derived.enuPosition.x
-    const northErrorM = outcome?.catchOffset ? -outcome.catchOffset.alongArm : derived.enuPosition.y
+    const contact = touchdownPosition ?? derived.enuPosition
+    const eastErrorM = outcome?.catchOffset?.closing ?? contact.x
+    const northErrorM = outcome?.catchOffset ? -outcome.catchOffset.alongArm : contact.y
     const latestRun: MonteCarloRunResult = {
       index, seed: runSeed, stopReason,
       verdict: outcome?.verdict ?? (stopReason === 'TOUCHDOWN' || stopReason === 'CATCH' ? 'FAILED' : stopReason),

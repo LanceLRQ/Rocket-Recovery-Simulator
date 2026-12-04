@@ -43,8 +43,21 @@ describe('朱雀三号双场坪回收', () => {
     let entryEngines = 0
     const landingEngines = new Set<number>()
     const maxSteps = 720 / TIMING.physicsDt
+    let touchdown: { t: number; verticalSpeed: number; horizontalSpeed: number; targetMiss: number; tiltAngle: number; propellantRemaining: number } | undefined
     for (let step = 0; step < maxSteps && !sim.stopReason; step++) {
       sim.step()
+      if (sim.state.phase === 'TOUCHDOWN' && !touchdown) {
+        expect(sim.stopReason).toBeNull()
+        expect(sim.outcome).toBeNull()
+        touchdown = {
+          t: sim.state.t,
+          verticalSpeed: sim.derived.verticalSpeed,
+          horizontalSpeed: Math.hypot(sim.derived.enuVelocity.x, sim.derived.enuVelocity.y),
+          targetMiss: Math.hypot(sim.derived.enuPosition.x, sim.derived.enuPosition.y),
+          tiltAngle: V.angleBetween(Q.rotate(sim.state.q, V.create(1)), V.normalize(sim.state.r)),
+          propellantRemaining: sim.state.mProp,
+        }
+      }
       apogee = Math.max(apogee, sim.derived.altitude)
       const count = sim.actuator.enginesFiring
       if (sim.state.phase === 'BOOSTBACK') boostbackEngines = Math.max(boostbackEngines, count)
@@ -65,6 +78,15 @@ describe('朱雀三号双场坪回收', () => {
     expect(entryEngines).toBe(3)
     expect([...landingEngines]).toEqual([3, 1])
     expect(sim.stopReason).toBe('TOUCHDOWN')
+    const { t, ...atContact } = touchdown!
+    expect(sim.state.t - t).toBeGreaterThanOrEqual(1.8 - 1e-9)
+    expect(sim.outcome).toEqual({ ...atContact, verdict: 'SUCCESS' })
+    expect(sim.actuator.enginesFiring).toBe(0)
+    expect(sim.actuator.throttleActual).toBe(0)
+    expect(sim.derived.groundSpeed).toBeLessThan(0.05)
+    expect(Math.abs(sim.derived.verticalSpeed)).toBeLessThan(0.05)
+    expect(Math.PI / 2 - sim.derived.pitch).toBeLessThan(0.2 * DEG)
+    expect(V.length(sim.state.w)).toBeLessThan(0.3 * DEG)
     expect(sim.actuator.legDeployRatio).toBeCloseTo(1)
     expect(sim.derived.altitude).toBeCloseTo(target.elevation, 1)
     expect(Math.abs(sim.derived.enuPosition.x)).toBeLessThanOrEqual(target.padHalfSize)

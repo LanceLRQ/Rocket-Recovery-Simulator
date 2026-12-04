@@ -23,7 +23,7 @@ import { CameraRig, netCatchTowerView } from './cameras'
 import type { CameraMode, CameraTarget } from './cameras'
 import { enuToThreeVector3, threeToEnuVector3 } from './adapters'
 import { SkyAtmosphere } from './sky'
-import { CloudLayer } from './clouds'
+import { CloudLayer, CLOUD_UNIFORMS } from './clouds'
 import { ParticleSystem, type ParticleContext } from './particles'
 import { TIMING, TOWER } from '@/core/constants'
 import { siteDatumEquals } from '@/core/sites'
@@ -227,7 +227,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   }
 
   function warmupScene(): void {
-    const { renderer, scene } = sceneContext
+    const { renderer, scene, sun } = sceneContext
     const active = cameraRig.getActiveCameras()[0]
     const gl = renderer.getContext?.()
     if (!active || !gl || gl.isContextLost()) return
@@ -240,6 +240,10 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     const viewport = renderer.getViewport(new THREE.Vector4())
     const scissor = renderer.getScissor(new THREE.Vector4())
     const scissorTest = renderer.getScissorTest()
+    const originalCastShadow = sun.castShadow
+    const weatherBlend = CLOUD_UNIFORMS.uCloudWeatherBlend
+    const originalWeatherBlend = weatherBlend.value
+    const warmupLine = trail.createWarmupLine()
     try {
       // scene 包含 floatingOrigin.root 及其子树。阴影深度材质也需要一次实际绘制。
       scene.traverse(object => {
@@ -252,11 +256,23 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
           object.frustumCulled = false
         }
       })
+      active.camera.getWorldPosition(warmupLine.position)
+      active.camera.getWorldQuaternion(warmupLine.quaternion)
+      scene.add(warmupLine)
       if (particles.liveCount === 0) geometry.instanceCount = 1
       updateAtmosphere(active.camera)
-      renderer.compile(scene, active.camera)
-      postprocessing.renderViewport(0, active.camera, active.viewport)
+      // 实绘覆盖 HDR 路径，以及由云混合系数控制的两个采样分支。
+      weatherBlend.value = 0.5
+      for (const castShadow of [true, false]) {
+        sun.castShadow = castShadow
+        renderer.compile(scene, active.camera)
+        postprocessing.renderViewport(0, active.camera, active.viewport)
+      }
     } finally {
+      sun.castShadow = originalCastShadow
+      weatherBlend.value = originalWeatherBlend
+      scene.remove(warmupLine)
+      warmupLine.geometry.dispose()
       geometry.instanceCount = instanceCount
       for (const object of hidden) object.visible = false
       for (const mesh of culled) mesh.frustumCulled = true
@@ -303,7 +319,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     if (showcase && setup.vehicle === 'STARSHIP') {
       // 星舰的运行起点在 EI，大厅只把模型摆到 Starbase 台面。
       derived = {
-        ...derived, targetEnuFrame: undefined, heatFlux: 0, altitude: world.launchElevation,
+        ...derived, localEnuFrame: undefined, targetEnuFrame: undefined, heatFlux: 0, altitude: world.launchElevation,
         pitch: Math.PI / 2, yaw: 0, roll: 0, enuVelocity: { x: 0, y: 0, z: 0 },
         enuPosition: { ...threeToEnuVector3(particleContext.launchPad), z: particleContext.launchPad.y + TOWER.mountTopHeight },
       }
@@ -469,7 +485,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     particles.reset()
     trail.setTargetSurfaceY(world.targetSurfaceY, newConfig.recoveryMode !== 'NET_CATCH')
     trail.reset()
-    // rebuildVehicle 也从此入口调用；等场站和箭体都就绪后只预热一帧。
+    // rebuildVehicle 也从此入口调用；场站和箭体就绪后一起预热。
     warmupScene()
   }
 

@@ -140,7 +140,8 @@ export function createEngineDiagramPanel() {
 
   const legend = el('div', 'ui-enginediagram__legend')
   const engineType = el('span', 'ui-enginediagram__type')
-  legend.append(engineType, el('span', undefined, ['● 点火', '● Firing']), el('span', undefined, ['○ 关闭', '○ Off']))
+  const sequence = el('span', 'ui-enginediagram__sequence')
+  legend.append(engineType, el('span', undefined, ['● 点火', '● Firing']), el('span', undefined, ['○ 关闭', '○ Off']), sequence)
   body.append(legend)
 
   const stats = el('div', 'ui-enginediagram__stats')
@@ -216,7 +217,9 @@ export function createEngineDiagramPanel() {
         const index = engineLights.length
         const angle = (i / ring.count) * Math.PI * 2 - Math.PI / 2
         const movable = spec.engine.gimballedNozzles?.includes(index) ?? index < spec.engine.gimballedCount
-        const light = el('span', 'ui-engine-light')
+        const nozzle = spec.engineNozzles?.[index]
+        const light = el('span', 'ui-engine-light', nozzle?.code)
+        if (nozzle) light.dataset.engineCode = nozzle.code
         light.classList.toggle('ui-engine-light--center', ring.radius === 0)
         light.classList.toggle('ui-engine-light--small', spec.id === 'SUPER_HEAVY')
         light.classList.toggle('ui-engine-light--gimballed', movable)
@@ -224,14 +227,17 @@ export function createEngineDiagramPanel() {
         light.style.top = `${50 + radius * Math.sin(angle)}%`
         matrix.append(light)
         engineLights.push(light)
-        const label = `M${index + 1}`
-        engineBars.push(throttleBar(list, ring.label ? [`${label} ${ring.label[0]}`, `${label} ${ring.label[1]}`] : label))
+        const label = nozzle ? `${index + 1} · ${nozzle.model}` : `M${index + 1}`
+        const role = nozzle?.role ?? ring.label
+        engineBars.push(throttleBar(list, role ? [`${label} ${role[0]}`, `${label} ${role[1]}`] : label))
       }
     }
     bindLocale(engineType, spec.engineDisplay.name)
+    sequence.textContent = spec.engineDisplay.sequence ?? ''
+    sequence.hidden = !spec.engineDisplay.sequence
     const [tvcZh, tvcEn] = spec.engineDisplay.tvc
     const groups = spec.engineCounts.join(' / ')
-    bindLocale(gimbalLabel, spec.id === 'zhuque3' || spec.id === 'CZ10B'
+    bindLocale(gimbalLabel, spec.id === 'zhuque3'
       ? [`${tvcZh} · ${groups} 编组`, `${tvcEn} · ${groups} firing groups`] : spec.engineDisplay.tvc)
     layoutFor = spec.id
   }

@@ -1,11 +1,12 @@
 import * as THREE from 'three'
 import type { ActuatorState, DerivedState, Phase, VehicleState } from '@/types'
 import { ZHUQUE3_SPEC as spec } from '@/vehicle/zhuque3'
-import { attitudeToThreeQuaternion, enuToThreeVector3 } from './adapters'
+import { attitudeToThreeQuaternion, enuFrameToThreeQuaternion, enuToThreeVector3 } from './adapters'
 import { bellNozzleGeometry, fairingGeometry, gridFinGeometry, gridFinHingeY, gridFinHousingGeometry, heatShieldGeometry, zhuque3LegFairingGeometry } from './rocketGeometry'
 import { beamGeometry, mergeAll } from './structureGeometry'
 import type { PlumeProfile, VehicleModel } from './vehicleModel'
 import { createZhuque3Livery } from './zhuque3Livery'
+import { plantLandingFoot } from './landingFoot'
 
 const VARIANTS = spec.variants!
 const BASELINE = VARIANTS[0]!
@@ -36,6 +37,7 @@ const STRUT_TOP_OFFSET = 0.09
 const STRUT_BOTTOM_OFFSET = 0.08
 const UP = new THREE.Vector3(0, 1, 0)
 const LEG_HINGE_AXIS = new THREE.Vector3(0, 0, 1)
+const PLANTED_FOOT_OFFSET = FOOT_FROM_ANKLE.clone().applyAxisAngle(LEG_HINGE_AXIS, LEG_DEPLOYED_ANGLE)
 const ATTACHED_PHASES = new Set<Phase>(['PRELAUNCH', 'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'MECO'])
 
 interface LandingLeg {
@@ -73,9 +75,6 @@ export class Zhuque3Model implements VehicleModel {
   private readonly textures: Set<THREE.Texture>
   private readonly bodyPosition = new THREE.Vector3()
   private readonly legDirection = new THREE.Vector3()
-  private readonly legGroundNormal = new THREE.Vector3()
-  private readonly bodyGroundNormal = new THREE.Vector3()
-  private readonly inverseLegRotation = new THREE.Quaternion()
   private readonly separationPosition = new THREE.Vector3()
   private readonly separationVelocity = new THREE.Vector3()
   private separationTime: number | null = null
@@ -305,13 +304,21 @@ export class Zhuque3Model implements VehicleModel {
 
   update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, _dt: number): void {
     enuToThreeVector3(derived.enuPosition, this.booster.position)
-    this.booster.quaternion.copy(attitudeToThreeQuaternion(derived.pitch, derived.yaw, derived.roll))
+    const contact = derived.groundContact
+    if (contact?.upright) this.booster.position.y = contact.surfaceY - contact.compression
+    const frame = derived.localEnuFrame ?? derived.targetEnuFrame
+    if (frame) {
+      enuFrameToThreeQuaternion(frame, this.booster.quaternion)
+    } else {
+      this.booster.quaternion.copy(attitudeToThreeQuaternion(derived.pitch, derived.yaw, derived.roll))
+    }
     for (const gimbal of this.gimbals) gimbal.rotation.set(actuator.gimbalPitch, 0, actuator.gimbalYaw)
     this.fins.forEach(({ deployment, deflection }, i) => {
       deployment.rotation.z = -Math.PI / 2 * actuator.gridfinDeployRatio
       deflection.rotation.y = actuator.gridfinActual[i] ?? 0
     })
-    this.setLegDeployment(actuator.legDeployRatio, state.phase === 'TOUCHDOWN')
+    this.setLegDeployment(actuator.legDeployRatio, contact ?? (state.phase === 'TOUCHDOWN'
+      ? { surfaceY: this.booster.position.y, compression: 0, upright: true } : undefined))
 
     if (ATTACHED_PHASES.has(state.phase) || (state.phase === 'FAILED' && this.separationTime === null)) {
       this.separationTime = null
@@ -334,34 +341,22 @@ export class Zhuque3Model implements VehicleModel {
     this.upperStage.position.set(0, STAGE_JOINT_Y, 0).applyQuaternion(this.booster.quaternion).add(this.booster.position)
   }
 
-  private setLegDeployment(ratio: number, touchdown = false): void {
+  private setLegDeployment(ratio: number, contact?: DerivedState['groundContact']): void {
     const angle = THREE.MathUtils.lerp(Math.PI, LEG_DEPLOYED_ANGLE, ratio)
     const footAngle = THREE.MathUtils.lerp(Math.PI / 2, -LEG_DEPLOYED_ANGLE, ratio)
-    const sin = Math.sin(angle)
-    const cos = Math.cos(angle)
-    const direction = this.legDirection.set(LEG_ANKLE.x * cos - LEG_ANKLE.y * sin, LEG_ANKLE.x * sin + LEG_ANKLE.y * cos, 0)
-      .sub(LEG_ACTUATOR_ANCHOR)
-    // 三段筒身各自等长，分摊伸长量，收展过程中相邻两级一直保留套合长度。
-    const travel = direction.length() - STRUT_TOP_OFFSET - STRUT_STAGE_LENGTH - STRUT_BOTTOM_OFFSET
-    direction.normalize()
-    const settle = touchdown && ratio === 1
-    if (settle) this.bodyGroundNormal.copy(UP).applyQuaternion(this.inverseLegRotation.copy(this.booster.quaternion).invert())
     for (const leg of this.legs) {
       leg.main.rotation.z = angle
       // 脚垫绕脚踝折入尖帽内侧；完全展开时底面回到物理触地平面。
       leg.foot.position.copy(FOOT_FROM_ANKLE).applyAxisAngle(LEG_HINGE_AXIS, footAngle + LEG_DEPLOYED_ANGLE).add(LEG_ANKLE)
       leg.foot.rotation.set(0, 0, footAngle)
-      if (settle) {
-        // 触地时脚垫补偿箭体剩余的小倾角。补偿范围受脚垫厚度限制，保留倾倒姿态。
-        const normal = this.legGroundNormal.copy(this.bodyGroundNormal)
-          .applyQuaternion(this.inverseLegRotation.copy(leg.radial.quaternion).invert())
-          .applyQuaternion(this.inverseLegRotation.copy(leg.main.quaternion).invert())
-        const offset = LEG_LENGTH * normal.y - this.bodyGroundNormal.dot(leg.radial.position)
-        if (Math.abs(offset) <= FOOT_HEIGHT / 2) {
-          leg.foot.position.addScaledVector(normal, offset)
-          leg.foot.quaternion.setFromUnitVectors(UP, normal)
-        }
+      if (contact && ratio === 1) {
+        plantLandingFoot(leg.main, leg.foot, LEG_ANKLE, PLANTED_FOOT_OFFSET, 0, contact.surfaceY, contact.upright)
       }
+      const direction = this.legDirection.copy(LEG_ANKLE).applyAxisAngle(LEG_HINGE_AXIS, leg.main.rotation.z)
+        .sub(LEG_ACTUATOR_ANCHOR)
+      // 三段筒身分摊伸长量，伸缩过程中相邻两级保持套合。
+      const travel = direction.length() - STRUT_TOP_OFFSET - STRUT_STAGE_LENGTH - STRUT_BOTTOM_OFFSET
+      direction.normalize()
       leg.strut.quaternion.setFromUnitVectors(UP, direction)
       leg.middleSleeve.position.y = STRUT_TOP_OFFSET + travel * 0.5
       leg.piston.position.y = STRUT_TOP_OFFSET + travel

@@ -18,7 +18,7 @@ import { TIMING } from '@/core/constants'
 import { computeAttitudeTorque } from './attitude'
 import { allocateControl } from './allocation'
 import { computeThrottle } from './throttle'
-import { rcsMaxTorquePerAxis, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
+import { activeGimballedCount, rcsMaxTorquePerAxis, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
 
 export interface Controller {
   /**
@@ -79,7 +79,7 @@ function availableAngularAccel(
 
   const engineOn = cmd.engineCount > 0 && cmd.throttle > 0
   const tvcTorque = engineOn
-    ? Math.min(cmd.engineCount, spec.engine.gimballedCount) *
+    ? activeGimballedCount(spec, cmd.engineCount) *
       spec.engine.thrustSeaLevel *
       cmd.throttle *
       config.thrustScale *

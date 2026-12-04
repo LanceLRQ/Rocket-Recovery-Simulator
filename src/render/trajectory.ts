@@ -83,20 +83,7 @@ export const MAX_TRAIL_POINTS = 40_000
 /** 两个记录点之间的最小间距 (m)，避免高频调用把缓冲区迅速打满。 */
 const MIN_RECORD_DISTANCE = 20
 
-/**
- * Line2（LineSegmentsGeometry）没有 drawRange 增量更新这条路——`setPositions`/
- * `setColors` 每次都整段重建 InstancedInterleavedBuffer，并且内部还会顺带
- * `computeBoundingBox` / `computeBoundingSphere`，代价与传入点数成正比。
- * 如果拿全部历史点重建一次，就是 40,000 点的历史轨迹每记录一个新点都要
- * 整段重扫——正是 LineBasicMaterial 版本靠不调用 computeBoundingSphere
- * 省下来的那份帧预算，只是换了个入口白扔掉。
- *
- * 因此把历史轨迹切成定长分段：每段最多 HISTORY_CHUNK_POINTS 个点，只有
- * "当前打开"的最后一段会在每次 recordSample 时重建，重建代价被限制在
- * 分段大小以内，与已经飞了多远无关。相邻分段共享一个端点，保证视觉上
- * 不断线。已经封顶的分段冻结不动、Line2 对象引用不再变化，代价是总
- * drawcall 数随点数线性增长（40,000 点上限对应约 80 次绘制），可接受。
- */
+/** 每段预留固定容量，装满后冻结。相邻分段共享一个端点，保证轨迹连续。 */
 export const HISTORY_CHUNK_POINTS = 500
 
 export const HISTORY_CHUNK_GROUP_NAME = 'trajectory-history-chunks'
@@ -105,22 +92,16 @@ export const GROUND_PROJECTION_NAME = 'trajectory-ground-projection'
 export class TrajectoryTrail {
   readonly object = new THREE.Group()
 
-  /** 历史轨迹的原始数据源：Line2 分段与地面投影都从这里切片，不重复存一份。 */
-  private readonly historyPositions = new Float32Array(MAX_TRAIL_POINTS * 3)
-  private readonly historyColors = new Float32Array(MAX_TRAIL_POINTS * 3)
   private pointCount = 0
   private lastRecorded: THREE.Vector3 | null = null
+  private lastColor = BUCKET_COLOR.ascent
   /** 缓冲区打满只警告一次，否则每帧一条会把控制台刷成噪声。reset 时清零。 */
   private overflowWarned = false
 
   /** 所有 Line2 分段共用同一份材质：线宽/颜色模式统一，resolution 也只需设一处。 */
   private readonly historyMaterial: LineMaterial
   private readonly historyChunkGroup = new THREE.Group()
-  /** 当前打开（仍会被重建）的分段起点，是 historyPositions 里的点索引。 */
-  private openChunkStart = 0
   private openChunkLine: Line2 | null = null
-  /** 记录 openChunkLine 是用哪个 openChunkStart 建的，用来判断"是否还是同一段"。 */
-  private openChunkLineStart: number | null = null
 
   /** 历史轨迹垂直投影到地面的淡色影线，帮助读出下游距离——与历史轨迹逐点同步。 */
   private readonly groundPositions = new Float32Array(MAX_TRAIL_POINTS * 3)
@@ -150,7 +131,9 @@ export class TrajectoryTrail {
     this.historyChunkGroup.name = HISTORY_CHUNK_GROUP_NAME
     this.object.add(this.historyChunkGroup)
 
-    this.groundGeometry.setAttribute('position', new THREE.BufferAttribute(this.groundPositions, 3))
+    const groundPosition = new THREE.BufferAttribute(this.groundPositions, 3).setUsage(THREE.DynamicDrawUsage)
+    groundPosition.onUpload(() => groundPosition.clearUpdateRanges())
+    this.groundGeometry.setAttribute('position', groundPosition)
     this.groundGeometry.setDrawRange(0, 0)
     this.groundMaterial = new THREE.LineBasicMaterial({
       color: 0x3a3a3a,
@@ -217,21 +200,12 @@ export class TrajectoryTrail {
       return
     }
 
-    const i = this.pointCount * 3
-    this.historyPositions[i] = enuPosition.x
-    this.historyPositions[i + 1] = enuPosition.y
-    this.historyPositions[i + 2] = enuPosition.z
-
     const color = trajectoryColorForPhase(phase)
-    this.historyColors[i] = color.r
-    this.historyColors[i + 1] = color.g
-    this.historyColors[i + 2] = color.b
-
+    if (this.lastRecorded) this.appendToActiveChunk(this.lastRecorded, enuPosition, this.lastColor, color)
     this.pointCount++
     this.lastRecorded = (this.lastRecorded ?? new THREE.Vector3()).copy(enuPosition)
-
+    this.lastColor = color
     this.appendGroundProjectionPoint(enuPosition)
-    this.appendToActiveChunk()
   }
 
   /** 视口分辨率变化（含首次布局）时调用，否则 Line2 的像素线宽会算错。 */
@@ -239,42 +213,51 @@ export class TrajectoryTrail {
     this.historyMaterial.resolution.set(width, height)
   }
 
-  /** 把新点纳入"当前打开"的分段；分段装满就封顶冻结，另开一段共享交界点。 */
-  private appendToActiveChunk(): void {
-    const localCount = this.pointCount - this.openChunkStart
-    if (localCount > HISTORY_CHUNK_POINTS) {
-      // 当前段已经装满：新段从上一个点开始，两段共享该点保证不断线；
-      // 旧段的 Line2 对象从此不再被这里的重建逻辑触碰。
-      this.openChunkStart = this.pointCount - 2
-    }
-    this.rebuildOpenChunkGeometry()
-  }
-
-  private rebuildOpenChunkGeometry(): void {
-    const start = this.openChunkStart
-    const count = this.pointCount - start
-    if (count < 2) return // Line2 至少需要两个点才能连成一条线段
-
-    const positions = this.historyPositions.slice(start * 3, this.pointCount * 3)
-    const colors = this.historyColors.slice(start * 3, this.pointCount * 3)
-
+  /** 用真实轨迹材质画一小段临时线，坐标相对于预热相机。 */
+  createWarmupLine(): Line2 {
     const geometry = new LineGeometry()
-    geometry.setPositions(positions)
-    geometry.setColors(colors)
-
+      .setPositions([-0.05, 0, -2, 0.05, 0, -2])
+      .setColors([1, 1, 1, 1, 1, 1])
     const line = new Line2(geometry, this.historyMaterial)
     line.frustumCulled = false
-    line.computeLineDistances()
+    return line
+  }
 
-    // 只替换仍属于"同一个打开段"的旧 Line2；一旦 start 变了（开了新段），
-    // 旧的 Line2 就此冻结留在场景里，不进入这里的移除/dispose 分支。
-    if (this.openChunkLine && this.openChunkLineStart === start) {
-      this.historyChunkGroup.remove(this.openChunkLine)
-      this.openChunkLine.geometry.dispose()
+  private appendToActiveChunk(start: THREE.Vector3, end: THREE.Vector3, startColor: THREE.Color, endColor: THREE.Color): void {
+    const capacity = HISTORY_CHUNK_POINTS - 1
+    if (!this.openChunkLine || this.openChunkLine.geometry.instanceCount === capacity) {
+      const geometry = new LineGeometry()
+      for (const [startName, endName] of [['instanceStart', 'instanceEnd'], ['instanceColorStart', 'instanceColorEnd']] as const) {
+        const buffer = new THREE.InstancedInterleavedBuffer(new Float32Array(capacity * 6), 6)
+          .setUsage(THREE.DynamicDrawUsage)
+        buffer.onUpload(() => buffer.clearUpdateRanges())
+        geometry.setAttribute(startName, new THREE.InterleavedBufferAttribute(buffer, 3, 0))
+        geometry.setAttribute(endName, new THREE.InterleavedBufferAttribute(buffer, 3, 3))
+      }
+      geometry.instanceCount = 0
+      geometry.boundingBox = new THREE.Box3().expandByPoint(start)
+      geometry.boundingSphere = new THREE.Sphere()
+      this.openChunkLine = new Line2(geometry, this.historyMaterial)
+      this.openChunkLine.frustumCulled = false
+      this.historyChunkGroup.add(this.openChunkLine)
     }
-    this.historyChunkGroup.add(line)
-    this.openChunkLine = line
-    this.openChunkLineStart = start
+
+    const { geometry } = this.openChunkLine
+    const { instanceStart, instanceEnd, instanceColorStart, instanceColorEnd } = geometry.attributes
+    const segment = geometry.instanceCount
+    instanceStart.setXYZ(segment, start.x, start.y, start.z)
+    instanceEnd.setXYZ(segment, end.x, end.y, end.z)
+    instanceColorStart.setXYZ(segment, startColor.r, startColor.g, startColor.b)
+    instanceColorEnd.setXYZ(segment, endColor.r, endColor.g, endColor.b)
+    const positions = (instanceStart as THREE.InterleavedBufferAttribute).data
+    const colors = (instanceColorStart as THREE.InterleavedBufferAttribute).data
+    positions.addUpdateRange(segment * 6, 6)
+    colors.addUpdateRange(segment * 6, 6)
+    positions.needsUpdate = true
+    colors.needsUpdate = true
+    geometry.instanceCount++
+    // Three 仍用包围球中心对透明物体排序。增量扩盒，避免扫描整个分段。
+    geometry.boundingBox!.expandByPoint(end).getBoundingSphere(geometry.boundingSphere!)
   }
 
   /** 历史轨迹垂直投影到地面：x/z 与轨迹点相同，y 换成该处地面高度。 */
@@ -290,6 +273,7 @@ export class TrajectoryTrail {
     this.groundPositions[i + 2] = enuPosition.z
 
     const posAttr = this.groundGeometry.getAttribute('position') as THREE.BufferAttribute
+    posAttr.addUpdateRange(i, 3)
     posAttr.needsUpdate = true
     this.groundGeometry.setDrawRange(0, this.pointCount)
     this.groundLine.visible = true
@@ -297,12 +281,44 @@ export class TrajectoryTrail {
 
   /** 预测轨迹：外部（guidance/predictor.ts 的调用方）注入 ENU 位置点序列。 */
   setPredictedPath(pointsEnu: readonly THREE.Vector3[]): void {
-    if (pointsEnu.length < 2) {
+    const count = pointsEnu.length
+    if (count < 2) {
       this.predictedLine.visible = false
       return
     }
-    this.predictedGeometry.setFromPoints([...pointsEnu])
-    this.predictedLine.computeLineDistances()
+    let posAttr = this.predictedGeometry.getAttribute('position') as THREE.BufferAttribute | undefined
+    if (!posAttr || posAttr.count < count) {
+      const capacity = Math.max(count, 128)
+      posAttr = new THREE.BufferAttribute(new Float32Array(capacity * 3), 3)
+      posAttr.setUsage(THREE.DynamicDrawUsage)
+      this.predictedGeometry.setAttribute('position', posAttr)
+      const distAttr = new THREE.BufferAttribute(new Float32Array(capacity), 1)
+      distAttr.setUsage(THREE.DynamicDrawUsage)
+      this.predictedGeometry.setAttribute('lineDistance', distAttr)
+    }
+    const distAttr = this.predictedGeometry.getAttribute('lineDistance') as THREE.BufferAttribute
+    const posArr = posAttr.array as Float32Array
+    const distArr = distAttr.array as Float32Array
+    let accum = 0
+    for (let i = 0; i < count; i++) {
+      const p = pointsEnu[i]!
+      const j = i * 3
+      posArr[j] = p.x
+      posArr[j + 1] = p.y
+      posArr[j + 2] = p.z
+      if (i > 0) {
+        const prev = pointsEnu[i - 1]!
+        accum += Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z)
+      }
+      distArr[i] = accum
+    }
+    posAttr.clearUpdateRanges()
+    posAttr.addUpdateRange(0, count * 3)
+    posAttr.needsUpdate = true
+    distAttr.clearUpdateRanges()
+    distAttr.addUpdateRange(0, count)
+    distAttr.needsUpdate = true
+    this.predictedGeometry.setDrawRange(0, count)
     this.predictedLine.visible = true
   }
 
@@ -328,10 +344,10 @@ export class TrajectoryTrail {
       this.historyChunkGroup.remove(chunk)
       if (chunk instanceof Line2) chunk.geometry.dispose()
     }
-    this.openChunkStart = 0
     this.openChunkLine = null
-    this.openChunkLineStart = null
 
+    const groundPosition = this.groundGeometry.getAttribute('position') as THREE.BufferAttribute
+    groundPosition.clearUpdateRanges()
     this.groundGeometry.setDrawRange(0, 0)
     this.groundLine.visible = false
 

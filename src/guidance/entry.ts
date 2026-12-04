@@ -35,7 +35,7 @@ function targetVelocity(config: SimConfig): number {
   return config.entryTargetSpeed ?? ENTRY_TARGET_SPEED[config.recoveryMode]
 }
 
-/** 3 台机沿反向速度矢量（retrograde）减速燃烧 burnDuration 秒，返回燃烧结束时的弹道状态。 */
+/** 按箭型的再入点火编组沿反向速度矢量减速，返回燃烧结束时的弹道状态。 */
 function simulateEntryBurn(
   position: Vec3,
   velocity: Vec3,

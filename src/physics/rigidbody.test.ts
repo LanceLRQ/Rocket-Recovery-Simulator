@@ -2,13 +2,17 @@ import { describe, it, expect } from 'vitest'
 import {
   massProperties,
   computeForceMoment,
+  computeThrust,
   deriveState,
   makeDerivativeFn,
   createInitialState,
 } from './rigidbody'
 import { starshipCatchConfig } from '@/vehicle/starship'
+import { superHeavyCatchConfig } from '@/vehicle/superHeavy'
+import { zhuque3Config } from '@/vehicle/zhuque3'
+import { cz10bConfig } from '@/vehicle/cz10b'
 import { eciVectorToEnu, localUp } from './frames'
-import { STARBASE_SITES } from '@/core/constants'
+import { targetSiteFor } from '@/core/sites'
 import { gravityAcceleration, gravityMagnitude } from './gravity'
 import { V, Q } from '@/core/math'
 import { rk4Step } from '@/core/integrator'
@@ -153,6 +157,17 @@ describe('computeForceMoment', () => {
     })
     const result = computeForceMoment(state, actuator, config)
     expect(result.moment.x).toBeCloseTo(0, 6)
+  })
+
+  it('长十乙三机着陆时两台固定机只产生轴向推力', () => {
+    const config = cz10bConfig('NET_CATCH')
+    const state = createInitialState(config)
+    const actuator = idleActuator({ enginesFiring: 3, throttleActual: 0.6, gimbalPitch: 0.07, gimbalYaw: -0.05 })
+    const high = computeThrust(state, actuator, config, 101_325)
+    const low = computeThrust(state, { ...actuator, enginesFiring: 1 }, config, 101_325)
+    expect(high.forceBody.y).toBe(low.forceBody.y)
+    expect(high.forceBody.z).toBe(low.forceBody.z)
+    expect(high.forceBody.x - low.forceBody.x).toBeCloseTo(2 * low.magnitude)
   })
 
   /**
@@ -322,16 +337,16 @@ describe('集成测试：9 台机满推垂直上升 10 秒', () => {
 })
 
 
-it('飞船 EI 姿态与当地竖直方向转换到目标站点 ENU，猎鹰省略该字段', () => {
-  const config = starshipCatchConfig()
+it.each([
+  defaultSimConfig(), superHeavyCatchConfig(), starshipCatchConfig(), zhuque3Config('RTLS'), cz10bConfig('NET_CATCH'),
+])('$vehicle 的真实姿态与当地竖直转换到目标站点 ENU', config => {
+  const target = targetSiteFor(config)
   const state = createInitialState(config)
-  const derived = deriveState(state, idleActuator(), config, STARBASE_SITES.catch)
-  const frame = derived.targetEnuFrame!
-  const expected = (axis: { x: number; y: number; z: number }) => eciVectorToEnu(Q.rotate(state.q, axis), STARBASE_SITES.catch, state.t)
-  expect(V.length(V.sub(frame.nose, expected({ x: 1, y: 0, z: 0 })))).toBeLessThan(1e-12)
-  expect(V.length(V.sub(frame.belly, expected({ x: 0, y: 0, z: 1 })))).toBeLessThan(1e-12)
-  expect(frame.up).toEqual(eciVectorToEnu(localUp(state.r), STARBASE_SITES.catch, state.t))
-  expect(Math.abs(frame.up.x)).toBeGreaterThan(0.5)
-  const falcon = defaultSimConfig()
-  expect(deriveState(createInitialState(falcon), idleActuator(), falcon, SITES.landingZone)).not.toHaveProperty('targetEnuFrame')
+  const { targetEnuFrame } = deriveState(state, idleActuator(), config, target)
+  expect(targetEnuFrame).toEqual({
+    nose: eciVectorToEnu(Q.rotate(state.q, { x: 1, y: 0, z: 0 }), target, state.t),
+    belly: eciVectorToEnu(Q.rotate(state.q, { x: 0, y: 0, z: 1 }), target, state.t),
+    up: eciVectorToEnu(localUp(state.r), target, state.t),
+  })
+  if (config.vehicle === 'STARSHIP') expect(Math.abs(targetEnuFrame!.up.x)).toBeGreaterThan(0.5)
 })
