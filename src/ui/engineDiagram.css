@@ -3,7 +3,7 @@
   flex: none;
   width: min(100%, 128px);
   aspect-ratio: 1 / 1;
-  margin-block: 6px 12px;
+  margin-block: 2px 6px;
   margin-inline: auto;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 50%;
@@ -60,7 +60,7 @@
   font-size: var(--fs-xxs);
   font-family: var(--font-mono);
   color: var(--ink-3);
-  margin: 2px 0 6px;
+  margin: 0 0 6px;
 }
 
 .ui-enginediagram__type { color: var(--ink-2); }
@@ -70,7 +70,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 4px;
 }
 
 .ui-enginediagram__header .ui-panel__title {
@@ -88,19 +88,19 @@
 .ui-enginediagram__stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 12px;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 
 .ui-enginediagram__stat {
   display: grid;
-  gap: 3px;
-  padding: 10px 12px;
+  gap: 2px;
+  padding: 7px 10px;
   border: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 12px;
   background: rgba(0, 0, 0, 0.24);
   color: var(--ink-3);
-  font: 600 11px/1.3 var(--font-display);
+  font: 600 11px/1.25 var(--font-display);
 }
 
 .ui-enginediagram__stat-value {
@@ -179,9 +179,9 @@
    （聚焦后 Enter/Space 即可展开），不必自己再写一套按钮逻辑。 ---- */
 
 .ui-enginediagram__details {
-  margin-top: 8px;
+  margin-top: 6px;
   border-top: 1px solid var(--hair-2);
-  padding-top: 8px;
+  padding-top: 6px;
 }
 
 .ui-enginediagram__details summary {
@@ -209,7 +209,7 @@
   margin-top: 8px;
 }
 
-.ui-enginediagram__fuel { padding-block: 6px; }
+.ui-enginediagram__fuel { padding-block: 4px; }
 
 .ui-enginediagram__fuel-header {
   display: flex;
@@ -246,9 +246,9 @@
 /* ---- RCS 姿控：状态 + 三轴力矩双向条 ---- */
 
 .ui-enginediagram__rcs {
-  margin-top: 8px;
+  margin-top: 6px;
   border-top: 1px solid var(--hair-2);
-  padding-top: 8px;
+  padding-top: 6px;
 }
 
 .ui-enginediagram__rcs-header {

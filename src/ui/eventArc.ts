@@ -201,6 +201,23 @@ export function createEventArc(): EventArcPanel {
   svg.setAttribute('preserveAspectRatio', 'xMidYMin meet')
   element.appendChild(svg)
 
+  const defs = svgEl(svg, 'defs')
+  const guideGrad = svgEl(defs, 'linearGradient')
+  guideGrad.setAttribute('id', 'ui-arc-guide-fade')
+  guideGrad.setAttribute('x1', '0%')
+  guideGrad.setAttribute('y1', '0%')
+  guideGrad.setAttribute('x2', '100%')
+  guideGrad.setAttribute('y2', '0%')
+  for (const [offset, opacity] of [['0%', '0'], ['14%', '0.16'], ['50%', '0.22'], ['86%', '0.16'], ['100%', '0']] as const) {
+    const stop = svgEl(guideGrad, 'stop')
+    stop.setAttribute('offset', offset)
+    stop.setAttribute('stop-color', '#ffffff')
+    stop.setAttribute('stop-opacity', opacity)
+  }
+
+  const arcGuide = svgEl(svg, 'path', 'ui-arc__guide')
+  arcGuide.setAttribute('stroke', 'url(#ui-arc-guide-fade)')
+  arcGuide.setAttribute('d', arcSegmentPath(-ARC.HALF, ARC.HALF))
   const arcBase = svgEl(svg, 'path', 'ui-arc__base')
   const arcRun = svgEl(svg, 'path', 'ui-arc__run')
   const cursor = svgEl(svg, 'path', 'ui-arc__cursor')

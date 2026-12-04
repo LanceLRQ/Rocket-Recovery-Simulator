@@ -46,6 +46,7 @@ body {
 
   /* ---- 尺寸 ---- */
   --drawer-w: 328px;
+  --footer-h: 176px;
   --hud-inset: 0px;
   --broadcast-dial: 72px;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -486,22 +487,21 @@ body {
 
 .ui-broadcast-footer {
   position: absolute;
-  inset: auto var(--hud-inset) 0 0;
-  z-index: 20;
+  inset: auto 0 0 0;
+  z-index: 26;
   container: broadcast / inline-size;
   display: grid;
   gap: 14px;
   padding: 0 clamp(8px, 2vw, 28px) max(18px, env(safe-area-inset-bottom));
   pointer-events: none;
-  transition: right 260ms var(--ease);
 }
 
 .ui-root[data-view='SIMULATION'] .ui-broadcast-footer:has(:is(.ui-overlay-bottom, .ui-arcbar):not([hidden]))::before {
   content: '';
   position: absolute;
-  inset: -72px 0 0;
+  inset: -84px 0 0;
   z-index: -1;
-  background: linear-gradient(180deg, transparent, rgb(4 6 10 / 0.86) 72%, rgb(4 6 10 / 0.96));
+  background: linear-gradient(180deg, transparent, rgb(4 6 10 / 0.56) 44%, rgb(4 6 10 / 0.88) 76%, rgb(4 6 10 / 0.97));
 }
 
 .ui-overlay-bottom {
@@ -600,32 +600,43 @@ body {
 
 .ui-arcbar {
   display: grid;
-  grid-template: 'instruments timeline telemetry' / auto minmax(0, 1fr) auto;
+  grid-template: 'instruments timeline telemetry' / minmax(0, 1fr) minmax(360px, 660px) minmax(0, 1fr);
   align-items: end;
-  gap: 24px;
+  gap: 20px;
   pointer-events: none;
 }
 
-/* ---- 全高工程抽屉 ---- */
+.ui-arcbar > .ui-broadcast-instruments { justify-self: start; }
+.ui-arcbar > .ui-telemetry-readouts { justify-self: end; }
+
+/* ---- 右侧液态磨砂工程抽屉（底部收起避让全宽底栏并羽化融隐） ---- */
 
 .ui-drawer {
   position: absolute;
   top: 0;
   right: 0;
-  bottom: 0;
-  z-index: 25;
+  bottom: calc(var(--footer-h) - 18px);
+  z-index: 24;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   width: var(--drawer-w);
-  padding: 16px;
+  padding: 7px 16px 16px;
   border-radius: 0;
   border-left: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(12, 17, 26, 0.58);
   -webkit-backdrop-filter: blur(24px) saturate(165%);
   backdrop-filter: blur(24px) saturate(165%);
-  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.36);
-  transition: transform 260ms var(--ease), visibility 260ms;
+  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.34);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 60px), rgb(0 0 0 / 0.45) calc(100% - 26px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 60px), rgb(0 0 0 / 0.45) calc(100% - 26px), transparent 100%);
+  transition: transform 260ms var(--ease), visibility 260ms, bottom 220ms var(--ease);
+}
+
+.ui-root:not(:has(.ui-broadcast-footer :is(.ui-overlay-bottom, .ui-arcbar):not([hidden]))) .ui-drawer {
+  bottom: 0;
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 .ui-root[data-drawer='closed'] .ui-drawer {
@@ -673,6 +684,10 @@ body {
   .ui-top__fps-unit { display: none; }
 }
 
+@container broadcast (width < 1180px) {
+  .ui-arcbar { grid-template-columns: auto minmax(0, 1fr) auto; }
+}
+
 @container broadcast (width < 830px) {
   .ui-overlay-bottom { gap: 6px 10px; }
   .ui-root .ui-overlay-bottom .ui-button { padding-inline: 6px; }
@@ -704,6 +719,11 @@ body {
 
 @media (width <= 740px) {
   .ui-root { --drawer-w: 100%; }
+  .ui-drawer {
+    bottom: 0;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
   .ui-root[data-drawer='open'] > :is(.ui-topbar, .ui-overlay-left, .ui-broadcast-footer, .ui-countdown) {
     visibility: hidden;
   }

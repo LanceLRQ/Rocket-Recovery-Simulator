@@ -5,7 +5,7 @@
   justify-self: center;
   width: 100%;
   min-width: 0;
-  max-width: 440px;
+  max-width: 660px;
   container-type: inline-size;
 }
 
@@ -19,9 +19,14 @@
 
 .ui-arc__svg path { vector-effect: non-scaling-stroke; }
 
+.ui-arc__guide {
+  fill: none;
+  stroke-width: 1.4;
+}
+
 .ui-arc__base {
   fill: none;
-  stroke: rgb(255 255 255 / 0.2);
+  stroke: rgb(255 255 255 / 0.24);
   stroke-width: 1.5;
 }
 
@@ -37,12 +42,12 @@
 }
 
 .ui-arc__cursor-dot {
-  r: calc(4px * var(--arc-svg-scale, 3.55));
+  r: calc(4px * var(--arc-svg-scale, 2.45));
   fill: var(--brand);
 }
 
 .ui-arc__dot {
-  r: calc(2.5px * var(--arc-svg-scale, 3.55));
+  r: calc(2.5px * var(--arc-svg-scale, 2.45));
   fill: rgb(4 6 10 / 0.65);
   stroke: var(--ink-2);
   stroke-width: 1.2;
@@ -57,7 +62,7 @@
 .ui-arc__dot--done { stroke: var(--ink); }
 
 .ui-arc__label {
-  font: 600 calc(10px * var(--arc-svg-scale, 3.55))/1 var(--font-display);
+  font: 600 calc(10px * var(--arc-svg-scale, 2.45))/1 var(--font-display);
   fill: rgb(255 255 255 / 0.55);
   letter-spacing: 0.04em;
   text-anchor: middle;
