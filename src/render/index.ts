@@ -57,6 +57,7 @@ export interface Renderer {
   setPredictedPath(pointsEnu: readonly Vec3[]): void
   setImpactError(radiusM: number | null): void
   resetTrajectory(): void
+  rewindTo(timeS: number): void
   /**
    * 布景随配置重建：`recoveryMode` 或 `droneShipSite` 变化时，`WorldScenery`
    * 必须整体换掉——否则 ASDS 下画面仍是构造时那一份 RTLS 布景（陆地色块/
@@ -323,7 +324,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     // 船桥机位保留画面中的真实拦阻索与烧蚀甲板。
     trail.object.visible = mode !== 'TOWER' || appliedConfig.recoveryMode !== 'NET_CATCH'
     // 历史轨迹只记录物理步，亚步长绘制不会产生额外轨迹点。
-    if (!showcase) trail.recordSample(enuToThreeVector3(derived.enuPosition, trailPosition), state.phase)
+    if (!showcase) trail.recordSample(enuToThreeVector3(derived.enuPosition, trailPosition), state.phase, state.t)
     pose.sample(state, derived, previous)
     state = pose.state
     derived = pose.derived
@@ -434,6 +435,16 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     lastT = null
     lastEffectsTimeS = null
     if (cameraRig.getMode() !== 'SHOWCASE') cameraRig.resetTracking()
+  }
+
+  function rewindTo(timeS: number): void {
+    trail.truncateAfter(timeS)
+    particles.reset()
+    lastT = null
+    lastEffectsTimeS = null
+    setPredictedPath([])
+    setImpactError(null)
+    cameraRig.resetTracking()
   }
 
   /** 箭型变了：箭体模型与挂在它挂点上的尾焰整体换掉。 */
@@ -551,6 +562,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     setPredictedPath,
     setImpactError,
     resetTrajectory,
+    rewindTo,
     applyConfig,
     setNightMode,
     setCatchMechanism,

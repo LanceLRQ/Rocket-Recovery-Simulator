@@ -1008,7 +1008,18 @@ function verticalTimeBudget(altitude: number, verticalSpeedUp: number): number {
 // 制导调度接口
 // ============================================================
 
+interface LandingSnapshot {
+  prevTGo: number | null
+  prevEngineCount: number | null
+  cutOff: boolean
+  prevIgnitionAltitude: number | null
+  prevSingleUsable: boolean | null
+  catchBurn?: ReturnType<ReturnType<typeof createCatchBurnGuidance>['exportSnapshot']>
+}
+
 export interface LandingGuidance {
+  exportSnapshot(): LandingSnapshot
+  restoreSnapshot(snap: LandingSnapshot): void
   compute(state: VehicleState, derived: DerivedState): GuidanceCommand
   /** 供 aeroDescent 复用：当前若立即全推力点火，预测触地速度 (m/s，向下为正)。 */
   ignitionMargin(derived: DerivedState): number
@@ -1553,7 +1564,18 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
     }
   }
 
-  return { compute, ignitionMargin, ignitionAltitude }
+  const exportSnapshot = () => ({ prevTGo, prevEngineCount, cutOff, prevIgnitionAltitude, prevSingleUsable,
+    catchBurn: catchBurn?.exportSnapshot() })
+  return {
+    compute, ignitionMargin, ignitionAltitude,
+    exportSnapshot,
+    restoreSnapshot(snap: ReturnType<typeof exportSnapshot>) {
+      ;({ prevTGo, prevEngineCount, cutOff, prevIgnitionAltitude, prevSingleUsable } = snap)
+      marginCache = null
+      criterionCache = null
+      if (snap.catchBurn) catchBurn?.restoreSnapshot(snap.catchBurn)
+    },
+  }
 }
 
 function buildReason(info: {

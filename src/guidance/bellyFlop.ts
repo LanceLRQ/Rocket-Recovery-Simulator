@@ -130,5 +130,26 @@ export function createBellyFlop(ctx: GuidanceContext, flipAltitude: () => number
     const now = t + PREDICTION_TIME_EPSILON
     return previous + PREDICTION_TIME_EPSILON < midpoint && now >= midpoint && now < next
   }
-  return { compute, isFlipPredictionTick }
+  const exportSnapshot = () => ({ reference: structuredClone(reference), previous, next, alpha, targetAlpha,
+    bank, targetBank, steerSign, bankLocked, qCmd: structuredClone(qCmd), error, along, cross, steps, iterations,
+    reachable, projection: structuredClone(projection), predictor: predictor?.exportSnapshot() })
+  return {
+    compute, isFlipPredictionTick,
+    exportSnapshot,
+    restoreSnapshot(snap: ReturnType<typeof exportSnapshot>) {
+      ;({ previous, next, alpha, targetAlpha, bank, targetBank, steerSign, bankLocked,
+        error, along, cross, steps, iterations, reachable } = snap)
+      reference = structuredClone(snap.reference)
+      qCmd = structuredClone(snap.qCmd)
+      projection = structuredClone(snap.projection)
+      if (snap.predictor) {
+        if (predictor?.exportSnapshot().comOffset !== snap.predictor.comOffset) {
+          predictor = createEntryPredictor(ctx, snap.predictor.comOffset, sharedCache)
+        }
+        predictor!.restoreSnapshot(snap.predictor)
+      } else {
+        predictor = undefined
+      }
+    },
+  }
 }

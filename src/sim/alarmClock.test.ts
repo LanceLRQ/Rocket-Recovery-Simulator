@@ -3,6 +3,24 @@ import type { MissionId } from '@/types'
 import { AlarmClock } from './alarmClock'
 
 describe('AlarmClock', () => {
+  it('回退重新武装边界和未来的闹钟，保留过去与禁用状态', () => {
+    const clock = new AlarmClock()
+    const past = clock.addAlarm(5, 'past')
+    const boundary = clock.addAlarm(10, 'boundary')
+    const future = clock.addAlarm(15, 'future')
+    for (const alarm of [past, boundary, future]) {
+      expect(clock.checkAlarmTrigger(alarm.timeS - 1, alarm.timeS, 4)).toBe(alarm)
+    }
+    const disabled = clock.addAlarm(12, 'disabled')
+    clock.toggleAlarm(disabled.id)
+    const rewindTime = 10 + 5e-10
+    clock.resetTriggeredAfter(rewindTime)
+    expect(past.triggered).toBe(true)
+    expect(disabled.enabled).toBe(false)
+    expect(clock.checkAlarmTrigger(rewindTime, 10.01, 4)).toBe(boundary)
+    expect(clock.checkAlarmTrigger(10.01, 14, 4)).toBe(future)
+  })
+
   it('零秒节点在第一次快进时触发；负数时间无法添加', () => {
     const clock = new AlarmClock()
     expect(() => clock.addAlarm(-1, '无效')).toThrow(RangeError)

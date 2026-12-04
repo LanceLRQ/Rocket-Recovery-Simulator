@@ -67,7 +67,11 @@ export interface StateMachineOptions {
   catchResult?: () => CatchVerdict | null
 }
 
+interface StateMachineSnapshot { trackedPhase: Phase | null; phaseEnteredAt: number }
+
 export interface StateMachine {
+  exportSnapshot(): StateMachineSnapshot
+  restoreSnapshot(snap: StateMachineSnapshot): void
   update(state: VehicleState, derived: DerivedState): { phase: Phase; events: FlightEvent[] }
 }
 
@@ -224,6 +228,11 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
   let phaseEnteredAt = 0
 
   return {
+    exportSnapshot() { return { trackedPhase, phaseEnteredAt } },
+    restoreSnapshot(snap) {
+      trackedPhase = snap.trackedPhase
+      phaseEnteredAt = snap.phaseEnteredAt
+    },
     update(state, derived) {
       if (trackedPhase !== state.phase) {
         trackedPhase = state.phase

@@ -120,7 +120,11 @@ function lateralCommand(error: Vec3, velocity: Vec3, brakeAccel: number, lowStag
   return V.scale(V.sub(desired, velocity), gain)
 }
 
+interface CatchBurnSnapshot { lowStage: boolean; coasting: boolean; avoidSide: number }
+
 export interface CatchBurnGuidance {
+  exportSnapshot(): CatchBurnSnapshot
+  restoreSnapshot(snap: CatchBurnSnapshot): void
   compute(state: VehicleState, derived: DerivedState): GuidanceCommand
 }
 
@@ -359,5 +363,12 @@ export function createCatchBurnGuidance(ctx: GuidanceContext, options: CatchBurn
     }
   }
 
-  return { compute }
+  const exportSnapshot = () => ({ lowStage, coasting, avoidSide })
+  return {
+    compute,
+    exportSnapshot,
+    restoreSnapshot(snap: ReturnType<typeof exportSnapshot>) {
+      ;({ lowStage, coasting, avoidSide } = snap)
+    },
+  }
 }

@@ -26,7 +26,17 @@ import { attitudeFromEnuThrustDirection, type GuidanceContext } from './predicto
 
 export type { GuidanceContext } from './predictor'
 
+interface GuidanceSnapshot {
+  boostback: ReturnType<ReturnType<typeof createBoostbackGuidance>['exportSnapshot']>
+  landing: ReturnType<ReturnType<typeof createLandingGuidance>['exportSnapshot']>
+  closedEntry?: ReturnType<ReturnType<typeof createClosedEntry>['exportSnapshot']>
+  bellyFlop?: ReturnType<ReturnType<typeof createBellyFlop>['exportSnapshot']>
+  landingFlip?: ReturnType<ReturnType<typeof createLandingFlip>['exportSnapshot']>
+}
+
 export interface Guidance {
+  exportSnapshot(): GuidanceSnapshot
+  restoreSnapshot(snap: GuidanceSnapshot): void
   compute(state: VehicleState, derived: DerivedState): GuidanceCommand
   flipAltitude?: () => number
 }
@@ -267,5 +277,23 @@ export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidanc
     }
   }
 
-  return { compute, flipAltitude: landingFlip?.altitude }
+  return {
+    compute, flipAltitude: landingFlip?.altitude,
+    exportSnapshot() {
+      return {
+        boostback: boostback.exportSnapshot(),
+        landing: landing.exportSnapshot(),
+        closedEntry: closedEntry?.exportSnapshot(),
+        bellyFlop: bellyFlop?.exportSnapshot(),
+        landingFlip: landingFlip?.exportSnapshot(),
+      }
+    },
+    restoreSnapshot(snap) {
+      boostback.restoreSnapshot(snap.boostback)
+      landing.restoreSnapshot(snap.landing)
+      if (snap.closedEntry) closedEntry?.restoreSnapshot(snap.closedEntry)
+      if (snap.bellyFlop) bellyFlop?.restoreSnapshot(snap.bellyFlop)
+      if (snap.landingFlip) landingFlip?.restoreSnapshot(snap.landingFlip)
+    },
+  }
 }

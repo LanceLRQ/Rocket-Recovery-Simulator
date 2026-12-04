@@ -20,7 +20,11 @@ import { allocateControl } from './allocation'
 import { computeThrottle } from './throttle'
 import { activeGimballedCount, rcsMaxTorquePerAxis, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
 
+interface ControllerSnapshot { nextBellyAuthority: number; bellyAuthority: number }
+
 export interface Controller {
+  exportSnapshot(): ControllerSnapshot
+  restoreSnapshot(snap: ControllerSnapshot): void
   /**
    * @param actuator 执行机构**当前实际状态**。分配层需要它才能知道栅格翼真实
    *   展开了多少——只看阶段会把"正在展开的 2 秒"当成已经 100% 可用（D7）。
@@ -228,5 +232,13 @@ export function createController(config: SimConfig): Controller {
     }
   }
 
-  return { compute }
+  const exportSnapshot = () => ({ nextBellyAuthority, bellyAuthority })
+  return {
+    compute,
+    exportSnapshot,
+    restoreSnapshot(snap: ReturnType<typeof exportSnapshot>) {
+      nextBellyAuthority = snap.nextBellyAuthority
+      bellyAuthority = snap.bellyAuthority
+    },
+  }
 }

@@ -26,6 +26,7 @@ const PRESET_LABELS: Partial<Record<Phase, BilingualText>> = {
 export class AlarmClock {
   private readonly entries: TimelineAlarm[] = []
   private nextId = 1
+  private rewindBoundaryS: number | undefined
 
   get alarms(): readonly TimelineAlarm[] { return this.entries }
 
@@ -48,7 +49,15 @@ export class AlarmClock {
   }
 
   resetTriggered(): void {
+    this.rewindBoundaryS = undefined
     for (const alarm of this.entries) alarm.triggered = false
+  }
+
+  resetTriggeredAfter(timeS: number): void {
+    this.rewindBoundaryS = timeS
+    for (const alarm of this.entries) {
+      if (alarm.timeS >= timeS - 1e-9) alarm.triggered = false
+    }
   }
 
   /** 切换任务时，用新任务的标称节点替换当前闹钟。 */
@@ -68,7 +77,9 @@ export class AlarmClock {
     if (!(timeScale > 1)) return null
     for (const alarm of this.entries) {
       if (!(currentTimeS >= alarm.timeS - leadSeconds)) break
-      const upcoming = prevTimeS < alarm.timeS || (prevTimeS === 0 && alarm.timeS === 0)
+      const upcoming = prevTimeS < alarm.timeS
+        || (prevTimeS === 0 && alarm.timeS === 0)
+        || (prevTimeS === this.rewindBoundaryS && Math.abs(prevTimeS - alarm.timeS) <= 1e-9)
       if (alarm.enabled && !alarm.triggered && upcoming) {
         alarm.triggered = true
         return alarm

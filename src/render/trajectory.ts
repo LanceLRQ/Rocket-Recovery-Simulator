@@ -92,9 +92,7 @@ export const GROUND_PROJECTION_NAME = 'trajectory-ground-projection'
 export class TrajectoryTrail {
   readonly object = new THREE.Group()
 
-  private pointCount = 0
-  private lastRecorded: THREE.Vector3 | null = null
-  private lastColor = BUCKET_COLOR.ascent
+  private readonly samples: { t: number; position: THREE.Vector3; color: THREE.Color }[] = []
   /** 缓冲区打满只警告一次，否则每帧一条会把控制台刷成噪声。reset 时清零。 */
   private overflowWarned = false
 
@@ -191,9 +189,10 @@ export class TrajectoryTrail {
   }
 
   /** 每个渲染帧调用；内部按最小间距节流，不会让缓冲区无限增长。 */
-  recordSample(enuPosition: THREE.Vector3, phase: Phase): void {
-    if (this.lastRecorded && this.lastRecorded.distanceTo(enuPosition) < MIN_RECORD_DISTANCE) return
-    if (this.pointCount >= MAX_TRAIL_POINTS) {
+  recordSample(enuPosition: THREE.Vector3, phase: Phase, t = this.samples.at(-1)?.t ?? 0): void {
+    const last = this.samples.at(-1)
+    if (last && last.position.distanceTo(enuPosition) < MIN_RECORD_DISTANCE) return
+    if (this.samples.length >= MAX_TRAIL_POINTS) {
       // 静默截断会让"航迹后半段没画出来"看起来像渲染 bug 或飞行提前结束。
       // 容量预算按 800 km 留了余量，真触顶说明航程超出了设计假设，值得知道。
       if (!this.overflowWarned) {
@@ -207,11 +206,41 @@ export class TrajectoryTrail {
     }
 
     const color = trajectoryColorForPhase(phase)
-    if (this.lastRecorded) this.appendToActiveChunk(this.lastRecorded, enuPosition, this.lastColor, color)
-    this.pointCount++
-    this.lastRecorded = (this.lastRecorded ?? new THREE.Vector3()).copy(enuPosition)
-    this.lastColor = color
+    if (last) this.appendToActiveChunk(last.position, enuPosition, last.color, color)
+    this.samples.push({ t, position: enuPosition.clone(), color })
     this.appendGroundProjectionPoint(enuPosition)
+  }
+
+  truncateAfter(timeS: number): void {
+    let count = this.samples.length
+    while (count > 0 && this.samples[count - 1]!.t > timeS) count--
+    if (count === 0) {
+      this.reset()
+      return
+    }
+    if (count === this.samples.length) return
+    this.samples.length = count
+    this.overflowWarned = false
+    this.groundGeometry.setDrawRange(0, count)
+
+    const segmentsPerChunk = HISTORY_CHUNK_POINTS - 1
+    const keptChunks = Math.ceil((count - 1) / segmentsPerChunk)
+    const group = this.historyChunkGroup
+    while (group.children.length > keptChunks) {
+      const chunk = group.children.at(-1) as Line2
+      group.remove(chunk)
+      if (chunk.geometry !== this.firstChunkGeometry) chunk.geometry.dispose()
+      else chunk.geometry.instanceCount = 0
+    }
+    this.openChunkLine = (group.children.at(-1) as Line2 | undefined) ?? null
+    if (this.openChunkLine) {
+      const geometry = this.openChunkLine.geometry
+      const start = (keptChunks - 1) * segmentsPerChunk
+      geometry.instanceCount = count - 1 - start
+      geometry.boundingBox!.makeEmpty()
+      for (let i = start; i < count; i++) geometry.boundingBox!.expandByPoint(this.samples[i]!.position)
+      geometry.boundingBox!.getBoundingSphere(geometry.boundingSphere!)
+    }
   }
 
   /** 视口分辨率变化（含首次布局）时调用，否则 Line2 的像素线宽会算错。 */
@@ -270,7 +299,7 @@ export class TrajectoryTrail {
 
   /** 历史轨迹垂直投影到地面：x/z 与轨迹点相同，y 换成该处地面高度。 */
   private appendGroundProjectionPoint(enuPosition: THREE.Vector3): void {
-    const i = (this.pointCount - 1) * 3
+    const i = (this.samples.length - 1) * 3
     // enuPosition 是场景 Three 坐标（threeX=east, threeZ=-north），水平距离
     // 不受这个符号翻转影响：sqrt(east² + north²) = sqrt(threeX² + threeZ²)。
     const horizontalDistanceM = Math.sqrt(enuPosition.x * enuPosition.x + enuPosition.z * enuPosition.z)
@@ -283,7 +312,7 @@ export class TrajectoryTrail {
     const posAttr = this.groundGeometry.getAttribute('position') as THREE.BufferAttribute
     posAttr.addUpdateRange(i, 3)
     posAttr.needsUpdate = true
-    this.groundGeometry.setDrawRange(0, this.pointCount)
+    this.groundGeometry.setDrawRange(0, this.samples.length)
     this.groundLine.visible = true
   }
 
@@ -344,8 +373,7 @@ export class TrajectoryTrail {
 
   /** 重跑仿真时清空拖尾，可复用的缓冲区/材质本身不重新分配。 */
   reset(): void {
-    this.pointCount = 0
-    this.lastRecorded = null
+    this.samples.length = 0
     this.overflowWarned = false
 
     // 保留预热过的首段，后续按需分配的段随本次飞行释放。

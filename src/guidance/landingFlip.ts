@@ -262,5 +262,17 @@ export function createLandingFlip(ctx: GuidanceContext) {
     return { ...cmd, qCmd: Q.multiply(Q.fromVectors(flip.up, thrustDirection), flip.qEnd),
       debug: { ...cmd.debug, flipPrediction: prediction } }
   }
-  return { compute, updateAltitude, altitude: () => prediction.altitude, aimOffset: () => prediction.aimOffset }
+  const exportSnapshot = () => ({ prediction: structuredClone(prediction), nextSolve, started,
+    flip: structuredClone(flip), catchBurn: catchBurn.exportSnapshot() })
+  return {
+    compute, updateAltitude, altitude: () => prediction.altitude, aimOffset: () => prediction.aimOffset,
+    exportSnapshot,
+    restoreSnapshot(snap: ReturnType<typeof exportSnapshot>) {
+      prediction = structuredClone(snap.prediction)
+      nextSolve = snap.nextSolve
+      started = snap.started
+      flip = structuredClone(snap.flip)
+      catchBurn.restoreSnapshot(snap.catchBurn)
+    },
+  }
 }

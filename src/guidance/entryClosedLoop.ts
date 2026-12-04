@@ -189,5 +189,24 @@ export function createClosedEntry(ctx: GuidanceContext, sharedCache?: EntryAeroC
       },
     }
   }
-  return { compute }
+  const exportSnapshot = () => ({ next, sign, bankMag, bank, applied, targetAoa, appliedAoa, iterations,
+    error, previous, along, cross, steps, reachable, projection: structuredClone(projection),
+    lastReversal, predictor: predictor?.exportSnapshot() })
+  return {
+    compute,
+    exportSnapshot,
+    restoreSnapshot(snap: ReturnType<typeof exportSnapshot>) {
+      ;({ next, sign, bankMag, bank, applied, targetAoa, appliedAoa, iterations,
+        error, previous, along, cross, steps, reachable, lastReversal } = snap)
+      projection = structuredClone(snap.projection)
+      if (snap.predictor) {
+        if (predictor?.exportSnapshot().comOffset !== snap.predictor.comOffset) {
+          predictor = createEntryPredictor(ctx, snap.predictor.comOffset, sharedCache)
+        }
+        predictor!.restoreSnapshot(snap.predictor)
+      } else {
+        predictor = undefined
+      }
+    },
+  }
 }

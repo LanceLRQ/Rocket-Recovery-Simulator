@@ -94,6 +94,7 @@ export interface Simulation {
 
   /** 推进一个固定物理步（TIMING.physicsDt）。已停机时为空操作。 */
   step(): void
+  rewindTo(targetTimeS: number): { rewound: boolean; t: number }
 
   /**
    * 按墙钟增量推进。内部完成截断、倍速缩放与累加器消费。
@@ -155,6 +156,11 @@ function clampTimeScale(timeScale: number): number {
  * 用一个远小于单步时长的容差抵消这类浮点噪声，不影响真实的步数判断。
  */
 const ACCUMULATOR_EPSILON = 1e-9
+const KEYFRAME_INTERVAL_TICKS = 400
+// 星舰制导与超重气动下降段的点火预报较重，缩短同步补算。
+const STARSHIP_KEYFRAME_INTERVAL_TICKS = 100
+const BOOSTER_DESCENT_KEYFRAME_INTERVAL_TICKS = 200
+const MAX_KEYFRAMES = 2500
 
 /** 低于此高度时着陆制导按物理步频率运行，见 step() 内的说明。 */
 const TERMINAL_GUIDANCE_ALTITUDE = 20 // m
@@ -305,6 +311,29 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
   let netCatchState: NetCatchState | null = null
 
   const telemetry = createTelemetryStore()
+  const keyframes: ReturnType<typeof captureKeyframe>[] = []
+
+  function captureKeyframe() {
+    return {
+      t: state.t, tick, algorithmConfig: ctx.config,
+      flight: structuredClone({ state, derived, actuator, command, actuatorCmd, cfg, catchState, netCatchState }),
+      padHoldReleased, ignitionLatched, catchAtRestTick,
+      stateMachine: stateMachine.exportSnapshot(),
+      guidance: guidance.exportSnapshot(),
+      controller: controller.exportSnapshot(),
+      telemetryCounts: {
+        totalRecorded: telemetry.totalRecorded(),
+        totalDecisionsRecorded: telemetry.totalDecisionsRecorded(),
+      },
+    }
+  }
+
+  function recordKeyframe(): void {
+    if (keyframes.at(-1)?.tick === tick) keyframes.pop()
+    keyframes.push(captureKeyframe())
+    // 保留零秒入口，常规飞行的所有关键帧均在上限内。
+    if (keyframes.length > MAX_KEYFRAMES) keyframes.splice(1, 1)
+  }
 
   function shouldIgniteLanding(): boolean {
     return ignitionLatched
@@ -574,6 +603,8 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     // 已经有一份合理的初始指令。
     command = guidance.compute(state, derived)
     actuatorCmd = controller.compute(state, derived, command, actuator)
+    keyframes.length = 0
+    recordKeyframe()
   }
 
   initFlight(config)
@@ -765,6 +796,45 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       failureNote = failureNote ?? `派生量非有限，状态机于 T+${state.t.toFixed(3)}s 判定飞行失败`
       stopReason = 'FAILED'
     }
+    const keyframeInterval = cfg.vehicle === 'STARSHIP' ? STARSHIP_KEYFRAME_INTERVAL_TICKS
+      : cfg.vehicle === 'SUPER_HEAVY' && state.phase === 'AERO_DESCENT' ? BOOSTER_DESCENT_KEYFRAME_INTERVAL_TICKS
+      : KEYFRAME_INTERVAL_TICKS
+    if (stopReason === null && touchdownSettle === null
+      && (tick % keyframeInterval === 0 || result.phase !== phaseBeforeContact)) {
+      recordKeyframe()
+    }
+  }
+
+  function rewindTo(targetTimeS: number): { rewound: boolean; t: number } {
+    const target = clamp(targetTimeS, 0, state.t)
+    const halfStep = TIMING.physicsDt * 0.5
+    if (!(target < state.t - halfStep)) return { rewound: false, t: state.t }
+
+    while (keyframes.at(-1)!.t > target + 1e-9) keyframes.pop()
+    const keyframe = keyframes.at(-1)!
+    const timeScale = cfg.timeScale
+    ;({ state, derived, actuator, command, actuatorCmd, cfg, catchState, netCatchState } = structuredClone(keyframe.flight))
+    cfg.timeScale = timeScale
+    if (ctx.config !== keyframe.algorithmConfig) rebuildAlgorithms()
+    tick = keyframe.tick
+    padHoldReleased = keyframe.padHoldReleased
+    ignitionLatched = keyframe.ignitionLatched
+    catchAtRestTick = keyframe.catchAtRestTick
+    stateMachine.restoreSnapshot(keyframe.stateMachine)
+    guidance.restoreSnapshot(keyframe.guidance)
+    controller.restoreSnapshot(keyframe.controller)
+    touchdownSettle = null
+    outcome = null
+    pendingTouchdownOutcome = null
+    stopReason = null
+    failureNote = null
+    prediction = undefined
+    accumulator = 0
+    canInterpolate = false
+    telemetry.truncateAfter(keyframe.t, keyframe.telemetryCounts)
+    while (state.t < target - halfStep && stopReason === null) step()
+    paused = true
+    return { rewound: true, t: state.t }
   }
 
   function advance(wallDtSeconds: number): number {
@@ -843,6 +913,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     step,
     advance,
     stepBy,
+    rewindTo,
 
     setPaused(p: boolean) {
       if (p) canInterpolate = false
@@ -866,6 +937,9 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
         // 播放速度与重跑初值不影响本次飞行，保留制导的倾侧/翻转等内部状态。
         if (Object.keys(patch).some(key => key !== 'timeScale' && key !== 'initialPropellantMass')) {
           rebuildAlgorithms()
+        }
+        if (stopReason === null && touchdownSettle === null && Object.keys(patch).some(key => key !== 'timeScale')) {
+          recordKeyframe()
         }
       }
     },

@@ -82,6 +82,28 @@ function makeEvent(t: number, label: string): FlightEvent {
 }
 
 describe('createTelemetryStore', () => {
+  it('按时间截断三种数据并重建决策窗口，恢复关键帧计数', () => {
+    const store = createTelemetryStore()
+    for (let t = 0; t <= 300; t++) {
+      store.record(makeSample(t))
+      store.pushEvent(makeEvent(t, 'event'))
+      store.pushDecision(formatDecision(t, 'COAST', idleDebug(), 0, 0))
+    }
+    store.truncateAfter(220 - 5e-10, { totalRecorded: 400, totalDecisionsRecorded: 500 })
+    expect(store.latest()?.t).toBe(220)
+    expect(store.events().at(-1)?.t).toBe(220)
+    expect(store.allDecisions()).toHaveLength(221)
+    expect(store.decisions()).toEqual(store.allDecisions().slice(-MAX_DECISIONS))
+    expect(store.totalRecorded()).toBe(400)
+    expect(store.totalDecisionsRecorded()).toBe(500)
+    store.truncateAfter(2)
+    expect(store.samples().map(sample => sample.t)).toEqual([0, 1, 2])
+    expect(store.events()).toHaveLength(3)
+    expect(store.decisions()).toEqual(store.allDecisions())
+    expect(store.totalRecorded()).toBe(3)
+    expect(store.totalDecisionsRecorded()).toBe(3)
+  })
+
   it('新建时三条数据流均为空，累计计数也为 0', () => {
     const store = createTelemetryStore()
     expect(store.samples()).toEqual([])

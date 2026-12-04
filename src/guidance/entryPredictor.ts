@@ -279,5 +279,13 @@ export function createEntryPredictor(ctx: GuidanceContext, comOffset: number, sh
     const error = V.rejectFrom(V.sub(target, r), up)
     return { r, v, t, handoff, steps, errorVector: error, along: V.dot(error, tangent), cross: V.dot(error, V.cross(tangent, up)), error: V.length(error) }
   }
-  return { predict, refresh }
+  const exportSnapshot = () => ({ comOffset, entryAlphaOffset, targetBellyAlpha })
+  return {
+    predict, refresh,
+    exportSnapshot,
+    restoreSnapshot(snap: ReturnType<typeof exportSnapshot>) {
+      entryAlphaOffset = snap.entryAlphaOffset
+      targetBellyAlpha = snap.targetBellyAlpha
+    },
+  }
 }

@@ -4,6 +4,7 @@ import { DEG, Q, V } from '@/core/math'
 import { surfaceElevationOf, targetSiteFor } from '@/core/sites'
 import { enuVectorToEci, siteEciPosition, siteEciVelocity } from '@/physics'
 import { defaultSimConfig } from '@/vehicle/falcon9'
+import { missionConfig } from '@/vehicle/missions'
 import { starshipCatchConfig } from '@/vehicle/starship'
 import { createSimulation } from './simulation'
 
@@ -50,6 +51,13 @@ describe('触地后的停稳', () => {
     expect(V.length(sim.state.w)).toBeLessThan(0.3 * DEG)
     expect(sim.actuator.throttleActual).toBe(0)
     expect(sim.actuator.enginesFiring).toBe(0)
+    expect(sim.rewindTo(touchdown - 0.75).rewound).toBe(true)
+    expect(sim.stopReason).toBeNull()
+    expect(sim.outcome).toBeNull()
+    expect(sim.touchdownPosition).toBeNull()
+    expect(sim.paused).toBe(true)
+    sim.setPaused(false)
+    expect(sim.advance(0.05)).toBe(10)
     sim.reset()
     expect(sim.stepBy(0.1)).toBe(20)
     expect(sim.state.phase).toBe('LIFTOFF')
@@ -90,6 +98,83 @@ describe('触地后的停稳', () => {
     expect(sim.derived.targetEnuFrame!.nose.x).toBeGreaterThan(0.99)
     expect(sim.derived.groundSpeed).toBeLessThan(1e-8)
     expect(sim.actuator.enginesFiring).toBe(0)
+  })
+})
+
+describe('仿真回退', () => {
+  it.each([
+    ['F9_RTLS', 154.265, 160],
+    ['SH_CATCH', 486.245, 504],
+    ['SHIP_CATCH', 846.355, 853],
+    ['SHIP_CATCH', 1054.145, 1061],
+  ] as const)('%s 从 %ss 重新推演至 %ss，物理状态逐位一致', (mission, target, end) => {
+    const config = missionConfig(mission)
+    const sim = createSimulation(config)
+    sim.stepBy(end)
+    const expected = structuredClone(sim.state)
+    const expectedEvents = structuredClone(sim.telemetry.events())
+    const expectedDecisions = sim.telemetry.totalDecisionsRecorded()
+    const expectedSamples = sim.telemetry.totalRecorded()
+    if (mission === 'SH_CATCH') expect(sim.stopReason).toBe('CATCH')
+    sim.updateConfig({ timeScale: 4 })
+
+    const result = sim.rewindTo(target)
+    expect(result.rewound).toBe(true)
+    expect(result.t).toBeCloseTo(target, 8)
+    expect(sim.paused).toBe(true)
+    expect(sim.config.timeScale).toBe(4)
+    expect(sim.stopReason).toBeNull()
+    expect(sim.renderInterpolation).toBeNull()
+    expect(sim.rewindTo(end)).toEqual({ rewound: false, t: result.t })
+    expect(sim.advance(0.05)).toBe(0)
+    expect(sim.telemetry.samples().every(sample => sample.t <= result.t + 1e-9)).toBe(true)
+    expect(sim.telemetry.events()).toEqual(expectedEvents.filter(event => event.t <= result.t + 1e-9))
+    expect(sim.telemetry.allDecisions().every(entry => entry.t <= result.t + 1e-9)).toBe(true)
+
+    sim.stepBy(end - target)
+    expect(sim.state).toEqual(expected)
+    expect(sim.telemetry.events()).toEqual(expectedEvents)
+    expect(sim.telemetry.totalDecisionsRecorded()).toBe(expectedDecisions)
+    expect(sim.telemetry.totalRecorded()).toBe(expectedSamples)
+    const decisionTimes = sim.telemetry.allDecisions().map(entry => entry.t)
+    expect(new Set(decisionTimes).size).toBe(decisionTimes.length)
+  }, 60_000)
+
+  it.each(['FAILED', 'NUMERICAL'] as const)('%s 停机后可回到零秒，清除故障并恢复推进', reason => {
+    const sim = createSimulation(defaultSimConfig())
+    sim.stepBy(3)
+    expect(sim.rewindTo(sim.state.t - TIMING.physicsDt / 4).rewound).toBe(false)
+    if (reason === 'FAILED') sim.state.phase = 'FAILED'
+    else sim.state.r.x = Infinity
+    sim.step()
+    expect(sim.stopReason).toBe(reason)
+    expect(sim.rewindTo(-1)).toEqual({ rewound: true, t: 0 })
+    expect(sim.failureNote).toBeNull()
+    expect(sim.telemetry.samples()).toEqual([])
+    expect(sim.telemetry.events()).toEqual([])
+    expect(sim.telemetry.allDecisions()).toEqual([])
+    sim.setPaused(false)
+    expect(sim.advance(0.05)).toBe(10)
+  })
+
+  it('微段跨不过尚未发生的配置变更，落在变更后则恢复生效配置', () => {
+    const config = defaultSimConfig()
+    const sim = createSimulation(config)
+    sim.stepBy(2.5)
+    sim.updateConfig({ thrustScale: 0.95 })
+    sim.stepBy(0.8)
+    const changedState = structuredClone(sim.state)
+    sim.stepBy(1)
+    expect(sim.rewindTo(3.3).rewound).toBe(true)
+    expect(sim.config.thrustScale).toBe(0.95)
+    expect(sim.state).toEqual(changedState)
+
+    expect(sim.rewindTo(2.25).rewound).toBe(true)
+    expect(sim.config.thrustScale).toBe(config.thrustScale)
+    sim.stepBy(1.05)
+    const reference = createSimulation(config)
+    reference.stepBy(3.3)
+    expect(sim.state).toEqual(reference.state)
   })
 })
 

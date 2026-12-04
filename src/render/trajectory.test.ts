@@ -71,6 +71,34 @@ describe('trajectoryColorBucket', () => {
 })
 
 describe('TrajectoryTrail：缓冲区上限', () => {
+  it('跨分段截断历史轨迹与影线，后续从保留的末点接续', () => {
+    const trail = new TrajectoryTrail()
+    const group = getChunkGroup(trail)
+    const ground = getGroundLine(trail)
+    const t = HISTORY_CHUNK_POINTS
+    for (let i = 0; i < 2 * t + 1; i++) {
+      trail.recordSample(new THREE.Vector3(i * 25, 100, 0), 'COAST', i)
+    }
+    expect(group.children).toHaveLength(3)
+    const first = group.children[0]
+    trail.truncateAfter(t + 0.5)
+    expect(group.children).toHaveLength(2)
+    expect(group.children[0]).toBe(first)
+    const tail = (group.children[1] as Line2).geometry
+    expect(tail.instanceCount).toBe(1)
+    expect(ground.geometry.drawRange.count).toBe(t + 1)
+    trail.recordSample(new THREE.Vector3(t * 25 + 50, 120, 40), 'ENTRY_BURN', t + 1)
+    expect(tail.instanceCount).toBe(2)
+    expect(tail.getAttribute('instanceStart').getX(1)).toBe(t * 25)
+    expect(tail.getAttribute('instanceEnd').getZ(1)).toBe(40)
+    expect(ground.geometry.drawRange.count).toBe(t + 2)
+    trail.truncateAfter(-1)
+    expect(group.children).toHaveLength(0)
+    expect(ground.geometry.drawRange.count).toBe(0)
+    expect(ground.visible).toBe(false)
+    trail.dispose()
+  })
+
   afterEach(() => {
     vi.restoreAllMocks()
   })

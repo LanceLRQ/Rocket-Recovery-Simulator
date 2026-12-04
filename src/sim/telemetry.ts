@@ -72,6 +72,7 @@ export interface TelemetryStore extends TelemetryView {
   record(sample: TelemetrySample): void
   pushEvent(event: FlightEvent): void
   pushDecision(entry: DecisionEntry): void
+  truncateAfter(timeS: number, counts?: { totalRecorded: number; totalDecisionsRecorded: number }): void
   reset(): void
 }
 
@@ -148,6 +149,19 @@ export function createTelemetryStore(): TelemetryStore {
       if (decisionFullBuf.length > MAX_DECISIONS_FULL) {
         decisionFullBuf.shift()
       }
+    },
+
+    truncateAfter(timeS, counts) {
+      const inclusiveEnd = timeS + 1e-9
+      sampleBuf = sampleBuf.filter(sample => sample.t <= inclusiveEnd)
+      eventBuf = eventBuf.filter(event => event.t <= inclusiveEnd)
+      // 决策用步进前的时刻。下一步产生的决策可能与关键帧同一时间，须由计数区分。
+      const firstDecision = totalDecisionsCount - decisionFullBuf.length
+      decisionFullBuf = decisionFullBuf.filter((entry, i) =>
+        entry.t <= inclusiveEnd && (counts === undefined || firstDecision + i < counts.totalDecisionsRecorded))
+      decisionBuf = decisionFullBuf.slice(-MAX_DECISIONS)
+      totalRecordedCount = counts?.totalRecorded ?? sampleBuf.length
+      totalDecisionsCount = counts?.totalDecisionsRecorded ?? decisionFullBuf.length
     },
 
     reset() {

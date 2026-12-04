@@ -7,8 +7,9 @@ export function formatClock(seconds: number): string {
     .map(n => String(n).padStart(2, '0')).join(':')
 }
 
-export function formatMissionClock(seconds: number, vehicle: VehicleId = 'FALCON9'): string {
-  if (vehicle !== 'STARSHIP') return `T+${formatClock(seconds)}`
+export function formatMissionClock(seconds: number, vehicle: VehicleId = 'FALCON9', compact = false): string {
+  if (vehicle !== 'STARSHIP' && !compact) return `T+${formatClock(seconds)}`
   const s = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0
-  return `EI+${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+  const prefix = vehicle === 'STARSHIP' ? 'EI' : 'T'
+  return `${prefix}+${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
 }

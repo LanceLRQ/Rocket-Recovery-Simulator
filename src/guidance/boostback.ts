@@ -287,7 +287,11 @@ function newtonStep(
   return { next, residual, offset: f0 }
 }
 
+interface BoostbackSnapshot { solution: BoostbackSolution | null; lastT: number | null }
+
 export interface BoostbackGuidance {
+  exportSnapshot(): BoostbackSnapshot
+  restoreSnapshot(snap: BoostbackSnapshot): void
   compute(state: VehicleState, derived: DerivedState): GuidanceCommand
 }
 
@@ -418,5 +422,13 @@ export function createBoostbackGuidance(ctx: GuidanceContext): BoostbackGuidance
     }
   }
 
-  return { compute }
+  const exportSnapshot = () => ({ solution: structuredClone(solution), lastT })
+  return {
+    compute,
+    exportSnapshot,
+    restoreSnapshot(snap: ReturnType<typeof exportSnapshot>) {
+      solution = structuredClone(snap.solution)
+      lastT = snap.lastT
+    },
+  }
 }
