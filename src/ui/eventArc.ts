@@ -10,7 +10,8 @@
  */
 
 import type { FlightEvent, Phase, RecoveryMode, VehicleId } from '@/types'
-import { bi } from '@/i18n'
+import { bi, getLocale } from '@/i18n'
+import { setText } from './localizedDom'
 import { formatMissionClock } from '@/core/missionClock'
 import { formatCountdownClock } from '@/sim/launchCountdown'
 export { formatClock } from '@/core/missionClock'
@@ -195,6 +196,7 @@ interface NodeVisual {
 export function createEventArc(): EventArcPanel {
   const element = document.createElement('div')
   element.className = 'ui-arc'
+  element.setAttribute('role', 'group')
 
   const svg = document.createElementNS(SVG_NS, 'svg')
   svg.setAttribute('class', 'ui-arc__svg')
@@ -224,6 +226,10 @@ export function createEventArc(): EventArcPanel {
   const cursor = svgEl(svg, 'path', 'ui-arc__cursor')
   const cursorDot = svgEl(svg, 'circle', 'ui-arc__cursor-dot')
   cursorDot.setAttribute('r', '4.6')
+  const head = arcPoint(0)
+  cursor.setAttribute('d', `M ${head.x} ${head.y - 9} L ${head.x} ${head.y + 9}`)
+  cursorDot.setAttribute('cx', String(head.x))
+  cursorDot.setAttribute('cy', String(head.y))
 
   // 节点集合随 recoveryMode 变化（RTLS/ASDS 走不同的状态机路径，见
   // nominalTimeline.ts 的 arcPhasesFor），不能在构造时按固定长度建 SVG 元素。
@@ -306,18 +312,37 @@ export function createEventArc(): EventArcPanel {
   // 就绪回调改由 rebuildNodes() 在建出节点后按需重新排队，这里不用再注册一次。
 
   function updateClock(t: number, arcNodes: readonly ArcNode[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number): void {
-    clockTime.textContent = countdownRemainingS === undefined
+    setText(clockTime, countdownRemainingS === undefined
       ? formatMissionClock(t, vehicle)
-      : formatCountdownClock(countdownRemainingS)
-    clockTask.textContent = currentTaskLabel(arcNodes, t, recoveryMode)
-    catchStatus.textContent = vehicle === 'STARSHIP' && arcNodes.some(n => n.phase === 'CATCH' && n.t === null)
-      ? bi('捕获时间待验证', 'Catch time pending') : ''
+      : formatCountdownClock(countdownRemainingS))
+    setText(clockTask, currentTaskLabel(arcNodes, t, recoveryMode))
+    setText(catchStatus, vehicle === 'STARSHIP' && arcNodes.some(n => n.phase === 'CATCH' && n.t === null)
+      ? bi('捕获时间待验证', 'Catch time pending') : '')
   }
 
+  let previousEvents: readonly FlightEvent[] | undefined
+  let eventCount = -1
+  let locale = getLocale()
+  let arcNodes: ArcNode[] = []
+  let times: number[] = []
+  const byPhase = new Map<Phase, ArcNode>()
+
   function update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number): void {
-    const arcNodes = mergeTimeline(events, recoveryMode, vehicle)
-    const byPhase = new Map(arcNodes.map((n) => [n.phase, n] as const))
-    if (recoveryMode !== currentRecoveryMode || vehicle !== currentVehicle) rebuildNodes(recoveryMode, vehicle)
+    const missionChanged = recoveryMode !== currentRecoveryMode || vehicle !== currentVehicle
+    // 事件缓冲只追加，重置会换数组。标签和节点时刻只在事件、任务或语言变化时重算。
+    if (missionChanged || previousEvents !== events || eventCount !== events.length || locale !== getLocale()) {
+      arcNodes = mergeTimeline(events, recoveryMode, vehicle)
+      times = arcNodes.flatMap(n => n.t === null ? [] : [n.t])
+      byPhase.clear()
+      for (const node of arcNodes) byPhase.set(node.phase, node)
+      previousEvents = events
+      eventCount = events.length
+      locale = getLocale()
+      const timelineLabel = bi('物理仿真时序', 'Sim Timeline')
+      element.title = timelineLabel
+      element.setAttribute('aria-label', timelineLabel)
+    }
+    if (missionChanged) rebuildNodes(recoveryMode, vehicle)
 
     // 折叠态停止自适应缩放：不重算窗口、不重画节点/标签，只保留时钟——
     // 这是折叠态"省算力"的全部内容，弧本身在折叠时也不可见。
@@ -336,23 +361,17 @@ export function createEventArc(): EventArcPanel {
     if (labelsChanged) measureLabels()
 
     if (t !== lastWindowT) {
-      const times = arcNodes.flatMap(n => n.t === null ? [] : [n.t])
       const target = computeTargetWindow(computeMinGap(times, t))
       winSec = lowPassStep(winSec, target)
       lastWindowT = t
     }
 
     const terminal = byPhase.get('CATCH')?.t ?? byPhase.get('TOUCHDOWN')?.t
-    const touchdown = terminal ?? Math.max(t, ...arcNodes.flatMap(n => n.t === null ? [] : [n.t]))
+    const touchdown = terminal ?? Math.max(t, ...times)
     arcBase.setAttribute('d', arcSegmentPath(thetaOf(0, t, winSec), thetaOf(touchdown, t, winSec)))
     const runEnd = Math.min(t, touchdown)
     arcRun.setAttribute('d', arcSegmentPath(thetaOf(0, t, winSec), thetaOf(runEnd, t, winSec)))
     arcRun.style.display = t > 0 ? '' : 'none'
-
-    const head = arcPoint(0)
-    cursor.setAttribute('d', `M ${head.x} ${head.y - 9} L ${head.x} ${head.y + 9}`)
-    cursorDot.setAttribute('cx', String(head.x))
-    cursorDot.setAttribute('cy', String(head.y))
 
     const candidates: LabelCandidate[] = []
     const thetaByPhase = new Map<Phase, number>()

@@ -30,8 +30,10 @@ it('倒计时显示 T− 时钟，归零后的下一帧恢复任务时钟', () =
   panel.dispose()
 })
 
-it('飞船 EI 时钟展示标称五阶段与捕获节点，切换任务会重建', () => {
+it('飞船 EI 时钟展示标称五阶段与捕获节点，切换任务会重建', ({ onTestFinished }) => {
+  setLocale('en')
   const panel = createEventArc()
+  onTestFinished(() => { panel.dispose(); resetLocaleForTests() })
   panel.update(1076, [], 'TOWER_CATCH', 'STARSHIP')
   expect(panel.element.querySelector('.ui-arc__clock-time')!.textContent).toBe('EI+17:56')
   expect(panel.element.textContent).not.toContain('捕获时间待验证')
@@ -48,6 +50,22 @@ it('飞船 EI 时钟展示标称五阶段与捕获节点，切换任务会重建
   expect(panel.element.querySelector('.ui-arc__clock-time')!.textContent).toBe('T+00:00:00')
   panel.update(3661, [], 'TOWER_CATCH', 'STARSHIP')
   expect(panel.element.querySelector('.ui-arc__clock-time')!.textContent).toBe('EI+61:01')
+})
+
+it('同一任务切换语言后更新节点和物理仿真时序标识', ({ onTestFinished }) => {
+  const panel = createEventArc()
+  onTestFinished(() => { panel.dispose(); resetLocaleForTests() })
+  const events: FlightEvent[] = []
+  const label = () => panel.element.querySelector('.ui-arc__label')!.textContent
+  panel.update(0, events, 'RTLS', 'FALCON9')
+  expect(label()).toBe('起飞')
+  expect(panel.element.title).toBe('物理仿真时序')
+  expect(panel.element.getAttribute('aria-label')).toBe('物理仿真时序')
+  setLocale('en')
+  panel.update(0, events, 'RTLS', 'FALCON9')
+  expect(label()).toBe('LIFTOFF')
+  expect(panel.element.title).toBe('Sim Timeline')
+  expect(panel.element.getAttribute('aria-label')).toBe('Sim Timeline')
 })
 
 function snapshot() {

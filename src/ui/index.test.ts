@@ -7,12 +7,15 @@ import type {
   FlightEvent,
   GuidanceCommand,
   GuidanceDebug,
+  MissionId,
+  Phase,
   TelemetrySample,
   VehicleState,
 } from '@/types'
 import type { DecisionEntry, TelemetryView } from '@/sim/telemetry'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { defaultSimConfig } from '@/vehicle/falcon9'
+import { missionConfig } from '@/vehicle/missions'
 import { starshipCatchConfig } from '@/vehicle/starship'
 import { createUi, type UiCallbacks, type UiSnapshot } from './index'
 
@@ -23,17 +26,29 @@ it('抽屉和独立弹窗共用暗色细滚动条，底部控制条仍隐藏滚�
   expect(root).toContain('--scrollbar-thumb: #435268;')
   expect(root).toContain('--scrollbar-thumb-hover: #586c89;')
   expect(root).toContain('--scrollbar-track: #111822;')
-  const scope = ':where(.ui-root, .ui-root *, .ui-info-modal, .ui-info-modal *)'
+  const style = document.createElement('style')
+  style.textContent = css
+  document.head.append(style)
+  onTestFinished(() => style.remove())
+  const rules = Array.from(style.sheet!.cssRules)
+  const fallback = rules.find(rule => 'conditionText' in rule &&
+    rule.conditionText === 'not selector(::-webkit-scrollbar)') as CSSSupportsRule
+  expect(fallback.cssRules[0]!.cssText).toContain('scrollbar-width: thin;')
+  expect(fallback.cssRules[0]!.cssText).toContain('scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);')
+  const selectors = ['.ui-root', '.ui-root *', '.ui-info-modal', '.ui-info-modal *']
+  const styles = rules.filter((rule): rule is CSSStyleRule => 'selectorText' in rule)
+  expect(styles.some(rule => rule.style.getPropertyValue('scrollbar-color'))).toBe(false)
   for (const [pseudo, declarations] of [
-    ['', ['scrollbar-width: thin;', 'scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);']],
     ['::-webkit-scrollbar', ['width: 6px;', 'height: 6px;']],
     ['::-webkit-scrollbar-track', ['background: var(--scrollbar-track);', 'border-radius: 999px;']],
     ['::-webkit-scrollbar-thumb', ['background: var(--scrollbar-thumb);', 'border-radius: 999px;']],
     ['::-webkit-scrollbar-thumb:hover', ['background: var(--scrollbar-thumb-hover);']],
     ['::-webkit-scrollbar-corner', ['background: var(--scrollbar-track);']],
   ] as const) {
-    const rule = css.split(`${scope}${pseudo} {`)[1]?.split('}')[0]
-    for (const declaration of declarations) expect(rule).toContain(declaration)
+    for (const scope of selectors) {
+      const rule = styles.find(rule => rule.selectorText.split(/,\s*/).includes(scope + pseudo))
+      for (const declaration of declarations) expect(rule?.style.cssText).toContain(declaration)
+    }
   }
   expect(css.match(/\.ui-overlay-bottom\s*\{([^}]*)}/)?.[1]).toContain('scrollbar-width: none;')
   expect(css).toMatch(/\.ui-overlay-bottom::-webkit-scrollbar\s*\{\s*display: none;/)
@@ -57,6 +72,32 @@ it('飞船从 EI 起跑，顶部阶段仅计五段并且遥测采用 EI 时钟',
   expect(root.textContent).toContain('PHASE —/5')
   expect(root.textContent).not.toContain('PHASE 5/5')
   ui.dispose()
+})
+
+const ascent = ['PRELAUNCH', 'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'MECO'] as const
+const legRecovery = ['COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'LEG_DEPLOY', 'TOUCHDOWN'] as const
+const rtls = [...ascent, 'SEPARATION', 'FLIP', 'BOOSTBACK', ...legRecovery] as const
+const downrange = [...ascent, 'SEPARATION', 'FLIP', ...legRecovery] as const
+
+it.each([
+  ['F9_RTLS', rtls],
+  ['ZQ3_RTLS', rtls],
+  ['F9_ASDS', downrange],
+  ['ZQ3_DOWNRANGE', downrange],
+  ['CZ10B_NET_CATCH', [...ascent, 'SEPARATION', 'FLIP', 'COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH']],
+  ['SH_CATCH', [...ascent, 'HOT_STAGING', 'FLIP', 'BOOSTBACK', 'COAST', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH']],
+  ['SHIP_CATCH', ['HYPERSONIC_ENTRY', 'BELLY_FLOP', 'LANDING_FLIP', 'LANDING_BURN', 'CATCH']],
+] as const satisfies readonly (readonly [MissionId, readonly Phase[]])[])('%s 顶栏按完整任务顺序编号，异常态显示破折号', (mission, phases) => {
+  const root = document.createElement('div')
+  const ui = createUi(root, defaultSimConfig(), makeCallbacks())
+  onTestFinished(() => ui.dispose())
+  const config = missionConfig(mission)
+  for (const [index, phase] of phases.entries()) {
+    ui.update(makeSnapshot({ config, state: { ...makeVehicleState(), phase } }))
+    expect(root.textContent).toContain(`PHASE ${index + 1}/${phases.length}`)
+  }
+  ui.update(makeSnapshot({ config, state: { ...makeVehicleState(), phase: 'FAILED' } }))
+  expect(root.textContent).toContain(`PHASE —/${phases.length}`)
 })
 
 function makeVehicleState(): VehicleState {

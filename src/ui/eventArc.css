@@ -77,7 +77,10 @@
 }
 
 .ui-arc__clock-time {
+  width: fit-content;
+  margin-inline: auto;
   margin-top: -6px;
+  pointer-events: auto;
   color: var(--ink);
   font: 700 clamp(24px, 11cqi, 36px)/1 var(--font-display);
   font-variant-numeric: tabular-nums;

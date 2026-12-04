@@ -11,6 +11,7 @@ import {
 import { runFlight } from '@/sim/flightProfile'
 import { defaultSimConfig } from '@/vehicle/falcon9'
 import { superHeavyCatchConfig } from '@/vehicle/superHeavy'
+import { missionConfig } from '@/vehicle/missions'
 import type { FlightEvent, Phase } from '@/types'
 
 function snapshot() {
@@ -18,6 +19,21 @@ function snapshot() {
 }
 
 describe('mergeTimeline', () => {
+  it.each([
+    ['F9_RTLS', '起飞 主机关机 返场点火 再入点火 气动下降 着陆点火 触地', 'LIFTOFF|MECO|BOOSTBACK|ENTRY|AERO|LANDING|TOUCHDOWN'],
+    ['ZQ3_DOWNRANGE', '起飞 主机关机 再入点火 气动下降 着陆点火 触地', 'LIFTOFF|MECO|ENTRY|AERO|LANDING|TOUCHDOWN'],
+    ['CZ10B_NET_CATCH', '起飞 主机关机 再入点火 气动下降 回收点火 网系捕获', 'LIFTOFF|MECO|ENTRY|AERO|Recovery Burn|Net Catch'],
+    ['SH_CATCH', '起飞 主机关机 热分离 返场点火 气动下降 着陆点火 塔臂捕获', 'LIFTOFF|MECO|STAGING|BOOSTBACK|AERO|LANDING|CATCH'],
+    ['SHIP_CATCH', '高超再入 腹部下落 翻转点火 着陆点火 塔臂捕获', 'ENTRY|BELLY|FLIP|LANDING|CATCH'],
+  ] as const)('%s 所有弧形节点均有中英文标签', (mission, zh, en) => {
+    onTestFinished(resetLocaleForTests)
+    const { vehicle, recoveryMode } = missionConfig(mission)
+    setLocale('zh')
+    expect(mergeTimeline([], recoveryMode, vehicle).map(node => node.label)).toEqual(zh.split(' '))
+    setLocale('en')
+    expect(mergeTimeline([], recoveryMode, vehicle).map(node => node.label)).toEqual(en.split('|'))
+  })
+
   it('朱雀双场坪使用各自的标称时序，只有酒泉返场包含返场点火', () => {
     onTestFinished(resetLocaleForTests)
     const downrange = mergeTimeline([], 'ASDS', 'zhuque3')

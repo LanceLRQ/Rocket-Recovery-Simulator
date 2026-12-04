@@ -108,7 +108,10 @@ const ARC_LABELS: Record<ArcPhase, string> = {
   CATCH: 'CATCH',
 }
 
-const ZH_ARC_LABELS: Partial<Record<ArcPhase, string>> = {
+const ZH_ARC_LABELS: Record<ArcPhase, string> = {
+  HYPERSONIC_ENTRY: '高超再入',
+  BELLY_FLOP: '腹部下落',
+  LANDING_FLIP: '翻转点火',
   LIFTOFF: '起飞',
   MECO: '主机关机',
   BOOSTBACK: '返场点火',
@@ -116,6 +119,8 @@ const ZH_ARC_LABELS: Partial<Record<ArcPhase, string>> = {
   AERO_DESCENT: '气动下降',
   LANDING_BURN: '着陆点火',
   TOUCHDOWN: '触地',
+  HOT_STAGING: '热分离',
+  CATCH: '塔臂捕获',
 }
 
 const NET_EVENT_LABELS: Partial<Record<string, BilingualText>> = {
@@ -171,8 +176,7 @@ export function mergeTimeline(
 
   return phases.map((phase) => {
     const actualT = actualByPhase.get(phase)
-    let label = ARC_LABELS[phase]
-    if (vehicle === 'zhuque3' || recoveryMode === 'NET_CATCH') label = bi(ZH_ARC_LABELS[phase] ?? label, label)
+    let label = bi(ZH_ARC_LABELS[phase], ARC_LABELS[phase])
     if (recoveryMode === 'NET_CATCH') {
       if (phase === 'LANDING_BURN') label = bi(...NET_RECOVERY_BURN_LABEL)
       if (phase === 'CATCH') label = bi(...netLabel)

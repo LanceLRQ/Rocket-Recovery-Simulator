@@ -79,6 +79,21 @@
 .ui-vehicle-spec-modal__tag[data-evidence='public'],
 .ui-vehicle-spec-modal__tag[data-evidence='estimate'] { color: #f0ca9f; }
 .ui-vehicle-spec-modal__tag sup { font-size: inherit; vertical-align: baseline; }
+.ui-vehicle-spec-modal__timeline p { margin: 0 0 8px; }
+.ui-vehicle-spec-modal__timeline p:first-of-type { color: var(--ink-2); }
+.ui-vehicle-spec-modal__timeline p:last-child { margin-bottom: 0; }
+.ui-vehicle-spec-modal__timeline h4 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 12px 0 2px;
+  font-size: 13px;
+}
+.ui-vehicle-spec-modal__timeline .ui-vehicle-spec-modal__row {
+  grid-template-columns: minmax(6.8rem, 22%) minmax(0, 1fr);
+}
+.ui-vehicle-spec-modal__timeline dt { font-variant-numeric: tabular-nums; }
 .ui-vehicle-spec-modal__sources { margin: 0; padding-inline-start: 1.6em; }
 .ui-vehicle-spec-modal__sources li + li { margin-top: 6px; }
 .ui-vehicle-spec-modal__sources a { color: #b6deff; text-underline-offset: 3px; }

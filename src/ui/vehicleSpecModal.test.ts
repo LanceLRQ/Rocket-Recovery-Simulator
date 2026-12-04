@@ -55,8 +55,19 @@ it('按卡片顺序展示五份规格、模型尺寸和逐车公开出处', () =
     expect(active.id).toBe(tab.getAttribute('aria-controls'))
     expect(active.getAttribute('aria-labelledby')).toBe(tab.id)
     expect(dialog.querySelectorAll('[role="tabpanel"]:not([hidden])')).toHaveLength(1)
-    for (const copy of ['总体与构型参数', '动力系统', '气动与回收机构', '数据来源与出处', '官方公开', '仿真近似', engine]) {
+    for (const copy of ['总体与构型参数', '动力系统', '气动与回收机构', '任务飞行时序', '数据来源与出处', '官方公开', '仿真近似', engine]) {
       expect(active.textContent).toContain(copy)
+    }
+    const headings = [...active.querySelectorAll('h3')].map(heading => heading.textContent)
+    expect(headings.slice(-2)).toEqual(['任务飞行时序', '数据来源与出处'])
+    const timeline = active.querySelectorAll('section')[3]!
+    const note = timeline.querySelector('[data-evidence="sim"]')!
+    expect(note.parentElement!.textContent).toContain('模拟进度条与任务时钟由物理仿真实时解算，非官方参考时序')
+    if (vehicle !== 'zhuque3') {
+      expect(timeline.textContent).toContain('完整官方任务时序待补充')
+      expect(timeline.textContent).toContain('一手公开资料')
+      expect(timeline.textContent).toContain('→')
+      expect(timeline.textContent).not.toMatch(/T0\s*\+/)
     }
     const spec = vehicleSpec(vehicle)
     expect(active.textContent).toContain(`${spec.length} m`)
@@ -72,7 +83,44 @@ it('按卡片顺序展示五份规格、模型尺寸和逐车公开出处', () =
     tab.click()
     expect(panel().textContent).not.toMatch(/\p{Script=Han}/u)
     expect(panel().textContent).toContain('Verified Public Sources')
+    expect(panel().textContent).toContain('Mission Flight Timeline')
+    if (!tab.id.endsWith('-zhuque3')) {
+      expect(panel().textContent).toContain('Full official mission timeline pending — community contributions with primary public sources are welcome.')
+    }
   }
+})
+
+it('朱雀三号遥二按任务卡显示三条时序、15 个事件与官方参数', () => {
+  const { dialog, trigger, panel } = mount('ZQ3_DOWNRANGE')
+  trigger('.home-lobby').click()
+  const timeline = panel().querySelectorAll('section')[3]!
+  expect([...timeline.querySelectorAll('h4')].map(heading => heading.firstChild!.textContent)).toEqual([
+    '发射与上升分离', '二级入轨与离轨（任务参考）', '一子级回收',
+  ])
+  const times = ['T0 s', 'T0 + 133 s', 'T0 + 137 s', 'T0 + 142 s', 'T0 + 308 s', 'T0 + 540 s', 'T0 + 544 s',
+    'T0 + 604 s', 'T0 + 634 s', 'T0 + 1176 s', '分离后', 'T0 + 374 s', 'T0 + 424 s', 'T0 + 484 s', 'T0 + 521 s']
+  const events = ['起飞', '一级分机依次关机', '一二级级间分离', '二级点火', '整流罩分离预令发出', '二级一次关机', '末修段开始',
+    '末修段结束', '星箭分离', '二级二次点火离轨', '高空调姿', '一子级再入动力段分机起动', '一子级再入动力段分机关机',
+    '一子级着陆段分机起动', '一子级着陆关机']
+  const officialLists = () => [...timeline.querySelectorAll('section dl')]
+  const entries = (tag: 'dt' | 'dd') => officialLists().flatMap(list => [...list.querySelectorAll(tag)].map(item => item.textContent))
+  expect(officialLists().map(list => list.querySelectorAll('dt').length)).toEqual([4, 6, 5])
+  expect(entries('dt')).toEqual(times)
+  expect(entries('dd')).toEqual(events)
+  expect(timeline.querySelectorAll('[data-evidence="official"]')).toHaveLength(3)
+  for (const value of ['570 t', '7542 kN', '1 台天鹊-15A（TQ-15A），喷管扩张比 100', '蓝箭航天 2 号工位 / 民勤着陆坪']) {
+    expect([...panel().querySelectorAll('[data-evidence="official"]')].some(tag => tag.parentElement!.textContent!.includes(value))).toBe(true)
+  }
+  expect(panel().querySelector('a[href="https://www.landspace.com/news-detail.html?itemid=76"]')!.textContent).toContain('ZQ-3 Y2 遥二任务卡')
+  dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
+  expect(entries('dt')).toEqual(times.map(time => time === '分离后' ? 'After separation' : time))
+  expect(entries('dd')).toEqual([
+    'Liftoff', 'Stage 1 engines sequential cutoff', 'Stage separation', 'Stage 2 ignition', 'Fairing separation pre-command',
+    'SECO-1', 'Vernier / terminal trim start', 'Vernier / terminal trim end', 'Payload separation (Honghu-03)', 'Stage 2 deorbit burn',
+    'High-altitude attitude flip & reorientation', 'Stage 1 entry burn start', 'Stage 1 entry burn cutoff', 'Stage 1 landing burn start',
+    'Stage 1 landing burn cutoff / touchdown at Minqin',
+  ])
+  expect(panel().textContent).not.toMatch(/\p{Script=Han}/u)
 })
 
 it('长征十号乙分别列出公开点火编组和仿真点火参数', () => {

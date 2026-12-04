@@ -12,12 +12,13 @@ import type {
   DerivedState,
   FlightOutcome,
   GuidanceCommand,
+  MissionId,
   Phase,
   SimConfig,
   VehicleState,
 } from '@/types'
-import { PHASES } from '@/types'
 import { bi, onLocaleChange, type BilingualText } from '@/i18n'
+import { missionOf } from '@/vehicle/missions'
 import type { CameraMode, RenderQuality } from '@/render'
 import type { TimelineAlarm } from '@/sim/alarmClock'
 import { formatCountdownClock } from '@/sim/launchCountdown'
@@ -40,7 +41,7 @@ import { createDisclaimerModal } from './disclaimerModal'
 import { createVehicleSpecModal } from './vehicleSpecModal'
 import { createHudVisibility, HUD_MODULES } from './hudVisibility'
 import { createHomeLobby, type HomeLobbyModel, type HomeLobbyOptions, type SolveStatus, type ViewPreferences } from './homeLobby'
-import { bindLocale, createLanguageToggle, el, refreshLocalized } from './localizedDom'
+import { bindLocale, createLanguageToggle, el, refreshLocalized, setText } from './localizedDom'
 // 为离线时的工程数值保留本地等宽字体。
 import '@fontsource/jetbrains-mono/400.css'
 import '@fontsource/jetbrains-mono/500.css'
@@ -132,9 +133,20 @@ const TASK_NAMES: Record<SimConfig['vehicle'], string> = {
   CZ10B: 'LONG MARCH 10B · NET CATCH',
 }
 
-/** 阶段计数排除 FAILED——它是异常终态，不是标称时间线上的第 N 步。 */
-const SEQUENCE_PHASES: readonly Phase[] = PHASES.filter((phase) => phase !== 'FAILED')
-const SEQUENCE_TOTAL = SEQUENCE_PHASES.length
+const ASCENT_PHASES = ['PRELAUNCH', 'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'MECO'] as const
+const LEG_RECOVERY_PHASES = ['COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'LEG_DEPLOY', 'TOUCHDOWN'] as const
+const RTLS_SEQUENCE = [...ASCENT_PHASES, 'SEPARATION', 'FLIP', 'BOOSTBACK', ...LEG_RECOVERY_PHASES] as const
+const DOWNRANGE_SEQUENCE = [...ASCENT_PHASES, 'SEPARATION', 'FLIP', ...LEG_RECOVERY_PHASES] as const
+
+const SEQUENCE_PHASES: Record<MissionId, readonly Phase[]> = {
+  F9_RTLS: RTLS_SEQUENCE,
+  ZQ3_RTLS: RTLS_SEQUENCE,
+  F9_ASDS: DOWNRANGE_SEQUENCE,
+  ZQ3_DOWNRANGE: DOWNRANGE_SEQUENCE,
+  CZ10B_NET_CATCH: [...ASCENT_PHASES, 'SEPARATION', 'FLIP', 'COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH'],
+  SH_CATCH: [...ASCENT_PHASES, 'HOT_STAGING', 'FLIP', 'BOOSTBACK', 'COAST', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH'],
+  SHIP_CATCH: SHIP_ARC_PHASES,
+}
 
 /**
  * 构建 UI。
@@ -707,10 +719,9 @@ export function createUi(
       atStart,
     })
 
-    const sequence: readonly Phase[] = snapshot.config.vehicle === 'STARSHIP' ? SHIP_ARC_PHASES : SEQUENCE_PHASES
+    const sequence = SEQUENCE_PHASES[missionOf(snapshot.config)]
     const idx = sequence.indexOf(snapshot.state.phase)
-    const total = snapshot.config.vehicle === 'STARSHIP' ? sequence.length : SEQUENCE_TOTAL
-    phaseNumber.textContent = `${idx >= 0 ? idx + 1 : snapshot.config.vehicle === 'STARSHIP' ? '—' : total}/${total}`
+    setText(phaseNumber, `${idx >= 0 ? idx + 1 : '—'}/${sequence.length}`)
 
     controlBar.update({
       paused: snapshot.paused,

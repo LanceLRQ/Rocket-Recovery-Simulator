@@ -24,6 +24,7 @@ const GROUPS = [
   ['总体与构型参数', 'Configuration & Dimensions'],
   ['动力系统', 'Propulsion & Engine Layout'],
   ['气动与回收机构', 'Aerodynamics & Recovery Hardware'],
+  ['任务飞行时序', 'Mission Flight Timeline'],
 ] as const
 const HEIGHT = ['全栈高度', 'Full Stack Height'] as const
 const STAGE = ['回收级高度', 'Recovery Stage Height'] as const
@@ -60,7 +61,46 @@ const STARSHIP_SOURCES: readonly Source[] = [
 const STACK_HEIGHT: Row = [HEIGHT, meters(booster.totalLength), 'official', 1]
 const STACK_PAYLOAD: Row = [PAYLOAD, ['100+ t · V3 全栈完全复用设计的入轨能力', '100+ t to orbit · fully reusable V3 stack design'], 'official', 1]
 
-const SHEETS: Record<VehicleId, { configuration: readonly Row[]; propulsion: readonly Row[]; recovery: readonly Row[]; sources: readonly Source[] }> = {
+const ZQ3_Y2_TIMELINE = [
+  {
+    title: ['发射与上升分离', 'Launch, Ascent & Separation'],
+    events: [
+      [0, ['起飞', 'Liftoff']],
+      [133, ['一级分机依次关机', 'Stage 1 engines sequential cutoff']],
+      [137, ['一二级级间分离', 'Stage separation']],
+      [142, ['二级点火', 'Stage 2 ignition']],
+    ],
+  },
+  {
+    title: ['二级入轨与离轨（任务参考）', 'Stage 2 Orbit Insertion & Deorbit (Mission Reference)'],
+    events: [
+      [308, ['整流罩分离预令发出', 'Fairing separation pre-command']],
+      [540, ['二级一次关机', 'SECO-1']],
+      [544, ['末修段开始', 'Vernier / terminal trim start']],
+      [604, ['末修段结束', 'Vernier / terminal trim end']],
+      [634, ['星箭分离', 'Payload separation (Honghu-03)']],
+      [1176, ['二级二次点火离轨', 'Stage 2 deorbit burn']],
+    ],
+  },
+  {
+    title: ['一子级回收', 'First-stage Recovery'],
+    events: [
+      [['分离后', 'After separation'], ['高空调姿', 'High-altitude attitude flip & reorientation']],
+      [374, ['一子级再入动力段分机起动', 'Stage 1 entry burn start']],
+      [424, ['一子级再入动力段分机关机', 'Stage 1 entry burn cutoff']],
+      [484, ['一子级着陆段分机起动', 'Stage 1 landing burn start']],
+      [521, ['一子级着陆关机', 'Stage 1 landing burn cutoff / touchdown at Minqin']],
+    ],
+  },
+] as const satisfies readonly { title: BilingualText; events: readonly (readonly [number | BilingualText, BilingualText])[] }[]
+
+const SHEETS: Record<VehicleId, {
+  configuration: readonly Row[]
+  propulsion: readonly Row[]
+  recovery: readonly Row[]
+  simulationSequence?: BilingualText
+  sources: readonly Source[]
+}> = {
   CZ10B: {
     configuration: [
       [HEIGHT, [`${meters(cz10b.totalLength)} · 遥一首飞、两级串联、短整流罩`, `${meters(cz10b.totalLength)} · Y1 maiden flight, two stages, short fairing`], 'public', 3],
@@ -86,6 +126,10 @@ const SHEETS: Record<VehicleId, { configuration: readonly Row[]; propulsion: rea
       [RECOVERY, ['一级由“领航者”号的“井”字形缓冲网捕获，采用箭上挂索机构', 'The Linghangzhe recovery ship catches the first stage with a cushioned cross-grid net and vehicle-mounted hooks'], 'official', 2],
       [['平台标称船位', 'Nominal Recovery Ship Position'], `Linghangzhe · ${coords(LINGHANGZHE_SOLVED)}`],
     ],
+    simulationSequence: [
+      '级间分离 → 翻转 → 滑行 → 再入点火 → 气动下降 → 回收点火 → 网系捕获',
+      'Stage separation → flip → coast → entry burn → aerodynamic descent → recovery burn → net catch',
+    ],
     sources: [
       ['https://www.spacechina.com/n25/n2014789/n2014804/c4646845/content.html', ['中国航天科技集团 / 一院 · 遥一首飞与构型', 'CASC / CALT · Maiden flight and configuration']],
       ['https://www.cnsa.gov.cn/n6758823/n6758838/c10761540/content.html', ['国家航天局 · 首次海上网系回收', 'CNSA · First offshore net recovery']],
@@ -101,6 +145,7 @@ const SHEETS: Record<VehicleId, { configuration: readonly Row[]; propulsion: rea
       [STAGE, meters(zhuque.length)],
       [DIAMETER, meters(zhuque.diameter), 'official', 1],
       [FAIRING, meters(zhuque.fairingDiameter!), 'official', 1],
+      [['遥二起飞质量', 'Y2 Liftoff Mass'], '570 t', 'official', 3],
       [PAYLOAD, ['76.6 m 产品构型 · 450 km 近地轨道：一次性 21.3 t、航区回收 18.3 t、返场回收 12.5 t',
         '76.6 m product configuration · 450 km LEO: 21.3 t expendable, 18.3 t downrange, 12.5 t return to launch site'], 'official', 2],
     ],
@@ -109,12 +154,19 @@ const SHEETS: Record<VehicleId, { configuration: readonly Row[]; propulsion: rea
         `${zhuque.engine.count} Tianque-12A (TQ-12A): ${zhuque.engineLayout[0].count} center + ${zhuque.engineLayout[1].count} outer`], 'public', 1],
       [FUEL, METHALOX, 'official', 1],
       [['二级发动机', 'Second-stage Engine'], ['遥一：1 台天鹊-15A 真空型', 'Y1: one Tianque-15A vacuum engine'], 'official', 1],
+      [['遥二二级发动机', 'Y2 Second-stage Engine'], [
+        '1 台天鹊-15A（TQ-15A），喷管扩张比 100', 'One Tianque-15A (TQ-15A), nozzle area ratio of 100',
+      ], 'official', 3],
+      [['遥二起飞推力', 'Y2 Liftoff Thrust'], '7542 kN', 'official', 3],
     ],
     recovery: [
       [FINS, [`${zhuque.gridFin.count} 组；模型采用 P 型后掠舵`, `${zhuque.gridFin.count} sets; the model uses swept P-type fins`]],
       [['遥一回收验证', 'Y1 Recovery Test'], ['遥一成功入轨，一级软着陆未成功', 'Y1 reached orbit; first-stage soft landing was unsuccessful'], 'public', 4],
       [RECOVERY, ['遥二在甘肃民勤着陆坪实现一级垂直软着陆',
         'Y2 landed its first stage vertically at Minqin, Gansu'], 'official', 3],
+      [['遥二发射区 / 着陆区', 'Y2 Launch / Landing Site'], [
+        '蓝箭航天 2 号工位 / 民勤着陆坪', 'LandSpace Pad 2 / Minqin Landing Pad',
+      ], 'official', 3],
       [['民勤着陆坪 / 酒泉返场坪', 'Minqin Downrange / Jiuquan RTLS Pads'], [
         `民勤 ${coords(MINQIN_LP)} · 酒泉 ${coords(JIUQUAN_RTLS_PAD)} · 两处均为 ${MINQIN_LP.padHalfSize * 2} m 方形场坪`,
         `Minqin ${coords(MINQIN_LP)} · Jiuquan ${coords(JIUQUAN_RTLS_PAD)} · both pads are ${MINQIN_LP.padHalfSize * 2} m squares`,
@@ -123,7 +175,10 @@ const SHEETS: Record<VehicleId, { configuration: readonly Row[]; propulsion: rea
     sources: [
       ['https://www.landspace.com/news-detail.html?itemid=66', ['蓝箭航天 · 遥一入轨与首飞构型', 'LandSpace · Y1 maiden flight and configuration']],
       ['https://www.landspace.com/product.html?mao=1', ['蓝箭航天 · 朱雀三号产品与运力', 'LandSpace · Zhuque-3 product and payload capacity']],
-      ['https://www.landspace.com/news-detail.html?itemid=76', ['蓝箭航天 · 遥二入轨与民勤回收', 'LandSpace · Y2 flight and Minqin recovery']],
+      ['https://www.landspace.com/news-detail.html?itemid=76', [
+        '蓝箭航天 · ZQ-3 Y2 遥二任务卡（关联官方报道）',
+        'LandSpace · ZQ-3 Y2 mission card (related official flight report)',
+      ]],
       ['https://www.news.cn/tech/20251203/4128c29394394d5a83450c7f4aea4ba6/c.html', ['新华社 · 遥一入轨与一级回收验证', 'Xinhua · Y1 orbital insertion and recovery test']],
     ],
   },
@@ -148,6 +203,10 @@ const SHEETS: Record<VehicleId, { configuration: readonly Row[]; propulsion: rea
       [RECOVERY, ['一级伸腿垂直着陆：卡纳维拉尔角 LZ-1 返场，或大西洋下程无人驳船', 'First stage lands vertically on legs at Cape Canaveral LZ-1 or an Atlantic downrange drone ship'], 'official', 2],
       [['返场 / 驳船标称站位', 'Nominal RTLS / Drone Ship Sites'], `LZ-1 · ${coords(SITES.landingZone)} / ASDS · ${coords(SITES.droneShipSolved)}`],
     ],
+    simulationSequence: [
+      '级间分离 → 翻转 → 返场点火（仅返场）→ 滑行 → 再入点火 → 气动下降 → 着陆点火 → 展腿 → 触地',
+      'Stage separation → flip → boostback (RTLS only) → coast → entry burn → aerodynamic descent → landing burn → leg deployment → touchdown',
+    ],
     sources: [
       ['https://www.spacex.com/vehicles/falcon-9/fairing', ['SpaceX · 猎鹰 9 号官方介绍', 'SpaceX · Falcon 9 vehicle overview']],
       ['https://www.spacex.com/assets/media/falcon-users-guide-2025-05-09.pdf', ['SpaceX · 猎鹰系列载具用户指南（2025）', "SpaceX · Falcon User's Guide (2025)"]],
@@ -166,17 +225,33 @@ const SHEETS: Record<VehicleId, { configuration: readonly Row[]; propulsion: rea
       [ENGINE, [`${booster.engine.count} 台 Raptor 3，${booster.engineLayout.map(ring => ring.count).join(' / ')} 台由内到外排列`,
         `${booster.engine.count} Raptor 3 engines, ${booster.engineLayout.map(ring => ring.count).join(' / ')} from center to outer ring`], 'public', 3],
       [FUEL, METHALOX, 'official', 1],
+      [['发动机防热', 'Engine Thermal Protection'], [
+        'Raptor 3 取消外置独立防热护套', 'Raptor 3 eliminates individual external heat shields',
+      ], 'official', 6],
     ],
     recovery: [
-      [FINS, [`${booster.gridFin.count} 片 V3 栅格舵，箭体顶部环向布置`, `${booster.gridFin.count} V3 grid fins arranged around the top of the booster`], 'official', 4],
-      [['塔臂捕获销', 'Tower Catch Pins'], [`栅格舵下方一对捕获销 · 模型承力面距箭底 ${meters(booster.catchPinHeight!)}`,
-        `Pair below the grid fins · modeled load-bearing face ${meters(booster.catchPinHeight!)} above the base`]],
+      [FINS, [
+        '3 片 V3 加大栅格舵，下移至热分离桁架下方，采用 90°/90°/180° 非对称 T 形布局',
+        'Three enlarged V3 grid fins, lowered below the hot-staging truss in an asymmetric 90°/90°/180° T layout',
+      ], 'official', 4],
+      [['塔臂捕获硬点', 'Tower Catch Hardpoints'], [
+        '捕获承力硬点集成在对向双舵根部下方',
+        'Load-bearing catch hardpoints are integrated beneath the roots of the two opposing fins',
+      ], 'official', 4],
+      [['模型捕获承力面', 'Modeled Catch Bearing Face'], meters(booster.catchPinHeight!)],
       [RECOVERY, TOWER, 'official', 2],
+    ],
+    simulationSequence: [
+      '热分离 → 翻转 → 返场点火 → 滑行 → 气动下降 → 着陆点火 → 塔臂捕获',
+      'Hot staging → flip → boostback → coast → aerodynamic descent → landing burn → tower-arm catch',
     ],
     sources: [
       ...STARSHIP_SOURCES,
       ['https://www.spacex.com/updates/', ['SpaceX · 第三代星舰与超重助推器构型更新', 'SpaceX · Third-generation Starship and Super Heavy updates']],
       ['https://www.spacex.com/launches/starship-flight-5', ['SpaceX · 第五次试飞，助推器首次塔臂捕获', 'SpaceX · Flight 5, first Super Heavy tower catch']],
+      ['https://content.spacex.com/cms-assets/FINAL_Documents%20and%20Updates/SpaceX%20-%20EU%20Prospectus%20%28Approved%20by%20Bafin%29%20-%20June%205%2C%202026.pdf#page=111', [
+        'SpaceX · 星舰与 Raptor 3 推进系统概述', 'SpaceX · Starship and Raptor 3 propulsion overview',
+      ]],
     ],
   },
   STARSHIP: {
@@ -203,6 +278,10 @@ const SHEETS: Record<VehicleId, { configuration: readonly Row[]; propulsion: rea
         `Pair near the nose · modeled load-bearing face ${meters(ship.catchPinHeight!)} above the base`]],
       [RECOVERY, ['从再入界面（EI）开始，腹部迎风下降，翻转后瞄准 Starbase 2 号塔臂', 'Starts at entry interface (EI), descends belly-first, then flips for the Starbase Pad 2 tower catch']],
     ],
+    simulationSequence: [
+      '高超再入 → 腹部下落 → 翻转点火 → 着陆点火 → 塔臂捕获',
+      'Hypersonic entry → belly-first descent → flip burn → landing burn → tower-arm catch',
+    ],
     sources: [
       ...STARSHIP_SOURCES,
       ['https://www.spacex.com/launches/starship-flight-15', ['SpaceX · 第十五次试飞的飞船返场与塔臂捕获计划', 'SpaceX · Flight 15 ship return and tower-catch plan']],
@@ -217,17 +296,21 @@ export function createVehicleSpecModal() {
   bindLocale(tabList, ['选择载具', 'Select a Vehicle'], 'aria-label')
   body.before(tabList)
 
+  function evidenceTag(evidence: keyof typeof EVIDENCE, source?: number): HTMLElement {
+    const tag = el('span', 'ui-vehicle-spec-modal__tag')
+    tag.dataset.evidence = evidence
+    tag.append(el('span', undefined, EVIDENCE[evidence]))
+    if (source) tag.append(el('sup', undefined, ` [${source}]`))
+    return tag
+  }
+
   function section(title: BilingualText, rows: readonly Row[]): HTMLElement {
     const group = el('section')
     const list = el('dl', 'ui-vehicle-spec-modal__rows')
     for (const [label, value, evidence = 'sim', source] of rows) {
       const row = el('div', 'ui-vehicle-spec-modal__row')
       const detail = el('dd')
-      const tag = el('span', 'ui-vehicle-spec-modal__tag')
-      tag.dataset.evidence = evidence
-      tag.append(el('span', undefined, EVIDENCE[evidence]))
-      if (source) tag.append(el('sup', undefined, ` [${source}]`))
-      detail.append(el('span', undefined, value), tag)
+      detail.append(el('span', undefined, value), evidenceTag(evidence, source))
       row.append(el('dt', undefined, label), detail)
       list.append(row)
     }
@@ -299,6 +382,37 @@ export function createVehicleSpecModal() {
           [`${site.nameCopy[0]} · ${coords(site)}`, `${site.nameCopy[1]} · ${coords(site)}`]],
       ]),
     )
+
+    const timeline = el('section', 'ui-vehicle-spec-modal__timeline')
+    const note = el('p')
+    note.append(el('span', undefined, [
+      '模拟进度条与任务时钟由物理仿真实时解算，非官方参考时序。',
+      'The physics simulation computes the progress bar and mission clock in real time, independently of the official reference timeline.',
+    ]), ' ', evidenceTag('sim'))
+    timeline.append(el('h3', undefined, GROUPS[3]), note)
+    if (vehicle === 'zhuque3') {
+      timeline.append(el('p', undefined, ['ZQ-3 Y2 · 鸿鹄03星', 'ZQ-3 Y2 · Honghu-03']))
+      for (const { title, events } of ZQ3_Y2_TIMELINE) {
+        const track = el('section')
+        const heading = el('h4')
+        heading.append(el('span', undefined, title), evidenceTag('official', 3))
+        const list = el('dl', 'ui-vehicle-spec-modal__rows')
+        for (const [time, event] of events) {
+          const row = el('div', 'ui-vehicle-spec-modal__row')
+          row.append(el('dt', undefined, typeof time === 'number' ? (time === 0 ? 'T0 s' : `T0 + ${time} s`) : time),
+            el('dd', undefined, event))
+          list.append(row)
+        }
+        track.append(heading, list)
+        timeline.append(track)
+      }
+    } else {
+      timeline.append(el('p', undefined, sheet.simulationSequence), el('p', undefined, [
+        '完整官方任务时序待补充，欢迎社区提供一手公开资料协助完善。',
+        'Full official mission timeline pending — community contributions with primary public sources are welcome.',
+      ]))
+    }
+    panel.append(timeline)
 
     const sources = el('section')
     const list = el('ol', 'ui-vehicle-spec-modal__sources')
