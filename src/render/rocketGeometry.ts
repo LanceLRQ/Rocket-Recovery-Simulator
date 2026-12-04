@@ -28,14 +28,15 @@ export function catchHardpointGeometry(baseRadius: number, topRadius: number, he
     [topRadius - 0.18, height],
   ], 1.35)
   // 外端倒角，底部台阶形成与导轨等宽的平面接触垫。
+  const lugTop = Math.min(0.54, height)
   const lug = extrude([
     [baseRadius - 0.14, 0.16],
     [inner, 0.16],
     [inner, 0],
     [outer, 0],
-    [outer, 0.38],
-    [outer - 0.16, 0.54],
-    [baseRadius - 0.14, 0.54],
+    [outer, lugTop - 0.16],
+    [outer - 0.16, lugTop],
+    [baseRadius - 0.14, lugTop],
   ], 1)
   return mergeAll([gusset, lug, gusset.clone().rotateY(Math.PI), lug.clone().rotateY(Math.PI)])
 }
@@ -372,7 +373,7 @@ const finStations: Record<GridFinProfile, [number, number][]> = {
   rectangle: [[0, 0.5], [1, 0.5]],
   falcon9: [[0.09, 0.21], [0.26, 0.5], [1, 0.5]],
   zhuque3: [[0.105, 0.34], [0.16, 0.5], [0.98, 0.32], [0.995, 0.18], [1, 0]],
-  superHeavy: [[0.12, 0.23], [0.32, 0.5], [0.78, 0.5], [1, 0.30]],
+  superHeavy: [[0.105, 0.35], [0.21, 0.5], [1, 0.44]],
 }
 
 // 二维坐标为 (y,z)，保留 n·p >= offset 的半平面。

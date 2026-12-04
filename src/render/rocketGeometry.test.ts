@@ -202,7 +202,7 @@ it('省略参数时保留默认矩形舵的尺寸和非索引顶点布局', () =
 describe.each([
   { profile: 'falcon9', span: 1.5, chord: 1.2, depth: 0.25, cellPitch: 0.162, scallop: 0.28, shoulder: 0.26, tipWidth: 1 },
   { profile: 'zhuque3', span: 1.8, chord: 1.5, depth: 0.22, cellPitch: 0.21, scallop: 0.28, shoulder: 0.16, tipWidth: 0.64 },
-  { profile: 'superHeavy', span: 4.6, chord: 4, depth: 0.55, cellPitch: 0.54, scallop: 0.42, shoulder: 0.32, tipWidth: 0.60 },
+  { profile: 'superHeavy', span: 5.2, chord: 4.6, depth: 0.62, cellPitch: 0.54, scallop: 0.42, shoulder: 0.21, tipWidth: 0.88 },
 ] as const)('$profile 栅格舵', (spec) => {
   const { span, chord, depth } = spec
   const geometry = gridFinGeometry(spec)

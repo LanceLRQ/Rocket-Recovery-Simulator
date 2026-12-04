@@ -8,8 +8,8 @@
  * 33 台发动机分三环：中心 3 台、中环 10 台可摆（共 13 台），外环 20 台固定。排气
  * 挂点索引 0~2 中心、3~12 中环、13~32 外环——点火台数 3 / 13 / 33 正好取前 n 个。
  *
- * 3 片栅格翼不折叠（V3），方位 90° / 210° / 330°；两只捕获销在 0° / 180°（±X），
- * 落在栅格翼之间，夹臂从 ±X 两侧合拢时正好托住。
+ * 3 片 V3 栅格舵常驻展开，采用非对称 T 形布局。两只捕获硬点集成在 ±X 舵根下方，
+ * 第三片位于 +Z，避开发射塔。
  */
 
 import * as THREE from 'three'
@@ -19,7 +19,7 @@ import { vehicleSpec } from '@/vehicle/spec'
 import { attitudeToThreeQuaternion, enuFrameToThreeQuaternion, enuToThreeVector3 } from './adapters'
 import {
   annularCollarGeometry, axialFairingGeometry, catchHardpointGeometry, detailedNozzleGeometry,
-  gridFinGeometry, gridFinHingeY, gridFinHousingGeometry, heatShieldGeometry, tankDomeGeometry,
+  gridFinGeometry, gridFinHingeY, heatShieldGeometry, tankDomeGeometry,
 } from './rocketGeometry'
 import { beamGeometry, mergeAll } from './structureGeometry'
 import { PlumeSystem } from './plume'
@@ -30,16 +30,16 @@ import type { PlumeProfile, VehicleModel } from './vehicleModel'
 export const BOOSTER_LENGTH = 72.3 // [docs/13 §3.2]
 export const BOOSTER_RADIUS = 4.5 // [docs/13 §3.2] 直径 9 m
 const AFT_SKIRT_TOP = 4.2
-/** 热分离环：箭体顶端 2 m 的开孔格栅环 */
-const HOT_STAGE_RING_HEIGHT = 2
+/** 一体式热分离桁架的轴向高度，单位 m。 */
+const HOT_STAGE_RING_HEIGHT = 3.6
 export { BOOSTER_CATCH_PIN_HEIGHT }
-/** 栅格翼：铰链高度、翼展（径向）、弦长（切向）、格栅深度 [近似]，单片约 20 m² */
-const GRIDFIN_MOUNT_Y = 68
-const GRIDFIN_SPAN = 4.6
-const GRIDFIN_CHORD = 4.0
-const GRIDFIN_DEPTH = 0.55
-const GRIDFIN_PIVOT_OFFSET = 0.35
-const GRIDFIN_AZIMUTHS_DEG = [90, 210, 330]
+/** V3 栅格舵的渲染尺寸与方位，铰链在集成桁架下方。 */
+const GRIDFIN_MOUNT_Y = 67.45
+const GRIDFIN_SPAN = 5.2
+const GRIDFIN_CHORD = 4.6
+const GRIDFIN_DEPTH = 0.62
+const GRIDFIN_PIVOT_OFFSET = 0.18
+const GRIDFIN_AZIMUTHS_DEG = [0, 180, 270]
 
 /** 发动机环：半径、台数、是否可摆；喷口半径 0.6 m，外环外缘贴齐箭体外壁 */
 const ENGINE_RINGS = [
@@ -49,6 +49,7 @@ const ENGINE_RINGS = [
 ] as const
 const EXIT_RADIUS = 0.6
 const NOZZLE_HEIGHT = 1.8
+const NOZZLE_MOUNT_Y = 1.05
 
 /**
  * 上面级（飞船）挂在箭顶的阶段，与 physics/rigidbody.ts 的上面级附着阶段一致：热分离段
@@ -125,7 +126,7 @@ export class SuperHeavyModel implements VehicleModel {
     this.fixedNozzles = this.build()
     this.object.add(this.stage)
     this.object.add(this.upper.group)
-    this.upper.setFlapAngles([0.35, 0.35, 0.35, 0.35])
+    this.upper.setFlapAngles([0.18, 0.18, 0.22, 0.22])
     this.upperPlume = new PlumeSystem({
       plumeProfile: STARSHIP_PLUME,
       getEngineExhaustMounts: () => this.upper.engines.map((e) => e.exhaustExit),
@@ -141,18 +142,15 @@ export class SuperHeavyModel implements VehicleModel {
   }
 
   private build(): THREE.InstancedMesh {
-    const steel = stainlessMaterial()
+    const steel = stainlessMaterial(36)
     const skirt = new THREE.MeshStandardMaterial({ color: 0x8e9196, metalness: 0.85, roughness: 0.42 })
     const ringSteel = new THREE.MeshStandardMaterial({ color: 0x8d8e8e, metalness: 0.78, roughness: 0.43 })
-    const dome = new THREE.MeshStandardMaterial({ color: 0xa9adb2, metalness: 0.9, roughness: 0.32 })
+    const dome = new THREE.MeshStandardMaterial({ color: 0x3b4046, metalness: 0.72, roughness: 0.64 })
     const aftShield = new THREE.MeshStandardMaterial({ color: 0x1d1e21, roughness: 0.9 })
-    const conduit = new THREE.MeshStandardMaterial({ color: 0x9ea2a7, metalness: 0.8, roughness: 0.4 })
-    const gridfin = new THREE.MeshStandardMaterial({ color: 0x29292b, metalness: 0.74, roughness: 0.61 })
-    const housing = new THREE.MeshStandardMaterial({ color: 0x2c2e31, metalness: 0.5, roughness: 0.5 })
+    const gridfin = new THREE.MeshStandardMaterial({ color: 0x42474c, metalness: 0.74, roughness: 0.56 })
     const pinSteel = new THREE.MeshStandardMaterial({ color: 0x8a8e93, metalness: 0.85, roughness: 0.35 })
     const nozzleMetal = engineMetalMaterial('raptor')
-    const thermalShroud = new THREE.MeshStandardMaterial({ color: 0x53575a, metalness: 0.7, roughness: 0.52 })
-    this.materials.push(steel.material, skirt, ringSteel, dome, aftShield, conduit, gridfin, housing, pinSteel, nozzleMetal, thermalShroud)
+    this.materials.push(steel.material, skirt, ringSteel, dome, aftShield, gridfin, pinSteel, nozzleMetal)
     this.textures.push(...steel.textures)
     if (nozzleMetal.map) this.textures.push(nozzleMetal.map)
 
@@ -164,57 +162,41 @@ export class SuperHeavyModel implements VehicleModel {
     }
     this.add(cylinder(AFT_SKIRT_TOP, ringBottom), steel.material, 'booster-body')
     this.add(cylinder(0, AFT_SKIRT_TOP, BOOSTER_RADIUS + 0.02), skirt, 'booster-aft-skirt')
-    const domeGeometry = tankDomeGeometry(BOOSTER_RADIUS - 0.05, 1.6)
-    domeGeometry.translate(0, ringBottom - 0.4, 0)
+    const domeGeometry = tankDomeGeometry(BOOSTER_RADIUS - 0.05, 1.75, 64)
+    domeGeometry.translate(0, ringBottom + 0.18, 0)
     this.add(domeGeometry, dome, 'booster-forward-dome')
 
-    // 上下环梁之间按半节距错位连接，斜撑围出连续的三角排气窗。
+    // 宽环梁与 16 组立柱、斜撑围成排气窗。
+    const bays = 16
+    const beamHeight = 0.48
+    const trussRadius = BOOSTER_RADIUS - 0.18
     const ringParts = [
-      annularCollarGeometry(BOOSTER_RADIUS - 0.23, BOOSTER_RADIUS + 0.04, ringBottom, ringBottom + 0.24, 64),
-      annularCollarGeometry(BOOSTER_RADIUS - 0.23, BOOSTER_RADIUS + 0.04, BOOSTER_LENGTH - 0.24, BOOSTER_LENGTH, 64),
+      annularCollarGeometry(BOOSTER_RADIUS - 0.43, BOOSTER_RADIUS + 0.05, ringBottom, ringBottom + beamHeight, 64),
+      annularCollarGeometry(BOOSTER_RADIUS - 0.43, BOOSTER_RADIUS + 0.05, BOOSTER_LENGTH - beamHeight, BOOSTER_LENGTH, 64),
     ]
     const ringNode = (i: number, y: number): THREE.Vector3 => {
-      const angle = i * Math.PI * 2 / 24
-      return new THREE.Vector3((BOOSTER_RADIUS - 0.095) * Math.cos(angle), y, -(BOOSTER_RADIUS - 0.095) * Math.sin(angle))
+      const angle = i * Math.PI * 2 / bays
+      return new THREE.Vector3(trussRadius * Math.cos(angle), y, -trussRadius * Math.sin(angle))
     }
-    for (let i = 0; i < 24; i++) {
-      const apex = ringNode(i + 0.5, ringBottom + 0.12)
-      for (const end of [i, i + 1]) ringParts.push(beamGeometry(apex, ringNode(end, BOOSTER_LENGTH - 0.12), 0.17))
+    for (let i = 0; i < bays; i++) {
+      const low = ringNode(i, ringBottom + beamHeight / 2)
+      const high = BOOSTER_LENGTH - beamHeight / 2
+      ringParts.push(beamGeometry(low, ringNode(i, high), 0.34), beamGeometry(low, ringNode(i + 1, high), 0.32))
     }
     this.add(mergeAll(ringParts), ringSteel, 'hot-stage-ring')
 
     const chines = [60, 240].map(deg => axialFairingGeometry({
-      angle: THREE.MathUtils.degToRad(deg), y0: 1.1, y1: 24.1, width: 1.95, taperLength: 3.1,
+      angle: THREE.MathUtils.degToRad(deg), y0: 1.2, y1: 22.5, width: 1.55, taperLength: 4.2,
       radiusAt: y => y < AFT_SKIRT_TOP ? BOOSTER_RADIUS + 0.02 : BOOSTER_RADIUS,
-      riseAt: () => 0.94,
+      riseAt: () => 0.50,
     }))
     this.add(mergeAll(chines), steel.material, 'booster-chines')
 
-    // 在铰链底座和捕获销处缩短竖筋，连续环梁下仍可看到一圈密排肋条。
-    const stringers: THREE.BufferGeometry[] = []
-    const stringerTop = ringBottom - 0.04
-    const distance = (a: number, b: number): number => Math.abs(THREE.MathUtils.euclideanModulo(a - b + 180, 360) - 180)
-    for (let i = 0; i < 112; i++) {
-      const deg = (i + 0.5) * 360 / 112
-      const angle = THREE.MathUtils.degToRad(deg)
-      const nearFin = GRIDFIN_AZIMUTHS_DEG.some(a => distance(deg, a) < 11)
-      const nearPin = [0, 180].some(a => distance(deg, a) < 12)
-      const bottom = nearFin ? GRIDFIN_MOUNT_Y + 0.81 : nearPin ? GRIDFIN_MOUNT_Y + 0.08 : ringBottom - 3.55
-      const rib = new THREE.BoxGeometry(0.115, stringerTop - bottom, 0.082)
-      rib.translate(BOOSTER_RADIUS + 0.018, (bottom + stringerTop) / 2, 0).rotateY(angle)
-      stringers.push(rib)
-    }
-    this.add(mergeAll(stringers), pinSteel, 'booster-stringers')
-
-    // 沿箭体的两条外部管线，避开栅格翼与捕获销的方位
-    const conduits = [45, 260].map((deg) => {
-      const angle = (deg * Math.PI) / 180
-      const pipe = new THREE.CylinderGeometry(0.28, 0.28, ringBottom - AFT_SKIRT_TOP - 1, 12)
-      pipe.translate(BOOSTER_RADIUS + 0.2, (AFT_SKIRT_TOP + ringBottom) / 2, 0)
-      pipe.rotateY(angle)
-      return pipe
-    })
-    this.add(mergeAll(conduits), conduit, 'booster-conduits')
+    const raceways = [45, 130].map(deg => axialFairingGeometry({
+      angle: THREE.MathUtils.degToRad(deg), y0: AFT_SKIRT_TOP, y1: ringBottom - 0.5, width: 0.45, taperLength: 3,
+      radiusAt: () => BOOSTER_RADIUS, riseAt: () => 0.155,
+    }))
+    this.add(mergeAll(raceways), skirt, 'booster-raceways')
 
     // ---- 尾部：开孔底板 + 33 台喷管 ----
     const positions: Array<[number, number]> = []
@@ -224,27 +206,26 @@ export class SuperHeavyModel implements VehicleModel {
         positions.push([ring.radius * Math.cos(angle), -ring.radius * Math.sin(angle)])
       }
     }
-    this.add(heatShieldGeometry(BOOSTER_RADIUS, positions, positions.map((_, i) => i < 13 ? 0.45 : 0.51)), aftShield, 'booster-aft-shield')
+    this.add(heatShieldGeometry(BOOSTER_RADIUS, positions, positions.map((_, i) => i < 13 ? 0.45 : 0.51)).translate(0, 0.7, 0),
+      aftShield, 'booster-aft-shield')
     const nozzle = detailedNozzleGeometry({ height: NOZZLE_HEIGHT, throatRadius: 0.22, exitRadius: EXIT_RADIUS, radialSegments: 24 }, 'raptor')
     this.ownedGeometries.push(nozzle)
     const outerRing = ENGINE_RINGS[2]
     const fixedNozzles = new THREE.InstancedMesh(nozzle, nozzleMetal, outerRing.count)
     fixedNozzles.name = 'booster-nozzle'
     const translation = new THREE.Matrix4()
-    const shrouds: THREE.BufferGeometry[] = []
     let index = 0
     for (const ring of ENGINE_RINGS) {
       for (let k = 0; k < ring.count; k++) {
         const [x, z] = positions[index++]!
         const mount = new THREE.Group()
-        mount.position.set(x, 0, z)
+        mount.position.set(x, NOZZLE_MOUNT_Y, z)
         if (ring.gimbaled) {
           const mesh = new THREE.Mesh(nozzle, nozzleMetal)
           mesh.name = 'booster-nozzle'
           mount.add(mesh)
         } else {
-          fixedNozzles.setMatrixAt(k, translation.makeTranslation(x, 0, z))
-          shrouds.push(annularCollarGeometry(0.50, BOOSTER_RADIUS - outerRing.radius - 0.012, -0.57, 0.04, 20).translate(x, 0, z))
+          fixedNozzles.setMatrixAt(k, translation.makeTranslation(x, NOZZLE_MOUNT_Y, z))
         }
         const exhaustExit = new THREE.Object3D()
         exhaustExit.position.y = -NOZZLE_HEIGHT
@@ -256,7 +237,6 @@ export class SuperHeavyModel implements VehicleModel {
     fixedNozzles.instanceMatrix.needsUpdate = true
     fixedNozzles.computeBoundingSphere()
     this.stage.add(fixedNozzles)
-    this.add(mergeAll(shrouds), thermalShroud, 'booster-engine-shrouds')
 
     // ---- 栅格翼（不折叠，常驻展开态）----
     const finGeometry = gridFinGeometry({
@@ -264,7 +244,7 @@ export class SuperHeavyModel implements VehicleModel {
       span: GRIDFIN_SPAN,
       chord: GRIDFIN_CHORD,
       depth: GRIDFIN_DEPTH,
-      frameWidth: 0.10,
+      frameWidth: 0.17,
       plateThickness: 0.035,
       cellPitch: 0.54,
     })
@@ -287,14 +267,19 @@ export class SuperHeavyModel implements VehicleModel {
       fin.name = 'booster-grid-fin'
       deflectPivot.add(fin)
       this.gridfins.push({ deflectPivot })
-      const base = gridFinHousingGeometry(0.73, GRIDFIN_PIVOT_OFFSET)
-      base.translate(BOOSTER_RADIUS, GRIDFIN_MOUNT_Y, 0).rotateY(angle)
-      housings.push(base)
+      housings.push(
+        axialFairingGeometry({
+          angle, y0: GRIDFIN_MOUNT_Y - 0.67, y1: GRIDFIN_MOUNT_Y + 0.68,
+          width: 1.48, taperLength: 0.36, radiusAt: () => BOOSTER_RADIUS, riseAt: () => 0.26,
+        }),
+        new THREE.CylinderGeometry(0.20, 0.20, 1.48, 24).rotateX(Math.PI / 2)
+          .translate(radius, GRIDFIN_MOUNT_Y, 0).rotateY(angle),
+      )
     }
-    this.add(mergeAll(housings), housing, 'booster-gridfin-housings')
+    this.add(mergeAll(housings), pinSteel, 'booster-gridfin-housings')
 
     // ---- 捕获凸耳与栅格翼下方的承重底座 ----
-    const hardpointHeight = GRIDFIN_MOUNT_Y - 0.1 - BOOSTER_CATCH_PIN_HEIGHT
+    const hardpointHeight = GRIDFIN_MOUNT_Y - BOOSTER_CATCH_PIN_HEIGHT
     const pins = catchHardpointGeometry(BOOSTER_RADIUS, BOOSTER_RADIUS, hardpointHeight)
     this.add(pins, pinSteel, 'booster-catch-pins').position.y = BOOSTER_CATCH_PIN_HEIGHT
 

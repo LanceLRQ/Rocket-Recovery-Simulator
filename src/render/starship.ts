@@ -23,9 +23,14 @@ import type { PlumeProfile, VehicleModel } from './vehicleModel'
 
 export const SHIP_LENGTH = 52 // [docs/13 §3.3]
 export const SHIP_RADIUS = 4.5 // [docs/13 §3.3] 直径 9 m
-/** 圆柱段顶端；其上是 12.5 m 的卵形鼻锥 */
-const BARREL_TOP = 39.5
-const NOSE_TIP_RADIUS = 0.45
+const BARREL_TOP = 35
+const NOSE_TIP_RADIUS = 0.55
+const NOSE_LENGTH = SHIP_LENGTH - BARREL_TOP
+// 卵形母圆与球冠内切，球冠的轴向顶点固定在 SHIP_LENGTH。
+const OGIVE_RADIUS = (NOSE_LENGTH ** 2 - 2 * NOSE_LENGTH * NOSE_TIP_RADIUS + SHIP_RADIUS ** 2)
+  / (2 * (SHIP_RADIUS - NOSE_TIP_RADIUS))
+const NOSE_CAP_CENTER = SHIP_LENGTH - NOSE_TIP_RADIUS
+const NOSE_CAP_BASE = BARREL_TOP + (NOSE_CAP_CENTER - BARREL_TOP) * OGIVE_RADIUS / (OGIVE_RADIUS - NOSE_TIP_RADIUS)
 export { SHIP_CATCH_PIN_HEIGHT }
 
 /** 海平面机：中心三台；真空机：外圈三台，大喷管 */
@@ -41,7 +46,7 @@ const NOZZLE_EXIT_BELOW_BASE = 0.3
 export type FlapAngles = [forwardLeft: number, forwardRight: number, aftLeft: number, aftRight: number]
 
 /** 襟翼：沿箭体轴线的根部区间与外伸长度（前襟翼随鼻锥收窄） */
-const FORWARD_FLAP = { y0: 43.5, y1: 51, spanRoot: 3.4, spanTip: 2.0, offset0: 0.4, offset1: 1.26 }
+const FORWARD_FLAP = { y0: 43.3, y1: 49, spanRoot: 2.5, spanTip: 1.35, offset0: 0.36, offset1: 0.72 }
 const AFT_FLAP = { y0: 1.5, y1: 13.5, spanRoot: 4.6, spanTip: 3.8, offset0: 0.31, offset1: 0.31 }
 const FLAP_THICKNESS = 0.3
 
@@ -54,21 +59,25 @@ export function shipHeatingLevel(heatFlux: number): number {
   return t * t * (3 - 2 * t)
 }
 
-/** 鼻锥轮廓：卵形，自下而上，y 为箭体坐标 */
+/** 正切卵形鼻锥与球冠的半径，y 为箭体坐标。 */
 export function shipRadiusAt(y: number): number {
   if (y <= BARREL_TOP) return SHIP_RADIUS
-  const s = Math.min(1, (y - BARREL_TOP) / (SHIP_LENGTH - BARREL_TOP))
-  return Math.max(NOSE_TIP_RADIUS, SHIP_RADIUS * Math.sqrt(Math.max(0, 1 - s * s)))
+  if (y >= SHIP_LENGTH) return 0
+  if (y >= NOSE_CAP_BASE) return Math.sqrt(NOSE_TIP_RADIUS ** 2 - (y - NOSE_CAP_CENTER) ** 2)
+  return SHIP_RADIUS + Math.sqrt(OGIVE_RADIUS ** 2 - (y - BARREL_TOP) ** 2) - OGIVE_RADIUS
 }
 
-function noseProfile(): THREE.Vector2[] {
-  const points: THREE.Vector2[] = []
-  const steps = 24
-  for (let i = 0; i <= steps; i++) {
-    const y = BARREL_TOP + ((SHIP_LENGTH - BARREL_TOP - 0.25) * i) / steps
+function hullProfile(): THREE.Vector2[] {
+  const points = [new THREE.Vector2(SHIP_RADIUS, 0)]
+  for (let i = 0; i <= 24; i++) {
+    const y = THREE.MathUtils.lerp(BARREL_TOP, NOSE_CAP_BASE, i / 24)
     points.push(new THREE.Vector2(shipRadiusAt(y), y))
   }
-  points.push(new THREE.Vector2(0.001, SHIP_LENGTH))
+  const capAngle = Math.asin((NOSE_CAP_BASE - NOSE_CAP_CENTER) / NOSE_TIP_RADIUS)
+  for (let i = 1; i <= 8; i++) {
+    const y = NOSE_CAP_CENTER + NOSE_TIP_RADIUS * Math.sin(THREE.MathUtils.lerp(capAngle, Math.PI / 2, i / 8))
+    points.push(new THREE.Vector2(shipRadiusAt(y), y))
+  }
   return points
 }
 
@@ -80,9 +89,9 @@ function texturesOf(t: SurfaceTextures): THREE.Texture[] {
   return [t.map, t.roughnessMap, ...(t.normalMap ? [t.normalMap] : [])]
 }
 
-/** 不锈钢箭体材质（超重与飞船共用参数，像素缓存共享一份）。 */
-export function stainlessMaterial(): { material: THREE.MeshPhysicalMaterial; textures: THREE.Texture[] } {
-  const tex = stainlessSteelTextures({ rings: 24, seamColumns: 3, seed: 5 })
+/** 不锈钢箭体材质，沿实际箭长布置环向焊缝。 */
+export function stainlessMaterial(rings: number): { material: THREE.MeshPhysicalMaterial; textures: THREE.Texture[] } {
+  const tex = stainlessSteelTextures({ rings, seamColumns: 3, seed: 5 })
   const material = new THREE.MeshPhysicalMaterial({
     map: tex.map,
     roughnessMap: tex.roughnessMap,
@@ -155,7 +164,7 @@ export class StarshipBody {
   private readonly flapQuaternion = new THREE.Quaternion()
 
   constructor() {
-    const steel = stainlessMaterial()
+    const steel = stainlessMaterial(28)
     const tileTex = hexTileTextures({ columns: 8, rows: 8, seed: 17 })
     // 瓦片约 0.9 m：迎风半周 14.1 m ≈ 16 片 → u 方向重复 2 次；v 方向按 1.33 m/行 × 8 行
     for (const texture of texturesOf(tileTex)) texture.repeat.set(2, SHIP_LENGTH / 9.3)
@@ -193,19 +202,21 @@ totalEmissiveRadiance += vec3(3.0, 0.95, 0.32) * uHeat * (0.75 + 0.5 * diffuseCo
     this.textures.push(...steel.textures, ...texturesOf(tileTex))
     for (const { map } of [slMetal, vacMetal]) if (map) this.textures.push(map)
 
-    // ---- 箭体：迎风半周瓦面 + 背风半周不锈钢，圆柱段与鼻锥各两半 ----
-    const barrel = (start: number): THREE.BufferGeometry => {
-      const g = new THREE.CylinderGeometry(SHIP_RADIUS, SHIP_RADIUS, BARREL_TOP, 48, 1, true, start, Math.PI)
-      g.translate(0, BARREL_TOP / 2, 0)
+    // ---- 箭体：迎风半周瓦面 + 背风半周不锈钢，UV 沿全长连续 ----
+    const profile = hullProfile()
+    const hull = (start: number): THREE.BufferGeometry => {
+      const g = new THREE.LatheGeometry(profile, 48, start, Math.PI)
+      const uv = g.getAttribute('uv')
+      const positions = g.getAttribute('position')
+      for (let i = 0; i < uv.count; i++) uv.setY(i, positions.getY(i) / SHIP_LENGTH)
       return g
     }
-    const nose = (start: number): THREE.BufferGeometry => new THREE.LatheGeometry(noseProfile(), 24, start, Math.PI)
-    this.add(mergeAll([barrel(WINDWARD_START), nose(WINDWARD_START)]), tile, 'ship-tiles')
-    this.add(mergeAll([barrel(LEEWARD_START), nose(LEEWARD_START)]), steel.material, 'ship-steel')
+    this.add(hull(WINDWARD_START), tile, 'ship-tiles')
+    this.add(hull(LEEWARD_START), steel.material, 'ship-steel')
     this.add(axialFairingGeometry({
       angle: Math.PI / 2, y0: 14.5, y1: 33.1, width: 0.65, taperLength: 1.18, radiusAt: shipRadiusAt, riseAt: () => 0.22,
     }), steel.material, 'ship-raceway')
-    // 将圆角舱门边线从展开面包回背风圆柱。
+    // 将圆角舱门边线从展开面包回背风蒙皮。
     const door = new THREE.Path()
     door.moveTo(-1.72, 34.65)
     door.lineTo(1.72, 34.65)
@@ -218,14 +229,14 @@ totalEmissiveRadiance += vec3(3.0, 0.95, 0.32) * uHeat * (0.75 + 0.5 * diffuseCo
     door.quadraticCurveTo(-1.88, 34.65, -1.72, 34.65)
     const doorEdge = door.getSpacedPoints(64).slice(0, -1).map(({ x, y }) => {
       const a = x / SHIP_RADIUS
-      const r = SHIP_RADIUS + 0.007
+      const r = shipRadiusAt(y) + 0.007
       return new THREE.Vector3(r * Math.sin(a), y, -r * Math.cos(a))
     })
     this.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(doorEdge, true), 80, 0.022, 5, true), pinSteel, 'ship-payload-door')
 
     // 等离子辉光壳：迎风半周外再包一层，略大 12%
     const shellScale = 1.12
-    const shell = mergeAll([barrel(WINDWARD_START), nose(WINDWARD_START)])
+    const shell = hull(WINDWARD_START)
     shell.scale(shellScale, 1, shellScale)
     shell.translate(0, -0.6, 0)
     const shellMesh = this.add(shell, plasma, 'ship-plasma-shell')
@@ -315,7 +326,8 @@ totalEmissiveRadiance += vec3(3.0, 0.95, 0.32) * uHeat * (0.75 + 0.5 * diffuseCo
       [15, (7 * Math.PI) / 4],
     ] as const) {
       const mount = new THREE.Object3D()
-      mount.position.set(SHIP_RADIUS * Math.cos(angle), y, -SHIP_RADIUS * Math.sin(angle))
+      const radius = shipRadiusAt(y)
+      mount.position.set(radius * Math.cos(angle), y, -radius * Math.sin(angle))
       mount.rotation.y = angle
       this.group.add(mount)
       this.rcsMounts.push(mount)

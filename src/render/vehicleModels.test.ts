@@ -105,7 +105,7 @@ it.each([
 
 it.each([
   ['猎鹰 9 号', RocketModel, ['engine-nozzle', 'octaweb-flanges']],
-  ['超重型助推器', SuperHeavyModel, ['booster-nozzle', 'booster-engine-shrouds', 'booster-chines', 'booster-stringers', 'hot-stage-ring']],
+  ['超重型助推器', SuperHeavyModel, ['booster-nozzle', 'booster-chines', 'booster-raceways', 'booster-gridfin-housings', 'hot-stage-ring']],
   ['星舰上面级', StarshipModel, ['ship-sl-nozzle', 'ship-rvac-nozzle', 'ship-aft-flanges', 'ship-hinge-windward', 'ship-hinge-leeward', 'ship-raceway', 'ship-payload-door']],
 ] as const)('%s 的外观细节网格都有有限的顶点、法线、UV 和包围盒', (_, Model, names) => {
   const model = new Model()
@@ -121,47 +121,60 @@ it.each([
   model.dispose()
 })
 
-it('超重外环 20 台喷管合批，护套与喷管均在箭体径向包络内', () => {
+it('超重外环 20 台喷管合批，无独立外置护套，喷口保持在箭体径向包络内', () => {
   const model = new SuperHeavyModel()
   const nozzles = model.object.getObjectsByProperty('name', 'booster-nozzle')
   expect(nozzles).toHaveLength(14)
   const batch = nozzles.find(o => o instanceof THREE.InstancedMesh)!
   expect(batch.count).toBe(20)
   const mounts = model.getEngineExhaustMounts()
+  expect(model.object.getObjectByName('booster-engine-shrouds')).toBeUndefined()
   const matrix = new THREE.Matrix4()
+  const point = new THREE.Vector3()
+  const positions = batch.geometry.getAttribute('position')
   for (let i = 0; i < batch.count; i++) {
     batch.getMatrixAt(i, matrix)
     const center = new THREE.Vector3().setFromMatrixPosition(matrix)
     const exit = mounts[i + 13]!
     expect(center.distanceTo(exit.parent!.position)).toBeLessThan(1e-6)
     expect(exit.position.y).toBe(-1.8)
+    let radius = 0
+    for (let j = 0; j < positions.count; j++) {
+      point.fromBufferAttribute(positions, j).applyMatrix4(matrix)
+      radius = Math.max(radius, Math.hypot(point.x, point.z))
+    }
+    expect(radius).toBeLessThanOrEqual(BOOSTER_RADIUS + 1e-6)
   }
-  const shrouds = model.object.getObjectByName('booster-engine-shrouds') as THREE.Mesh
-  const p = shrouds.geometry.getAttribute('position')
-  for (let i = 0; i < p.count; i++) {
-    if (Math.hypot(p.getX(i), p.getZ(i)) > BOOSTER_RADIUS + 1e-3) throw new Error('护套超出箭体半径')
-  }
-  const bounds = boxOf(model.object, shrouds.name)
-  expect(bounds.min.y).toBeGreaterThan(-1.8)
-  expect(bounds.min.y).toBeLessThan(0)
   model.dispose()
 })
 
-it('热分离环的中央高度交替命中斜撑和三角排气窗', () => {
+it('V3 热分离桁架高 3.6 m，中央高度交替命中立柱、斜撑和三角排气窗', () => {
   const model = new SuperHeavyModel()
   model.object.updateMatrixWorld(true)
   const ring = model.object.getObjectByName('hot-stage-ring')!
+  const bounds = boxOf(model.object, ring.name)
+  expect(bounds.min.y).toBeCloseTo(68.7, 5)
+  expect(bounds.max.y).toBeCloseTo(72.3, 5)
   const ray = new THREE.Raycaster()
   ray.far = 1.25
-  for (let i = 0; i < 24; i++) {
-    for (const [offset, hitsBrace] of [[0, false], [0.25, true], [0.5, false], [0.75, true]] as const) {
-      const angle = (i + offset) * Math.PI * 2 / 24
+  for (let i = 0; i < 16; i++) {
+    for (const [offset, y, hit] of [
+      [0, 70.5, true], [0.25, 70.5, false], [0.5, 70.5, true], [0.75, 70.5, false],
+      [0.25, 69, true], [0.25, 72, true],
+    ] as const) {
+      const angle = (i + offset) * Math.PI * 2 / 16
       const x = Math.cos(angle)
       const z = -Math.sin(angle)
-      ray.set(new THREE.Vector3(5 * x, BOOSTER_LENGTH - 1, 5 * z), new THREE.Vector3(-x, 0, -z))
-      expect(ray.intersectObject(ring, false).length > 0).toBe(hitsBrace)
+      ray.set(new THREE.Vector3(5 * x, y, 5 * z), new THREE.Vector3(-x, 0, -z))
+      expect(ray.intersectObject(ring, false).length > 0).toBe(hit)
     }
   }
+  const dome = boxOf(model.object, 'booster-forward-dome')
+  expect(dome.min.y).toBeGreaterThan(68.7)
+  expect(dome.max.y).toBeGreaterThan(70)
+  expect(dome.max.y).toBeLessThan(72.3)
+  expect(model.object.getObjectByName('booster-stringers')).toBeUndefined()
+  expect(model.object.getObjectByName('booster-conduits')).toBeUndefined()
   model.dispose()
 })
 
@@ -331,29 +344,37 @@ describe('超重模型', () => {
     expect(boxOf(model.object, 'hot-stage-ring').max.y).toBeCloseTo(BOOSTER_LENGTH, 1)
   })
 
-  it('33 个排气挂点；外环喷管外缘不超出箭体外壁', () => {
+  it('33 台喷管半嵌尾裙，排气挂点齐平于喷口', () => {
     const mounts = model.getEngineExhaustMounts()
     expect(mounts).toHaveLength(33)
     const nozzles = boxOf(model.object, 'booster-nozzle')
     expect(Math.max(nozzles.max.x, -nozzles.min.x, nozzles.max.z, -nozzles.min.z)).toBeLessThanOrEqual(BOOSTER_RADIUS + 1e-3)
-    expect(nozzles.min.y).toBeLessThan(0)
+    expect(nozzles.min.y).toBeCloseTo(-0.75, 6)
+    expect(nozzles.max.y).toBeCloseTo(1.05, 6)
+    for (const mount of mounts) expect(mount.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(-0.75, 8)
   })
 
-  it('捕获销底面在 66.8 m，加强底座伸至栅格翼下方；栅格翼不在 ±X 方位', () => {
+  it('V3 栅格翼沿 +X、−X、+Z 布置，对向双舵根座与捕获硬点相接', () => {
     const pins = boxOf(model.object, 'booster-catch-pins')
     expect(pins.min.y).toBeCloseTo(66.8, 8)
-    expect(pins.max.y).toBeGreaterThan(67.5)
-    expect(pins.max.y).toBeLessThan(68)
-    const fins: THREE.Box3[] = []
-    model.object.traverse((o) => {
-      if (o instanceof THREE.Mesh && o.name === 'booster-grid-fin') fins.push(new THREE.Box3().setFromObject(o))
-    })
+    expect(pins.max.y).toBeCloseTo(67.45, 6)
+    const fins = model.object.getObjectsByProperty('name', 'booster-grid-fin')
     expect(fins).toHaveLength(3)
+    const azimuths = []
     for (const fin of fins) {
-      const center = fin.getCenter(new THREE.Vector3())
-      const azimuth = Math.abs(Math.atan2(center.z, center.x))
-      // 离 0° 与 180° 都至少 20°
-      expect(Math.min(azimuth, Math.PI - azimuth)).toBeGreaterThan((20 * Math.PI) / 180)
+      const box = new THREE.Box3().setFromObject(fin, true)
+      const center = box.getCenter(new THREE.Vector3())
+      azimuths.push(THREE.MathUtils.euclideanModulo(Math.round(THREE.MathUtils.radToDeg(Math.atan2(-center.z, center.x))), 360))
+      expect(box.max.y).toBeLessThan(68.7)
+      expect(fin.parent!.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(67.45, 8)
+      expect(fin.localToWorld(new THREE.Vector3(1, 0, 0)).y).toBeLessThan(fin.getWorldPosition(new THREE.Vector3()).y)
+    }
+    expect(azimuths).toEqual([0, 180, 270])
+    const bases = model.object.getObjectByName('booster-gridfin-housings')!
+    for (const side of [-1, 1]) {
+      const ray = new THREE.Raycaster(new THREE.Vector3(side * 4.56, pins.max.y + 1, 0), new THREE.Vector3(0, -1, 0))
+      expect(ray.intersectObject(bases, false)[0]!.point.y).toBeGreaterThan(pins.max.y)
+      expect(ray.intersectObject(model.object.getObjectByName('booster-catch-pins')!, false)[0]!.point.y).toBeCloseTo(pins.max.y, 6)
     }
   })
 
@@ -366,6 +387,10 @@ describe('超重模型', () => {
   it('上面级分离前挂在箭顶，分离后加速远离', () => {
     const shipBox = () => boxOf(model.object, 'ship-steel')
     expect(shipBox().min.y).toBeGreaterThan(BOOSTER_LENGTH - 1)
+    const flaps = model.object.getObjectsByProperty('name', 'ship-flap')
+    for (const [index, angle] of [0.18, 0.18, 0.22, 0.22].entries()) {
+      expect(flaps[index]!.parent!.quaternion.angleTo(new THREE.Quaternion())).toBeCloseTo(Math.PI / 2 - angle, 8)
+    }
     const sep = sample('SEPARATION', 100)
     model.update(sep.state, sep.derived, sep.actuator, 0)
     const at0 = shipBox().min.y
@@ -398,8 +423,24 @@ describe('飞船模型', () => {
     expect(model.getEngineExhaustMounts()).toHaveLength(6)
     const pins = boxOf(model.object, 'ship-catch-pins')
     expect(pins.min.y).toBeCloseTo(42.8, 8)
-    expect(pins.max.y).toBeGreaterThan(43.35)
-    expect(pins.max.y).toBeLessThan(43.5)
+    expect(pins.max.y).toBeGreaterThan(43.2)
+    expect(pins.max.y).toBeLessThan(43.3)
+  })
+
+  it('鼻锥在 35 m 与筒身相切，单调收至 52 m 球冠顶端，环缝 UV 连续', () => {
+    expect(shipRadiusAt(35)).toBe(SHIP_RADIUS)
+    expect(shipRadiusAt(35.01)).toBeCloseTo(SHIP_RADIUS, 5)
+    expect(shipRadiusAt(49)).toBeLessThan(2)
+    expect(shipRadiusAt(52)).toBe(0)
+    for (let y = 35; y < 52; y += 0.05) expect(shipRadiusAt(y + 0.05)).toBeLessThan(shipRadiusAt(y))
+    for (const name of ['ship-steel', 'ship-tiles']) {
+      const mesh = model.object.getObjectByName(name) as THREE.Mesh
+      const positions = mesh.geometry.getAttribute('position')
+      const uv = mesh.geometry.getAttribute('uv')
+      for (let i = 0; i < positions.count; i++) {
+        expect(uv.getY(i)).toBeCloseTo(positions.getY(i) / SHIP_LENGTH, 6)
+      }
+    }
   })
 
   it('隔热瓦只在 +Z（迎风 / 腹部）半周，不锈钢在 −Z 半周', () => {

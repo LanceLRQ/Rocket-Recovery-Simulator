@@ -13,7 +13,7 @@
       <path stroke="#edf7ff" stroke-width=".28" opacity=".28" d="M0 .7H3M0 3.4H3"/>
       <path stroke="#25323f" stroke-width=".22" opacity=".38" d="M0 2.5H3M0 4.5H3"/>
     </pattern>
-    <path id="hull" d="M14 24H42V210L44 218L42 221H14L12 218L14 210Z"/>
+    <path id="hull" d="M14 22H42V221H14Z"/>
     <pattern id="nozzles" width="3.3" height="6" patternUnits="userSpaceOnUse">
       <path d="M.8 0H2.5L3.1 4.1Q1.65 5.2.2 4.1Z" fill="#19242f" stroke="#708292" stroke-width=".35"/>
       <ellipse cx="1.65" cy="4.1" rx="1.1" ry=".55" fill="#0a0d14"/>
@@ -21,13 +21,13 @@
   </defs>
   <use href="#hull" fill="url(#steel)" stroke="#a9b9c7" stroke-width=".5"/>
   <use href="#hull" fill="url(#brush)"/>
-  <path fill="none" stroke="#566575" stroke-width=".55" opacity=".76" d="M14 51H42M14 73H42M14 95H42M14 117H42M14 139H42M14 161H42M14 183H42M14 205H42M18 26V213M39 26V213"/>
-  <!-- 热分离环的开孔、侧向栅格舵与密集的 Raptor 喷口。 -->
-  <path fill="#17212c" d="M14 9H42V26H14Z"/>
-  <path fill="url(#steel)" fill-rule="evenodd" d="M14 8H42V27H14ZM16 11H19V23H16ZM21 11H24V23H21ZM26 11H29V23H26ZM31 11H34V23H31ZM36 11H39V23H36Z"/>
-  <path fill="#303c47" stroke="#a2b0bc" stroke-width=".6" d="M14 30L5 27V35L14 40ZM42 30L51 27V35L42 40Z"/>
-  <path fill="none" stroke="#a7b5c2" stroke-width=".5" d="M7 28V35.9M9 28.6V37M11 29.3V38M5 31L14 34M49 28V35.9M47 28.6V37M45 29.3V38M42 34L51 31"/>
-  <path fill="#778b9c" d="M14 171L11.5 207L14 211ZM42 171L44.5 207L42 211Z"/>
-  <path fill="#17222e" stroke="#6b7b88" stroke-width=".55" d="M13 218H43L41 230H15Z"/>
-  <path fill="url(#nozzles)" d="M13.5 219H42.5L40.5 231H15.5Z"/>
+  <path fill="none" stroke="#566575" stroke-width=".55" opacity=".56" d="M14 51H42M14 73H42M14 95H42M14 117H42M14 139H42M14 161H42M14 183H42M14 205H42M18 38V205M39 38V205"/>
+  <path fill="#27313b" d="M14 12H42V23H14Z"/>
+  <path fill="url(#steel)" d="M14 8H42V11H14ZM14 20H42V23H14Z"/>
+  <path fill="none" stroke="#a7b5c2" stroke-width="1.15" d="M15 10V21L21.5 10V21L28 10V21L34.5 10V21L41 10V21"/>
+  <path fill="#303c47" stroke="#a2b0bc" stroke-width=".7" d="M14 27L1.5 24.5V34L14 37ZM42 27L54.5 24.5V34L42 37Z"/>
+  <path fill="none" stroke="#a7b5c2" stroke-width=".5" d="M5 25.5V34.7M8 26V35.5M11 26.5V36.2M2 29L14 32M51 25.5V34.7M48 26V35.5M45 26.5V36.2M42 32L54 29"/>
+  <path fill="#667a8b" d="M14 31H11V35H14ZM42 31H45V35H42ZM14 162Q12.2 182 12.2 210L14 214ZM42 162Q43.8 182 43.8 210L42 214Z"/>
+  <path fill="#657687" d="M14 208H42V222H14Z"/>
+  <path fill="url(#nozzles)" d="M15 222H41V227H15Z"/>
 </svg>
