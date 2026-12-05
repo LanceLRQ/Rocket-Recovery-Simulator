@@ -192,6 +192,8 @@ export function createUi(
   container.innerHTML = ''
 
   const root = el('div', 'ui-root')
+  root.dataset.quality = initialRenderQuality
+  document.documentElement.dataset.uiQuality = initialRenderQuality
   let view: ViewMode = homeOptions ? 'HOME' : 'SIMULATION'
   let currentConfig = initialConfig
   let lastSnapshot: UiSnapshot | undefined
@@ -767,6 +769,8 @@ export function createUi(
   let preferences: ViewPreferences = { night: false, quality: initialRenderQuality, shake: true, soot: false, muted: false, volume: 0.75 }
   function setPreferences(patch: Partial<ViewPreferences>): void {
     preferences = { ...preferences, ...patch }
+    root.dataset.quality = preferences.quality
+    document.documentElement.dataset.uiQuality = preferences.quality
     drawerPanel.setPreferences(preferences)
     home?.setPreferences(preferences)
     audioButton.setAttribute('aria-pressed', String(preferences.muted))
@@ -1099,6 +1103,7 @@ export function createUi(
 
   function dispose(): void {
     hideTooltip()
+    delete document.documentElement.dataset.uiQuality
     unsubscribeLocale()
     document.removeEventListener('click', closeOutsideMenus)
     window.removeEventListener('keydown', onInfoDialogKeyDown, true)

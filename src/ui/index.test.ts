@@ -1632,3 +1632,31 @@ describe('createUi · 决策日志弹层', () => {
     ui.dispose()
   })
 })
+
+describe('createUi · 渲染画质同步磨砂开关', () => {
+  it('初始化和切换流畅优先时同步根节点画质标记并在销毁时清理', () => {
+    const container = document.createElement('div')
+    const onRenderQualityChange = vi.fn()
+    const ui = createUi(container, defaultSimConfig(), { ...makeCallbacks(), onRenderQualityChange }, undefined, 'high')
+    const root = container.querySelector<HTMLElement>('.ui-root')!
+
+    expect(root.dataset.quality).toBe('high')
+    expect(document.documentElement.dataset.uiQuality).toBe('high')
+
+    const quality = container.querySelectorAll<HTMLSelectElement>('.ui-paramEditor select')[1]!
+    quality.value = 'balanced'
+    quality.dispatchEvent(new Event('change'))
+
+    expect(onRenderQualityChange).toHaveBeenCalledWith('balanced')
+    expect(root.dataset.quality).toBe('balanced')
+    expect(document.documentElement.dataset.uiQuality).toBe('balanced')
+
+    quality.value = 'high'
+    quality.dispatchEvent(new Event('change'))
+    expect(root.dataset.quality).toBe('high')
+    expect(document.documentElement.dataset.uiQuality).toBe('high')
+
+    ui.dispose()
+    expect(document.documentElement.dataset.uiQuality).toBeUndefined()
+  })
+})

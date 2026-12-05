@@ -367,20 +367,48 @@ body {
 }
 
 .ui-param-summary {
-  width: min(450px, calc(100% - 24px));
+  width: min(460px, calc(100vw - 32px));
+  max-width: none;
   max-height: min(82dvh, 700px);
+  margin: auto;
   padding: 0;
-  border: 1px solid var(--hair);
-  border-radius: 8px;
-  background: #101722;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.20);
+  border-radius: 16px;
+  background: linear-gradient(155deg, rgb(22 31 46 / 0.84) 0%, rgb(12 18 28 / 0.88) 42%, rgb(8 12 20 / 0.92) 100%);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  box-shadow:
+    0 28px 80px rgb(0 0 0 / 0.44),
+    0 2px 10px rgb(0 0 0 / 0.22),
+    inset 0 1px 0 rgb(255 255 255 / 0.24),
+    inset 0 -1px 0 rgb(255 255 255 / 0.06);
   color: var(--ink);
   font: 400 13px / 1.5 var(--font-display);
 }
 
-.ui-param-summary::backdrop { background: rgba(3, 6, 11, 0.65); }
-.ui-param-summary__header { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--hair); background: #101722; }
+.ui-param-summary[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.ui-param-summary::backdrop {
+  background: radial-gradient(ellipse at center, rgb(3 6 12 / 0.32), rgb(3 6 12 / 0.46));
+}
+
+.ui-param-summary__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--hair);
+  background: rgb(8 14 24 / 0.28);
+}
+
 .ui-param-summary__header h2 { margin: 0; font-size: 20px; }
-.ui-param-summary__body { padding: 0 16px 10px; }
+.ui-param-summary__header button { min-height: 34px; }
+.ui-param-summary__body { overflow: auto; overscroll-behavior: contain; padding: 6px 18px 16px; }
 .ui-param-summary__mission { color: #ffb66f; font-weight: 700; }
 .ui-param-summary dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 0; }
 .ui-param-summary dt { color: var(--ink-2); }
@@ -414,9 +442,9 @@ body {
 }
 
 .ui-param-summary__close {
-  width: 30px;
-  height: 30px;
-  border-radius: 5px;
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
 }
 
 .ui-root .ui-lang-toggle {
@@ -453,23 +481,29 @@ body {
 .ui-top__tools-options,
 .ui-top__hud-options {
   position: absolute;
-  top: calc(100% + 4px);
+  top: calc(100% + 6px);
   right: 0;
   display: grid;
-  gap: 2px;
+  gap: 4px;
   max-height: calc(100dvh - 56px - var(--safe-top));
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 4px;
-  background: rgb(8, 10, 14);
-  border: 1px solid var(--hair);
+  padding: 6px;
+  border: 1px solid rgb(255 255 255 / 0.20);
+  border-radius: 12px;
+  background: linear-gradient(155deg, rgb(22 31 46 / 0.84) 0%, rgb(12 18 28 / 0.88) 45%, rgb(8 12 20 / 0.92) 100%);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  box-shadow:
+    0 18px 48px rgb(0 0 0 / 0.44),
+    inset 0 1px 0 rgb(255 255 255 / 0.20);
 }
 
 .ui-top__export-options {
   display: grid;
-  gap: 2px;
+  gap: 4px;
   margin-top: 2px;
-  padding-top: 4px;
+  padding-top: 6px;
   border-top: 1px solid var(--hair);
 }
 
@@ -1100,12 +1134,8 @@ body {
     padding-bottom: var(--safe-bottom);
     padding-inline: var(--safe-left) var(--safe-right);
     border-radius: 16px 16px 0 0;
-    background: rgb(16 23 34 / 0.94);
-    -webkit-backdrop-filter: blur(18px);
-    backdrop-filter: blur(18px);
   }
   .ui-param-summary .ui-dialog-actions .ui-button { width: 40px; height: 40px; }
-  .ui-param-summary__header { background: inherit; }
 }
 
 @media (max-width: 640px), (max-height: 460px) and (orientation: landscape) {
@@ -1240,4 +1270,71 @@ body {
   .ui-root { -webkit-tap-highlight-color: transparent; }
   .ui-root :is(button, summary):active:not(:disabled) { opacity: 0.75; }
   .ui-key-hint { display: none; }
+}
+
+/* ---- 流畅优先（balanced）：全局关闭磨砂玻璃模糊并提高底色不透明度保清晰 ---- */
+
+.ui-root[data-quality='balanced'],
+.ui-root[data-quality='balanced'] *,
+.ui-root[data-quality='balanced'] *::before,
+.ui-root[data-quality='balanced'] *::after,
+:root[data-ui-quality='balanced'] .ui-tooltip {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.ui-root[data-quality='balanced'] {
+  --btn-surface: rgb(218 230 242 / 0.94);
+  --btn-surface-hover: rgb(234 242 251 / 0.98);
+  --btn-surface-active: rgb(202 217 233 / 0.96);
+}
+
+.ui-root[data-quality='balanced'] :is(
+  .ui-info-modal,
+  .ui-decisionlog-modal__panel,
+  .ui-param-summary,
+  .ui-top__tools-options,
+  .ui-top__hud-options,
+  .ui-arc__popover,
+  .ui-controlhud__panel,
+  .lobby-help
+) {
+  background: rgb(14 21 32 / 0.96);
+}
+
+.ui-root[data-quality='balanced'] .ui-drawer {
+  background: rgb(14 20 30 / 0.93);
+}
+
+.ui-root[data-quality='balanced'] .lobby-setup {
+  background: linear-gradient(155deg, rgb(20 28 40 / 0.95) 0%, rgb(13 19 29 / 0.97) 100%);
+}
+
+.ui-root[data-quality='balanced'] .lobby-masthead__actions::before,
+.ui-root[data-quality='balanced'] .lobby-masthead__secondary {
+  background: rgb(12 18 28 / 0.94);
+}
+
+.ui-root[data-quality='balanced'] .ui-countdown {
+  background: rgb(10 16 24 / 0.88);
+}
+
+.ui-root[data-quality='balanced'] .ui-launch-prompt {
+  background: rgb(12 18 28 / 0.88);
+}
+
+.ui-root[data-quality='balanced'] .ui-launch-prompt:is(:hover, :focus-visible) {
+  background: rgb(18 26 38 / 0.94);
+}
+
+.ui-root[data-quality='balanced'] .ui-verdict {
+  background: rgb(10 16 24 / 0.92);
+}
+
+.ui-root[data-quality='balanced'] .ui-clean-controls {
+  background: rgb(10 14 20 / 0.92);
+}
+
+:root[data-ui-quality='balanced'] .ui-tooltip {
+  background: rgb(12 18 28 / 0.96);
 }
