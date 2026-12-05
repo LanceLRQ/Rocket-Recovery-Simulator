@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { Camera, DirectionalLight, Group, Mesh, MeshBasicMaterial, Scene, type WebGLRenderer } from 'three'
 import { WebGLProperties } from 'three/src/renderers/webgl/WebGLProperties.js'
 import { WebGLRenderLists } from 'three/src/renderers/webgl/WebGLRenderLists.js'
-import { ENVIRONMENT_INTENSITY, SUN_INTENSITY, TONE_MAPPING_EXPOSURE, orderSurfacePatches, renderPixelRatio, setSunShadowForAltitude } from './scene'
+import { ENVIRONMENT_INTENSITY, SUN_INTENSITY, TONE_MAPPING_EXPOSURE, defaultRenderQuality, orderSurfacePatches, renderPixelRatio, setSunShadowForAltitude } from './scene'
 
 it('晴天降低直射与曝光，并用天光照亮阴影', () => {
   expect(SUN_INTENSITY).toBe(3.3)
@@ -26,6 +26,16 @@ it('各画质档位限制 DPR 上限，缺省时使用 1', () => {
   expect(renderPixelRatio(3, 'high')).toBe(2)
   expect(renderPixelRatio(3, 'balanced')).toBe(1.25)
   expect(renderPixelRatio(1, 'balanced')).toBe(1)
+})
+
+it('粗指针设备在短边不超过 844 像素时默认流畅优先', () => {
+  expect(defaultRenderQuality({ innerWidth: 390, innerHeight: 844, coarsePointer: true })).toBe('balanced')
+  expect(defaultRenderQuality({ innerWidth: 844, innerHeight: 390, coarsePointer: true })).toBe('balanced')
+  expect(defaultRenderQuality({ innerWidth: 1200, innerHeight: 844, coarsePointer: true })).toBe('balanced')
+  expect(defaultRenderQuality({ innerWidth: 1200, innerHeight: 845, coarsePointer: true })).toBe('high')
+  expect(defaultRenderQuality({ innerWidth: 390, innerHeight: 844, coarsePointer: false })).toBe('high')
+  expect(defaultRenderQuality({ innerWidth: 390, innerHeight: 844 })).toBe('high')
+  expect(defaultRenderQuality()).toBe('high')
 })
 
 it('地球和透明地表先于火箭、建筑、云和尾焰绘制', () => {

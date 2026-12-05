@@ -35,7 +35,7 @@ it('首页与模拟器顶栏共用声明弹层，关闭按钮和 Escape 将焦�
   const home = trigger('.lobby-masthead__actions')
   expect(home?.querySelector('svg')).not.toBeNull()
   expect(home?.getAttribute('aria-label')).toBe('声明')
-  expect(home.previousElementSibling?.classList.contains('ui-lang-toggle')).toBe(true)
+  expect(home.closest('.lobby-masthead__secondary')?.lastElementChild).toBe(home)
   home.click()
   expect(dialog.open).toBe(true)
   expect(dialog.getAttribute('aria-modal')).toBe('true')

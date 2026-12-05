@@ -117,9 +117,9 @@ export function createControlHud(
     const input = el('input')
     input.id = `ui-rewind-${kind}`
     input.type = relative ? 'number' : 'text'
+    input.inputMode = relative ? 'decimal' : 'text'
     input.required = true
     if (relative) {
-      input.inputMode = 'decimal'
       input.step = 'any'
       input.min = '0'
     }
@@ -171,18 +171,20 @@ export function createControlHud(
     button.dataset.mode = mode
     button.setAttribute('aria-keyshortcuts', hint)
     button.setAttribute('aria-pressed', String(mode === 'CHASE'))
+    const nameSpan = el('span', undefined, label)
+    button.append(nameSpan, el('span', 'ui-key-hint', `(${hint})`))
     button.addEventListener('click', () => callbacks.onCameraChange(mode))
     cameraGrid.append(button)
-    return { mode, label, hint, button }
+    return { mode, label, hint, button, nameSpan }
   })
   cameras.append(el('h3', undefined, ['观测机位', 'Cameras']), cameraGrid)
   panel.append(playback, rewind, cameras)
 
   function setRecoveryMode(recoveryMode: RecoveryMode): void {
-    for (const { mode, label, hint, button } of cameraButtons) {
+    for (const { mode, label, hint, button, nameSpan } of cameraButtons) {
       const platform = mode === 'TOWER' && recoveryMode === 'NET_CATCH'
       const name = platform ? NET_PLATFORM_CAMERA_LABEL : label
-      bindLocale(button, [`${name[0]}(${hint})`, `${name[1]}(${hint})`])
+      bindLocale(nameSpan, name)
       attachTooltip(button, platform ? NET_PLATFORM_CAMERA_HINT
         : [`切换至${name[0]}机位`, `Switch to ${name[1]} camera`], { shortcut: hint })
     }

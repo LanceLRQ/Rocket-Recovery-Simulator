@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { resetLocaleForTests, setLocale } from '@/i18n'
 import type { DerivedState, GuidanceCommand, GuidanceDebug, VehicleState } from '@/types'
 import { createTelemetryStore } from '@/sim/telemetry'
 import { createReadouts } from './readouts'
+import { refreshLocalized } from './localizedDom'
 
 function makeVehicleState(overrides: Partial<VehicleState> = {}): VehicleState {
   return {
@@ -72,6 +74,7 @@ function makeCommand(overrides: Partial<GuidanceCommand> = {}): GuidanceCommand 
 
 describe('createReadouts', () => {
   it('无框转播读数显示 SPEED / ALTITUDE / DESCENT / DOWNRANGE 四项', () => {
+    onTestFinished(resetLocaleForTests)
     const readouts = createReadouts()
     const store = createTelemetryStore()
     readouts.update(
@@ -84,8 +87,11 @@ describe('createReadouts', () => {
     expect(readings.length).toBe(4)
     expect(readouts.telemetryElement.querySelector('svg')).toBeNull()
 
-    const labels = readings.map((c) => c.querySelector('.ui-telemetry-reading__label')?.textContent)
-    expect(labels).toEqual(['SPEED', 'ALTITUDE', 'DESCENT', 'DOWNRANGE'])
+    const labels = () => readings.map((c) => c.querySelector('.ui-telemetry-reading__label')?.textContent)
+    expect(labels()).toEqual(['速度', '高度', '下降率', '航程'])
+    setLocale('en')
+    refreshLocalized(readouts.telemetryElement)
+    expect(labels()).toEqual(['SPEED', 'ALTITUDE', 'DESCENT', 'DOWNRANGE'])
 
     const values = readings.map((c) => c.querySelector('.ui-telemetry-reading__value')?.textContent)
     expect(values[0]).toBe('650.0')
@@ -162,6 +168,20 @@ describe('createReadouts', () => {
     readouts.update(makeVehicleState(), makeDerivedState(), makeCommand(), store)
     const canvases = readouts.leftElement.querySelectorAll('canvas')
     expect(canvases.length).toBe(3)
+  })
+
+  it('3× 屏幕上的 sparkline 以 2× 像素尺寸绘制', () => {
+    vi.stubGlobal('devicePixelRatio', 3)
+    const ctx = { setTransform: vi.fn(), clearRect: vi.fn() }
+    const canvasContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
+    onTestFinished(() => { canvasContext.mockRestore(); vi.unstubAllGlobals() })
+    const readouts = createReadouts()
+    readouts.update(makeVehicleState(), makeDerivedState(), makeCommand(), createTelemetryStore())
+    for (const canvas of readouts.leftElement.querySelectorAll('canvas')) {
+      expect([canvas.width, canvas.height]).toEqual([320, 64])
+    }
+    expect(ctx.setTransform).toHaveBeenCalledWith(2, 0, 0, 2, 0, 0)
   })
 
   it('update 在有采样数据、真实 canvas 环境下不抛异常（jsdom 无 2d 上下文时也要容错）', () => {

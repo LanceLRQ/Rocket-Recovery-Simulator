@@ -1,0 +1,106 @@
+.ui-corner-hud {
+  position: absolute;
+  bottom: max(16px, var(--safe-bottom));
+  left: max(16px, var(--safe-left));
+  right: max(16px, var(--safe-right));
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.88), 0 0 8px rgb(0 0 0 / 0.55);
+  pointer-events: none;
+}
+
+.ui-corner-hud[hidden] { display: none; }
+
+.ui-root[data-drawer='open'] .ui-corner-hud {
+  right: max(calc(var(--hud-inset) + 16px), var(--safe-right));
+}
+
+.ui-broadcast-footer:has(> :is(.ui-overlay-bottom, .ui-arcbar):not([hidden])) > .ui-corner-hud {
+  bottom: calc(100% + 10px);
+}
+
+.ui-corner-hud__telemetry { min-width: 0; }
+
+.ui-corner-hud__mission { margin-bottom: 6px; }
+
+.ui-corner-hud__clock {
+  display: block;
+  font: 700 clamp(15px, 2.3vw, 22px)/1.1 var(--font-mono);
+}
+
+.ui-corner-hud__phase { font: 600 11px/1.2 var(--font-display); }
+
+.ui-corner-hud .ui-telemetry-readouts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 10px;
+}
+
+.ui-corner-hud .ui-telemetry-reading {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: 0 3px;
+}
+
+.ui-corner-hud .ui-telemetry-reading__label {
+  grid-column: 1 / -1;
+  color: #ffffff;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.ui-corner-hud .ui-telemetry-reading__value {
+  color: #ffffff;
+  font-size: clamp(14px, 2.3vw, 22px);
+  text-align: left;
+}
+
+.ui-corner-hud .ui-telemetry-reading__unit {
+  color: #ffffff;
+  font-size: 9px;
+  text-transform: none;
+}
+
+.ui-corner-hud .ui-corner-hud__instruments {
+  --broadcast-dial: clamp(48px, 7vw, 82px);
+  flex: none;
+  gap: 6px;
+}
+
+.ui-corner-hud__instruments .ui-broadcast-attitude { order: -1; }
+
+.ui-corner-hud__instruments svg {
+  filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.85)) drop-shadow(0 0 6px rgb(0 0 0 / 0.45));
+}
+
+.ui-corner-hud__instruments :is(.ui-broadcast-engine__bezel, .ui-broadcast-attitude__bezel, .ui-broadcast-engine__throttle, .ui-broadcast-attitude__wire, .ui-broadcast-attitude__ticks) {
+  fill: none;
+  stroke: #ffffff;
+}
+
+.ui-corner-hud__instruments .ui-broadcast-engine__dot:not(.ui-broadcast-engine__dot--lit) {
+  fill: none;
+  stroke: rgb(255 255 255 / 0.32);
+}
+
+.ui-corner-hud__instruments .ui-broadcast-engine__dot--lit {
+  fill: #ffffff;
+  stroke: #ffffff;
+}
+
+.ui-corner-hud__instruments :is(.ui-broadcast-attitude__body, .ui-broadcast-attitude__plume, .ui-broadcast-attitude__yaw) {
+  fill: #ffffff;
+}
+
+.ui-corner-hud__instruments .ui-broadcast-attitude__roll { stroke: #ffffff; }
+
+.ui-corner-hud__instruments :is(.ui-broadcast-engine__readout, .ui-broadcast-attitude__readout) {
+  color: #ffffff;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+}
+
+.ui-corner-hud__instruments .ui-broadcast-engine__readout > :not(.ui-broadcast-engine__count) { display: none; }

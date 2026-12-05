@@ -9,8 +9,9 @@
 import * as THREE from 'three'
 import { HORIZON_FALLOFF_EXPONENT, SUN_DIRECTION, skyColorAtAltitude } from './sky'
 import { ShadowRig } from './shadowRig'
+import type { RenderQuality } from './quality'
 
-export type RenderQuality = 'high' | 'balanced'
+export { defaultRenderQuality, type RenderQuality } from './quality'
 
 export function renderPixelRatio(devicePixelRatio: number, quality: RenderQuality): number {
   return Math.min(devicePixelRatio || 1, quality === 'high' ? 2 : 1.25)
@@ -176,7 +177,14 @@ export interface SceneContext {
   dispose(): void
 }
 
-export function createSceneContext(container: HTMLElement): SceneContext {
+export interface SceneOptions {
+  initialQuality?: RenderQuality
+  onContextLostChange?(lost: boolean): void
+}
+
+export function createSceneContext(
+  container: HTMLElement, { initialQuality = 'high', onContextLostChange }: SceneOptions = {},
+): SceneContext {
   const scene = new THREE.Scene()
   orderSurfacePatches(scene)
   // 背景不再写死纯黑：改由 sky.ts 的 SkyAtmosphere 穹顶（跟随相机、按高度
@@ -201,7 +209,7 @@ export function createSceneContext(container: HTMLElement): SceneContext {
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = TONE_MAPPING
   renderer.toneMappingExposure = TONE_MAPPING_EXPOSURE
-  let quality: RenderQuality = 'high'
+  let quality = initialQuality
   renderer.setPixelRatio(renderPixelRatio(window.devicePixelRatio, quality))
   // three r185 已弃用 PCFSoftShadowMap（设了也只会告警后回退到 PCF）；新版 PCF
   // 是硬件比较 + Vogel 盘采样，软边宽度由 light.shadow.radius 控制（见 shadowRig.ts）。
@@ -230,6 +238,26 @@ export function createSceneContext(container: HTMLElement): SceneContext {
     return (steelEnvironmentTarget ??= createEnvironmentTarget(renderer, true)).texture
   }
 
+  function onContextLost(event: Event): void {
+    event.preventDefault()
+    onContextLostChange?.(true)
+  }
+
+  function onContextRestored(): void {
+    // Three.js 重建 GPU 状态后，重新生成离屏环境贴图，保留材质引用的纹理对象。
+    for (const [target, steel] of [[environmentTarget, false], [steelEnvironmentTarget, true]] as const) {
+      if (!target) continue
+      const restored = createEnvironmentTarget(renderer, steel)
+      renderer.initRenderTarget(target)
+      renderer.copyTextureToTexture(restored.texture, target.texture)
+      restored.dispose()
+    }
+    onContextLostChange?.(false)
+  }
+
+  renderer.domElement.addEventListener('webglcontextlost', onContextLost)
+  renderer.domElement.addEventListener('webglcontextrestored', onContextRestored)
+
   function setNightMode(night: boolean): void {
     sun.color.copy(night ? NIGHT.moonColor : SUN_COLOR)
     sun.intensity = night ? NIGHT.moonIntensity : SUN_INTENSITY
@@ -250,6 +278,8 @@ export function createSceneContext(container: HTMLElement): SceneContext {
   }
 
   function dispose(): void {
+    renderer.domElement.removeEventListener('webglcontextlost', onContextLost)
+    renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored)
     scene.remove(sun, sun.target, fill)
     scene.environment = null
     environmentTarget.dispose()

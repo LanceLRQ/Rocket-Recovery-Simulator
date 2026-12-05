@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
+import { resetLocaleForTests, setLocale } from '@/i18n'
 import { missionConfig } from '@/vehicle/missions'
 import type { MissionId, SimConfig } from '@/types'
 import { createHomeLobby } from './homeLobby'
+import { refreshLocalized } from './localizedDom'
 
 const cleanups: (() => void)[] = []
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup() })
@@ -58,6 +60,65 @@ it('灯箱按任务模块排序，每张卡片都显示 SVG 缩略图、国旗�
 
 const click = (root: HTMLElement, selector: string) => root.querySelector<HTMLButtonElement>(selector)!.click()
 const press = (key: string, target: EventTarget = window) => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+
+it('更多设置保留原生画质下拉，并在外部按下、Escape、横屏或整备时关闭', () => {
+  const { root, callbacks } = mount()
+  const masthead = root.querySelector<HTMLElement>('.lobby-masthead')!
+  const more = masthead.querySelector<HTMLButtonElement>('.lobby-masthead__more-toggle')!
+  const secondary = masthead.querySelector<HTMLElement>('.lobby-masthead__secondary')!
+  const quality = secondary.querySelector<HTMLSelectElement>('.lobby-preview__select-wrap > select.lobby-preview__select')!
+  expect(more.getAttribute('aria-controls')).toBe(secondary.id)
+  expect(more.getAttribute('aria-expanded')).toBe('false')
+  more.click()
+  expect(masthead.dataset.menuOpen).toBe('true')
+  expect(more.getAttribute('aria-expanded')).toBe('true')
+  quality.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+  expect(more.getAttribute('aria-expanded')).toBe('true')
+  quality.value = 'balanced'
+  quality.dispatchEvent(new Event('change'))
+  expect(callbacks.onRenderQualityChange).toHaveBeenCalledWith('balanced')
+  document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+  expect(more.getAttribute('aria-expanded')).toBe('false')
+  more.click()
+  quality.focus()
+  press('Escape', quality)
+  expect(more.getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(more)
+  more.click()
+  vi.stubGlobal('innerWidth', 844)
+  cleanups.push(() => vi.unstubAllGlobals())
+  window.dispatchEvent(new Event('resize'))
+  expect(more.getAttribute('aria-expanded')).toBe('false')
+  press('ArrowRight')
+  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('SH_CATCH')
+  more.click()
+  click(root, '.lobby-select')
+  expect(root.dataset.stage).toBe('prepare')
+  expect(more.getAttribute('aria-expanded')).toBe('false')
+})
+
+it('载具圆点随选择和加载状态同步，在英文模式下刷新可访问名称', () => {
+  const { root, callbacks, lobby } = mount('CZ10B_NET_CATCH')
+  cleanups.push(resetLocaleForTests)
+  const dots = [...root.querySelectorAll<HTMLButtonElement>('.lobby-dots button')]
+  const selected = () => dots.filter(dot => dot.getAttribute('aria-current') === 'true')
+  expect(dots).toHaveLength(5)
+  expect(dots[0].getAttribute('aria-label')).toBe('长征十号乙')
+  expect(selected()).toEqual([dots[0]])
+  dots[2].click()
+  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('F9_RTLS')
+  expect(selected()).toEqual([dots[2]])
+  press('ArrowRight')
+  expect(selected()).toEqual([dots[3]])
+  lobby.setLoading(true, 'SHIP_CATCH')
+  expect(selected()).toEqual([dots[4]])
+  setLocale('en')
+  refreshLocalized(root)
+  lobby.refreshLocale()
+  expect(dots[0].getAttribute('aria-label')).toBe('Long March 10B')
+  expect(root.querySelector('.lobby-masthead__more-toggle')?.getAttribute('aria-label')).toBe('More Settings')
+  expect(dots.map(dot => dot.getAttribute('aria-label')).join(' ')).not.toMatch(/\p{Script=Han}/u)
+})
 
 it('默认是灯箱，按钮、键盘和侧卡按最短偏移循环切箭', () => {
   const { root, callbacks } = mount('CZ10B_NET_CATCH')
@@ -195,6 +256,8 @@ it('配置输入按显示量纲回传，风速与制导测风倍率受风场开�
   }
   expect(input('windSpeed').disabled).toBe(true)
   expect(input('windEstimateScale').disabled).toBe(true)
+  expect(input('entryAltitude').inputMode).toBe('decimal')
+  expect(input('dryMass').inputMode).toBe('numeric')
   input('windEnabled').click()
   expect(callbacks.onConfigChange).toHaveBeenCalledWith({ windEnabled: true })
   change('entryAltitude', '125')
@@ -224,6 +287,7 @@ it('整备区将倒计时同步到配置草稿，超限时保留上一次有效�
     input.dispatchEvent(new Event('change'))
   }
   expect(row.querySelector('label')?.textContent).toBe('发射倒计时提前时间')
+  expect(input.inputMode).toBe('numeric')
   expect(input.value).toBe('00:00:05')
   change('1:30:00')
   expect(draft.countdownDurationS).toBe(5400)

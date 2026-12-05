@@ -12,6 +12,8 @@ export const HUD_MODULES = [
   ['countdown', ['倒计时条', 'Countdown Bar'], null],
   ['drawer', ['右侧工程抽屉', 'Engineering Drawer'], 'E'],
   ['backdrop', ['网格与扫描线', 'Grid and Scanlines'], null],
+  ['cornerOverlay', ['纯净角标遥测', 'Corner Telemetry'], null],
+  ['trajectory', ['飞行轨道线', 'Flight Trajectory'], null],
 ] as const
 
 type HudModule = typeof HUD_MODULES[number][0]
@@ -43,7 +45,7 @@ export function createHudVisibility(drawerOpen: boolean, onChange: () => void) {
     const check = document.createElement('input')
     check.type = 'checkbox'
     check.name = module
-    check.checked = module !== 'backdrop' && (module !== 'drawer' || drawerOpen)
+    check.checked = module !== 'backdrop' && module !== 'cornerOverlay' && (module !== 'drawer' || drawerOpen)
     if (key) check.setAttribute('aria-keyshortcuts', key)
     check.addEventListener('change', onChange)
     const [zh, en] = label
@@ -60,11 +62,11 @@ export function createHudVisibility(drawerOpen: boolean, onChange: () => void) {
   let clean = false
 
   function refreshLocale(): void {
-    hint.textContent = clean ? bi('纯净画面 · 按 H 恢复 HUD', 'Clean View · Press H to restore HUD') : ''
+    hint.textContent = clean ? bi('纯净画面 · 按 H 或点击右上角恢复', 'Clean View · Press H or tap top-right to restore') : ''
   }
 
   function isVisible(module: HudModule): boolean {
-    return !clean && checks.get(module)!.checked
+    return (!clean || module === 'cornerOverlay' || module === 'trajectory') && checks.get(module)!.checked
   }
 
   function setVisible(module: HudModule, visible: boolean): void {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { STARSHIP_SPEC } from '@/vehicle/starship'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import type {
@@ -283,4 +283,19 @@ it('热流与过载曲线标注实际采样峰值', () => {
   } finally {
     spy.mockRestore()
   }
+})
+
+it('3× 屏幕上的工程曲线以 2× 像素尺寸绘制', () => {
+  vi.stubGlobal('devicePixelRatio', 3)
+  const setTransform = vi.fn()
+  const ctx = new Proxy({ setTransform }, { get: (target, key) => key === 'setTransform' ? target.setTransform : vi.fn() })
+  const canvasContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
+  const panel = createChartsPanel()
+  onTestFinished(() => { panel.dispose(); canvasContext.mockRestore(); vi.unstubAllGlobals() })
+  panel.update(makeFakeView(makeSamples(3)), 1, FALCON9_SPEC, true)
+  for (const canvas of panel.element.querySelectorAll('canvas')) {
+    expect([canvas.width, canvas.height]).toEqual([560, 280])
+  }
+  expect(setTransform).toHaveBeenCalledWith(2, 0, 0, 2, 0, 0)
 })

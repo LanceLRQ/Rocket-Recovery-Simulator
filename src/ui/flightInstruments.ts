@@ -54,12 +54,13 @@ export function createFlightInstruments() {
           <path class="ui-broadcast-attitude__roll" d="M 50 35 V 65" />
         </g>
       </svg>
-      <div class="ui-broadcast-attitude__readout">PITCH <span class="ui-broadcast-attitude__pitch">—</span></div>
+      <div class="ui-broadcast-attitude__readout"><span class="ui-broadcast-attitude__label"></span> <span class="ui-broadcast-attitude__pitch">—</span></div>
     </div>`
 
   const engine = element.querySelector('.ui-broadcast-engine')!
   bindLocale(engine, ENGINE_LABEL, 'aria-label')
   bindLocale(element.querySelector('.ui-broadcast-attitude')!, ['箭体俯仰角', 'Vehicle Pitch'], 'aria-label')
+  bindLocale(element.querySelector('.ui-broadcast-attitude__label')!, ['俯仰', 'PITCH'])
   const layout = engine.querySelector('.ui-broadcast-engine__layout')!
   const throttleArc = engine.querySelector('.ui-broadcast-engine__throttle')!
   const engineType = engine.querySelector('.ui-broadcast-engine__type')!

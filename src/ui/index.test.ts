@@ -236,6 +236,33 @@ function makeCallbacks(): UiCallbacks {
   }
 }
 
+it('WebGL 上下文丢失时显示本地化恢复提示，恢复后隐藏并移走刷新按钮上的焦点', async () => {
+  const container = document.body.appendChild(document.createElement('div'))
+  const { setLocale, resetLocaleForTests } = await import('@/i18n')
+  const ui = createUi(container, defaultSimConfig(), makeCallbacks())
+  onTestFinished(() => { ui.dispose(); container.remove(); resetLocaleForTests() })
+  const banner = container.querySelector<HTMLElement>('.ui-context-recovery')!
+  const status = banner.querySelector('[role="status"]')!
+  const refresh = banner.querySelector('button')!
+  expect(refresh.hidden).toBe(true)
+  expect(status.textContent).toBe('')
+
+  ui.setContextLost(true)
+  expect(refresh.hidden).toBe(false)
+  expect(status.textContent).toBe('3D 渲染上下文已暂停，正在尝试恢复或请刷新页面')
+  expect(refresh.textContent).toBe('刷新页面')
+
+  setLocale('en')
+  expect(status.textContent).toBe('3D rendering context lost. Attempting recovery or refresh to continue')
+  expect(refresh.textContent).toBe('Refresh')
+  expect(banner.textContent).not.toMatch(/\p{Script=Han}/u)
+  refresh.focus()
+  ui.setContextLost(false)
+  expect(refresh.hidden).toBe(true)
+  expect(status.textContent).toBe('')
+  expect(document.activeElement).toBe(ui.viewportElement)
+})
+
 it('大厅与模拟器即时切换语言，保留整备输入、打开的指南和飞行快照', async () => {
   const container = document.body.appendChild(document.createElement('div'))
   const config = defaultSimConfig()
@@ -362,6 +389,8 @@ describe('HUD 显隐与快捷键', () => {
   function mountHud(atHome = false) {
     const container = document.body.appendChild(document.createElement('div'))
     const callbacks = makeCallbacks()
+    const trajectoryChanged = vi.fn()
+    callbacks.onTrajectoryVisibleChange = trajectoryChanged
     const config = defaultSimConfig()
     const ui = createUi(container, config, callbacks, atHome ? {
       model: missionLobbyModel(config),
@@ -379,7 +408,7 @@ describe('HUD 显隐与快捷键', () => {
       const target = document.activeElement ?? window
       target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
     }
-    return { root, menu, check, press, callbacks, ui }
+    return { root, menu, check, press, callbacks, ui, trajectoryChanged }
   }
 
   it.each([
@@ -400,13 +429,76 @@ describe('HUD 显隐与快捷键', () => {
     check(module).click()
     expect(isHidden()).toBe(true)
     expect(check(module).checked).toBe(false)
-    expect(menu.querySelectorAll('input:checked')).toHaveLength(6)
+    expect(menu.querySelectorAll('input:checked')).toHaveLength(7)
     press(key)
     expect(isHidden()).toBe(false)
     expect(check(module).checked).toBe(true)
     if (key === 's' || key === 'E') {
       expect(root.querySelector(`[aria-keyshortcuts="${key.toUpperCase()}"][aria-pressed]`)?.getAttribute('aria-pressed')).toBe('true')
     }
+  })
+
+  it('角标默认关闭，HUD 菜单和纯净画面按钮共享勾选状态，触屏可恢复 HUD', () => {
+    const { root, check, press, ui } = mountHud()
+    const overlay = root.querySelector<HTMLElement>('.ui-corner-hud')
+    const corner = check('cornerOverlay')
+    expect(corner?.checked).toBe(false)
+    expect(overlay?.hidden).toBe(true)
+    ui.update(makeSnapshot())
+    corner.click()
+    expect(overlay?.hidden).toBe(false)
+    expect(overlay?.textContent).toContain('890.0')
+
+    press('H')
+    expect(root.dataset.cleanHud).toBe('true')
+    expect(overlay?.hidden).toBe(false)
+    const controls = root.querySelector<HTMLElement>('.ui-clean-controls')!
+    const toggle = controls.querySelector<HTMLButtonElement>('[aria-pressed]')!
+    const restore = controls.querySelector<HTMLButtonElement>('button:not([aria-pressed])')!
+    expect(controls.hidden).toBe(false)
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    toggle.click()
+    expect(corner.checked).toBe(false)
+    expect(overlay?.hidden).toBe(true)
+    toggle.click()
+    expect(overlay?.hidden).toBe(false)
+    restore.click()
+    expect(root.dataset.cleanHud).toBe('false')
+    expect(controls.hidden).toBe(true)
+    expect(corner.checked).toBe(true)
+    corner.click()
+    expect(overlay?.hidden).toBe(true)
+  })
+
+  it('飞行轨道线默认开启，切换时通知渲染器，纯净画面沿用勾选状态', () => {
+    const { check, press, trajectoryChanged } = mountHud()
+    const trajectory = check('trajectory')
+    expect(trajectory?.labels?.[0]?.textContent).toBe('飞行轨道线')
+    expect(trajectory.checked).toBe(true)
+    expect(trajectoryChanged.mock.calls).toEqual([[true]])
+    trajectory.click()
+    press('H')
+    press('H')
+    expect(trajectory.checked).toBe(false)
+    expect(trajectoryChanged.mock.calls).toEqual([[true], [false]])
+    trajectory.click()
+    expect(trajectoryChanged.mock.calls).toEqual([[true], [false], [true]])
+  })
+
+  it('仪表折叠按钮同步展开状态并保留事件轴和任务时钟', () => {
+    const { root, ui } = mountHud()
+    ui.update(makeSnapshot())
+    const toggle = root.querySelector<HTMLButtonElement>('.ui-instruments-collapse')
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+    const row = root.querySelector<HTMLElement>('.ui-arcbar__instruments')!
+    expect(toggle?.getAttribute('aria-controls')).toBe(row.id)
+    toggle!.click()
+    expect(root.dataset.instrumentsCollapsed).toBe('true')
+    expect(toggle!.getAttribute('aria-expanded')).toBe('false')
+    expect(root.querySelector('.ui-arc__clock-time')?.textContent).toBe('T+00:00:10')
+    toggle!.click()
+    expect(root.dataset.instrumentsCollapsed).toBe('false')
+    expect(toggle!.getAttribute('aria-expanded')).toBe('true')
   })
 
   it('首页和模拟器默认隐藏网格与扫描线，切换页面时沿用 HUD 勾选', () => {
@@ -489,7 +581,7 @@ describe('HUD 显隐与快捷键', () => {
     expect(ui.viewportElement.hidden).toBe(false)
     expect(ui.viewportElement.hasAttribute('inert')).toBe(false)
     const hint = root.querySelector<HTMLElement>('.ui-clean-hint')!
-    expect(hint.textContent).toBe('纯净画面 · 按 H 恢复 HUD')
+    expect(hint.textContent).toBe('纯净画面 · 按 H 或点击右上角恢复')
     expect(hint.dataset.visible).toBe('true')
     press('h', { repeat: true })
     press('s')
@@ -596,9 +688,9 @@ describe('HUD 显隐与快捷键', () => {
     const { root, press, ui } = mountHud()
     ui.update(makeSnapshot())
     const arcbar = root.querySelector<HTMLElement>('.ui-arcbar')!
-    expect([...arcbar.children].map(child => child.classList[0])).toEqual([
-      'ui-broadcast-instruments', 'ui-arc', 'ui-telemetry-readouts',
-    ])
+    expect(arcbar.firstElementChild?.classList.contains('ui-arc')).toBe(true)
+    expect(arcbar.querySelector('.ui-arcbar__instruments-content')?.children).toHaveLength(2)
+    expect(arcbar.querySelector('.ui-arcbar__instruments .ui-telemetry-readouts')).not.toBeNull()
     expect(arcbar.querySelector('.ui-broadcast-engine__count')?.textContent).toBe('9/9')
     expect(root.querySelector('.ui-overlay-bottom + .ui-arcbar')).toBe(arcbar)
     expect(root.querySelector('.ui-overlay-bottom details')).toBeNull()
@@ -615,7 +707,7 @@ describe('HUD 显隐与快捷键', () => {
     field.focus()
     expect(document.activeElement).toBe(field)
     for (const key of ['h', 'G', 'b', 'S', 'e', 'T', 'r', 'L', 'c', '4']) press(key)
-    expect(menu.querySelectorAll('input:checked')).toHaveLength(7)
+    expect(menu.querySelectorAll('input:checked')).toHaveLength(8)
     expect(root.querySelector<HTMLElement>('.ui-top')?.hidden).toBe(false)
     expect(root.querySelector('.ui-decisionlog-modal--open')).toBeNull()
     expect(callbacks.onReset).not.toHaveBeenCalled()
@@ -676,7 +768,7 @@ describe('createUi', () => {
       const ui = createUi(container, defaultSimConfig(), makeCallbacks())
       width.mockRestore()
       const root = container.querySelector<HTMLElement>('.ui-root')!
-      const button = root.querySelector<HTMLButtonElement>(`[aria-keyshortcuts="${key}"]`)!
+      const button = root.querySelector<HTMLButtonElement>(`button[aria-keyshortcuts="${key}"]`)!
       expect(root.dataset[panel]).toBe(initial)
       expect(button.getAttribute('aria-pressed')).toBe(String(initial === 'open'))
 

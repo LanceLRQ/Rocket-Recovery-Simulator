@@ -66,7 +66,7 @@ export function createDecisionLogModal(options: DecisionLogModalOptions): Decisi
   attachTooltip(closeButton, ['关闭', 'Close'], { shortcut: 'Esc' })
   closeButton.addEventListener('click', () => close())
   const actions = el('div', 'ui-dialog-actions')
-  actions.append(closeButton, createLanguageToggle())
+  actions.append(closeButton, createLanguageToggle({ translateChineseOption: true }))
   header.appendChild(actions)
   panel.appendChild(header)
 

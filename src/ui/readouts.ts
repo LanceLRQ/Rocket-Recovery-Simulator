@@ -26,12 +26,30 @@ export interface ReadoutsPanel {
   dispose(): void
 }
 
-function createReading(parent: HTMLElement, label: string, unit: string): HTMLElement {
+function createReading(parent: HTMLElement, label: BilingualText, unit: string): HTMLElement {
   const reading = el('div', 'ui-telemetry-reading')
   const value = el('span', 'ui-telemetry-reading__value', '—')
   reading.append(el('span', 'ui-telemetry-reading__label', label), value, el('span', 'ui-telemetry-reading__unit', unit))
   parent.append(reading)
   return value
+}
+
+export function createTelemetryReadings() {
+  const element = el('div', 'ui-telemetry-readouts')
+  const speed = createReading(element, ['速度', 'SPEED'], 'm/s')
+  const altitude = createReading(element, ['高度', 'ALTITUDE'], 'km')
+  const descent = createReading(element, ['下降率', 'DESCENT'], 'm/s')
+  const downrange = createReading(element, ['航程', 'DOWNRANGE'], 'km')
+
+  function update(derived: Pick<DerivedState, 'groundSpeed' | 'altitude' | 'verticalSpeed' | 'downrange'>): void {
+    // 广播用对地速度，箭体停稳时读数归零。
+    setText(speed, formatNumber(derived.groundSpeed, 1))
+    setText(altitude, formatNumber(derived.altitude / 1000, 1))
+    setText(descent, formatNumber(derived.verticalSpeed, 1))
+    setText(downrange, formatNumber(derived.downrange / 1000, 1))
+  }
+
+  return { element, update }
 }
 
 // ============================================================
@@ -82,7 +100,7 @@ function drawSparkline(spark: Sparkline, samples: readonly TelemetrySample[], re
   const ctx = canvas.getContext('2d')
   if (!ctx) return // jsdom 下 getContext('2d') 返回 null，测试环境必须容错
 
-  const dpr = window.devicePixelRatio || 1
+  const dpr = Math.min(2, window.devicePixelRatio || 1)
   const width = canvas.clientWidth || 160
   const height = canvas.clientHeight || 32
   const pixelWidth = Math.max(1, Math.round(width * dpr))
@@ -161,11 +179,7 @@ export function createReadouts(): ReadoutsPanel {
   leftElement.appendChild(sparklines)
 
   // ---- 转播带右侧：速度、高度、下降率、航程 ----
-  const telemetryElement = el('div', 'ui-telemetry-readouts')
-  const speed = createReading(telemetryElement, 'SPEED', 'm/s')
-  const altitude = createReading(telemetryElement, 'ALTITUDE', 'km')
-  const descent = createReading(telemetryElement, 'DESCENT', 'm/s')
-  const downrange = createReading(telemetryElement, 'DOWNRANGE', 'km')
+  const readings = createTelemetryReadings()
 
   function update(
     _state: VehicleState,
@@ -173,11 +187,7 @@ export function createReadouts(): ReadoutsPanel {
     command: GuidanceCommand,
     telemetry: TelemetryView,
   ): void {
-    // 广播用对地速度，箭体停稳时读数归零。
-    setText(speed, formatNumber(derived.groundSpeed, 1))
-    setText(altitude, formatNumber(derived.altitude / 1000, 1))
-    setText(descent, formatNumber(derived.verticalSpeed, 1))
-    setText(downrange, formatNumber(derived.downrange / 1000, 1))
+    readings.update(derived)
 
     const debug = command.debug
     setText(tGo.value, formatNumber(debug.tGo, 1))
@@ -204,5 +214,5 @@ export function createReadouts(): ReadoutsPanel {
     // 无事件监听、无计时器，留空以满足接口；canvas 由 DOM 移除时一并回收。
   }
 
-  return { leftElement, telemetryElement, update, dispose }
+  return { leftElement, telemetryElement: readings.element, update, dispose }
 }

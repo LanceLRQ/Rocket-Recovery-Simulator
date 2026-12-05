@@ -30,6 +30,7 @@
   border-radius: 12px;
   background: linear-gradient(155deg, rgb(20 33 50 / 0.91), rgb(7 13 23 / 0.94));
   box-shadow: 0 12px 36px rgb(0 0 0 / 0.35);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
   backdrop-filter: blur(16px) saturate(135%);
 }
 
@@ -110,7 +111,32 @@
 .ui-controlhud__form .ui-controlhud__error { color: #f7a28e; }
 .ui-controlhud__hint { color: var(--ink-2); font-size: 11px; line-height: 1.35; }
 
-@media (width <= 740px) {
-  .ui-controlhud { right: 8px; max-width: calc(100% - 16px); }
+@media (max-width: 767px), (max-height: 460px) and (orientation: landscape) {
+  .ui-controlhud {
+    inset: auto 0 0;
+    z-index: 28;
+    width: 100%;
+    max-width: 100%;
+    transition: none;
+  }
+  .ui-controlhud__panel {
+    width: 100%;
+    max-height: 78dvh;
+    padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
+    border-radius: 16px 16px 0 0;
+    border-inline: 0;
+    border-bottom: 0;
+    overscroll-behavior: contain;
+    scroll-padding-top: 57px;
+  }
+  .ui-controlhud__header {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    background: rgb(12 21 34 / 0.97);
+  }
+  .ui-root .ui-controlhud .ui-button, .ui-controlhud__form input { min-height: 40px; }
+  .ui-root .ui-controlhud__close { width: 40px; height: 40px; }
+  .ui-controlhud__form input { font-size: 16px; }
   .ui-root[data-drawer='open'] > .ui-controlhud { visibility: hidden; }
 }

@@ -40,6 +40,11 @@
 
 .ui-root .ui-drawer__tab:focus-visible { outline-offset: -3px; }
 
+@media (max-width: 767px) {
+  .ui-root .ui-drawer__tab { min-height: 38px; }
+  .ui-drawer :is(input, select):not([type='checkbox']) { font-size: 16px; }
+}
+
 .ui-drawer__panes {
   flex: 1 1 auto;
   min-height: 0;

@@ -4,6 +4,7 @@ import type { MissionId, SimConfig, VehicleId } from '@/types'
 import { createCountryFlag, type CountryCode } from './countryFlag'
 import {
   ArrowLeft,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
@@ -13,6 +14,7 @@ import {
   Loader2,
   Rocket,
   RotateCcw,
+  SlidersHorizontal,
   Sun,
   Vibrate,
   X,
@@ -110,7 +112,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   const title = el('h1', 'lobby-title', 'ROCKET RECOVERY SIMULATOR')
   const site = el('p', 'lobby-site')
   identity.append(title, el('p', 'lobby-subtitle', ['火箭回收三维仿真系统', 'ORBITAL BOOSTER RECOVERY SIMULATION']), site)
-  const preview = el('div', 'lobby-preview')
+  const preview = el('div', 'lobby-masthead__actions lobby-preview')
   preview.setAttribute('role', 'group')
   bindLocale(preview, ['场景预览设置', 'Scene Preview Settings'], 'aria-label')
   const light = button('lobby-preview__button ui-button--icon-only', '', () => callbacks.onNightModeChange(light.getAttribute('aria-pressed') !== 'true'))
@@ -137,15 +139,32 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   const balanced = el('option', undefined, ['流畅优先', 'Balanced'])
   balanced.value = 'balanced'
   quality.append(high, balanced)
-  quality.addEventListener('change', () => callbacks.onRenderQualityChange(quality.value as RenderQuality))
-  preview.append(light, quality, shake)
-  const mastheadActions = el('div', 'lobby-masthead__actions')
-  mastheadActions.append(preview)
-  if (guideButton) mastheadActions.append(guideButton)
+  const qualityDisplay = el('span', 'lobby-preview__select-display')
+  qualityDisplay.setAttribute('aria-hidden', 'true')
+  const qualityLabel = el('span', 'lobby-preview__select-label')
+  qualityDisplay.append(qualityLabel, createIcon(ChevronDown, { size: 13 }))
+  function syncQualityLabel(): void {
+    qualityLabel.textContent = quality.value === 'balanced' ? balanced.textContent : high.textContent
+  }
+  syncQualityLabel()
+  quality.addEventListener('change', () => {
+    syncQualityLabel()
+    callbacks.onRenderQualityChange(quality.value as RenderQuality)
+  })
+  const qualityWrap = el('div', 'lobby-preview__select-wrap')
+  qualityWrap.append(qualityDisplay, quality)
+  const secondary = el('div', 'lobby-masthead__secondary')
+  secondary.id = `${id}-settings`
+  secondary.append(qualityWrap, shake)
+  if (guideButton) secondary.append(guideButton)
+  if (disclaimerButton) secondary.append(disclaimerButton)
   const languageToggle = createLanguageToggle()
-  mastheadActions.append(languageToggle)
-  if (disclaimerButton) mastheadActions.append(disclaimerButton)
-  masthead.append(mastheadActions)
+  const more = button('lobby-masthead__more-toggle ui-button--icon-only', '', () => setMenuOpen(masthead.dataset.menuOpen !== 'true'))
+  more.append(createIcon(SlidersHorizontal, { size: 16 }))
+  more.setAttribute('aria-controls', secondary.id)
+  bindLocale(more, ['更多设置', 'More Settings'], 'aria-label')
+  preview.append(light, languageToggle, more, secondary)
+  masthead.append(preview)
 
   const selection = el('div', 'lobby-selection')
   const controls = el('div', 'lobby-selection__controls')
@@ -161,6 +180,8 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   attachTooltip(previous, ['上一款火箭', 'Previous Rocket'], { shortcut: '←' })
   attachTooltip(next, ['下一款火箭', 'Next Rocket'], { shortcut: '→' })
   dock.append(track, previous, next)
+  const dots = el('nav', 'lobby-dots')
+  bindLocale(dots, ['载具导航', 'Vehicle Navigation'], 'aria-label')
 
   const select = button('lobby-select ui-button--with-icon', '', () => {
     if (!loading && stage === 'select') setStage('prepare')
@@ -173,10 +194,10 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   selectSpinner.append(createIcon(Loader2, { size: 18, className: 'lobby-spinner' }))
   select.append(selectIcon, selectLabel, selectSpinner, selectBusyLabel)
   attachTooltip(select, SELECT_ROCKET_LABEL)
-  controls.append(dock, select)
+  controls.append(dock, dots, select)
   selection.append(identity, controls)
 
-  const vehicleButtons = new Map<VehicleId, { card: HTMLElement; item: HTMLButtonElement; name: HTMLElement; badge: HTMLElement }>()
+  const vehicleButtons = new Map<VehicleId, { card: HTMLElement; item: HTMLButtonElement; name: HTMLElement; badge: HTMLElement; dot: HTMLButtonElement }>()
   const profileBadges = new Map<MissionId, HTMLElement>()
   const lastProfile = new Map<VehicleId, MissionId>()
   for (const vehicle of vehicles) {
@@ -207,7 +228,10 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     }
     card.append(item, choices)
     track.append(card)
-    vehicleButtons.set(vehicle.vehicle, { card, item, name, badge })
+    const dot = button('lobby-dot', '', () => focusVehicle(vehicle))
+    dot.setAttribute('aria-label', vehicle.title)
+    dots.append(dot)
+    vehicleButtons.set(vehicle.vehicle, { card, item, name, badge, dot })
   }
 
   const setup = el('aside', 'lobby-setup')
@@ -221,7 +245,8 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   bindLocale(reset, ['恢复默认', 'Restore Defaults'], 'aria-label')
   attachTooltip(reset, ['恢复默认参数', 'Restore Defaults'])
   const back = button('lobby-back lobby-text-button ui-button--with-icon', '', () => setStage('select'))
-  back.append(createIcon(ArrowLeft, { size: 16 }), el('span', undefined, ['重选火箭', 'Change Rocket']))
+  back.append(createIcon(ArrowLeft, { size: 16 }), el('span', undefined, ['重选', 'Back']))
+  bindLocale(back, ['重选火箭', 'Change Rocket'], 'aria-label')
   attachTooltip(back, ['重选火箭', 'Change Rocket'], { shortcut: 'Esc' })
   const heading = el('div', 'lobby-setup__heading')
   const headingTools = el('div', 'lobby-setup__tools')
@@ -231,8 +256,8 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   const setupOrigin = el('div', 'lobby-vehicle__origin')
   const profileRow = el('div', 'lobby-profile')
   profileRow.dataset.param = 'recoveryMode'
-  heading.append(setupOrigin, setupTitle, profileRow)
-  setupHeader.append(back, heading, headingTools)
+  heading.append(setupOrigin, setupTitle)
+  setupHeader.append(back, heading, headingTools, profileRow)
 
   const body = el('div', 'lobby-setup__body')
   const dossier = el('div', 'lobby-dossier')
@@ -313,6 +338,16 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   let refreshMissionCopy: ((next: HomeLobbyModel) => void) | undefined
   const fieldSync = new Map<string, (field: LobbyField, localeOnly: boolean) => void>()
 
+  function setMenuOpen(open: boolean): void {
+    masthead.dataset.menuOpen = String(open)
+    more.setAttribute('aria-expanded', String(open))
+  }
+
+  function onOutsidePointerDown(event: PointerEvent): void {
+    const target = event.target as Node
+    if (masthead.dataset.menuOpen === 'true' && !more.contains(target) && !secondary.contains(target)) setMenuOpen(false)
+  }
+
   function closeHelp(restoreFocus = false): void {
     if (!helpTrigger) return
     helpTrigger.setAttribute('aria-expanded', 'false')
@@ -330,6 +365,11 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     const top = Math.max(10, below + height <= window.innerHeight - 10 ? below : anchor.top - height - 8)
     popup.style.left = `${left}px`
     popup.style.top = `${top}px`
+  }
+
+  function onResize(): void {
+    if (window.innerWidth > 767 && masthead.dataset.menuOpen === 'true') setMenuOpen(false)
+    positionHelp()
   }
 
   function helpButton(help: HelpText, label = help.title) {
@@ -375,13 +415,17 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   function onKeyDown(event: KeyboardEvent): void {
     if (element.dataset.active !== 'true' || element.closest('[inert]') || event.defaultPrevented || event.isComposing
       || event.altKey || event.ctrlKey || event.metaKey || document.querySelector('dialog[open]')) return
-    if (event.key === 'Escape' && (helpTrigger || stage === 'prepare')) {
+    const menuOpen = masthead.dataset.menuOpen === 'true'
+    if (event.key === 'Escape' && (helpTrigger || stage === 'prepare' || menuOpen)) {
       event.preventDefault()
       if (helpTrigger) closeHelp(true)
-      else setStage('select')
+      else if (menuOpen) {
+        setMenuOpen(false)
+        more.focus({ preventScroll: true })
+      } else setStage('select')
       return
     }
-    if (stage !== 'select' || helpTrigger || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+    if (stage !== 'select' || helpTrigger || menuOpen || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
     if (event.target instanceof HTMLElement && event.target.closest('input, select, textarea, [contenteditable]')) return
     event.preventDefault()
     cycle(event.key === 'ArrowLeft' ? -1 : 1)
@@ -391,6 +435,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     const changed = next !== stage
     stage = next
     closeHelp()
+    setMenuOpen(false)
     element.dataset.stage = next
     const preparing = next === 'prepare'
     setup.hidden = !preparing
@@ -415,13 +460,15 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     const count = vehicles.length
     const middle = Math.floor(count / 2)
     vehicles.forEach((vehicle, index) => {
-      const { card, item } = vehicleButtons.get(vehicle.vehicle)!
+      const { card, item, dot } = vehicleButtons.get(vehicle.vehicle)!
       const offset = ((index - activeIndex + count + middle) % count) - middle
       const previousOffset = Number(card.dataset.offset)
       card.toggleAttribute('data-wrap', Math.abs(previousOffset - offset) > middle)
       card.style.setProperty('--offset', String(offset))
       card.dataset.offset = String(offset)
       item.setAttribute('aria-pressed', String(offset === 0))
+      if (offset === 0) dot.setAttribute('aria-current', 'true')
+      else dot.removeAttribute('aria-current')
       if (offset === 0) card.append(loadBadge)
       for (const profile of vehicle.profiles) {
         profileBadges.get(profile.id)?.toggleAttribute('data-current', profile.id === mission || profile.id === lastProfile.get(vehicle.vehicle) && offset !== 0)
@@ -547,6 +594,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     row.append(input)
     if (field.kind === 'text') {
       input.type = 'text'
+      if (field.id === 'countdownDurationS') input.inputMode = 'numeric'
       input.spellcheck = false
       let current = field
       input.addEventListener('change', () => {
@@ -575,6 +623,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     }
 
     input.type = field.kind
+    if (field.kind === 'number') input.inputMode = Number.isInteger(field.step) ? 'numeric' : 'decimal'
     input.step = String(field.step)
     if (field.min !== undefined) input.min = String(field.min)
     if (field.max !== undefined) input.max = String(field.max)
@@ -659,7 +708,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
         recoveryHelp.update(model.recoveryHelp)
         specs.replaceChildren(...vehicle.specs.map(spec => {
           const row = el('div')
-          row.append(el('dt', undefined, spec.label), el('dd', undefined, spec.value))
+          row.append(el('dt', undefined, spec.label), el('dd', undefined, spec.value.replace(/(\d) (m|MN)\b/g, '$1\u00a0$2')))
           return row
         }))
         model.groups.forEach((group, i) => { groupTitles[i].textContent = group.title })
@@ -677,8 +726,9 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   }
 
   document.addEventListener('click', onOutsideClick)
+  document.addEventListener('pointerdown', onOutsidePointerDown)
   window.addEventListener('keydown', onKeyDown)
-  window.addEventListener('resize', positionHelp)
+  window.addEventListener('resize', onResize)
   element.addEventListener('scroll', positionHelp, true)
   update(model)
   setStage('select', false)
@@ -691,9 +741,11 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
       notice.textContent = loadError ? bi(...loadError) : ''
       updateFocus(focusMission)
       updateLighting(light.getAttribute('aria-pressed') === 'true')
+      syncQualityLabel()
       for (const vehicle of vehicles) {
-        const { item, name, badge } = vehicleButtons.get(vehicle.vehicle)!
+        const { item, name, badge, dot } = vehicleButtons.get(vehicle.vehicle)!
         item.setAttribute('aria-label', vehicle.title)
+        dot.setAttribute('aria-label', vehicle.title)
         name.textContent = vehicle.title
         badge.textContent = vehicle.badge
         for (const profile of vehicle.profiles) {
@@ -714,12 +766,14 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
       updateLighting(preferences.night)
       shake.setAttribute('aria-pressed', String(preferences.shake))
       quality.value = preferences.quality
+      syncQualityLabel()
     },
     setSolveStatus(status: SolveStatus | null) { solveStatus = status; updateSolveRow?.() },
     dispose() {
       document.removeEventListener('click', onOutsideClick)
+      document.removeEventListener('pointerdown', onOutsidePointerDown)
       window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('resize', positionHelp)
+      window.removeEventListener('resize', onResize)
       element.removeEventListener('scroll', positionHelp, true)
     },
   }

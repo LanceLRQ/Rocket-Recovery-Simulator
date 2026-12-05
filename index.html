@@ -2,7 +2,10 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#070b12" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>ROCKET RECOVERY SIMULATOR · 火箭回收三维仿真系统</title>
     <script>
       try {
@@ -22,6 +25,8 @@
         justify-items: center;
         gap: 20px;
         padding: 24px;
+        padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right))
+          max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
         color: #f4f6fa;
         background: radial-gradient(ellipse at 50% 44%, #172232, #070b12 68%);
         font-family: system-ui, sans-serif;

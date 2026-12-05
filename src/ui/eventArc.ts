@@ -465,12 +465,17 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
   }
 
   let arcWidth = 0
+  let labelRadius = ARC.R + 21
   const resizeObserver = typeof ResizeObserver !== 'undefined'
-    ? new ResizeObserver(([entry]) => {
-        const width = entry.contentRect.width
+    ? new ResizeObserver(() => {
+        const width = svg.getBoundingClientRect().width
         if (width <= 0 || width === arcWidth) return
         arcWidth = width
-        element.style.setProperty('--arc-svg-scale', String(ARC.WIDTH / width))
+        const scale = ARC.WIDTH / width
+        const topPadding = Math.max(40, 16 * scale)
+        labelRadius = ARC.R + Math.max(21, 9 * scale)
+        svg.setAttribute('viewBox', `0 ${ARC.TOP - topPadding} ${ARC.WIDTH} ${topPadding + 92}`)
+        element.style.setProperty('--arc-svg-scale', String(scale))
         measureLabels()
       })
     : null
@@ -556,7 +561,7 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
       thetaByPhase.set(node.phase, theta)
       if (Math.abs(theta) > ARC.HALF * 1.02) continue
       const half = (node.width || node.text.textContent!.length * 6.4) / 2
-      const { x } = arcPoint(theta, ARC.R + 21)
+      const { x } = arcPoint(theta, labelRadius)
       if (x - half < 0 || x + half > ARC.WIDTH) continue
       candidates.push({ id: node.phase, theta, x, halfWidth: half })
     }
@@ -594,7 +599,7 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
         node.dot.removeAttribute('aria-haspopup')
       }
 
-      const labelPoint = arcPoint(theta, ARC.R + 21)
+      const labelPoint = arcPoint(theta, labelRadius)
       node.text.setAttribute('x', String(labelPoint.x))
       node.text.setAttribute('y', String(labelPoint.y))
       node.text.setAttribute('transform', `rotate(${(theta * 180) / Math.PI} ${labelPoint.x} ${labelPoint.y})`)

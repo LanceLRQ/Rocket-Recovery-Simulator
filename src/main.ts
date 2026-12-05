@@ -21,6 +21,7 @@ import { atmosphereAt } from '@/physics/atmosphere'
 import { computeThrust } from '@/physics/rigidbody'
 import type { CameraMode, Renderer, RenderLoadStage, RenderQuality } from '@/render'
 import { yieldToNextFrame } from '@/render/nextFrame'
+import { defaultRenderQuality } from '@/render/quality'
 import { prefetchVehicleModels } from '@/render/vehicleLoader'
 import { createUi } from '@/ui'
 import { STEP_SECONDS } from '@/ui/controlBar'
@@ -50,6 +51,7 @@ const workerClient = new WorkerClient()
 let solveRequestId: number | undefined
 let batchRequestId: number | undefined
 let renderer: Renderer
+let trajectoryVisible = true
 let switchToken = 0
 let sceneSwitch: AbortController | undefined
 let lastFrameMs: number | null = null
@@ -242,10 +244,19 @@ function solvePlacement(action: LobbySolver): void {
   }
 }
 
+const initialRenderQuality = defaultRenderQuality({
+  innerWidth: window.innerWidth,
+  innerHeight: window.innerHeight,
+  coarsePointer: window.matchMedia?.('(pointer: coarse)')?.matches,
+})
 const ui = createUi(app, config, {
   onNightModeChange(night: boolean) { renderer?.setNightMode(night) },
   onRenderQualityChange(quality: RenderQuality) { renderer?.setQuality(quality) },
   onCameraShakeChange(enabled) { renderer?.setCameraShakeEnabled(enabled) },
+  onTrajectoryVisibleChange(visible) {
+    trajectoryVisible = visible
+    renderer?.setTrajectoryVisible(visible)
+  },
   onTimeScaleChange(timeScale) {
     if (view === 'SIMULATION') simulation.updateConfig({ timeScale })
   },
@@ -398,7 +409,7 @@ const ui = createUi(app, config, {
     },
     onSolve: solvePlacement,
   },
-})
+}, initialRenderQuality)
 
 const bootLoader = document.querySelector<HTMLElement>('#boot-loader')
 ui.setLobbyLoading(true, initialMission)
@@ -413,7 +424,11 @@ async function boot(): Promise<void> {
   try {
     await yieldToNextFrame()
     const { createRendererAsync } = await import('@/render')
-    renderer = await createRendererAsync(ui.viewportElement, config, { onProgress })
+    renderer = await createRendererAsync(ui.viewportElement, config, {
+      onProgress,
+      initialQuality: initialRenderQuality,
+      onContextLostChange: ui.setContextLost,
+    })
   } catch (error) {
     console.error(error)
     if (bootLoader) bootLoader.dataset.stage = 'failed'
@@ -421,6 +436,7 @@ async function boot(): Promise<void> {
   }
 
   renderer.setCameraMode('SHOWCASE')
+  renderer.setTrajectoryVisible(trajectoryVisible)
   renderer.setReducedMotion(reducedMotion?.matches ?? false)
   if (initialLocation.view === 'SIMULATION') enterSimulation(false, false)
   writeHash(true)

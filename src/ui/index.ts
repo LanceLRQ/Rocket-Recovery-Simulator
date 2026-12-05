@@ -28,6 +28,7 @@ import type { StopReason } from '@/sim/simulation'
 import { createStatusBar } from './panels'
 import { createControlBar } from './controlBar'
 import { createControlHud } from './controlHud'
+import { createCornerHud } from './cornerHud'
 import { createEventArc } from './eventArc'
 import { createFlightInstruments } from './flightInstruments'
 import { createReadouts } from './readouts'
@@ -40,16 +41,18 @@ import { createDecisionLogModal, EXPORT_DEFS, type ExportKind } from './decision
 import { createHelpModal } from './helpModal'
 import { createDisclaimerModal } from './disclaimerModal'
 import { createVehicleSpecModal } from './vehicleSpecModal'
-import { createHudVisibility, HUD_MODULES } from './hudVisibility'
+import { createHudVisibility } from './hudVisibility'
 import { createHomeLobby, type HomeLobbyModel, type HomeLobbyOptions, type SolveStatus, type ViewPreferences } from './homeLobby'
 import {
   Activity,
   ArrowLeft,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   createIcon,
   Crosshair,
   Download,
+  Eye,
   PanelRight,
   SkipForward,
   SlidersHorizontal,
@@ -104,6 +107,7 @@ export interface UiCallbacks {
   onNightModeChange(night: boolean): void
   onRenderQualityChange?(quality: RenderQuality): void
   onCameraShakeChange?(enabled: boolean): void
+  onTrajectoryVisibleChange?(visible: boolean): void
   alarms?: AlarmCallbacks
   /**
    * 导出本次飞行数据。
@@ -135,6 +139,7 @@ export interface UiRoot {
   setView(view: ViewMode): void
   showFirstVisitDisclaimer(): void
   setCameraMode(mode: CameraMode): void
+  setContextLost(lost: boolean): void
   setLobbyLoading(loading: boolean, mission?: MissionId, error?: BilingualText): void
   setSolveStatus(status: SolveStatus | null): void
   openMonteCarlo(): void
@@ -150,6 +155,13 @@ const TASK_NAMES: Record<SimConfig['vehicle'], string> = {
   zhuque3: 'ZHUQUE-3 · BOOSTER RECOVERY',
   CZ10B: 'LONG MARCH 10B · NET CATCH',
 }
+const SHORT_TASK_NAMES: Record<SimConfig['vehicle'], BilingualText> = {
+  FALCON9: ['猎鹰 9 号', 'F9'],
+  STARSHIP: ['星舰', 'SS'],
+  SUPER_HEAVY: ['超重助推器', 'SH'],
+  zhuque3: ['朱雀三号', 'ZQ-3'],
+  CZ10B: ['长征十号乙', 'CZ-10B'],
+}
 
 /**
  * 构建 UI。
@@ -162,6 +174,7 @@ export function createUi(
   initialConfig: SimConfig,
   callbacks: UiCallbacks,
   homeOptions?: UiHomeOptions,
+  initialRenderQuality: RenderQuality = 'high',
 ): UiRoot {
   container.innerHTML = ''
 
@@ -175,6 +188,27 @@ export function createUi(
   const viewportElement = el('div', 'ui-viewport')
   viewportElement.tabIndex = -1
   root.appendChild(viewportElement)
+
+  const contextRecovery = el('div', 'ui-context-recovery')
+  const contextStatus = el('span')
+  contextStatus.setAttribute('role', 'status')
+  const contextRefresh = el('button', 'ui-button', ['刷新页面', 'Refresh'])
+  contextRefresh.type = 'button'
+  contextRefresh.hidden = true
+  contextRefresh.addEventListener('click', () => window.location.reload())
+  contextRecovery.append(contextStatus, contextRefresh)
+  root.append(contextRecovery)
+  const contextLostMessage: BilingualText = [
+    '3D 渲染上下文已暂停，正在尝试恢复或请刷新页面',
+    '3D rendering context lost. Attempting recovery or refresh to continue',
+  ]
+
+  function setContextLost(lost: boolean): void {
+    if (!lost && document.activeElement === contextRefresh) viewportElement.focus({ preventScroll: true })
+    contextRecovery.dataset.lost = String(lost)
+    contextRefresh.hidden = !lost
+    setText(contextStatus, lost ? bi(...contextLostMessage) : '')
+  }
 
   const backdropCanvas = el('canvas', 'ui-backdrop')
   root.appendChild(backdropCanvas)
@@ -201,7 +235,8 @@ export function createUi(
   const live = el('span', 'ui-top__live', 'LIVE')
   live.hidden = true
   const taskName = el('span', 'ui-top__mission')
-  mission.append(live, taskName)
+  const shortTaskName = el('span', 'ui-top__mission ui-top__mission--short')
+  mission.append(live, taskName, shortTaskName)
 
   const counters = el('div', 'ui-top__counters')
   const phaseCounter = el('span', 'ui-top__count')
@@ -250,7 +285,7 @@ export function createUi(
   attachTooltip(closeSummary, ['关闭', 'Close'], { shortcut: 'Esc' })
   closeSummary.autofocus = true
   const summaryActions = el('div', 'ui-dialog-actions')
-  summaryActions.append(closeSummary, createLanguageToggle())
+  summaryActions.append(closeSummary, createLanguageToggle({ translateChineseOption: true }))
   summaryHeader.append(summaryTitle, summaryActions)
   const summaryBody = el('div', 'ui-param-summary__body')
   summaryDialog.append(summaryHeader, summaryBody)
@@ -317,7 +352,6 @@ export function createUi(
   })
 
   toolsOptions.appendChild(arcButton)
-  actions.append(drawerButton, toolsMenu)
 
   const monteCarloButton = el('button', 'ui-button ui-button--with-icon')
   monteCarloButton.type = 'button'
@@ -353,9 +387,33 @@ export function createUi(
   const getVehicle = () => currentConfig.vehicle
   const simulatorDisclaimer = disclaimer.createTrigger('ui-button')
   const lobbyDisclaimer = homeOptions ? disclaimer.createTrigger('lobby-preview__button') : undefined
-  actions.append(hud.menu, createLanguageToggle(), specs.createTrigger('ui-button', getVehicle),
-    help.createTrigger('?', 'ui-button ui-top__help'), simulatorDisclaimer)
+  const secondaryActions = el('div', 'ui-top__secondary-actions')
+  const secondaryButtons = [
+    createLanguageToggle({ translateChineseOption: true }),
+    specs.createTrigger('ui-button', getVehicle),
+    help.createTrigger('?', 'ui-button ui-top__help'),
+    simulatorDisclaimer,
+  ]
+  actions.append(drawerButton, hud.menu, toolsMenu, ...secondaryButtons)
+  toolsOptions.append(secondaryActions)
+  const compactTools = window.matchMedia?.('(max-width: 640px), (max-height: 460px) and (orientation: landscape)')
+  const mobileInstruments = window.matchMedia?.('(max-width: 767px), (max-height: 460px) and (orientation: landscape)')
+  const cinema = window.matchMedia?.('(max-height: 460px) and (orientation: landscape)')
   root.append(hud.hint, help.element, disclaimer.element, specs.element)
+
+  const cleanControls = el('div', 'ui-clean-controls')
+  cleanControls.setAttribute('role', 'group')
+  bindLocale(cleanControls, ['纯净画面', 'Clean View'], 'aria-label')
+  const cornerToggle = el('button', 'ui-button ui-button--with-icon')
+  cornerToggle.type = 'button'
+  cornerToggle.append(createIcon(Activity, { size: 14 }), el('span', undefined, ['角标', 'Corner']))
+  cornerToggle.addEventListener('click', () => hud.setVisible('cornerOverlay', !hud.isVisible('cornerOverlay')))
+  const restoreHud = el('button', 'ui-button ui-button--with-icon')
+  restoreHud.type = 'button'
+  restoreHud.append(createIcon(Eye, { size: 14 }), el('span', undefined, ['恢复 HUD', 'Show HUD']))
+  restoreHud.addEventListener('click', () => hud.setClean(false))
+  cleanControls.append(cornerToggle, restoreHud)
+  root.append(cleanControls)
 
   const countdown = el('div', 'ui-countdown')
   const countdownStatus = el('div', 'ui-countdown__announce')
@@ -392,12 +450,24 @@ export function createUi(
   attachTooltip(leftToggle, ['展开或收起左侧制导遥测', 'Toggle Left Guidance Telemetry'], { shortcut: 'G' })
   readouts.leftElement.id = 'ui-guidance-telemetry'
   leftToggle.setAttribute('aria-controls', readouts.leftElement.id)
+  const mobileGuidance = el('button', 'ui-button ui-button--with-icon ui-top__mobile-guidance')
+  mobileGuidance.type = 'button'
+  mobileGuidance.append(createIcon(Activity, { size: 14 }), el('span', undefined, ['制导遥测', 'Guidance Telemetry']))
+  mobileGuidance.setAttribute('aria-controls', readouts.leftElement.id)
+  toolsOptions.insertBefore(mobileGuidance, arcButton)
+  mobileGuidance.addEventListener('click', () => {
+    const show = !hud.isVisible('leftTelemetry') || readouts.leftElement.hidden
+    setLeftCollapsed(!show)
+    if (show) hud.setVisible('leftTelemetry', true)
+    dismissTools()
+  })
   function setLeftCollapsed(collapsed: boolean): void {
     overlayLeft.dataset.collapsed = String(collapsed)
     leftToggle.setAttribute('aria-expanded', String(!collapsed))
     const icon = collapsed ? leftClosedIcon : leftOpenIcon
     if (leftToggle.lastElementChild !== icon) leftToggle.replaceChild(icon, leftToggle.lastElementChild!)
     readouts.leftElement.hidden = collapsed
+    mobileGuidance.setAttribute('aria-expanded', String(!collapsed && hud.isVisible('leftTelemetry')))
   }
   leftToggle.addEventListener('click', () => setLeftCollapsed(!readouts.leftElement.hidden))
   setLeftCollapsed(true)
@@ -435,10 +505,14 @@ export function createUi(
 
   const menus = [hud.menu, toolsMenu]
   function closeOutsideMenus(event: MouseEvent): void {
-    if (!(event.target instanceof Node)) return
-    if (event.target instanceof Element && event.target.closest('.ui-lang-toggle')) return
+    const target = event.target
+    if (!(target instanceof Node)) return
+    if (target instanceof Element && target.closest('.ui-lang-toggle')) return
     for (const menu of menus) {
-      if (menu.open && !menu.contains(event.target)) menu.open = false
+      if (menu.open && !menu.contains(target)) {
+        if (menu === toolsMenu && infoDialogs.some(({ element }) => element.contains(target))) continue
+        menu.open = false
+      }
     }
   }
   document.addEventListener('click', closeOutsideMenus)
@@ -469,7 +543,37 @@ export function createUi(
 
   const eventArc = createEventArc(callbacks.onRewindTo)
   const flightInstruments = createFlightInstruments()
-  arcbar.append(flightInstruments.element, eventArc.element, readouts.telemetryElement)
+  const instrumentsRow = el('div', 'ui-arcbar__instruments')
+  instrumentsRow.id = 'ui-bottom-instruments'
+  const instrumentsContent = el('div', 'ui-arcbar__instruments-content')
+  instrumentsContent.append(flightInstruments.element, readouts.telemetryElement)
+  instrumentsRow.append(instrumentsContent)
+  arcbar.append(eventArc.element, instrumentsRow)
+  const cornerHud = createCornerHud()
+  broadcast.append(cornerHud.element)
+
+  const instrumentsToggle = el('button', 'ui-button ui-button--icon-only ui-instruments-collapse')
+  instrumentsToggle.type = 'button'
+  instrumentsToggle.setAttribute('aria-controls', instrumentsRow.id)
+  const toggleInstrumentsLabel = ['折叠/展开底部仪表', 'Toggle Bottom Instruments'] as const
+  bindLocale(instrumentsToggle, toggleInstrumentsLabel, 'aria-label')
+  attachTooltip(instrumentsToggle, toggleInstrumentsLabel, { placement: 'top' })
+  const collapseIcon = createIcon(ChevronDown, { size: 15 })
+  const expandIcon = createIcon(ChevronUp, { size: 15 })
+  let instrumentsCollapsed: boolean | undefined
+  function renderInstrumentsState(): void {
+    const collapsed = instrumentsCollapsed ?? cinema?.matches ?? false
+    root.dataset.instrumentsCollapsed = String(collapsed)
+    instrumentsToggle.setAttribute('aria-expanded', String(!collapsed))
+    instrumentsRow.toggleAttribute('inert', collapsed && !!mobileInstruments?.matches)
+    const icon = collapsed ? expandIcon : collapseIcon
+    if (instrumentsToggle.firstElementChild !== icon) instrumentsToggle.replaceChildren(icon)
+  }
+  instrumentsToggle.addEventListener('click', () => {
+    instrumentsCollapsed = root.dataset.instrumentsCollapsed !== 'true'
+    renderInstrumentsState()
+  })
+  cameraBar.element.append(instrumentsToggle)
 
   function resetPlayback(): void {
     eventArc.closePopover()
@@ -500,7 +604,7 @@ export function createUi(
   })
   root.appendChild(decisionLogModal.element)
 
-  let preferences: ViewPreferences = { night: false, quality: 'high', shake: true }
+  let preferences: ViewPreferences = { night: false, quality: initialRenderQuality, shake: true }
   function setPreferences(patch: Partial<ViewPreferences>): void {
     preferences = { ...preferences, ...patch }
     drawerPanel.setPreferences(preferences)
@@ -562,16 +666,28 @@ export function createUi(
     layer.classList.add('ui-simulation-layer')
   }
 
+  let lastTrajectoryVisible: boolean | undefined
   function renderHud(): void {
     const atHome = view === 'HOME'
     const focused = document.activeElement
     root.dataset.cleanHud = String(hud.clean)
-    for (const [module] of HUD_MODULES) {
+    for (const module of Object.keys(hudLayers) as (keyof typeof hudLayers)[]) {
       const layer = hudLayers[module]
       const visible = hud.isVisible(module)
       const inactiveCountdown = module === 'countdown' && (countdown.dataset.active !== 'true' || skip.hasAttribute('hidden'))
       layer.hidden = module === 'drawer' ? hud.clean : !visible
       layer.toggleAttribute('inert', !visible || inactiveCountdown || atHome && module !== 'backdrop')
+    }
+
+    const cornerVisible = hud.isVisible('cornerOverlay')
+    cornerHud.element.hidden = atHome || !cornerVisible
+    if (!cornerHud.element.hidden && lastSnapshot) cornerHud.update(lastSnapshot)
+    cornerToggle.setAttribute('aria-pressed', String(cornerVisible))
+    cleanControls.hidden = atHome || !hud.clean
+    const trajectoryVisible = hud.isVisible('trajectory')
+    if (trajectoryVisible !== lastTrajectoryVisible) {
+      lastTrajectoryVisible = trajectoryVisible
+      callbacks.onTrajectoryVisibleChange?.(trajectoryVisible)
     }
 
     const drawerOpen = hud.isVisible('drawer')
@@ -580,6 +696,8 @@ export function createUi(
     root.dataset.arc = arcOpen ? 'open' : 'closed'
     drawerButton.setAttribute('aria-pressed', String(drawerOpen))
     arcButton.setAttribute('aria-pressed', String(arcOpen))
+    instrumentsToggle.disabled = !arcOpen
+    mobileGuidance.setAttribute('aria-expanded', String(hud.isVisible('leftTelemetry') && !readouts.leftElement.hidden))
     drawerPanel.setOpen(drawerOpen && !atHome)
     eventArc.setCollapsed(!arcOpen)
     if (atHome || !hud.isVisible('controlHud')) controlHud.setOpen(false)
@@ -588,8 +706,9 @@ export function createUi(
       hud.menu.open = false
       toolsMenu.open = false
     }
-    if (!atHome && focused instanceof HTMLElement && root.contains(focused) && focused.closest('[inert]')) {
-      const fallback = top.hidden ? viewportElement : drawer.contains(focused) ? drawerButton : hud.trigger
+    if (!atHome && focused instanceof HTMLElement && root.contains(focused) &&
+        (focused.closest('[inert]') || cleanControls.hidden && cleanControls.contains(focused))) {
+      const fallback = hud.clean ? restoreHud : top.hidden ? viewportElement : drawer.contains(focused) ? drawerButton : hud.trigger
       fallback.focus({ preventScroll: true })
     }
     if (drawerOpen && !atHome && !drawer.contains(focused) && drawerClose.getClientRects().length) {
@@ -713,6 +832,9 @@ export function createUi(
   // 底衬只依赖容器尺寸，与仿真快照无关，窗口 resize 时重绘即可，不必逐帧重画。
   function onResize(): void {
     backdrop.resize()
+    renderInstrumentsState()
+    const destination = compactTools?.matches ? secondaryActions : actions
+    if (secondaryButtons[0]!.parentElement !== destination) destination.append(...secondaryButtons)
   }
   window.addEventListener('resize', onResize)
 
@@ -770,6 +892,7 @@ export function createUi(
 
     readouts.update(snapshot.state, snapshot.derived, snapshot.command, snapshot.telemetry)
     flightInstruments.update(snapshot.config.vehicle, snapshot.derived, snapshot.actuator)
+    if (!cornerHud.element.hidden) cornerHud.update(snapshot)
     eventArc.update(snapshot.state.t, snapshot.telemetry.events(), snapshot.config.recoveryMode, snapshot.config.vehicle, snapshot.countdownRemainingS)
     drawerPanel.update(snapshot)
     // 弹层吃全量决策（抽屉里那个小面板只拿 200 条滚动窗口）。关着的时候它会在
@@ -802,6 +925,8 @@ export function createUi(
     const profile = module?.profiles.find(profile => profile.id === summaryModel?.mission)
     taskName.textContent = module && profile ? `${module.code.toUpperCase()} · ${profile.label}` : TASK_NAMES[currentConfig.vehicle]
     taskName.title = taskName.textContent
+    shortTaskName.textContent = bi(...SHORT_TASK_NAMES[currentConfig.vehicle])
+    shortTaskName.title = taskName.textContent
   }
 
   function applyConfig(config: SimConfig, model?: HomeLobbyModel): void {
@@ -815,9 +940,11 @@ export function createUi(
   }
 
   applyConfig(initialConfig, summaryModel)
+  onResize()
   setView(view, false)
   const unsubscribeLocale = onLocaleChange(() => {
     refreshLocalized(root)
+    if (!contextRefresh.hidden) setText(contextStatus, bi(...contextLostMessage))
     home?.refreshLocale()
     help.refreshLocale()
     hud.refreshLocale()
@@ -835,6 +962,7 @@ export function createUi(
     setView,
     showFirstVisitDisclaimer() { disclaimer.openOnFirstVisit(view === 'HOME' ? lobbyDisclaimer : simulatorDisclaimer) },
     setCameraMode,
+    setContextLost,
     setLobbyLoading(loading, mission, error) { home?.setLoading(loading, mission, error) },
     setSolveStatus(status) { home?.setSolveStatus(status) },
     openMonteCarlo,

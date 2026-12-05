@@ -9,7 +9,7 @@ import * as THREE from 'three'
 import { attitudeToThreeQuaternion } from './adapters'
 import { RocketModel } from './rocket'
 import { CameraRig, padStandoffDirection } from './cameras'
-import type { CameraTarget } from './cameras'
+import type { CameraTarget, Viewport } from './cameras'
 import { launchPadWorldPosition, LAUNCH_PAD_CLUSTER_DIRECTION } from './world'
 import { SITES } from '@/core/constants'
 import {
@@ -63,6 +63,106 @@ it('飞行、轨道和分屏机位的默认远裁剪面为 25,000 km', () => {
     rig.setMode(mode)
     for (const { camera } of rig.getActiveCameras()) expect(camera.far).toBe(25_000_000)
   }
+  rig.dispose()
+})
+
+describe('触屏相机手势', () => {
+  function touchRig(mode: 'CHASE' | 'ORBIT' | 'ONBOARD' | 'SHOWCASE') {
+    const dom = document.createElement('canvas')
+    Object.assign(dom, { setPointerCapture() {}, releasePointerCapture() {} })
+    const rig = new CameraRig(dom, new THREE.Vector3(), new THREE.Vector3())
+    rig.resize(390, 844)
+    rig.setMode(mode)
+    const target = makeCameraTarget({ position: new THREE.Vector3(0, 50, 0) })
+    rig.update(0, target)
+    return {
+      rig,
+      target,
+      camera: rig.getActiveCameras()[0]!.camera,
+      touch(type: string, pointerId: number, clientX: number, clientY = 120) {
+        dom.dispatchEvent(new PointerEvent(type, { pointerType: 'touch', pointerId, clientX, clientY, bubbles: true }))
+      },
+    }
+  }
+
+  it.each(['CHASE', 'ORBIT', 'ONBOARD', 'SHOWCASE'] as const)('%s 双指张开拉近，合拢拉远', (mode) => {
+    const { rig, target, camera, touch } = touchRig(mode)
+    const zoom = () => mode === 'ONBOARD' ? camera.fov : camera.position.distanceTo(target.position)
+    const initial = zoom()
+    touch('pointerdown', 1, 80)
+    touch('pointerdown', 2, 180)
+    touch('pointermove', 2, 230)
+    for (let i = 0; i < 180; i++) rig.update(1 / 60, target)
+    expect(zoom()).toBeLessThan(initial)
+    touch('pointermove', 2, 180)
+    for (let i = 0; i < 180; i++) rig.update(1 / 60, target)
+    expect(zoom()).toBeCloseTo(initial, 1)
+    rig.dispose()
+  })
+
+  it.each(['CHASE', 'ORBIT'] as const)('%s 抬起一指后从另一指的最新坐标继续拖拽', (mode) => {
+    const { rig, target, camera, touch } = touchRig(mode)
+    const direction = () => camera.position.clone().sub(target.position).normalize()
+    const initial = direction()
+    touch('pointerdown', 1, 80)
+    touch('pointerdown', 2, 180)
+    touch('pointermove', 1, 40)
+    touch('pointermove', 2, 240)
+    for (let i = 0; i < 60; i++) rig.update(1 / 60, target)
+    expect(direction().distanceTo(initial)).toBeLessThan(0.001)
+
+    touch('pointerup', 2, 240)
+    touch('lostpointercapture', 2, 240)
+    touch('pointermove', 1, 40)
+    for (let i = 0; i < 60; i++) rig.update(1 / 60, target)
+    expect(direction().distanceTo(initial)).toBeLessThan(0.001)
+    touch('pointermove', 1, 80)
+    for (let i = 0; i < 60; i++) rig.update(1 / 60, target)
+    expect(direction().distanceTo(initial)).toBeGreaterThan(0.05)
+    rig.dispose()
+  })
+
+  it.each(['pointercancel', 'lostpointercapture', 'setMode'])('%s 清除旧触点，后续手势可重新缩放', (end) => {
+    const { rig, camera, touch } = touchRig('ONBOARD')
+    touch('pointerdown', 1, 80)
+    touch('pointerdown', 2, 180)
+    if (end === 'setMode') {
+      rig.setMode('CHASE')
+      rig.setMode('ONBOARD')
+    } else {
+      touch(end, 2, 180)
+    }
+    const initialFov = camera.fov
+    touch('pointermove', 1, 40)
+    touch('pointerdown', 3, 120)
+    touch('pointermove', 3, 180)
+    expect(camera.fov).toBe(initialFov)
+    touch('pointerdown', 4, 80)
+    touch('pointermove', 3, 220)
+    expect(camera.fov).toBeLessThan(initialFov)
+    rig.dispose()
+  })
+})
+
+it('分屏机位与起飞转场在横屏左右排列，在竖屏上下排列', () => {
+  const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3())
+  rig.setMode('SHOWCASE')
+  rig.update(0, makeCameraTarget())
+  rig.startLaunchTransition()
+  rig.setMode('SPLIT')
+  const checkSplit = (aspect: number, expected: Viewport[]) => {
+    const active = rig.getActiveCameras()
+    expect(active.map(({ viewport }) => viewport)).toEqual(expected)
+    for (const { camera } of active) expect(camera.aspect).toBeCloseTo(aspect)
+  }
+  const portrait = [{ x: 0, y: 422, width: 390, height: 422 }, { x: 0, y: 0, width: 390, height: 422 }]
+  const landscape = [{ x: 0, y: 0, width: 422, height: 390 }, { x: 422, y: 0, width: 422, height: 390 }]
+  rig.resize(390, 844)
+  checkSplit(390 / 422, portrait)
+  rig.update(1, makeCameraTarget())
+  checkSplit(390 / 422, portrait)
+  rig.resize(844, 390)
+  checkSplit(422 / 390, landscape)
   rig.dispose()
 })
 

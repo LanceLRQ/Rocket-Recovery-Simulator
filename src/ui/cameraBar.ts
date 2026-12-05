@@ -45,7 +45,8 @@ export function createCameraBar(
   const buttons = new Map<CameraMode, HTMLButtonElement>()
 
   for (const { mode, label, hint } of CAMERA_BUTTONS.slice(0, 2)) {
-    const button = el('button', 'ui-button ui-camerabar__button', [`${label[0]}(${hint})`, `${label[1]}(${hint})`])
+    const button = el('button', 'ui-button ui-camerabar__button')
+    button.append(el('span', undefined, label), el('span', 'ui-key-hint', `(${hint})`))
     button.type = 'button'
     button.setAttribute('aria-keyshortcuts', hint)
     button.dataset.mode = mode

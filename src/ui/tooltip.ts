@@ -160,9 +160,10 @@ function findTooltipHost(node: EventTarget | null): HTMLElement | null {
 function installGlobalListeners(): void {
   if (listenersInstalled || typeof document === 'undefined') return
   listenersInstalled = true
+  const coarsePointer = window.matchMedia?.('(hover: none) and (pointer: coarse)')
 
   document.addEventListener('pointerover', (event) => {
-    if (event.pointerType === 'touch') return
+    if (event.pointerType === 'touch' || coarsePointer?.matches) return
     const host = findTooltipHost(event.target)
     if (!host) return
     if (host === activeTarget && tooltipEl?.dataset.open === 'true') return
@@ -183,7 +184,7 @@ function installGlobalListeners(): void {
       hideTooltip()
       return
     }
-    if (!lastInputWasPointer) scheduleShow(host, true)
+    if (!lastInputWasPointer && (!coarsePointer?.matches || host.matches(':focus-visible'))) scheduleShow(host, true)
   }, true)
 
   document.addEventListener('focusout', () => {

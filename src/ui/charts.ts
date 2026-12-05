@@ -273,7 +273,7 @@ export function createChartsPanel(): ChartsPanel {
     }
     const width = Math.round(size.width) || 280
     const height = Math.round(size.height) || 140
-    const dpr = window.devicePixelRatio || 1
+    const dpr = Math.min(2, window.devicePixelRatio || 1)
     const pixelWidth = Math.max(1, Math.round(width * dpr))
     const pixelHeight = Math.max(1, Math.round(height * dpr))
     if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {

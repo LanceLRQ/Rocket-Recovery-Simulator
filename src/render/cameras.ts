@@ -615,6 +615,8 @@ export class CameraRig {
   private dragPointerId: number | null = null
   private lastPointerX = 0
   private lastPointerY = 0
+  private readonly activeTouchPointers = new Map<number, { x: number; y: number }>()
+  private pinchDistance = 0
 
   // ORBIT 的 target 需要阻尼跟随箭体，否则火箭高速飞行时画面会抖；
   // 首帧直接对齐，避免从场景原点向箭体位置猛跳一次。
@@ -633,6 +635,7 @@ export class CameraRig {
   private showcaseElevation = SHOWCASE_ELEVATION
   private showcaseElevationTarget = SHOWCASE_ELEVATION
   private showcaseZoom = 1
+  private showcaseManualZoom = 1
   private showcaseBand: ShowcaseBand = 'high'
   private showcaseLegFromElevation = SHOWCASE_ELEVATION
   private showcaseLegToElevation = SHOWCASE_ELEVATION
@@ -710,27 +713,47 @@ export class CameraRig {
     this.controls.enabled = this.mode === 'ORBIT'
     this.controls.enableZoom = false
 
-    domElement.addEventListener('pointerdown', this.onPointerDown)
+    domElement.style.touchAction = 'none'
+    domElement.addEventListener('pointerdown', this.onPointerDown, { capture: true })
     domElement.addEventListener('pointermove', this.onPointerMove)
     domElement.addEventListener('pointerup', this.onPointerUp)
-    domElement.addEventListener('pointercancel', this.onPointerUp)
-    domElement.addEventListener('lostpointercapture', this.onPointerUp)
-    domElement.addEventListener('pointerleave', this.onPointerLeave)
+    domElement.addEventListener('pointercancel', this.onPointerInterrupted)
+    domElement.addEventListener('lostpointercapture', this.onPointerInterrupted)
     domElement.addEventListener('wheel', this.onWheel, { passive: false })
     domElement.addEventListener('dblclick', this.onDoubleClick)
     domElement.addEventListener('contextmenu', this.onContextMenu)
   }
 
   // 拖拽：CHASE/SPLIT/ENTRY/SHOWCASE 绕飞箭体，ONBOARD 转头（yaw/pitch）。
-  // ORBIT 的拖拽交给 OrbitControls 自己的监听处理，PAD 不支持拖拽。
+  // ORBIT 的鼠标拖拽交给 OrbitControls，触摸由这里接管，捏合结束时可从剩余触点续接。
+  // PAD 和 TOWER 只支持缩放。
   // 左键（0）与右键（2）都接受——对齐 KSP（右键转视角），中键等其它按键忽略。
   private readonly onPointerDown = (event: PointerEvent): void => {
-    if (this.mode === 'ORBIT' || this.mode === 'PAD' || this.mode === 'TOWER') return
-    if (this.dragPointerId !== null || (event.button !== 0 && event.button !== 2)) return
+    if (event.pointerType === 'touch') {
+      // 避免 OrbitControls 缓存触点后在重新启用时使用捏合前的坐标。
+      if (this.mode === 'ORBIT') event.stopImmediatePropagation()
+      this.domElement.setPointerCapture(event.pointerId)
+      this.activeTouchPointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+      if (this.activeTouchPointers.size >= 2) {
+        this.dragPointerId = null
+        this.controls.enabled = false
+        this.pinchDistance = this.measurePinch()
+        return
+      }
+    } else {
+      if (this.mode === 'ORBIT' || this.activeTouchPointers.size > 0) return
+      if (event.button !== 0 && event.button !== 2) return
+    }
+    if (this.mode === 'PAD' || this.mode === 'TOWER' || this.dragPointerId !== null) return
     this.dragPointerId = event.pointerId
     this.lastPointerX = event.clientX
     this.lastPointerY = event.clientY
-    this.domElement.setPointerCapture(event.pointerId)
+    if (event.pointerType !== 'touch') this.domElement.setPointerCapture(event.pointerId)
+  }
+
+  private measurePinch(): number {
+    const [first, second] = this.activeTouchPointers.values()
+    return first && second ? Math.hypot(first.x - second.x, first.y - second.y) : 0
   }
 
   /** 右键拖拽转视角后，阻止浏览器弹出系统右键菜单（KSP 式右键操作视角）。 */
@@ -739,12 +762,29 @@ export class CameraRig {
   }
 
   private readonly onPointerMove = (event: PointerEvent): void => {
+    const touch = this.activeTouchPointers.get(event.pointerId)
+    if (touch) {
+      touch.x = event.clientX
+      touch.y = event.clientY
+      if (this.activeTouchPointers.size >= 2) {
+        const nextDistance = this.measurePinch()
+        if (nextDistance > 0 && this.pinchDistance > 0) {
+          this.applyZoomDelta(clampWheelStepPixels(Math.log(this.pinchDistance / nextDistance) * 280))
+        }
+        this.pinchDistance = nextDistance
+        return
+      }
+    }
     if (event.pointerId !== this.dragPointerId) return
     const dx = event.clientX - this.lastPointerX
     const dy = event.clientY - this.lastPointerY
     this.lastPointerX = event.clientX
     this.lastPointerY = event.clientY
-    if (this.mode === 'ONBOARD') {
+    if (this.mode === 'ORBIT') {
+      const radiansPerPixel = 2 * Math.PI / this.fullViewport.height
+      if (dx !== 0) this.controls.rotateLeft(dx * radiansPerPixel)
+      if (dy !== 0) this.controls.rotateUp(dy * radiansPerPixel)
+    } else if (this.mode === 'ONBOARD') {
       this.onboardYaw = clampOnboardYaw(this.onboardYaw - dx * DRAG_AZIMUTH_SENSITIVITY)
       this.onboardPitch = clampOnboardPitch(this.onboardPitch + dy * DRAG_ELEVATION_SENSITIVITY)
     } else if (this.mode === 'SHOWCASE') {
@@ -758,6 +798,18 @@ export class CameraRig {
   }
 
   private readonly onPointerUp = (event: PointerEvent): void => {
+    if (this.activeTouchPointers.delete(event.pointerId)) {
+      this.pinchDistance = this.measurePinch()
+      this.controls.enabled = this.mode === 'ORBIT' && this.activeTouchPointers.size < 2
+      const [remaining] = this.activeTouchPointers
+      if (this.activeTouchPointers.size === 1 && this.mode !== 'PAD' && this.mode !== 'TOWER' && remaining) {
+        const [id, { x, y }] = remaining
+        this.dragPointerId = id
+        this.lastPointerX = x
+        this.lastPointerY = y
+        return
+      }
+    }
     if (event.pointerId !== this.dragPointerId) return
     this.dragPointerId = null
     if (this.mode === 'SHOWCASE' && !this.reducedMotion) {
@@ -766,12 +818,35 @@ export class CameraRig {
     }
   }
 
-  private readonly onPointerLeave = (): void => {}
+  private readonly onPointerInterrupted = (event: PointerEvent): void => {
+    if (this.activeTouchPointers.has(event.pointerId)) {
+      this.onPointerUp(event)
+      this.resetPointerGesture()
+    } else if (event.pointerType !== 'touch') {
+      this.onPointerUp(event)
+    }
+  }
+
+  private resetPointerGesture(): void {
+    for (const id of this.activeTouchPointers.keys()) {
+      if (this.domElement.hasPointerCapture?.(id)) this.domElement.releasePointerCapture(id)
+    }
+    this.activeTouchPointers.clear()
+    this.pinchDistance = 0
+    if (this.dragPointerId !== null && this.domElement.hasPointerCapture?.(this.dragPointerId)) {
+      this.domElement.releasePointerCapture(this.dragPointerId)
+    }
+    this.dragPointerId = null
+    this.controls.enabled = this.mode === 'ORBIT'
+  }
 
   // 滚轮：CHASE/SPLIT/ENTRY 改跟随距离，ORBIT 改球半径，ONBOARD/PAD/TOWER 改 FOV。
   private readonly onWheel = (event: WheelEvent): void => {
     event.preventDefault()
-    const pixelDelta = clampWheelStepPixels(normalizeWheelDeltaToPixels(event.deltaY, event.deltaMode))
+    this.applyZoomDelta(clampWheelStepPixels(normalizeWheelDeltaToPixels(event.deltaY, event.deltaMode)))
+  }
+
+  private applyZoomDelta(pixelDelta: number): void {
     switch (this.mode) {
       case 'CHASE':
       case 'SPLIT':
@@ -808,6 +883,12 @@ export class CameraRig {
         this.towerCamera.fov = this.towerFov
         this.towerCamera.updateProjectionMatrix()
         break
+      case 'SHOWCASE':
+        this.showcaseManualZoom = THREE.MathUtils.clamp(
+          applyExponentialZoom(this.showcaseManualZoom, pixelDelta, WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL),
+          0.65, 1.55,
+        )
+        break
     }
   }
 
@@ -841,6 +922,7 @@ export class CameraRig {
         this.orbitCamera.position.copy(this.orbitTarget).add(DEFAULT_ORBIT_OFFSET)
         break
       case 'SHOWCASE':
+        this.showcaseManualZoom = 1
         this.showcaseElevationTarget = SHOWCASE_ELEVATION
         this.showcaseAzimuthTarget = this.showcaseDefaultAzimuth
         if (!this.reducedMotion) {
@@ -869,14 +951,10 @@ export class CameraRig {
 
   setMode(mode: CameraMode): void {
     if (mode === this.mode) return
-    if (this.dragPointerId !== null && this.domElement.hasPointerCapture?.(this.dragPointerId)) {
-      this.domElement.releasePointerCapture(this.dragPointerId)
-    }
-    this.dragPointerId = null
     if (this.mode !== 'SHOWCASE') this.transitionDurationS = 0
     if (mode === 'SHOWCASE') this.initShowcaseChoreography()
     this.mode = mode
-    this.controls.enabled = mode === 'ORBIT'
+    this.resetPointerGesture()
     this.resize(this.fullViewport.width, this.fullViewport.height)
   }
 
@@ -975,24 +1053,24 @@ export class CameraRig {
   resize(width: number, height: number): void {
     this.fullViewport.width = width
     this.fullViewport.height = height
-    this.leftViewport.width = this.rightViewport.width = this.rightViewport.x = width / 2
-    this.leftViewport.height = this.rightViewport.height = height
+    const portrait = height > width
+    const splitWidth = portrait ? width : width / 2
+    const splitHeight = portrait ? height / 2 : height
+    this.leftViewport.width = this.rightViewport.width = splitWidth
+    this.leftViewport.height = this.rightViewport.height = splitHeight
+    this.leftViewport.y = portrait ? splitHeight : 0
+    this.rightViewport.x = portrait ? 0 : splitWidth
     const fullAspect = width / height
-    const halfAspect = width / 2 / height
+    const activeAspect = this.mode === 'SPLIT' ? splitWidth / splitHeight : fullAspect
 
-    if (this.mode === 'SPLIT') {
-      this.chaseCamera.aspect = halfAspect
-      this.padCamera.aspect = halfAspect
-    } else {
-      this.chaseCamera.aspect = fullAspect
-      this.padCamera.aspect = fullAspect
-    }
+    this.chaseCamera.aspect = activeAspect
+    this.padCamera.aspect = activeAspect
     this.entryCamera.aspect = fullAspect
     this.entryCamera.updateProjectionMatrix()
     this.onboardCamera.aspect = fullAspect
     this.orbitCamera.aspect = fullAspect
     this.showcaseCamera.aspect = fullAspect
-    this.transitionCamera.aspect = this.mode === 'SPLIT' ? halfAspect : fullAspect
+    this.transitionCamera.aspect = activeAspect
     this.towerCamera.aspect = fullAspect
     this.towerCamera.updateProjectionMatrix()
 
@@ -1035,6 +1113,7 @@ export class CameraRig {
 
   private initShowcaseChoreography(): void {
     this.showcaseChoreographyInitialized = true
+    this.showcaseManualZoom = 1
     if (this.reducedMotion) {
       this.showcaseElevation = this.showcaseElevationTarget = SHOWCASE_ELEVATION
       this.showcaseZoom = 1
@@ -1054,7 +1133,7 @@ export class CameraRig {
   private updateShowcase(dt: number, target: CameraTarget): void {
     if (!this.showcaseChoreographyInitialized) this.initShowcaseChoreography()
 
-    const autoMotion = !this.reducedMotion && this.dragPointerId === null
+    const autoMotion = !this.reducedMotion && this.dragPointerId === null && this.activeTouchPointers.size < 2
     if (autoMotion) {
       const drift = this.showcaseYawRate * dt
       this.showcaseAzimuthTarget += drift
@@ -1096,7 +1175,8 @@ export class CameraRig {
     const frameScale = narrow
       ? Math.max(height <= 600 ? 2.45 : 2.1, 0.9 / camera.aspect)
       : 1.85 * Math.max(1, 680 / Math.max(height, 460))
-    const distance = (target.showcaseSpanM ?? 70) * 1.7 * frameScale * (narrow ? 1 : this.showcaseZoom) * this.showcaseStageZoom
+    const distance = (target.showcaseSpanM ?? 70) * 1.7 * frameScale * (narrow ? 1 : this.showcaseZoom)
+      * this.showcaseStageZoom * this.showcaseManualZoom
     const azimuth = this.showcaseAzimuth
     const elevation = narrow
       ? THREE.MathUtils.clamp(this.showcaseElevation, SHOWCASE_NARROW_MIN_ELEVATION, SHOWCASE_NARROW_MAX_ELEVATION)
@@ -1313,15 +1393,15 @@ export class CameraRig {
   }
 
   dispose(): void {
-    this.domElement.removeEventListener('pointerdown', this.onPointerDown)
+    this.domElement.removeEventListener('pointerdown', this.onPointerDown, { capture: true })
     this.domElement.removeEventListener('pointermove', this.onPointerMove)
     this.domElement.removeEventListener('pointerup', this.onPointerUp)
-    this.domElement.removeEventListener('pointercancel', this.onPointerUp)
-    this.domElement.removeEventListener('lostpointercapture', this.onPointerUp)
-    this.domElement.removeEventListener('pointerleave', this.onPointerLeave)
+    this.domElement.removeEventListener('pointercancel', this.onPointerInterrupted)
+    this.domElement.removeEventListener('lostpointercapture', this.onPointerInterrupted)
     this.domElement.removeEventListener('wheel', this.onWheel)
     this.domElement.removeEventListener('dblclick', this.onDoubleClick)
     this.domElement.removeEventListener('contextmenu', this.onContextMenu)
+    this.resetPointerGesture()
     this.controls.dispose()
   }
 }

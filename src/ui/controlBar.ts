@@ -103,6 +103,8 @@ export function createControlBar(
   scaleLabel.append(createIcon(FastForward, { size: 14 }), scaleCustomText)
   attachTooltip(scaleLabel, ['仿真倍速（快进 / 慢放）', 'Simulation Speed (Fast Forward / Slow Motion)'], { placement: 'top' })
   scaleGroup.append(scaleLabel)
+  const speedOptions = el('div', 'ui-controlbar__speed-options')
+  scaleGroup.append(speedOptions)
   const scaleButtons = TIME_SCALES.map((scale) => {
     const slot = el('span', 'ui-controlbar__scale-slot')
     const node = button('ui-button ui-button--scale', `${scale}×`)
@@ -116,7 +118,7 @@ export function createControlBar(
     attachTooltip(node, speedHint, { placement: 'top' })
     node.addEventListener('click', () => callbacks.onTimeScaleChange(scale))
     slot.append(node)
-    scaleGroup.append(slot)
+    speedOptions.append(slot)
     return { scale, node, slot }
   })
   let expanded = false

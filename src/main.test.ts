@@ -21,6 +21,7 @@ const preview = vi.hoisted(() => ({
   setNightMode: vi.fn(),
   setQuality: vi.fn(),
   setCameraShakeEnabled: vi.fn(),
+  setTrajectoryVisible: vi.fn(),
 }))
 const worker = vi.hoisted(() => ({ request: vi.fn(), cancel: vi.fn() }))
 const DISCLAIMER_ACK_KEY = 'landing-sim-disclaimer-ack-v1'
@@ -99,6 +100,35 @@ function prepare(): void {
 }
 
 const focusedVehicle = () => get('.lobby-card[data-offset="0"] [data-vehicle]').dataset.vehicle
+
+it('粗指针小屏用流畅画质启动，并可在首页和工程抽屉切换画质', async () => {
+  vi.stubGlobal('innerWidth', 390)
+  vi.stubGlobal('innerHeight', 844)
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(pointer: coarse)', addEventListener() {}, removeEventListener() {},
+  }))
+  await start()
+
+  const options = createRendererAsync.mock.lastCall![2]
+  expect(options.initialQuality).toBe('balanced')
+  const lobby = get<HTMLSelectElement>('.lobby-preview__select')
+  const drawer = get<HTMLOptionElement>('.ui-drawer option[value="balanced"]').closest('select')!
+  expect(lobby.value).toBe('balanced')
+  expect(drawer.value).toBe('balanced')
+  lobby.value = 'high'
+  lobby.dispatchEvent(new Event('change'))
+  expect(preview.setQuality).toHaveBeenLastCalledWith('high')
+  expect(drawer.value).toBe('high')
+  drawer.value = 'balanced'
+  drawer.dispatchEvent(new Event('change'))
+  expect(preview.setQuality).toHaveBeenLastCalledWith('balanced')
+  expect(lobby.value).toBe('balanced')
+
+  options.onContextLostChange(true)
+  expect(get<HTMLButtonElement>('.ui-context-recovery button').hidden).toBe(false)
+  options.onContextLostChange(false)
+  expect(get<HTMLButtonElement>('.ui-context-recovery button').hidden).toBe(true)
+})
 
 it('HUD 回退保留机位和倍速并立即暂停，回到零秒后重新进入待发倒计时', async () => {
   history.replaceState(null, '', '#sim/F9_RTLS')

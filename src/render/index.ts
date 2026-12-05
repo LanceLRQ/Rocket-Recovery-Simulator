@@ -7,7 +7,8 @@
 
 import * as THREE from 'three'
 import type { ActuatorState, CatchMechanismState, DerivedState, NetCatchMechanismState, RenderInterpolation, SimConfig, Vec3, VehicleState } from '@/types'
-import { createSceneContext, setSunShadowForAltitude, type RenderQuality } from './scene'
+import { createSceneContext, setSunShadowForAltitude, type SceneOptions } from './scene'
+import type { RenderQuality } from './quality'
 import { vehicleSpec } from '@/vehicle/spec'
 import type { VehicleModel } from './vehicleModel'
 import { getCachedVehicleFactory, loadVehicleFactory, loadVehicleModel } from './vehicleLoader'
@@ -30,7 +31,7 @@ import { applyShadowFlags } from './shadowRig'
 import { FloatingOrigin } from './floatingOrigin'
 
 export type { CameraMode, ShowcaseStage } from './cameras'
-export type { RenderQuality } from './scene'
+export { defaultRenderQuality, type RenderQuality } from './quality'
 export type { RenderSetup } from './renderSetup'
 
 export interface Renderer {
@@ -54,6 +55,7 @@ export interface Renderer {
    */
   setPredictedPath(pointsEnu: readonly Vec3[]): void
   setImpactError(radiusM: number | null): void
+  setTrajectoryVisible(visible: boolean): void
   resetTrajectory(): void
   rewindTo(timeS: number): void
   /**
@@ -70,7 +72,7 @@ export interface Renderer {
   setCatchMechanism(state: CatchMechanismState): void
 }
 
-export interface RendererOptions {
+export interface RendererOptions extends SceneOptions {
   /** 强制指定箭型与场站（演示页面用）；缺省按 `config` 映射，见 renderSetup.ts */
   setup?: RenderSetup
 }
@@ -132,7 +134,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   const setupFor = (config: SimConfig): RenderSetup => options.setup ?? renderSetupFor(config)
   let setup = setupFor(config)
   if (!getCachedVehicleFactory(setup.vehicle)) throw new Error(`Vehicle module is not loaded: ${setup.vehicle}`)
-  const sceneContext = createSceneContext(container)
+  const sceneContext = createSceneContext(container, options)
   const steelEnvironment = (vehicle: RenderVehicle) => vehicle === 'zhuque3' ? sceneContext.steelEnvironment() : undefined
   let rocket = createVehicleModel(setup.vehicle, steelEnvironment(setup.vehicle), config.variantId)
   let plume = new PlumeSystem(rocket)
@@ -140,11 +142,13 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     new WorldScenery({ ...config, site, vehicle })
   let world = makeWorld(config, setup)
   const trail = new TrajectoryTrail((x, z) => world.surfaceHeightAt(x, z))
+  let trajectoryVisible = true
   trail.setTargetSurfaceY(world.targetSurfaceY, config.recoveryMode !== 'NET_CATCH')
   const sky = new SkyAtmosphere()
   const clouds = new CloudLayer()
   const particles = new ParticleSystem()
   const postprocessing = new PostProcessingPipeline(sceneContext.renderer, sceneContext.scene)
+  if (options.initialQuality) postprocessing.setQuality(options.initialQuality)
   // 尾焰网格挂在箭体的发动机挂点下，必须在 PlumeSystem 构造之后再设阴影标志
   // ——applyShadowFlags 按"半透明不参与"把它们排除（见该函数注释）。
   applyShadowFlags(rocket.object)
@@ -316,6 +320,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   }
 
   function draw(): void {
+    if (sceneContext.renderer.getContext().isContextLost()) return
     const active = cameraRig.getActiveCameras()
     // 箭体几何中心：阴影窗口的焦点。返回的是 RocketModel 内部复用的暂存向量，只读。
     const focus = rocket.getBodyPosition()
@@ -342,7 +347,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     const mode = cameraRig.getMode()
     const showcase = mode === 'SHOWCASE'
     // 船桥机位保留画面中的真实拦阻索与烧蚀甲板。
-    trail.object.visible = mode !== 'TOWER' || appliedConfig.recoveryMode !== 'NET_CATCH'
+    trail.object.visible = trajectoryVisible && (mode !== 'TOWER' || appliedConfig.recoveryMode !== 'NET_CATCH')
     // 历史轨迹只记录物理步，亚步长绘制不会产生额外轨迹点。
     if (!showcase) trail.recordSample(enuToThreeVector3(derived.enuPosition, trailPosition), state.phase, state.t)
     pose.sample(state, derived, previous)
@@ -661,6 +666,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     dispose,
     setPredictedPath,
     setImpactError,
+    setTrajectoryVisible(visible) { trajectoryVisible = visible },
     resetTrajectory,
     rewindTo,
     applyConfig,
