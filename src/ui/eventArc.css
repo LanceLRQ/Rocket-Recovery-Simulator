@@ -180,12 +180,6 @@
   padding: 0;
   border: 0;
   border-radius: 6px;
-  background: transparent;
-  color: var(--ink-2);
-}
-.ui-root .ui-arc__close:is(:hover, :focus-visible) {
-  background: rgb(255 255 255 / 0.12);
-  color: var(--ink);
 }
 .ui-arc__popover:has(.ui-arc__popover-details[hidden]) .ui-arc__close {
   top: 50%;

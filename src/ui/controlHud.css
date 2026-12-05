@@ -17,8 +17,6 @@
 .ui-root .ui-controlhud__trigger {
   padding: 6px 10px;
   gap: 6px;
-  border-color: rgb(151 190 232 / 0.25);
-  background: rgb(9 16 26 / 0.77);
   backdrop-filter: blur(12px);
 }
 
@@ -86,7 +84,12 @@
 }
 
 .ui-controlhud__cameras { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.ui-root .ui-controlhud__cameras [aria-pressed='true'] { border-color: var(--brand); background: rgb(56 160 255 / 0.18); }
+.ui-root .ui-controlhud__cameras [aria-pressed='true'] {
+  --camera-selected: color-mix(in srgb, var(--brand) 72%, black);
+  background: var(--camera-selected);
+  color: #ffffff;
+  border-color: var(--camera-selected);
+}
 
 .ui-controlhud__fields { display: grid; gap: 7px; }
 

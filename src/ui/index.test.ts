@@ -59,6 +59,52 @@ it('抽屉和独立弹窗共用暗色细滚动条，底部控制条仍隐藏滚�
   expect(css).toMatch(/\.ui-overlay-bottom::-webkit-scrollbar\s*\{\s*display: none;/)
 })
 
+describe('广播界面样式', () => {
+  let container: HTMLDivElement
+
+  beforeEach(() => {
+    const style = document.createElement('style')
+    style.textContent = ['eventArc.css', 'ui.css'].map(name => readFileSync(`src/ui/${name}`, 'utf8')).join('\n')
+    document.head.append(style)
+    container = document.createElement('div')
+    document.body.append(container)
+    const ui = createUi(container, defaultSimConfig(), makeCallbacks())
+    onTestFinished(() => {
+      ui.dispose()
+      container.remove()
+      style.remove()
+    })
+  })
+
+  it('终局栏操作组随内容占位，空间不足时允许换行', () => {
+    const verdict = getComputedStyle(container.querySelector('.ui-verdict')!)
+    const actions = getComputedStyle(container.querySelector('.ui-verdict__actions')!)
+
+    expect(actions.flex).toMatch(/^0 [01] auto$/)
+    expect(actions.flexWrap).toBe('wrap')
+    expect(verdict.flexWrap).toBe('wrap')
+    expect(verdict.alignItems).toBe('center')
+    expect(verdict.pointerEvents).toBe('none')
+    expect(actions.pointerEvents).toBe('auto')
+  })
+
+  it('深色操作按钮使用浅底深字，顶栏和底栏的透明按钮无阴影', () => {
+    for (const selector of ['.ui-verdict__actions .ui-button', '.ui-arc__confirm', '.ui-arc__close']) {
+      const action = getComputedStyle(container.querySelector(selector)!)
+      expect(action.background, selector).toBe('var(--btn-surface)')
+      expect(action.color, selector).toBe('var(--btn-ink)')
+      expect(action.boxShadow, selector).toMatch(/0 1px 4px/)
+    }
+
+    for (const selector of ['.ui-top__actions > .ui-button', '.ui-overlay-bottom .ui-controlbar__play']) {
+      const style = getComputedStyle(container.querySelector(selector)!)
+      expect(style.backgroundColor).toBe('rgba(0, 0, 0, 0)')
+      expect(style.color).toBe('var(--ink-2)')
+      expect(style.boxShadow || 'none').toBe('none')
+    }
+  })
+})
+
 it('飞船从 EI 起跑，顶部阶段仅计五段并且遥测采用 EI 时钟', () => {
   const root = document.createElement('div')
   const config = starshipCatchConfig()
