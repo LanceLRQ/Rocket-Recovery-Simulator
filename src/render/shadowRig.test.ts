@@ -156,6 +156,60 @@ describe('ShadowRig 摆放', () => {
   })
 })
 
+describe('ShadowRig 按需更新', () => {
+  it('只在首次、吸附位置或正交窗口有实质变化时返回 true', () => {
+    const light = new THREE.DirectionalLight()
+    const rig = new ShadowRig(light, SUN_DIRECTION)
+    const focus = new THREE.Vector3()
+    const right = new THREE.Vector3(0, 1, 0).cross(SUN_DIRECTION).normalize()
+    const texel = 180 / 2048
+
+    expect(rig.update(focus, 150)).toBe(true)
+    expect(rig.update(focus, 150)).toBe(false)
+    expect(rig.update(focus.copy(right).multiplyScalar(0.37 * texel), 150)).toBe(false)
+    expect(rig.update(focus.copy(right).multiplyScalar(1.1 * texel), 150)).toBe(true)
+    expect(rig.update(focus.addScaledVector(SUN_DIRECTION, 0.01), 150)).toBe(true)
+    expect(rig.update(focus, 150 + 1e-6)).toBe(false)
+    expect(rig.update(focus, 150.1)).toBe(true)
+    expect(light.shadow.camera.right).toBeCloseTo(90.06, 9)
+  })
+
+  it('启用迟滞时吸收小幅缩放，越过范围或到达上下限时更新窗口', () => {
+    const light = new THREE.DirectionalLight()
+    const rig = new ShadowRig(light, SUN_DIRECTION)
+    const focus = new THREE.Vector3()
+    const camera = light.shadow.camera
+
+    expect(rig.update(focus, 150, true)).toBe(true)
+    expect(rig.update(focus, 162, true)).toBe(false)
+    expect(rig.update(focus, 136, true)).toBe(false)
+    expect(camera.right).toBe(90)
+    expect(rig.update(focus, 168, true)).toBe(true)
+    expect(camera.right).toBeCloseTo(100.8, 9)
+    expect(rig.update(focus, 162, true)).toBe(false)
+    expect(rig.update(focus, 162)).toBe(true)
+    expect(camera.right).toBeCloseTo(97.2, 9)
+    expect(rig.update(focus, 640, true)).toBe(true)
+    expect(rig.update(focus, 670, true)).toBe(true)
+    expect(camera.right).toBe(400)
+    expect(rig.update(focus, 720, true)).toBe(false)
+    expect(rig.update(focus, 70, true)).toBe(true)
+    expect(rig.update(focus, 60, true)).toBe(true)
+    expect(camera.right).toBe(40)
+    expect(rig.update(focus, 30, true)).toBe(false)
+  })
+
+  it('invalidate 让同一位置的下一次更新重新生成阴影', () => {
+    const rig = new ShadowRig(new THREE.DirectionalLight(), SUN_DIRECTION)
+    const focus = new THREE.Vector3()
+    rig.update(focus, 150, true)
+    expect(rig.update(focus, 150, true)).toBe(false)
+    rig.invalidate()
+    expect(rig.update(focus, 150, true)).toBe(true)
+    expect(rig.update(focus, 150, true)).toBe(false)
+  })
+})
+
 describe('applyShadowFlags', () => {
   const box = () => new THREE.BoxGeometry(1, 1, 1)
 

@@ -1,17 +1,17 @@
 // 只测不需要 WebGL 上下文的部分：尺寸换算、pass 链结构、尺寸同步、资源释放、
-// 视口/裁剪状态的设置顺序。渲染器用最小桩对象代替（EffectComposer 构造时
-// 只读 getPixelRatio；真正的 composer.render 被打桩，不触发任何 GL 调用）。
+// 视口/裁剪状态及绘制顺序。用渲染器桩记录实际 pass 提交的目标和材质。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import {
+  BLOOM_RADIUS,
   BLOOM_STRENGTH,
   BLOOM_THRESHOLD,
   MSAA_SAMPLES,
   MultisampleRenderPass,
   PostProcessingPipeline,
   SANITIZE_HDR_GLSL,
+  ViewportBloomPass,
   ViewportComposer,
   viewportTargetSize,
 } from './postprocessing'
@@ -46,14 +46,12 @@ function stubRenderer(pixelRatio = 1) {
 }
 
 function allTargets(vc: ViewportComposer): THREE.WebGLRenderTarget[] {
-  const bloom = vc.composer.passes.find(pass => pass instanceof UnrealBloomPass)!
+  const bloom = vc.composer.passes.find(pass => pass instanceof ViewportBloomPass)!
   return [
     vc.composer.renderTarget1,
     vc.composer.renderTarget2,
     vc.scenePass.target,
-    bloom.renderTargetBright,
-    ...bloom.renderTargetsHorizontal,
-    ...bloom.renderTargetsVertical,
+    ...bloom.mipTargets,
   ]
 }
 
@@ -64,12 +62,26 @@ describe('ViewportComposer', () => {
     const passes = vc.composer.passes
     expect(passes).toHaveLength(3)
     expect(passes[0]).toBeInstanceOf(MultisampleRenderPass)
-    expect(passes[1]).toBeInstanceOf(UnrealBloomPass)
+    expect(passes[1]).toBeInstanceOf(ViewportBloomPass)
     expect(passes[2]).toBeInstanceOf(OutputPass)
-    expect((passes[1] as UnrealBloomPass).threshold).toBe(BLOOM_THRESHOLD)
+    const bloom = passes[1] as ViewportBloomPass
+    expect(bloom.threshold).toBe(BLOOM_THRESHOLD)
     expect(BLOOM_THRESHOLD).toBe(1.25)
-    expect((passes[1] as UnrealBloomPass).strength).toBe(BLOOM_STRENGTH)
+    expect(bloom.strength).toBe(BLOOM_STRENGTH)
     expect(BLOOM_STRENGTH).toBe(0.35)
+    expect(bloom.radius).toBe(BLOOM_RADIUS)
+    expect(bloom.needsSwap).toBe(false)
+    expect(bloom.outputTexture).toBe(bloom.mipTargets[0]!.texture)
+    expect(bloom.mipTargets.map(({ width, height }) => [width, height])).toEqual([
+      [320, 180], [160, 90], [80, 45], [40, 22],
+    ])
+    for (const mip of bloom.mipTargets) {
+      expect(mip.depthBuffer).toBe(false)
+      expect(mip.texture).toMatchObject({
+        type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+        wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping,
+      })
+    }
 
     expect(vc.scenePass.target.samples).toBe(MSAA_SAMPLES)
     expect(MSAA_SAMPLES).toBe(4)
@@ -100,13 +112,13 @@ describe('ViewportComposer', () => {
       setRenderTarget: (next: THREE.WebGLRenderTarget | null) => { bound = next },
     })
     const vc = new ViewportComposer(renderer, new THREE.Scene(), 320, 180)
-    const bloom = vc.composer.passes[1] as UnrealBloomPass
+    const bloom = vc.composer.passes[1] as ViewportBloomPass
     function expectFormat(target: THREE.WebGLRenderTarget, packed: boolean): void {
       expect(target.texture.format).toBe(packed ? THREE.RGBFormat : THREE.RGBAFormat)
       expect(target.texture.type).toBe(packed ? THREE.UnsignedInt101111Type : THREE.HalfFloatType)
     }
     expectFormat(vc.scenePass.target, packedScene)
-    for (const target of [bloom.renderTargetBright, ...bloom.renderTargetsVertical, ...bloom.renderTargetsHorizontal]) {
+    for (const target of bloom.mipTargets) {
       expectFormat(target, packedBloom)
     }
     expect(vc.scenePass.target.samples).toBe(MSAA_SAMPLES)
@@ -122,28 +134,43 @@ describe('ViewportComposer', () => {
     const vc = new ViewportComposer(renderer, new THREE.Scene(), 1600, 1200)
     expect([vc.composer.renderTarget1.width, vc.composer.renderTarget1.height]).toEqual([1600, 1200])
     expect([vc.scenePass.target.width, vc.scenePass.target.height]).toEqual([1600, 1200])
-    expect((vc.composer.passes[1] as UnrealBloomPass).renderTargetBright.width).toBe(400)
+    expect((vc.composer.passes[1] as ViewportBloomPass).mipTargets[0]!.width).toBe(800)
   })
 
   it('setSize 同步所有渲染目标（含 MSAA 目标与 Bloom 各级 mip）', () => {
     const { renderer } = stubRenderer()
     const vc = new ViewportComposer(renderer, new THREE.Scene(), 640, 360)
-    vc.setSize(1000, 500)
-    expect([vc.composer.renderTarget1.width, vc.composer.renderTarget2.height]).toEqual([1000, 500])
-    expect([vc.scenePass.target.width, vc.scenePass.target.height]).toEqual([1000, 500])
-    const bloom = vc.composer.passes[1] as UnrealBloomPass
-    expect(bloom.renderTargetBright.width).toBe(250)
-    expect(bloom.renderTargetsVertical[1].width).toBe(125)
+    const bloom = vc.composer.passes[1] as ViewportBloomPass
+    const output = bloom.outputTexture
+    vc.setSize(1001, 501)
+    expect([vc.composer.renderTarget1.width, vc.composer.renderTarget2.height]).toEqual([1001, 501])
+    expect([vc.scenePass.target.width, vc.scenePass.target.height]).toEqual([1001, 501])
+    expect(bloom.mipTargets.map(({ width, height }) => [width, height])).toEqual([
+      [500, 250], [250, 125], [125, 62], [62, 31],
+    ])
+    vc.setSize(1, 1)
+    expect(bloom.mipTargets.map(({ width, height }) => [width, height])).toEqual(Array.from({ length: 4 }, () => [1, 1]))
+    expect(bloom.outputTexture).toBe(output)
+    vc.dispose()
   })
 
   it.each(['high', 'balanced'] as const)('%s 档场景颜色直接进入输出，先清理异常 HDR 再色调映射', quality => {
     const { renderer } = stubRenderer()
     let target: THREE.WebGLRenderTarget | null = null
     const draws: (THREE.WebGLRenderTarget | null)[] = []
+    const bloomDraws: { mesh: THREE.Mesh; material: THREE.ShaderMaterial; input: THREE.Texture; autoClear: boolean }[] = []
+    const resources = new Set<THREE.Material | THREE.BufferGeometry>()
+    const disposed = new Set<THREE.Material | THREE.BufferGeometry>()
     Object.assign(renderer, {
       getRenderTarget: () => target,
       setRenderTarget: (next: THREE.WebGLRenderTarget | null) => { target = next },
-      render: () => { draws.push(target) },
+      render: (object: THREE.Object3D) => {
+        draws.push(target)
+        if (object instanceof THREE.Mesh && object.material instanceof THREE.ShaderMaterial && object.material.uniforms.tInput) {
+          const material = object.material
+          bloomDraws.push({ mesh: object, material, input: material.uniforms.tInput!.value, autoClear: renderer.autoClear })
+        }
+      },
       clear: vi.fn(), autoClear: true, outputColorSpace: THREE.SRGBColorSpace, toneMapping: THREE.AgXToneMapping,
     })
     const vc = new ViewportComposer(renderer, new THREE.Scene(), 320, 180, quality)
@@ -166,14 +193,28 @@ describe('ViewportComposer', () => {
       expect(draws).toHaveLength(2)
       expect(output).not.toContain('texture2D(tBloom')
     } else {
-      const bloom = vc.composer.passes[1] as UnrealBloomPass
-      expect(draws).toHaveLength(14) // 场景、高通、十次可分离模糊、mip 合成、输出
-      expect(draws.slice(1, -1).every(draw => draw && !draw.depthBuffer)).toBe(true)
-      expect(bloom.materialHighPassFilter.fragmentShader).toContain('texel.rgb = sanitizeHdr(texel.rgb)')
-      expect(vc.outputPass.uniforms.tBloom.value).toBe(bloom.renderTargetsHorizontal[0].texture)
-      expect(output).toContain('gl_FragColor.rgb += texture2D(tBloom')
+      const bloom = vc.composer.passes[1] as ViewportBloomPass
+      const [mip0, mip1, mip2, mip3] = bloom.mipTargets as [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget, THREE.WebGLRenderTarget, THREE.WebGLRenderTarget]
+      expect(draws.slice(1, -1)).toEqual([mip0, mip1, mip2, mip3, mip2, mip1, mip0])
+      expect(bloomDraws.map(({ input }) => input)).toEqual([
+        vc.scenePass.target.texture, mip0.texture, mip1.texture, mip2.texture, mip3.texture, mip2.texture, mip1.texture,
+      ])
+      expect(bloomDraws[0]!.material.fragmentShader).toContain(SANITIZE_HDR_GLSL)
+      for (const { autoClear, material } of bloomDraws.slice(4)) {
+        expect(autoClear).toBe(false)
+        expect(material).toMatchObject({ blending: THREE.AdditiveBlending, depthTest: false, depthWrite: false })
+      }
+      expect(vc.outputPass.uniforms.tBloom.value).toBe(bloom.outputTexture)
+      bloom.strength = 0.2
+      expect(vc.outputPass.uniforms.uStrength.value).toBe(0.2)
+      expect(output).toContain('gl_FragColor.rgb += uStrength * texture2D(tBloom')
+
+      for (const { material } of bloomDraws) resources.add(material)
+      resources.add(bloomDraws[0]!.mesh.geometry)
+      for (const resource of resources) resource.addEventListener('dispose', () => disposed.add(resource))
     }
     vc.dispose()
+    expect(disposed).toEqual(resources)
   })
 
   it('dispose 释放全部渲染目标', () => {
@@ -267,7 +308,7 @@ describe('PostProcessingPipeline', () => {
     expect(balancedDisposed).toHaveBeenCalledOnce()
     pipeline.renderViewport(0, camera, viewport)
     expect(used[3].scenePass.target.samples).toBe(4)
-    expect(used[3].composer.passes[1]).toBeInstanceOf(UnrealBloomPass)
+    expect(used[3].composer.passes[1]).toBeInstanceOf(ViewportBloomPass)
     pipeline.dispose()
   })
 })

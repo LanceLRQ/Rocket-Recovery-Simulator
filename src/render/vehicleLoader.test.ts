@@ -5,6 +5,8 @@ import { missionConfig } from '@/vehicle/missions'
 import { createRenderer } from './index'
 import { PlumeSystem } from './plume'
 import { RocketModel } from './rocket'
+import { ShadowRig } from './shadowRig'
+import { SUN_DIRECTION } from './sky'
 import { Zhuque3Model } from './zhuque3'
 import { getCachedVehicleFactory, loadVehicleFactory } from './vehicleLoader'
 import { WorldScenery } from './world'
@@ -22,7 +24,8 @@ vi.mock('./scene', async importOriginal => {
       context.scene = scene
       return {
         scene, sun,
-        renderer: { domElement: document.createElement('canvas'), compileAsync: context.compileAsync },
+        shadowRig: new ShadowRig(sun, SUN_DIRECTION),
+        renderer: { domElement: document.createElement('canvas'), shadowMap: {}, compileAsync: context.compileAsync },
         resize: vi.fn(), dispose: vi.fn(), steelEnvironment: vi.fn(),
       }
     },

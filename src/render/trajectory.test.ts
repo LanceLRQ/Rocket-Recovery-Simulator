@@ -10,6 +10,8 @@ import { missionConfig } from '@/vehicle/missions'
 import { FloatingOrigin } from './floatingOrigin'
 import { createRenderer } from './index'
 import * as sceneModule from './scene'
+import { ShadowRig } from './shadowRig'
+import { SUN_DIRECTION } from './sky'
 import { loadVehicleFactory } from './vehicleLoader'
 import { groundEnuZ } from './world'
 import {
@@ -379,7 +381,8 @@ it('长征十号乙切换到 TOWER 后仍由轨道开关控制历史线、预测
   scene.add(sun, sun.target)
   const sceneContext = vi.spyOn(sceneModule, 'createSceneContext').mockReturnValue({
     scene, sun,
-    renderer: { domElement: document.createElement('canvas'), getContext: () => ({ isContextLost: () => true }) },
+    shadowRig: new ShadowRig(sun, SUN_DIRECTION),
+    renderer: { domElement: document.createElement('canvas'), shadowMap: {}, getContext: () => ({ isContextLost: () => true }) },
     resize() {}, dispose() {},
   } as unknown as ReturnType<typeof sceneModule.createSceneContext>)
   onTestFinished(() => sceneContext.mockRestore())

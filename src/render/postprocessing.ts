@@ -14,7 +14,6 @@
 import * as THREE from 'three'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js'
 import type { Viewport } from './cameras'
@@ -24,8 +23,7 @@ import type { RenderQuality } from './scene'
 export const BLOOM_THRESHOLD = 1.25
 export const BLOOM_STRENGTH = 0.35
 /**
- * 0.5 时最粗几级 mip 的权重太大：海面耀斑这类大面积 HDR 区域会在半个画面上铺一层
- * 白纱（上升段追踪实机截图）。0.3 让辉光收在光源周围，尾焰、灯头的光晕仍在。
+ * 上采样的 tent 核半径为 0.3，配合粗级 mip 的衰减将光晕收在尾焰、太阳和灯头周围。
  */
 export const BLOOM_RADIUS = 0.3
 export const MSAA_SAMPLES = 4
@@ -84,64 +82,178 @@ export class MultisampleRenderPass extends Pass {
   }
 }
 
-/** 保留 UnrealBloom 的高通、五级高斯核和权重，把最后的加色合并到 OutputPass。 */
-class ViewportBloomPass extends UnrealBloomPass {
+const BLOOM_MIP_COUNT = 4
+const BLOOM_UPSAMPLE_WEIGHTS = [0.8, 0.65, 0.5] as const
+
+const BLOOM_VERTEX_SHADER = /* glsl */ `
+varying vec2 vUv;
+
+void main() {
+  vUv = uv;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`
+
+const BLOOM_PREFILTER_SHADER = /* glsl */ `
+uniform sampler2D tInput;
+uniform vec2 uTexelSize;
+uniform float uThreshold;
+varying vec2 vUv;
+${SANITIZE_HDR_GLSL}
+
+const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+
+vec4 karisTap(vec2 uv) {
+  vec3 rgb = sanitizeHdr(texture2D(tInput, uv).rgb);
+  float weight = 1.0 / (1.0 + dot(rgb, luma));
+  return vec4(rgb * weight, weight);
+}
+
+void main() {
+  vec2 offset = 0.5 * uTexelSize;
+  vec4 weighted = karisTap(vUv - offset) + karisTap(vUv + offset)
+    + karisTap(vUv + vec2(offset.x, -offset.y)) + karisTap(vUv + vec2(-offset.x, offset.y));
+  vec3 color = weighted.rgb / weighted.a;
+  float brightness = dot(color, luma);
+  float knee = max(0.5 * uThreshold, 1e-4);
+  float soft = clamp(brightness - uThreshold + knee, 0.0, 2.0 * knee);
+  float contribution = max(brightness - uThreshold, soft * soft / (4.0 * knee));
+  gl_FragColor = vec4(color * (contribution / max(brightness, 1e-4)), 1.0);
+}
+`
+
+const BLOOM_DOWNSAMPLE_SHADER = /* glsl */ `
+uniform sampler2D tInput;
+uniform vec2 uTexelSize;
+varying vec2 vUv;
+
+void main() {
+  vec2 offset = uTexelSize;
+  vec3 color = 4.0 * texture2D(tInput, vUv).rgb
+    + texture2D(tInput, vUv - offset).rgb + texture2D(tInput, vUv + offset).rgb
+    + texture2D(tInput, vUv + vec2(offset.x, -offset.y)).rgb
+    + texture2D(tInput, vUv + vec2(-offset.x, offset.y)).rgb;
+  gl_FragColor = vec4(color * 0.125, 1.0);
+}
+`
+
+const BLOOM_UPSAMPLE_SHADER = /* glsl */ `
+uniform sampler2D tInput;
+uniform vec2 uTexelSize;
+uniform float uRadius;
+uniform float uWeight;
+varying vec2 vUv;
+
+void main() {
+  vec2 offset = uTexelSize * mix(0.5, 1.5, uRadius);
+  vec2 x = vec2(offset.x, 0.0);
+  vec2 y = vec2(0.0, offset.y);
+  vec3 color = 4.0 * texture2D(tInput, vUv).rgb;
+  color += 2.0 * (texture2D(tInput, vUv - x).rgb + texture2D(tInput, vUv + x).rgb
+    + texture2D(tInput, vUv - y).rgb + texture2D(tInput, vUv + y).rgb);
+  color += texture2D(tInput, vUv - offset).rgb + texture2D(tInput, vUv + offset).rgb
+    + texture2D(tInput, vUv + x - y).rgb + texture2D(tInput, vUv - x + y).rgb;
+  gl_FragColor = vec4(color * (uWeight / 16.0), 1.0);
+}
+`
+
+/** 四级 HDR 目标依次降采样，再加色上采样回半分辨率，交由 OutputPass 合成。 */
+export class ViewportBloomPass extends Pass {
+  readonly mipTargets: THREE.WebGLRenderTarget[]
+  readonly outputTexture: THREE.Texture
+  threshold = BLOOM_THRESHOLD
+  strength = BLOOM_STRENGTH
+  radius = BLOOM_RADIUS
+
   private readonly quad = new FullScreenQuad()
-  private readonly horizontal = new THREE.Vector2(1, 0)
-  private readonly vertical = new THREE.Vector2(0, 1)
+  private readonly input = { value: null as THREE.Texture | null }
+  private readonly texelSize = { value: new THREE.Vector2() }
+  private readonly prefilter: THREE.ShaderMaterial
+  private readonly downsample: THREE.ShaderMaterial
+  private readonly upsample: THREE.ShaderMaterial
 
   constructor(width: number, height: number) {
-    super(new THREE.Vector2(width / 2, height / 2), BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD)
-    for (const target of [this.renderTargetBright, ...this.renderTargetsHorizontal, ...this.renderTargetsVertical]) {
-      target.depthBuffer = false
-    }
-    this.materialHighPassFilter.fragmentShader = this.materialHighPassFilter.fragmentShader
-      .replace('void main()', SANITIZE_HDR_GLSL + '\nvoid main()')
-      .replace('float v = luminance', 'texel.rgb = sanitizeHdr(texel.rgb);\nfloat v = luminance')
+    super()
+    this.needsSwap = false
+    this.mipTargets = Array.from({ length: BLOOM_MIP_COUNT }, (_, level) => {
+      const target = new THREE.WebGLRenderTarget(1, 1, {
+        type: THREE.HalfFloatType,
+        depthBuffer: false,
+        minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+        wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping,
+      })
+      target.texture.name = `ViewportBloomPass.mip${level}`
+      return target
+    })
+    this.outputTexture = this.mipTargets[0]!.texture
+    this.setSize(width, height)
+
+    const shared = { tInput: this.input, uTexelSize: this.texelSize }
+    const material = { vertexShader: BLOOM_VERTEX_SHADER, depthTest: false, depthWrite: false, toneMapped: false }
+    this.prefilter = new THREE.ShaderMaterial({
+      ...material,
+      fragmentShader: BLOOM_PREFILTER_SHADER,
+      uniforms: { ...shared, uThreshold: { value: this.threshold } },
+    })
+    this.downsample = new THREE.ShaderMaterial({
+      ...material,
+      fragmentShader: BLOOM_DOWNSAMPLE_SHADER,
+      uniforms: shared,
+    })
+    this.upsample = new THREE.ShaderMaterial({
+      ...material,
+      fragmentShader: BLOOM_UPSAMPLE_SHADER,
+      uniforms: { ...shared, uRadius: { value: this.radius }, uWeight: { value: 1 } },
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+    })
   }
 
   override setSize(width: number, height: number): void {
-    const w = Math.max(1, Math.round(width / 2))
-    const h = Math.max(1, Math.round(height / 2))
-    this.resolution.set(w, h)
-    super.setSize(w, h)
-    // 目标边长减半，仍按原视口的采样间距模糊，以维持灯头与尾焰的光晕半径。
-    for (const blur of this.separableBlurMaterials) blur.uniforms.invSize.value.multiplyScalar(0.5)
+    this.mipTargets.forEach((target, level) => {
+      const scale = 2 ** (level + 1)
+      target.setSize(Math.max(1, Math.floor(width / scale)), Math.max(1, Math.floor(height / scale)))
+    })
   }
 
   override render(renderer: THREE.WebGLRenderer, _write: THREE.WebGLRenderTarget, scene: THREE.WebGLRenderTarget): void {
-    const highPass = this.materialHighPassFilter
-    highPass.uniforms.tDiffuse.value = scene.texture
-    highPass.uniforms.luminosityThreshold.value = this.threshold
-    this.quad.material = highPass
-    renderer.setRenderTarget(this.renderTargetBright)
-    this.quad.render(renderer)
+    const autoClear = renderer.autoClear
+    renderer.autoClear = false
+    try {
+      const mips = this.mipTargets
+      this.prefilter.uniforms.uThreshold!.value = this.threshold
+      this.quad.material = this.prefilter
+      this.renderMip(renderer, scene, mips[0]!)
 
-    let input = this.renderTargetBright
-    for (let i = 0; i < this.nMips; i++) {
-      const blur = this.separableBlurMaterials[i]!
-      this.quad.material = blur
-      blur.uniforms.colorTexture.value = input.texture
-      blur.uniforms.direction.value = this.horizontal
-      renderer.setRenderTarget(this.renderTargetsHorizontal[i]!)
-      this.quad.render(renderer)
-      blur.uniforms.colorTexture.value = this.renderTargetsHorizontal[i]!.texture
-      blur.uniforms.direction.value = this.vertical
-      input = this.renderTargetsVertical[i]!
-      renderer.setRenderTarget(input)
-      this.quad.render(renderer)
+      this.quad.material = this.downsample
+      for (let level = 1; level < mips.length; level++) {
+        this.renderMip(renderer, mips[level - 1]!, mips[level]!)
+      }
+
+      // 向仍有降采样内容的目标加色。最粗级的贡献逐级衰减，控制光晕宽度。
+      this.quad.material = this.upsample
+      this.upsample.uniforms.uRadius!.value = this.radius
+      for (let level = mips.length - 2; level >= 0; level--) {
+        this.upsample.uniforms.uWeight!.value = BLOOM_UPSAMPLE_WEIGHTS[level]!
+        this.renderMip(renderer, mips[level + 1]!, mips[level]!)
+      }
+    } finally {
+      renderer.autoClear = autoClear
     }
+  }
 
-    this.quad.material = this.compositeMaterial
-    this.compositeMaterial.uniforms.bloomStrength.value = this.strength
-    this.compositeMaterial.uniforms.bloomRadius.value = this.radius
-    renderer.setRenderTarget(this.renderTargetsHorizontal[0]!)
+  private renderMip(renderer: THREE.WebGLRenderer, source: THREE.WebGLRenderTarget, target: THREE.WebGLRenderTarget): void {
+    this.input.value = source.texture
+    this.texelSize.value.set(1 / source.width, 1 / source.height)
+    renderer.setRenderTarget(target)
     this.quad.render(renderer)
   }
 
   override dispose(): void {
-    super.dispose()
-    this.materialHighPassFilter.dispose()
+    for (const target of this.mipTargets) target.dispose()
+    this.prefilter.dispose()
+    this.downsample.dispose()
+    this.upsample.dispose()
     this.quad.dispose()
   }
 }
@@ -199,13 +311,14 @@ export class ViewportComposer {
         const sceneTarget = this.scenePass.target
         const counts: Int32Array = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.R11F_G11F_B10F, gl.SAMPLES)
         if (sceneTarget.samples === 0 || counts.includes(sceneTarget.samples)) tryPackedHdr(renderer, gl, [sceneTarget])
-        tryPackedHdr(renderer, gl, [bloom.renderTargetBright, ...bloom.renderTargetsHorizontal, ...bloom.renderTargetsVertical])
+        tryPackedHdr(renderer, gl, bloom.mipTargets)
       }
-      this.outputPass.uniforms.tBloom = { value: bloom.renderTargetsHorizontal[0]!.texture }
-      sampleHdr += '\ngl_FragColor.rgb += texture2D(tBloom, vUv).rgb;'
+      this.outputPass.uniforms.tBloom = { value: bloom.outputTexture }
+      this.outputPass.uniforms.uStrength = { get value() { return bloom.strength } }
+      sampleHdr += '\ngl_FragColor.rgb += uStrength * texture2D(tBloom, vUv).rgb;'
     }
     this.outputPass.material.fragmentShader = this.outputPass.material.fragmentShader
-      .replace('void main()', `${SANITIZE_HDR_GLSL}\n${quality === 'high' ? 'uniform sampler2D tBloom;' : ''}\nvoid main()`)
+      .replace('void main()', `${SANITIZE_HDR_GLSL}\n${quality === 'high' ? 'uniform sampler2D tBloom;\nuniform float uStrength;' : ''}\nvoid main()`)
       .replace('// tone mapping', sampleHdr)
     this.composer.addPass(this.outputPass)
   }

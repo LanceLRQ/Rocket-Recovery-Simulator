@@ -147,7 +147,19 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   const setupFor = (config: SimConfig): RenderSetup => options.setup ?? renderSetupFor(config)
   let setup = setupFor(config)
   if (!getCachedVehicleFactory(setup.vehicle)) throw new Error(`Vehicle module is not loaded: ${setup.vehicle}`)
-  const sceneContext = createSceneContext(container, options)
+  let shadowSceneDirty = true
+  const sceneContext = createSceneContext(container, {
+    ...options,
+    onContextLostChange(lost) {
+      if (!lost) invalidateShadows()
+      options.onContextLostChange?.(lost)
+    },
+  })
+  sceneContext.renderer.shadowMap.autoUpdate = false
+  function invalidateShadows(): void {
+    shadowSceneDirty = true
+    sceneContext.shadowRig.invalidate()
+  }
   const steelEnvironment = (vehicle: RenderVehicle) => vehicle === 'zhuque3' ? sceneContext.steelEnvironment() : undefined
   let rocket = createVehicleModel(setup.vehicle, steelEnvironment(setup.vehicle), config.variantId)
   let plume = new PlumeSystem(rocket)
@@ -163,7 +175,8 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   const particles = new ParticleSystem()
   particles.setGlowColor(...PARTICLE_GLOW_COLORS[rocket.plumeProfile.propellant])
   const postprocessing = new PostProcessingPipeline(sceneContext.renderer, sceneContext.scene)
-  if (options.initialQuality) postprocessing.setQuality(options.initialQuality)
+  let renderQuality = options.initialQuality ?? 'high'
+  if (options.initialQuality) postprocessing.setQuality(renderQuality)
   // 尾焰网格挂在箭体的发动机挂点下，必须在 PlumeSystem 构造之后再设阴影标志
   // ——applyShadowFlags 按"半透明不参与"把它们排除（见该函数注释）。
   applyShadowFlags(rocket.object)
@@ -241,6 +254,8 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
 
   let lastT: number | null = null
   let lastEffectsTimeS: number | null = null
+  let lastShadowPose: (number | boolean | VehicleState['phase'] | undefined)[] = []
+  let lastCatchMechanism: CatchMechanismState | undefined
   // 兼容未传墙钟增量的旧演示调用。主应用与内置演示直接消费各自的 RAF 增量。
   let previousLegacyMs: number | undefined
   function legacyWallDt(): number {
@@ -334,6 +349,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
       for (const castShadow of [true, false]) {
         sun.castShadow = castShadow
         renderer.compile(scene, active.camera)
+        renderer.shadowMap.needsUpdate = castShadow
         postprocessing.renderViewport(0, active.camera, active.viewport)
       }
     } finally {
@@ -357,23 +373,25 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     }
   }
 
-  function draw(): void {
-    if (sceneContext.renderer.getContext().isContextLost()) return
+  function draw(sceneMoving = false): void {
+    const { renderer, sun, shadowRig } = sceneContext
+    if (renderer.getContext().isContextLost()) return
     const active = cameraRig.getActiveCameras()
+    const split = active.length > 1
+    const rebase = setup.vehicle === 'STARSHIP' || world.gobiLanding
     // 箭体几何中心：阴影窗口的焦点。返回的是 RocketModel 内部复用的暂存向量，只读。
     const focus = rocket.getBodyPosition()
     active.forEach(({ camera, viewport }, index) => {
       updateAtmosphere(camera)
-      // 阴影窗口同理按当前相机的观察距离各摆一次：three 每次 render 都会重画
-      // 阴影贴图（shadowMap.autoUpdate），分屏两个视口各自得到匹配自己距离的窗口，
-      // 不多花一次阴影绘制。
-      if (sceneContext.sun.castShadow) {
-        sceneContext.shadowRig.update(focus, cameraWorldPosition.distanceTo(focus))
-      }
-      floatingOrigin.render(camera, setup.vehicle === 'STARSHIP' || world.gobiLanding, () => {
+      const rigChanged = sun.castShadow && shadowRig.update(focus, cameraWorldPosition.distanceTo(focus), !split && !sceneMoving)
+      renderer.shadowMap.needsUpdate = sun.castShadow && (split || rigChanged || shadowSceneDirty)
+      floatingOrigin.render(camera, rebase, () => {
+        // 浮动原点只平移坐标系。复用贴图时，用当前视口的相对坐标更新采样矩阵。
+        if (rebase && sun.castShadow && !renderer.shadowMap.needsUpdate) sun.shadow.updateMatrices(sun)
         postprocessing.renderViewport(index, camera, viewport)
       })
     })
+    if (sun.castShadow) shadowSceneDirty = false
     postprocessing.releaseSlotsFrom(active.length)
   }
 
@@ -405,7 +423,10 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     }
     const localGroundY = world.gobiLanding
       ? world.surfaceHeightAt(derived.enuPosition.x, -derived.enuPosition.y) : undefined
-    setSunShadowForAltitude(sceneContext.sun, localGroundY === undefined ? derived.altitude : derived.enuPosition.z - localGroundY)
+    const { sun } = sceneContext
+    const wasCastingShadow = sun.castShadow
+    setSunShadowForAltitude(sun, localGroundY === undefined ? derived.altitude : derived.enuPosition.z - localGroundY)
+    if (!wasCastingShadow && sun.castShadow) invalidateShadows()
     const dt = lastT === null ? 0 : Math.max(0, state.t - lastT)
     lastT = state.t
     // 建压时箭体和仿真时钟静止，尾焰与水汽仍随倒计时推进。归零后两套时间自然接续。
@@ -499,7 +520,27 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
       : world.surfaceHeightAt(x, z)
     audioListener.groundClearanceM = Math.max(0, y - groundY)
 
-    draw()
+    if (!sun.castShadow) {
+      draw()
+      return
+    }
+    const base = particleContext.rocketBase
+    const orientation = cameraTarget.quaternion
+    const contact = derived.groundContact
+    // 倒计时只切换状态。静止期间推进的尾焰和粒子不参与阴影贴图。
+    const shadowPose = [
+      base.x, base.y, base.z, orientation.x, orientation.y, orientation.z, orientation.w,
+      state.phase, countdownRemainingS !== undefined, contact?.surfaceY, contact?.compression, contact?.upright,
+      actuator.gimbalPitch, actuator.gimbalYaw, actuator.legDeployRatio, actuator.gridfinDeployRatio, actuator.hookDeployRatio,
+      ...actuator.gridfinActual, actuator.flapActual?.[0], actuator.flapActual?.[1], actuator.flapActual?.[2], actuator.flapActual?.[3],
+      netCatchMechanism?.cinchRatio, netCatchMechanism?.netCenterOffset.x, netCatchMechanism?.netCenterOffset.y,
+      netCatchMechanism?.netHeight, netCatchMechanism?.carriageDrop,
+      netCatchMechanism?.hookEngaged ? netCatchMechanism.settleElapsed : 0,
+    ]
+    const sceneMoving = dt > 0 || shadowPose.some((value, index) => value !== lastShadowPose[index])
+    lastShadowPose = shadowPose
+    shadowSceneDirty ||= sceneMoving
+    draw(sceneMoving)
   }
 
   function setCameraMode(mode: CameraMode): void {
@@ -520,6 +561,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   }
 
   function resetTrajectory(): void {
+    invalidateShadows()
     trail.reset()
     rocket.reset()
     plume.reset()
@@ -534,6 +576,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   }
 
   function rewindTo(timeS: number): void {
+    invalidateShadows()
     trail.truncateAfter(timeS)
     plume.reset()
     particles.reset()
@@ -574,6 +617,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   }
 
   function commitScene(nextConfig: SimConfig, nextSetup: RenderSetup, next: PendingScene): void {
+    invalidateShadows()
     const old: PendingScene = {}
     const root = floatingOrigin.root
     if (next.rocket && next.plume) {
@@ -699,6 +743,12 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   }
 
   function setCatchMechanism(state: CatchMechanismState): void {
+    if (state.armOpenAngle !== lastCatchMechanism?.armOpenAngle
+      || state.carriageHeight !== lastCatchMechanism?.carriageHeight
+      || state.quickDisconnectAngle !== lastCatchMechanism?.quickDisconnectAngle) {
+      lastCatchMechanism = { ...state }
+      shadowSceneDirty = true
+    }
     world.setCatchMechanism(state)
   }
 
@@ -706,6 +756,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   const NIGHT_PARTICLE_AMBIENT = 0.12
 
   function setNightMode(night: boolean): void {
+    if (nightMode !== night) invalidateShadows()
     nightMode = night
     sceneContext.setNightMode(night)
     sky.setNightMode(night)
@@ -747,6 +798,8 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
       rocket.setSootEnabled?.(enabled)
     },
     setQuality(quality) {
+      if (renderQuality !== quality) invalidateShadows()
+      renderQuality = quality
       sceneContext.setQuality(quality)
       postprocessing.setQuality(quality)
     },

@@ -27,6 +27,8 @@ export const SHADOW_MAP_SIZE = 2_048
 const HALF_EXTENT_DISTANCE_RATIO = 0.6
 const HALF_EXTENT_MIN_M = 40
 const HALF_EXTENT_MAX_M = 400
+const HALF_EXTENT_DEADBAND = 0.1
+const SHADOW_CHANGE_EPSILON_M = 1e-5
 
 /**
  * 法线偏移量，以"阴影纹素边长"为单位。
@@ -35,8 +37,8 @@ const HALF_EXTENT_MAX_M = 400
  * 一个纹素对应的深度起伏约为 纹素 × cot(29°) ≈ 1.8 纹素，PCF 采样盘还会再往外
  * 取一两个纹素。法线偏移要盖住这段才不出条纹，取 1.5 纹素；再大会让着陆腿与
  * 地面接触处出现"漏光"（peter-panning）。纹素边长随窗口在 0.04~0.39 m 间变化，
- * 所以偏移量必须每帧按纹素换算，不能写死一个米数——写死 0.1 m 时拉远会满屏条纹，
- * 写死 0.5 m 时贴近看着陆腿的影子会脱离脚底。
+ * 偏移量随纹素尺寸换算。固定为 0.1 m 时拉远会满屏条纹，固定为 0.5 m 时贴近看着陆腿的
+ * 影子会脱离脚底。
  */
 const NORMAL_BIAS_TEXELS = 1.5
 /**
@@ -150,6 +152,7 @@ export function applyShadowFlags(root: THREE.Object3D): void {
 export class ShadowRig {
   private readonly direction: THREE.Vector3
   private readonly snapped = new THREE.Vector3()
+  private dirty = true
 
   constructor(
     private readonly light: THREE.DirectionalLight,
@@ -169,23 +172,40 @@ export class ShadowRig {
    * @param focus 焦点世界坐标（箭体几何中心）。只读，不保留引用——
    *   `RocketModel.getBodyPosition()` 返回的是复用的暂存向量。
    * @param cameraDistanceM 当前渲染相机到焦点的距离 (m)
+   * @param quantizeExtent 稳定镜头启用窗口迟滞，吸收小幅缩放
+   * @returns 阴影贴图是否需要按新的焦点或窗口重绘
    */
-  update(focus: THREE.Vector3, cameraDistanceM: number): void {
-    const half = shadowHalfExtent(cameraDistanceM)
-    const texel = shadowTexelSize(half, this.light.shadow.mapSize.x)
-    const camera = this.light.shadow.camera
+  update(focus: THREE.Vector3, cameraDistanceM: number, quantizeExtent = false): boolean {
+    const { shadow, target } = this.light
+    const camera = shadow.camera
+    let half = shadowHalfExtent(cameraDistanceM)
+    if (quantizeExtent && half > HALF_EXTENT_MIN_M && half < HALF_EXTENT_MAX_M
+      && Math.abs(camera.right - half) <= camera.right * HALF_EXTENT_DEADBAND) {
+      half = camera.right
+    }
+    const extentChanged = Math.abs(camera.right - half) > SHADOW_CHANGE_EPSILON_M
+    const texel = shadowTexelSize(extentChanged ? half : camera.right, shadow.mapSize.x)
 
     snapToShadowTexels(focus, this.direction, camera.up, texel, this.snapped)
-    this.light.target.position.copy(this.snapped)
+    if (!this.dirty && !extentChanged && this.snapped.distanceToSquared(target.position) <= SHADOW_CHANGE_EPSILON_M ** 2) {
+      return false
+    }
+    this.dirty = false
+    target.position.copy(this.snapped)
     this.light.position.copy(this.snapped).addScaledVector(this.direction, SHADOW_LIGHT_DISTANCE_M)
 
-    if (camera.right !== half) {
+    if (extentChanged) {
       camera.left = -half
       camera.right = half
       camera.top = half
       camera.bottom = -half
       camera.updateProjectionMatrix()
     }
-    this.light.shadow.normalBias = texel * NORMAL_BIAS_TEXELS
+    shadow.normalBias = texel * NORMAL_BIAS_TEXELS
+    return true
+  }
+
+  invalidate(): void {
+    this.dirty = true
   }
 }

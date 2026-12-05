@@ -16,7 +16,7 @@ import {
 } from './world'
 import { WORLD_OFFSET_UNIFORM } from './floatingOrigin'
 import { preciseGeodeticOffsetEnu } from './adapters'
-import { CloudLayer, CLOUD_UNIFORMS } from './clouds'
+import { CLOUD_SHADOW_GLSL, CLOUD_UNIFORMS, CloudLayer } from './clouds'
 import { NOZZLE_GROUND_GAP } from './rocket'
 import { coastSignedDistance, waterPolygonsInScene } from './coastline'
 import { EARTH, RECOVERY_GEOMETRY, SITES } from '@/core/constants'
@@ -419,7 +419,7 @@ describe('WorldScenery 场景几何', () => {
       expect(mesh.material.depthFunc).toBe(name === 'land-patch' ? THREE.AlwaysDepth : THREE.LessEqualDepth)
       expect(mesh.receiveShadow).toBe(true)
       expect(mesh.renderOrder).toBeGreaterThan(earth.mesh.renderOrder)
-      expect(mesh.renderOrder).toBeLessThan(clouds.object.children[1]!.renderOrder)
+      expect(mesh.renderOrder).toBeLessThan(clouds.object.children[0]!.renderOrder)
       expect(shader.uniforms.uLandNoise).toBe(earth.shader.uniforms.uLandNoise)
       expect(shader.uniforms.uLandNoise?.value).toMatchObject({
         wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, generateMipmaps: true,
@@ -993,23 +993,34 @@ describe('地球地平线与云壳', () => {
     world.dispose()
   })
 
-  it('超过 25 km 只绘制主云壳，切回低空视口时恢复三层', () => {
+  it('每个视口只绘制一个云层三角形，按球面海拔切换细节和天气云', () => {
     const clouds = new CloudLayer()
     const camera = new THREE.Vector3()
-    for (const [altitude, layers] of [
-      [10_000, [true, true, true]],
-      [25_000, [true, true, true]],
-      [25_001, [false, true, false]],
-      [188_000, [false, true, false]],
-      [5_000, [true, true, true]],
+    expect(clouds.object.children).toHaveLength(1)
+    const mesh = clouds.object.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+    expect(mesh).toBeInstanceOf(THREE.Mesh)
+    expect(mesh).toMatchObject({ name: 'cloud-layer', frustumCulled: false, renderOrder: -10 })
+    expect(mesh.material).toMatchObject({ transparent: true, depthWrite: false, premultipliedAlpha: true })
+    expect(mesh.geometry.getAttribute('position').count).toBe(3)
+    const { uDetailOpacity, uCloudWeatherBlend } = mesh.material.uniforms
+    expect(uCloudWeatherBlend).toBe(CLOUD_UNIFORMS.uCloudWeatherBlend)
+    for (const [altitude, detail, weather] of [
+      [10_000, 1, 0],
+      [20_000, 0.5, 0.009972],
+      [25_000, 0, 0.038266],
+      [57_500, 0, 0.5],
+      [188_000, 0, 1],
+      [5_000, 1, 0],
     ] as const) {
       clouds.updateForCamera(camera.set(0, altitude, 0))
-      expect(clouds.object.children.map((child) => child.visible)).toEqual(layers)
+      expect(mesh.visible).toBe(true)
+      expect(uDetailOpacity!.value).toBeCloseTo(detail, 6)
+      expect(uCloudWeatherBlend!.value).toBeCloseTo(weather, 5)
     }
     clouds.dispose()
   })
 
-  it('云场种子可复现，云壳与地表共用偏移且保留高度可见性', () => {
+  it('云场种子可复现，云壳与地表共用云影参数', () => {
     const clouds = new CloudLayer()
     const offset = CLOUD_UNIFORMS.uCloudSeedOffset.value
     const bias = CLOUD_UNIFORMS.uCloudCoverageBias
@@ -1030,14 +1041,9 @@ describe('地球地平线与云壳', () => {
     const { shader } = compileSurface(world, 'land-patch')
     expect(shader.uniforms.uCloudSeedOffset).toBe(CLOUD_UNIFORMS.uCloudSeedOffset)
     expect(shader.uniforms.uCloudCoverageBias).toBe(bias)
-    const camera = new THREE.Vector3(0, 26_000, 0)
-    clouds.updateForCamera(camera)
-    expect(clouds.object.children.map(layer => layer.visible)).toEqual([false, true, false])
-    clouds.randomize(421)
-    expect(clouds.object.children.map(layer => layer.visible)).toEqual([false, true, false])
-    camera.y = 0
-    clouds.updateForCamera(camera)
-    expect(clouds.object.children.map(layer => layer.visible)).toEqual([true, true, true])
+    expect(shader.uniforms.uCloudWeatherBlend).toBe(CLOUD_UNIFORMS.uCloudWeatherBlend)
+    expect(shader.uniforms.uCloudShadowStrength).toBe(CLOUD_UNIFORMS.uCloudShadowStrength)
+    expect(shader.fragmentShader).toContain(CLOUD_SHADOW_GLSL)
     offset.copy(originalOffset)
     bias.value = originalBias
     world.dispose()
@@ -1052,9 +1058,9 @@ describe('地球地平线与云壳', () => {
     const camera = new THREE.Vector3(cameraRadius * Math.sin(0.32), earthCenterY + cameraRadius * Math.cos(0.32), 0)
     expect(camera.y).toBeLessThan(25_000)
     clouds.updateForCamera(camera, earthCenterY)
-    const main = clouds.object.children[1] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+    const mesh = clouds.object.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
     // 188 km 处地平线距海拔投影点约 1,514 km，外缘需再留一段渐隐距离。
-    expect(main.material.uniforms.uDiscRadius!.value).toBeGreaterThan(1_600_000)
+    expect(mesh.material.uniforms.uDiscRadius!.value).toBeGreaterThan(1_600_000)
     expect(clouds.object.children.filter((child) => child.visible)).toHaveLength(1)
     clouds.dispose()
   })
