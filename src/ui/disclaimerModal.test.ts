@@ -210,6 +210,7 @@ it('五个参考标签页切换对应外链，并在切换语言后保留选中�
   expect(tabs.map(tab => tab.textContent)).toEqual(['General & GNC', 'Falcon 9', 'Super Heavy & Starship', 'Zhuque-3', 'Long March 10B'])
   expect(tabs[4]!.getAttribute('aria-selected')).toBe('true')
   expect(dialog.querySelector('[role="tabpanel"]:not([hidden])')?.textContent).toContain('Linghangzhe')
+  expect(dialog.textContent).not.toMatch(/\p{Script=Han}/u)
   tabs[4]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
   expect(document.activeElement).toBe(tabs[0])
   expect(tabs[0]!.tabIndex).toBe(0)

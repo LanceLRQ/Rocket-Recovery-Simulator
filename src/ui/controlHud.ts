@@ -12,6 +12,7 @@ import { attachTooltip } from './tooltip'
 import './controlHud.css'
 
 export const REWIND_PAUSE_HINT: BilingualText = ['回退后将暂停，需重新实时演算', 'Pauses on rewind; future flight re-simulates']
+export const REWIND_PRESETS = [5, 15, 30, 60] as const
 
 interface ControlHudStatus {
   t: number
@@ -99,7 +100,7 @@ export function createControlHud(
 
   const rewind = el('section', 'ui-controlhud__section')
   const shortcuts = el('div', 'ui-controlhud__shortcuts')
-  const rewindButtons = [5, 15, 30, 60].map(seconds => {
+  const rewindButtons = REWIND_PRESETS.map(seconds => {
     const button = el('button', 'ui-button', `-${seconds}s`)
     button.type = 'button'
     button.dataset.rewindSeconds = String(seconds)

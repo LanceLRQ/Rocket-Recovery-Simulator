@@ -25,7 +25,7 @@ export function createInfoModal(className: string, titleCopy: BilingualText, con
   bindLocale(closeButton, ['关闭', 'Close'], 'aria-label')
   attachTooltip(closeButton, ['关闭', 'Close'], { shortcut: 'Esc' })
   const actions = el('div', 'ui-dialog-actions')
-  actions.append(closeButton, createLanguageToggle())
+  actions.append(closeButton, createLanguageToggle({ translateChineseOption: true }))
   header.append(title, actions)
 
   const body = el('div', 'ui-info-modal__body')

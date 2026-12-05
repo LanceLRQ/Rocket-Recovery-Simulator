@@ -191,8 +191,9 @@ export interface VehicleSpec {
   /**
    * 发动机排布，供界面示意图使用：由内到外各环的相对半径（0 = 中心，1 = 最外环）与台数。
    * 台次按环序编号，与 `firingNozzles` 和渲染层尾焰挂点使用同一套索引。
+   * angleOffset 为从图示正上方顺时针量取的偏角（rad），缺省为 0。
    */
-  engineLayout: readonly { radius: number; count: number; label?: BilingualText }[]
+  engineLayout: readonly { radius: number; count: number; angleOffset?: number; label?: BilingualText }[]
   gridFin: GridFinSpec
   /** 飞船四片襟翼的作动速率与单片面积，均为工程近似。 */
   flaps?: { rate: number; frontArea: number; aftArea: number }

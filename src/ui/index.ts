@@ -7,6 +7,7 @@
  * 广播层与工程抽屉的视觉基线见 design-demos/dir-ba-fusion.html。
  */
 
+import { MISSION_PHASES } from '@/app/missionModules'
 import type {
   ActuatorState,
   DerivedState,
@@ -29,7 +30,6 @@ import { createControlBar } from './controlBar'
 import { createControlHud } from './controlHud'
 import { createEventArc } from './eventArc'
 import { createFlightInstruments } from './flightInstruments'
-import { SHIP_ARC_PHASES } from './nominalTimeline'
 import { createReadouts } from './readouts'
 import { createDrawer } from './drawer'
 import type { AlarmCallbacks } from './alarmPanel'
@@ -149,21 +149,6 @@ const TASK_NAMES: Record<SimConfig['vehicle'], string> = {
   SUPER_HEAVY: 'SUPER HEAVY · TOWER CATCH',
   zhuque3: 'ZHUQUE-3 · BOOSTER RECOVERY',
   CZ10B: 'LONG MARCH 10B · NET CATCH',
-}
-
-const ASCENT_PHASES = ['PRELAUNCH', 'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'MECO'] as const
-const LEG_RECOVERY_PHASES = ['COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'LEG_DEPLOY', 'TOUCHDOWN'] as const
-const RTLS_SEQUENCE = [...ASCENT_PHASES, 'SEPARATION', 'FLIP', 'BOOSTBACK', ...LEG_RECOVERY_PHASES] as const
-const DOWNRANGE_SEQUENCE = [...ASCENT_PHASES, 'SEPARATION', 'FLIP', ...LEG_RECOVERY_PHASES] as const
-
-const SEQUENCE_PHASES: Record<MissionId, readonly Phase[]> = {
-  F9_RTLS: RTLS_SEQUENCE,
-  ZQ3_RTLS: RTLS_SEQUENCE,
-  F9_ASDS: DOWNRANGE_SEQUENCE,
-  ZQ3_DOWNRANGE: DOWNRANGE_SEQUENCE,
-  CZ10B_NET_CATCH: [...ASCENT_PHASES, 'SEPARATION', 'FLIP', 'COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH'],
-  SH_CATCH: [...ASCENT_PHASES, 'HOT_STAGING', 'FLIP', 'BOOSTBACK', 'COAST', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH'],
-  SHIP_CATCH: SHIP_ARC_PHASES,
 }
 
 /**
@@ -767,7 +752,7 @@ export function createUi(
       atStart,
     })
 
-    const sequence = SEQUENCE_PHASES[missionOf(snapshot.config)]
+    const sequence: readonly Phase[] = MISSION_PHASES[missionOf(snapshot.config)]
     const idx = sequence.indexOf(snapshot.state.phase)
     setText(phaseNumber, `${idx >= 0 ? idx + 1 : '—'}/${sequence.length}`)
 

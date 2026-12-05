@@ -93,14 +93,38 @@ it('中英文指南列出正反向机位循环与数字直达', async () => {
   expect(cameraKeys()).toEqual([
     ['C', '循环切到下一个机位，倒计时和纯净画面中可用'], ['Shift+C', '循环切到上一个机位'],
   ])
-  expect(dialog.querySelector('.ui-help-modal__camera-keys')?.textContent).toContain('7 再入')
+  expect(dialog.querySelector('.ui-help-modal__camera-keys')?.textContent).toContain('再入(7)')
 
   dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
   expect(cameraKeys()).toEqual([
     ['C', 'Cycle to the next camera, including during the countdown and in Clean View'],
     ['Shift+C', 'Cycle to the previous camera'],
   ])
-  expect(dialog.querySelector('.ui-help-modal__camera-keys')?.textContent).toContain('7 Entry')
+  expect(dialog.querySelector('.ui-help-modal__camera-keys')?.textContent).toContain('Entry(7)')
+})
+
+it('界面导览标注六个区域，并随进度回退说明即时切换语言', () => {
+  const { dialog } = mount()
+  onTestFinished(async () => { (await import('@/i18n')).resetLocaleForTests() })
+  press('F1')
+  const overview = dialog.querySelector('.ui-help-modal__overview svg[role="img"]')
+  const labels = () => [...overview!.querySelectorAll('text')].map(text => text.textContent).join(' ')
+  expect(overview).not.toBeNull()
+  for (const label of ['顶栏', '制导遥测', '飞行控制', '工程观测', '底栏控制', '任务事件弧']) {
+    expect(labels()).toContain(label)
+  }
+  for (const copy of ['选择此火箭', '进度回退', '-5s', '-60s', 'mm:ss', '自动暂停', '重新演算']) {
+    expect(dialog.textContent).toContain(copy)
+  }
+  dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
+  for (const label of ['Top Bar', 'Guidance', 'Flight Controls', 'Engineering', 'Bottom Controls', 'Event Arc', 'Entry(7)']) {
+    expect(labels()).toContain(label)
+  }
+  expect(dialog.textContent).toContain('Rewind')
+  expect(dialog.textContent).not.toMatch(/\p{Script=Han}/u)
+  expect(overview!.getAttribute('aria-label')).not.toMatch(/\p{Script=Han}/u)
+  dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
+  expect(labels()).toContain('任务事件弧')
 })
 
 it('点击遮罩关闭指南，从内容区拖到遮罩时保持打开', () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
+import { MISSION_MODULES, MISSION_PHASES, missionLobbyModel } from '@/app/missionModules'
 import { resetLocaleForTests } from '@/i18n'
 import type { MissionId } from '@/types'
 import { missionConfig } from '@/vehicle/missions'
@@ -90,6 +90,47 @@ it('按卡片顺序展示五份规格、模型尺寸和逐车公开出处', () =
     if (!tab.id.endsWith('-zhuque3')) {
       expect(panel().textContent).toContain('Full official mission timeline pending — community contributions with primary public sources are welcome.')
     }
+  }
+})
+
+it('五款载具的工程蓝图、机盘与飞行剖面按数据渲染并即时翻译', () => {
+  const { prepare, dialog, trigger, tabs, panel } = mount()
+  prepare()
+  trigger('.lobby-setup__tools').click()
+  const vehicles = Object.values(MISSION_MODULES)
+  for (const [index, module] of vehicles.entries()) {
+    tabs()[index].click()
+    const spec = vehicleSpec(module.vehicle)
+    const blueprint = panel().querySelector('.ui-doc-blueprint')!
+    const engineDiagram = panel().querySelector('svg.ui-doc-engines__drawing')!
+    const profile = panel().querySelector('svg.ui-doc-profile__drawing')!
+    expect(blueprint.querySelector('img')?.getAttribute('src')).toBe(module.thumbnail)
+    expect(blueprint.querySelector('svg.ui-doc-blueprint__dimensions')?.textContent).toContain(spec.length + ' m')
+    expect(engineDiagram.querySelectorAll('[data-nozzle]')).toHaveLength(spec.engineLayout.reduce((sum, ring) => sum + ring.count, 0))
+    expect(engineDiagram.querySelectorAll('[data-nozzle][data-gimballed="true"]')).toHaveLength(spec.engine.gimballedCount)
+    expect(profile.querySelectorAll('[data-milestone]').length).toBeGreaterThanOrEqual(5)
+    expect([...panel().querySelectorAll('section > h3')].map(heading => heading.textContent)).toEqual([
+      '总体与构型参数', '动力系统', '气动与回收机构', '任务飞行时序', '数据来源与出处',
+    ])
+    if (module.vehicle === 'zhuque3') {
+      for (const time of ['137', '142', '308', '540', '634', '1176', '374–424', '484–521']) {
+        expect(profile.textContent).toContain(time)
+      }
+    } else {
+      const phases = [...profile.querySelectorAll('[data-milestone]:not([data-route])')].map(node => node.getAttribute('data-milestone'))
+      expect(phases).toEqual(MISSION_PHASES[module.profiles[0].id])
+    }
+    if (module.vehicle === 'FALCON9') {
+      expect(profile.textContent).toContain('LZ-1')
+      expect(profile.textContent).toContain('ASDS')
+      expect([...profile.querySelectorAll('[data-route="RTLS"]')].map(node => node.getAttribute('data-milestone')))
+        .toEqual(MISSION_PHASES.F9_RTLS.slice(MISSION_PHASES.F9_RTLS.indexOf('BOOSTBACK') + 1))
+    }
+  }
+  dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
+  expect(dialog.textContent).not.toMatch(/\p{Script=Han}/u)
+  for (const svg of dialog.querySelectorAll('svg[role="img"]')) {
+    expect(svg.getAttribute('aria-label')).not.toMatch(/\p{Script=Han}/u)
   }
 })
 

@@ -38,6 +38,7 @@ export {
   StepForward,
   Sun,
   Trash2,
+  TriangleAlert,
   Vibrate,
   Video,
   Wrench,

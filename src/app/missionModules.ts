@@ -4,7 +4,7 @@ import { HAINAN_LC2, JIUQUAN_LC96B, LINGHANGZHE_SOLVED, targetSiteFor } from '@/
 import { bi, NET_CATCH_MISSION_LABEL, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
 import type { CameraMode } from '@/render'
 import { defaultCountdownDurationS, formatCountdownClock, parseCountdownInput } from '@/sim/launchCountdown'
-import type { MissionId, SimConfig, VehicleId } from '@/types'
+import type { MissionId, Phase, SimConfig, VehicleId } from '@/types'
 import { missionOf } from '@/vehicle/missions'
 import { vehicleSpec } from '@/vehicle/spec'
 import { parameterHelp, type ParameterId } from './paramHelp'
@@ -27,6 +27,7 @@ interface MissionProfile {
   label: string
   cardLabel: string
   recovery: string
+  recoveryCopy: BilingualText
   target: string
   extraFields?: readonly FieldId[]
 }
@@ -48,30 +49,43 @@ interface MissionModule {
 
 type MissionDefinition = Omit<MissionModule, 'titleCopy' | 'specs' | 'badge' | 'site' | 'profiles' | 'parameterGroups'> & {
   site: Omit<MissionModule['site'], 'name' | 'nameCopy' | 'description'> & { name: BilingualText; description: BilingualText }
-  profiles: readonly (Omit<MissionProfile, 'label' | 'cardLabel' | 'recovery' | 'target'> & {
+  profiles: readonly (Omit<MissionProfile, 'label' | 'cardLabel' | 'recovery' | 'recoveryCopy' | 'target'> & {
     label: BilingualText; cardLabel?: BilingualText; recovery: BilingualText; target: BilingualText
   })[]
   parameterGroups: readonly { title: BilingualText; fields: readonly FieldId[]; advanced?: boolean }[]
 }
 
-function makeModule(
-  { title, site, profiles, parameterGroups, ...metadata }: MissionDefinition,
+// Published vehicle and mission figures that are distinct from the simulation inputs.
+const PUBLISHED_SPECS = {
+  CZ10B: { payloadOrbitKm: 200 },
+  zhuque3: {
+    y2LiftoffMassT: 570, y2LiftoffThrustKN: 7542, y2NozzleAreaRatio: 100, upperStageEngineCount: 1,
+    productLengthM: 76.6, payloadOrbitKm: 450, expendableT: 21.3, downrangeT: 18.3, rtlsT: 12.5,
+  },
+  FALCON9: { fairingDiameterM: 5.2, expendablePayloadT: 22.8, upperStageEngineCount: 1, throttleMinPct: 57 },
+  SUPER_HEAVY: { reusablePayloadT: 100 },
+  STARSHIP: { flapCount: 4 },
+} as const
+
+function makeModule<V extends VehicleId>(
+  { title, site, profiles, parameterGroups, ...metadata }: MissionDefinition & { vehicle: V },
   engines: BilingualText,
   propellant: BilingualText,
-): MissionModule {
+): MissionModule & { published: (typeof PUBLISHED_SPECS)[V] } {
   const spec = vehicleSpec(metadata.vehicle)
   const { ascent, landingLow, landingHigh } = spec.engineUsage
   const thrust = (count: number) => (spec.engine.thrustSeaLevel * count / 1e6).toFixed(2)
   const engineCount = metadata.vehicle === 'STARSHIP' ? spec.engineLayout.reduce((sum, ring) => sum + ring.count, 0) : ascent
   return {
     ...metadata,
+    published: PUBLISHED_SPECS[metadata.vehicle],
     titleCopy: [title, metadata.code],
     get title() { return bi(title, metadata.code) },
     get site() { return { ...site, name: bi(...site.name), nameCopy: site.name, description: bi(...site.description) } },
     get profiles() {
       return profiles.map(profile => ({
         ...profile, label: bi(...profile.label), cardLabel: bi(...(profile.cardLabel ?? profile.label)),
-        recovery: bi(...profile.recovery), target: bi(...profile.target),
+        recovery: bi(...profile.recovery), recoveryCopy: profile.recovery, target: bi(...profile.target),
       }))
     },
     get parameterGroups() { return parameterGroups.map(group => ({ ...group, title: bi(...group.title) })) },
@@ -94,6 +108,54 @@ const STARBASE = {
 } as const
 const TOWER_CATCH = ['塔臂捕获', 'Tower Catch'] as const
 const SPACEX = { country: 'US', name: ['SpaceX', 'SpaceX'] } as const
+
+const ASCENT_PHASES = ['PRELAUNCH', 'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'MECO'] as const
+const LEG_RECOVERY_PHASES = ['COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'LEG_DEPLOY', 'TOUCHDOWN'] as const
+const RTLS_SEQUENCE = [...ASCENT_PHASES, 'SEPARATION', 'FLIP', 'BOOSTBACK', ...LEG_RECOVERY_PHASES] as const
+const DOWNRANGE_SEQUENCE = [...ASCENT_PHASES, 'SEPARATION', 'FLIP', ...LEG_RECOVERY_PHASES] as const
+
+export const MISSION_PHASES = {
+  F9_RTLS: RTLS_SEQUENCE,
+  ZQ3_RTLS: RTLS_SEQUENCE,
+  F9_ASDS: DOWNRANGE_SEQUENCE,
+  ZQ3_DOWNRANGE: DOWNRANGE_SEQUENCE,
+  CZ10B_NET_CATCH: [...ASCENT_PHASES, 'SEPARATION', 'FLIP', 'COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH'],
+  SH_CATCH: [...ASCENT_PHASES, 'HOT_STAGING', 'FLIP', 'BOOSTBACK', 'COAST', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH'],
+  SHIP_CATCH: ['HYPERSONIC_ENTRY', 'BELLY_FLOP', 'LANDING_FLIP', 'LANDING_BURN', 'CATCH'],
+} as const satisfies Record<MissionId, readonly Phase[]>
+
+export const ZQ3_Y2_TIMELINE = [
+  {
+    title: ['发射与上升分离', 'Launch, Ascent & Separation'],
+    events: [
+      [0, ['起飞', 'Liftoff']],
+      [133, ['一级分机依次关机', 'Stage 1 engines sequential cutoff']],
+      [137, ['一二级级间分离', 'Stage separation']],
+      [142, ['二级点火', 'Stage 2 ignition']],
+    ],
+  },
+  {
+    title: ['二级入轨与离轨（任务参考）', 'Stage 2 Orbit Insertion & Deorbit (Mission Reference)'],
+    events: [
+      [308, ['整流罩分离预令发出', 'Fairing separation pre-command']],
+      [540, ['二级一次关机', 'SECO-1']],
+      [544, ['末修段开始', 'Vernier / terminal trim start']],
+      [604, ['末修段结束', 'Vernier / terminal trim end']],
+      [634, ['星箭分离', 'Payload separation (Honghu-03)']],
+      [1176, ['二级二次点火离轨', 'Stage 2 deorbit burn']],
+    ],
+  },
+  {
+    title: ['一子级回收', 'First-stage Recovery'],
+    events: [
+      [['分离后', 'After separation'], ['高空调姿', 'High-altitude attitude flip & reorientation']],
+      [374, ['一子级再入动力段分机起动', 'Stage 1 entry burn start']],
+      [424, ['一子级再入动力段分机关机', 'Stage 1 entry burn cutoff']],
+      [484, ['一子级着陆段分机起动', 'Stage 1 landing burn start']],
+      [521, ['一子级着陆关机', 'Stage 1 landing burn cutoff / touchdown at Minqin']],
+    ],
+  },
+] as const satisfies readonly { title: BilingualText; events: readonly (readonly [number | BilingualText, BilingualText])[] }[]
 
 export const MISSION_MODULES = {
   CZ10B: makeModule({

@@ -44,14 +44,14 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return node
 }
 
-export function createLanguageToggle(): HTMLButtonElement {
+export function createLanguageToggle({ translateChineseOption = false } = {}): HTMLButtonElement {
   const button = el('button', 'ui-button ui-button--with-icon ui-lang-toggle')
   button.type = 'button'
-  const label = el('span', undefined, ['EN', '中文'])
+  const label = el('span', undefined, ['EN', translateChineseOption ? 'ZH' : '中文'])
   button.append(createIcon(Languages, { size: 14 }), label)
-  const action: BilingualText = ['Switch to English', '切换为中文']
+  const action: BilingualText = ['Switch to English', translateChineseOption ? 'Switch to Chinese' : '切换为中文']
   bindLocale(button, action, 'aria-label')
-  bindLocale(button, ['en', 'zh-CN'], 'lang')
+  bindLocale(button, ['en', translateChineseOption ? 'en' : 'zh-CN'], 'lang')
   attachTooltip(button, action)
   button.addEventListener('click', toggleLocale)
   return button

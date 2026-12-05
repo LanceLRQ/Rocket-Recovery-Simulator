@@ -1,28 +1,60 @@
-import { bi, type BilingualText } from '@/i18n'
+import { bi, SELECT_ROCKET_LABEL, type BilingualText } from '@/i18n'
 import { CAMERA_BUTTONS } from './cameraBar'
-import { CircleHelp, createIcon } from './icons'
+import { TIME_SCALES } from './controlBar'
+import { REWIND_PRESETS } from './controlHud'
+import { createHudOverviewDiagram } from './docDiagrams'
+import { Activity, CircleHelp, createIcon, Crosshair, Play, Rocket, RotateCcw, SlidersHorizontal } from './icons'
 import { createInfoModal } from './infoModal'
-import { bindLocale } from './localizedDom'
+import { bindLocale, el } from './localizedDom'
 import { attachTooltip } from './tooltip'
 
 export function createHelpModal() {
   const { body, ...dialog } = createInfoModal('ui-help-modal', ['操作指南', 'Guide'], ['指南内容', 'Guide Contents'])
 
+  const content = el('div', 'ui-help-modal__content')
+  const introduction = el('section', 'ui-doc-card ui-help-modal__getting-started')
+  const steps = el('ol', 'ui-help-modal__steps')
+  steps.setAttribute('role', 'list')
+  const gettingStarted = [
+    [Rocket, ['选载具和任务。', 'Pick a vehicle and mission.'],
+      [`在首页循环灯箱中浏览，点击「${SELECT_ROCKET_LABEL[0]}」，再在居中整备面板切换回收剖面和参数。`,
+        `Browse the lobby carousel, click ${SELECT_ROCKET_LABEL[1]}, then choose a recovery profile and adjust parameters in the centered setup panel.`]],
+    [SlidersHorizontal, ['调整参数。', 'Adjust the parameters.'],
+      ['点参数旁的「?」查看它的作用、调整方向和标称值。',
+        'Use the ? button next to a parameter to learn what it does, how changes affect the run, and its nominal value.']],
+    [Crosshair, ['预解算目标。', 'Compute the target.'],
+      ['猎鹰 9 的 ASDS 任务可点「按弹道解算位置」，长征十号乙可点「解算平台位置」，星舰可点「重新解算 EI」。',
+        'Use Compute Drone Ship Position for Falcon 9 ASDS, Compute Platform Position for Long March 10B, or Recompute EI for Starship.']],
+    [Play, ['启动模拟。', 'Launch the simulation.'],
+      ['倒计时结束后，发射任务点火起飞，星舰从再入接口（EI）接入。',
+        'After the countdown, launch missions lift off and Starship begins at entry interface (EI).']],
+    [Activity, ['观演和分析。', 'Watch and analyze.'],
+      ['在工程抽屉查看实时遥测、制导决策和图表。网系结果显示挂钩相对井字框中心的偏差。',
+        'Open the engineering drawer for live telemetry, guidance decisions, and charts. Net-catch results show hook offsets from the center of the cable opening.']],
+    [RotateCcw, ['微调重飞。', 'Tune and rerun.'],
+      ['用顶栏「返回大厅」调整任务参数，再启动一轮模拟。',
+        'Use Lobby in the top bar to adjust the mission parameters and launch another run.']],
+  ] as const
+  for (const [index, [symbol, title, copy]] of gettingStarted.entries()) {
+    const step = el('li')
+    const heading = el('div', 'ui-help-modal__step-heading')
+    const badge = el('span', 'ui-help-modal__step-badge', String(index + 1))
+    badge.setAttribute('aria-hidden', 'true')
+    const icon = el('span', 'ui-help-modal__step-icon')
+    icon.append(createIcon(symbol, { size: 16 }))
+    attachTooltip(icon, title)
+    heading.append(badge, icon, el('strong', undefined, title))
+    step.append(heading, el('span', undefined, copy))
+    steps.append(step)
+  }
+  introduction.append(el('h3', undefined, ['快速上手', 'Getting Started']), steps)
+  body.append(createHudOverviewDiagram(), introduction, content)
+
   function refreshLocale(): void {
     const scrollTop = body.scrollTop
-    body.innerHTML = `
-      <section>
-        <h3>${bi('快速上手', 'Getting Started')}</h3>
-        <ol>
-          <li><strong>${bi('选载具和任务。', 'Pick a vehicle and mission.')}</strong> ${bi('在大厅的载具卡片上直接选择回收剖面。长征十号乙从海南商发 LC-2 起飞，飞往南海“领航者”号。', 'Select a recovery profile on a vehicle card. Long March 10B launches from Hainan LC-2 and flies to the Linghangzhe platform in the South China Sea.')}</li>
-          <li><strong>${bi('调整参数。', 'Adjust the parameters.')}</strong> ${bi('点参数旁的 <kbd>?</kbd> 查看它的作用、调整方向和标称值。', 'Use <kbd>?</kbd> next to a parameter to learn what it does, how changes affect the run, and its nominal value.')}</li>
-          <li><strong>${bi('预解算目标。', 'Compute the target.')}</strong> ${bi('猎鹰 9 的 ASDS 任务可点「按弹道解算位置」，长征十号乙可点「解算平台位置」，星舰可点「重新解算 EI」。', 'Use Compute Drone Ship Position for Falcon 9 ASDS, Compute Platform Position for Long March 10B, or Recompute EI for Starship.')}</li>
-          <li><strong>${bi('启动模拟。', 'Launch the simulation.')}</strong> ${bi('倒计时结束后，发射任务点火起飞，星舰从再入接口（EI）接入。', 'After the countdown, launch missions lift off and Starship begins at entry interface (EI).')}</li>
-          <li><strong>${bi('观演和分析。', 'Watch and analyze.')}</strong> ${bi('在工程抽屉查看实时遥测、制导决策和图表。网系结果显示挂钩相对井字框中心的偏差。', 'Open the engineering drawer for live telemetry, guidance decisions, and charts. Net-catch results show hook offsets from the center of the cable opening.')}</li>
-          <li><strong>${bi('微调重飞。', 'Tune and rerun.')}</strong> ${bi('用顶栏「返回大厅」调整任务参数，再启动一轮模拟。', 'Use Lobby in the top bar to adjust the mission parameters and launch another run.')}</li>
-        </ol>
-      </section>
-      <section>
+    const scales = TIME_SCALES.map(scale => scale + '×')
+    content.innerHTML = `
+      <section class="ui-doc-card">
         <h3>${bi('快捷键速查', 'Keyboard Shortcuts')}</h3>
         <h4>${bi('飞行控制', 'Flight Controls')}</h4>
         <dl class="ui-help-modal__keys">
@@ -36,7 +68,7 @@ export function createHelpModal() {
           <dt><kbd>Shift+C</kbd></dt><dd>${bi('循环切到上一个机位', 'Cycle to the previous camera')}</dd>
         </dl>
         <p class="ui-help-modal__camera-keys">
-          ${CAMERA_BUTTONS.map(({ label, hint }) => `<span><kbd>${hint}</kbd> ${bi(...label)}</span>`).join('')}
+          ${CAMERA_BUTTONS.map(({ label, hint }) => `<span><kbd>${bi(...label)}(${hint})</kbd></span>`).join('')}
         </p>
         <h4>${bi('HUD 显隐与纯净录屏', 'HUD Visibility & Clean View')}</h4>
         <dl class="ui-help-modal__keys">
@@ -51,10 +83,10 @@ export function createHelpModal() {
           <dt><kbd>Esc</kbd></dt><dd>${bi('关闭指南', 'Close the guide')}</dd>
         </dl>
       </section>
-      <section>
+      <section class="ui-doc-card">
         <h3>${bi('鼠标与镜头', 'Mouse & Camera Controls')}</h3>
-        <dl class="ui-help-modal__details">
-          <dt>${bi('大厅', 'Lobby')} <code>SHOWCASE</code></dt><dd>${bi('左键或右键拖拽绕展台，双击复位朝向。大厅取景距离固定。', 'Drag with either mouse button to orbit the display. Double-click to reset the angle. The camera distance is fixed.')}</dd>
+        <dl class="ui-help-modal__details ui-help-modal__mouse">
+          <dt>${bi('大厅', 'Lobby')} <code>SHOWCASE</code></dt><dd>${bi('展台镜头自动环绕火箭，连续切换高低角度。鼠标移动不影响构图。', 'The showcase camera orbits the rocket automatically and varies its elevation. Pointer movement leaves the framing steady.')}</dd>
           <dt>${bi('跟随', 'Chase')} <code>CHASE</code></dt><dd>${bi('左键或右键拖拽绕箭体，滚轮拉近或拉远。双击复位角度和距离。', 'Drag with either mouse button to orbit the vehicle. Scroll to change distance. Double-click to reset the angle and distance.')}</dd>
           <dt>${bi('箭载', 'Onboard')} <code>ONBOARD</code></dt><dd>${bi('左键或右键拖拽转头，滚轮调整视野。双击复位朝向和视野。', 'Drag with either mouse button to look around. Scroll to adjust the field of view. Double-click to reset both.')}</dd>
           <dt>${bi('地面', 'Pad')} <code>PAD</code></dt><dd>${bi('固定机位自动追踪，滚轮调整视野，双击恢复默认视野。', 'A fixed camera tracks the vehicle automatically. Scroll to adjust the field of view or double-click to reset it.')}</dd>
@@ -64,10 +96,14 @@ export function createHelpModal() {
           <dt>${bi('再入', 'Entry')} <code>ENTRY</code></dt><dd>${bi('左键或右键拖拽围绕飞船，滚轮调整跟随距离，双击复位再入取景。', 'Drag with either mouse button to orbit Starship. Scroll to adjust the follow distance. Double-click to reset the entry view.')}</dd>
         </dl>
       </section>
-      <section>
+      <section class="ui-doc-card">
         <h3>${bi('进阶功能', 'Advanced Features')}</h3>
+        <h4>${bi('进度回退', 'Rewind')}</h4>
+        <p>${bi('点击底部任务事件弧上任意已飞位置，在气泡中确认回退。也可打开右上角「飞行控制 HUD」，使用预设键、输入回退秒数，或指定时刻（秒数或 mm:ss）。', 'Click any flown position on the bottom Event Arc and confirm in the popover. You can also open the Flight Controls HUD in the upper right and use a preset, enter a number of seconds to rewind, or specify a target time in seconds or mm:ss.')}</p>
+        <p class="ui-help-modal__rewind-presets">${REWIND_PRESETS.map(seconds => `<kbd>-${seconds}s</kbd>`).join('')}</p>
+        <p>${bi('回退只能到更早的时刻，操作后自动暂停。继续播放时，后续轨迹将实时重新演算。', 'Rewind moves strictly to an earlier time and automatically pauses the flight. Resuming recalculates the remaining trajectory in real time.')}</p>
         <h4>${bi('倍速与时间线闹钟', 'Playback Speed & Timeline Alarms')}</h4>
-        <p>${bi('底部可选 0.25×、0.5×、0.75×、1×、2×、4×、8×、16×。在「时间线」管理预设或自定义闹钟。以高于 1× 的速度接近已启用的节点时，会自动降回 1×。', 'Choose 0.25×, 0.5×, 0.75×, 1×, 2×, 4×, 8×, or 16× in the flight controls. Manage preset and custom alarms in Timeline. Playback automatically returns to 1× when approaching an active alarm.')}</p>
+        <p>${bi(`底部可选 ${scales.join('、')}。在「时间线」管理预设或自定义闹钟。以高于 1× 的速度接近已启用的节点时，会自动降回 1×。`, `Choose ${scales.slice(0, -1).join(', ')}, or ${scales.at(-1)} in the flight controls. Manage preset and custom alarms in Timeline. Playback automatically returns to 1× when approaching an active alarm.`)}</p>
         <h4>${bi('工程观测抽屉', 'Engineering Drawer')}</h4>
         <dl class="ui-help-modal__details">
           <dt>${bi('动力燃料', 'Propulsion')}</dt><dd>${bi('各发动机点火、总推力及推进剂和 RCS 余量。', 'Individual engine firing, total thrust, remaining propellant, and RCS reserves.')}</dd>
@@ -80,6 +116,16 @@ export function createHelpModal() {
         <p>${bi('从大厅「蒙特卡洛打靶」或顶栏「工具」中的「打靶」进入。选择样本数、随机种子和扰动幅度后点「开始打靶」。结合落点散点、成功率和误差统计比较结果，也可选中单发后点「载入该发复现」。', 'Open Monte Carlo from the lobby or the Tools menu. Choose a sample count, random seed, and disturbance levels, then select Run Batch. Compare the landing scatter, success rate, and error statistics. Select a run and choose Replay Selected Run to reproduce it.')}</p>
         <p>${bi('打靶结果可导出 CSV 或 JSON。单次飞行可通过「工具」保存全量 JSON、采样 CSV 或决策 CSV。', 'Export batch results as CSV or JSON. The Tools menu provides full JSON, sampled telemetry CSV, and decision log CSV for individual flights.')}</p>
       </section>`
+    const gestures: readonly BilingualText[] = [['拖拽', 'Drag'], ['滚轮', 'Scroll'], ['双击', 'Double-click']]
+    content.querySelectorAll('.ui-help-modal__mouse dd').forEach(detail => {
+      const mode = detail.previousElementSibling?.querySelector('code')?.textContent
+      if (mode === 'SHOWCASE') return
+      const badges = el('span', 'ui-help-modal__gestures')
+      badges.setAttribute('aria-hidden', 'true')
+      const supported = mode === 'PAD' || mode === 'TOWER' ? gestures.slice(1) : gestures
+      for (const gesture of supported) badges.append(el('span', undefined, gesture))
+      detail.prepend(badges)
+    })
     body.scrollTop = scrollTop
   }
   refreshLocale()

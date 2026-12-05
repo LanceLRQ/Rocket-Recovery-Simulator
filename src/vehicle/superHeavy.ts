@@ -64,11 +64,11 @@ export const SUPER_HEAVY_SPEC: VehicleSpec = {
   engineUsage: { ascent: 33, flip: 3, boostback: 13, entry: 13, landingLow: 3, landingHigh: 13 },
   firingNozzles: count => RAPTOR_NOZZLES.slice(0, Math.max(0, count)),
   engineDisplay: { name: ['猛禽 · 三环', 'Raptor · Three Rings'], tvc: ['内、中环 TVC', 'Inner & Middle Ring TVC'] },
-  /** 中心 3 / 中环 10 / 外环 20 [官方]，半径比取渲染层模型的 1.1 / 2.6 / 3.9 m */
+  /** 中心 3 / 中环 10 / 外环 20 [官方]，半径和偏角与渲染层尾部模型对齐。 */
   engineLayout: [
-    { radius: 0.28, count: 3 },
-    { radius: 0.67, count: 10 },
-    { radius: 1, count: 20 },
+    { radius: 1.1 / 3.9, count: 3, angleOffset: Math.PI },
+    { radius: 2.6 / 3.9, count: 10, angleOffset: Math.PI / 2 },
+    { radius: 1, count: 20, angleOffset: Math.PI / 2 + Math.PI / 20 },
   ],
 
   gridFin: {

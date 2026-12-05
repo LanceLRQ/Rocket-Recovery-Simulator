@@ -27,7 +27,10 @@ export const STARSHIP_SPEC: VehicleSpec = {
     tvc: ['内环 TVC', 'Inner Ring TVC'],
     activeGroup: ['海平面机', 'sea-level engines'],
   },
-  engineLayout: [{ radius: 0.35, count: 3, label: ['海平面', 'Sea Level'] }, { radius: 1, count: 3, label: ['真空', 'Vacuum'] }],
+  engineLayout: [
+    { radius: 1.3 / 3.1, count: 3, angleOffset: Math.PI, label: ['海平面', 'Sea Level'] },
+    { radius: 1, count: 3, angleOffset: 2 * Math.PI / 3, label: ['真空', 'Vacuum'] },
+  ],
   gridFin: { ...SUPER_HEAVY_SPEC.gridFin, count: 0, area: 0, azimuths: [] },
   flaps: { rate: 20 * DEG, frontArea: 18, aftArea: 35 },
   // RCS 储量沿用超重的 2,000 kg [近似]，不计入现有质量模型。

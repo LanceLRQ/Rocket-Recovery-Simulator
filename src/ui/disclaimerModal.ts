@@ -1,5 +1,5 @@
 import type { BilingualText } from '@/i18n'
-import { createIcon, Info } from './icons'
+import { createIcon, Info, TriangleAlert } from './icons'
 import { createInfoModal } from './infoModal'
 import { bindLocale, el } from './localizedDom'
 import { attachTooltip } from './tooltip'
@@ -49,10 +49,10 @@ const REFERENCES: readonly { label: BilingualText; sources: readonly (readonly [
       ['https://www.news.cn/',
         ['新华网 · 朱雀三号飞行试验、酒泉发射与民勤陆地回收公开报道', 'Xinhua · Public Reporting on Zhuque-3 Flight Tests, Jiuquan Launches and Minqin Land Recovery']],
       ['https://sat.huijiwiki.com/', ['灰机百科 / 卫星百科 · 朱雀三号公开资料', 'HuijiWiki / Satellite Wiki · Zhuque-3 Public References']],
-      ['https://www.people.com.cn/', ['人民日报（@人民日报）· 朱雀三号公开报道', 'People’s Daily (@人民日报) · Zhuque-3 Coverage']],
-      ['https://weibo.com/', ['微博 @空天逐梦 · 朱雀三号科普与实拍影像', 'Weibo @空天逐梦 · Zhuque-3 Explainers and Footage']],
-      ['https://weibo.com/u/5658451754', ['微博 @卡尔达瓦里希 · 朱雀三号公开资料与实拍', 'Weibo @卡尔达瓦里希 · Zhuque-3 References and Footage']],
-      ['https://weibo.com/u/7604660608', ['微博 @云上天镜SpaceLens · 朱雀三号科普与影像', 'Weibo @云上天镜SpaceLens · Zhuque-3 Explainers and Imagery']],
+      ['https://www.people.com.cn/', ['人民日报（@人民日报）· 朱雀三号公开报道', 'People’s Daily · Zhuque-3 Coverage']],
+      ['https://weibo.com/', ['微博 @空天逐梦 · 朱雀三号科普与实拍影像', 'Weibo · Kongtian Zhumeng · Zhuque-3 Explainers and Footage']],
+      ['https://weibo.com/u/5658451754', ['微博 @卡尔达瓦里希 · 朱雀三号公开资料与实拍', 'Weibo · Ka’er Dawalixi · Zhuque-3 References and Footage']],
+      ['https://weibo.com/u/7604660608', ['微博 @云上天镜SpaceLens · 朱雀三号科普与影像', 'Weibo · SpaceLens · Zhuque-3 Explainers and Imagery']],
     ],
   },
   {
@@ -63,15 +63,15 @@ const REFERENCES: readonly { label: BilingualText; sources: readonly (readonly [
       ['https://sat.huijiwiki.com/',
         ['灰机百科 / 卫星百科 · 长征十号乙与“领航者”号海上网系回收', 'HuijiWiki / Satellite Wiki · Long March 10B and Linghangzhe Offshore Net Recovery']],
       ['https://www.news.cn/',
-        ['新华社（@新华社）· 长征十号乙首飞与海上网系回收公开报道', 'Xinhua (@新华社) · Long March 10B Maiden Flight and Offshore Net Recovery']],
+        ['新华社（@新华社）· 长征十号乙首飞与海上网系回收公开报道', 'Xinhua · Long March 10B Maiden Flight and Offshore Net Recovery']],
       ['https://www.people.com.cn/',
-        ['人民日报（@人民日报）· 长征十号乙与海南商业航天发射场公开报道', 'People’s Daily (@人民日报) · Long March 10B and Hainan Commercial Space Launch Site']],
+        ['人民日报（@人民日报）· 长征十号乙与海南商业航天发射场公开报道', 'People’s Daily · Long March 10B and Hainan Commercial Space Launch Site']],
       ['https://weibo.com/',
-        ['微博 @空天逐梦 · “领航者”号与长征十号系列实拍及公开航天影像', 'Weibo @空天逐梦 · Linghangzhe and Long March 10 Family Footage and Imagery']],
+        ['微博 @空天逐梦 · “领航者”号与长征十号系列实拍及公开航天影像', 'Weibo · Kongtian Zhumeng · Linghangzhe and Long March 10 Family Footage and Imagery']],
       ['https://weibo.com/u/5658451754',
-        ['微博 @卡尔达瓦里希 · 长征十号系列公开资料与实拍', 'Weibo @卡尔达瓦里希 · Long March 10 Family References and Footage']],
+        ['微博 @卡尔达瓦里希 · 长征十号系列公开资料与实拍', 'Weibo · Ka’er Dawalixi · Long March 10 Family References and Footage']],
       ['https://weibo.com/u/7604660608',
-        ['微博 @云上天镜SpaceLens · 长征十号乙构型参数与公开科普资料', 'Weibo @云上天镜SpaceLens · Long March 10B Configuration and Explainers']],
+        ['微博 @云上天镜SpaceLens · 长征十号乙构型参数与公开科普资料', 'Weibo · SpaceLens · Long March 10B Configuration and Explainers']],
       ['https://news.cctv.com/',
         ['央视新闻《中国造物记》、人民画报等公开新闻与影像', 'CCTV News (China’s Creations), China Pictorial, and Other Public Coverage and Imagery']],
     ],
@@ -96,14 +96,19 @@ export function createDisclaimerModal() {
   })
   let shownOnFirstVisit = false
 
-  const disclaimer = el('section')
+  const disclaimer = el('section', 'ui-doc-card ui-disclaimer-modal__notice')
+  const noticeTitle = el('h3')
+  const warning = el('span', 'ui-disclaimer-modal__warning')
+  warning.append(createIcon(TriangleAlert, { size: 18 }))
+  attachTooltip(warning, ['仿真数据使用限制', 'Simulation data use restrictions'])
+  noticeTitle.append(warning, el('span', undefined, ['AI 生成与仿真免责声明', 'AI Generation and Simulation Disclaimer']))
   const limits = el('p', 'ui-disclaimer-modal__limits')
   limits.append(el('strong', undefined, [
     '模拟数据绝不代表真实航天飞行环境、实际发射场测控遥测、真实火箭内部设计参数或任何商业或涉密数据。严禁将本项目输出用于任何真实航天工程设计、安全评估或决策。',
     'Simulation data do not represent real spaceflight environments, actual launch-site tracking and telemetry, internal rocket design parameters, or any commercial or classified data. Use of any output for real aerospace engineering design, safety assessment, or decisions is strictly prohibited.',
   ]))
   disclaimer.append(
-    el('h3', undefined, ['AI 生成与仿真免责声明', 'AI Generation and Simulation Disclaimer']),
+    noticeTitle,
     el('p', undefined, [
       '本模拟项目全程由 AI 辅助与生成。全部动力学方程、推力与比冲曲线、气动升阻表、制导控制律、大气与重力模型及地理高程，均基于公开文献和公开报道进行了工程简化与数值近似。',
       'This simulator was built with AI assistance and generation throughout. All equations of motion, thrust and specific impulse curves, aerodynamic lift and drag tables, guidance and control laws, atmosphere and gravity models, and terrain elevations use engineering simplifications and numerical approximations based on public literature and reporting.',
@@ -115,7 +120,7 @@ export function createDisclaimerModal() {
     ]),
   )
 
-  const trademarks = el('section')
+  const trademarks = el('section', 'ui-doc-card ui-disclaimer-modal__trademarks')
   trademarks.append(
     el('h3', undefined, ['外观样式、涂装与商标权属声明', 'Trademarks, Liveries & Intellectual Property Notice']),
     el('p', undefined, [
@@ -124,12 +129,12 @@ export function createDisclaimerModal() {
     ]),
   )
 
-  const models = el('section')
+  const models = el('section', 'ui-doc-card ui-disclaimer-modal__model-card')
   const modelList = el('ul', 'ui-disclaimer-modal__models')
   for (const name of MODEL_NAMES) modelList.append(el('li', undefined, name))
   models.append(el('h3', undefined, ['参与制作的 AI 模型', 'AI Models Used']), modelList)
 
-  const references = el('section')
+  const references = el('section', 'ui-doc-card ui-disclaimer-modal__references')
   const referencesTitle = el('h3', undefined, ['参考资料与公开来源', 'References and Public Sources'])
   referencesTitle.id = `${dialog.element.id}-references`
   const tabList = el('div', 'ui-disclaimer-modal__tabs')

@@ -1,10 +1,12 @@
-import { MISSION_MODULES } from '@/app/missionModules'
+import { MISSION_MODULES, ZQ3_Y2_TIMELINE } from '@/app/missionModules'
 import { SITES } from '@/core/constants'
 import { DEG } from '@/core/math'
 import { JIUQUAN_RTLS_PAD, LINGHANGZHE_SOLVED, MINQIN_LP } from '@/core/sites'
 import type { BilingualText } from '@/i18n'
 import type { GeodeticSite, VehicleId } from '@/types'
 import { vehicleSpec } from '@/vehicle/spec'
+import { createCountryFlag } from './countryFlag'
+import { createEngineClusterDiagram, createMissionProfileDiagram, createVehicleBlueprintCard } from './docDiagrams'
 import { createIcon, FileText } from './icons'
 import { createInfoModal } from './infoModal'
 import { bindLocale, el } from './localizedDom'
@@ -45,6 +47,9 @@ const cz10b = vehicleSpec('CZ10B')
 const zhuque = vehicleSpec('zhuque3')
 const booster = vehicleSpec('SUPER_HEAVY')
 const ship = vehicleSpec('STARSHIP')
+const czReference = MISSION_MODULES.CZ10B.published
+const zqReference = MISSION_MODULES.zhuque3.published
+const f9Reference = MISSION_MODULES.FALCON9.published
 
 const tonnes = (kg: number) => `${kg / 1000} t`
 const kilonewtons = (newtons: number) => `${newtons / 1000} kN`
@@ -61,40 +66,29 @@ const STARSHIP_SOURCES: readonly Source[] = [
   ['https://www.spacex.com/launches/starship-flight-12/', ['SpaceX · 第十二次试飞（V3、Raptor 3 与 2 号工位首飞）', 'SpaceX · Flight 12 (V3, Raptor 3 and Pad 2 debut)']],
 ]
 const STACK_HEIGHT: Row = [HEIGHT, meters(booster.totalLength), 'official', 1]
-const STACK_PAYLOAD: Row = [PAYLOAD, ['100+ t · V3 全栈完全复用设计的入轨能力', '100+ t to orbit · fully reusable V3 stack design'], 'official', 1]
+const stackPayload = MISSION_MODULES.SUPER_HEAVY.published.reusablePayloadT
+const STACK_PAYLOAD: Row = [PAYLOAD, [`${stackPayload}+ t · V3 全栈完全复用设计的入轨能力`, `${stackPayload}+ t to orbit · fully reusable V3 stack design`], 'official', 1]
 
-const ZQ3_Y2_TIMELINE = [
-  {
-    title: ['发射与上升分离', 'Launch, Ascent & Separation'],
-    events: [
-      [0, ['起飞', 'Liftoff']],
-      [133, ['一级分机依次关机', 'Stage 1 engines sequential cutoff']],
-      [137, ['一二级级间分离', 'Stage separation']],
-      [142, ['二级点火', 'Stage 2 ignition']],
-    ],
-  },
-  {
-    title: ['二级入轨与离轨（任务参考）', 'Stage 2 Orbit Insertion & Deorbit (Mission Reference)'],
-    events: [
-      [308, ['整流罩分离预令发出', 'Fairing separation pre-command']],
-      [540, ['二级一次关机', 'SECO-1']],
-      [544, ['末修段开始', 'Vernier / terminal trim start']],
-      [604, ['末修段结束', 'Vernier / terminal trim end']],
-      [634, ['星箭分离', 'Payload separation (Honghu-03)']],
-      [1176, ['二级二次点火离轨', 'Stage 2 deorbit burn']],
-    ],
-  },
-  {
-    title: ['一子级回收', 'First-stage Recovery'],
-    events: [
-      [['分离后', 'After separation'], ['高空调姿', 'High-altitude attitude flip & reorientation']],
-      [374, ['一子级再入动力段分机起动', 'Stage 1 entry burn start']],
-      [424, ['一子级再入动力段分机关机', 'Stage 1 entry burn cutoff']],
-      [484, ['一子级着陆段分机起动', 'Stage 1 landing burn start']],
-      [521, ['一子级着陆关机', 'Stage 1 landing burn cutoff / touchdown at Minqin']],
-    ],
-  },
-] as const satisfies readonly { title: BilingualText; events: readonly (readonly [number | BilingualText, BilingualText])[] }[]
+const czTypes = cz10b.engineNozzles!
+const czN = czTypes.filter(nozzle => nozzle.gimballed)
+const czP = czTypes.filter(nozzle => !nozzle.gimballed && nozzle.restartable)
+const czL = czTypes.filter(nozzle => !nozzle.restartable)
+const { ascent: czAscent, entry: czEntry, landingHigh: czLandingHigh, landingLow: czLandingLow } = cz10b.engineUsage
+const czBurns = [czAscent, czEntry, czLandingHigh, czLandingLow].map(count => {
+  const active = cz10b.firingNozzles(count).map(index => czTypes[index])
+  return [czN[0], czP[0], czL[0]].map(({ code }) => {
+    const engines = active.filter(nozzle => nozzle.code === code).length
+    return engines ? `${engines}${code}` : ''
+  }).filter(Boolean).join('+')
+})
+const czBurnSequence = `${czAscent} (${czBurns[0]}) → ${czBurns.slice(1).join(' → ')}`
+const czCenterCount = cz10b.engineLayout[0].count
+const czOuterNCount = czN.length - czCenterCount
+const czLandingPCount = czLandingHigh - czLandingLow
+const finAzimuths = booster.gridFin.azimuths!
+const finSpacing = finAzimuths.map((angle, i) =>
+  `${Math.round((i === 0 ? angle + 2 * Math.PI - finAzimuths.at(-1)! : angle - finAzimuths[i - 1]) / DEG)}°`)
+  .sort((a, b) => parseInt(a) - parseInt(b)).join('/')
 
 const SHEETS: Record<VehicleId, {
   configuration: readonly Row[]
@@ -109,17 +103,25 @@ const SHEETS: Record<VehicleId, {
       [STAGE, meters(cz10b.length), 'estimate', 4],
       [DIAMETER, meters(cz10b.diameter), 'official', 1],
       [FAIRING, `Ø ${meters(cz10b.fairingDiameter!)} × ${meters(cz10b.variants![0].fairingLength!)}`, 'public', 4],
-      [PAYLOAD, [`约 ${tonnes(cz10b.payloadMass)} · 一级回收，200 km 近地轨道`, `About ${tonnes(cz10b.payloadMass)} to 200 km LEO with first-stage recovery`], 'official', 2],
+      [PAYLOAD, [`约 ${tonnes(cz10b.payloadMass)} · 一级回收，${czReference.payloadOrbitKm} km 近地轨道`, `About ${tonnes(cz10b.payloadMass)} to ${czReference.payloadOrbitKm} km LEO with first-stage recovery`], 'official', 2],
     ],
     propulsion: [
-      [ENGINE, ['YF-100K 衍生系列，中心 1 台 + 外圈 6 台', 'YF-100K derivatives in a one-center, six-outer layout'], 'public', 4],
-      [['型号 N', 'Type N'], ['3 × YF-100N · 双向摇摆、多次点火；中心 1 台与外圈对位 2 台共线', '3 × YF-100N · two-axis gimbal and multiple starts; one center engine in line with two opposing outer engines'], 'public', 6],
-      [['型号 P', 'Type P'], ['2 × YF-100P · 固定不摆动、多次点火，外圈对位', '2 × YF-100P · fixed, multiple starts, opposite each other on the outer ring'], 'public', 6],
-      [['型号 L', 'Type L'], ['2 × YF-100L · 固定不摆动、单次点火，外圈对位', '2 × YF-100L · fixed, single start, opposite each other on the outer ring'], 'public', 6],
+      [ENGINE, [
+        `YF-100K 衍生系列，中心 ${czCenterCount} 台 + 外圈 ${cz10b.engineLayout[1].count} 台`,
+        `YF-100K derivatives with ${czCenterCount} center and ${cz10b.engineLayout[1].count} outer engines`,
+      ], 'public', 4],
+      [['型号 N', 'Type N'], [
+        `${czN.length} × ${czN[0].model} · 双向摇摆、多次点火；中心 ${czCenterCount} 台与外圈对位 ${czOuterNCount} 台共线`,
+        `${czN.length} × ${czN[0].model} · two-axis gimbal and multiple starts; ${czCenterCount} center engine in line with ${czOuterNCount} opposing outer engines`,
+      ], 'public', 6],
+      [['型号 P', 'Type P'], [`${czP.length} × ${czP[0].model} · 固定不摆动、多次点火，外圈对位`,
+        `${czP.length} × ${czP[0].model} · fixed, multiple starts, opposite each other on the outer ring`], 'public', 6],
+      [['型号 L', 'Type L'], [`${czL.length} × ${czL[0].model} · 固定不摆动、单次点火，外圈对位`,
+        `${czL.length} × ${czL[0].model} · fixed, single start, opposite each other on the outer ring`], 'public', 6],
       [FUEL, ['一级液氧 / 煤油；二级液氧 / 液甲烷', 'Stage 1: LOX / kerosene; stage 2: LOX / liquid methane'], 'official', 1],
       [['公开点火编组', 'Publicly Reported Burn Groups'], [
-        '起飞 7 台 → 再入点火外圈 2 台 YF-100N → 着陆前期中心 1 台 YF-100N + 外圈 2 台 YF-100P → 末端捕获中心 1 台 YF-100N。回收段编组参考长十系列低空验证资料。',
-        'All 7 at liftoff → 2 outer YF-100N for entry → 1 center YF-100N + 2 outer YF-100P for early landing → center YF-100N alone for capture. Recovery groups are based on the Long March 10 low-altitude demonstration.',
+        `起飞 ${czAscent} 台 → 再入点火外圈 ${czEntry} 台 ${czN[0].model} → 着陆前期中心 ${czLandingLow} 台 ${czN[0].model} + 外圈 ${czLandingPCount} 台 ${czP[0].model} → 末端捕获中心 ${czLandingLow} 台 ${czN[0].model}。回收段编组参考长十系列低空验证资料。`,
+        `All ${czAscent} at liftoff → ${czEntry} outer ${czN[0].model} for entry → ${czLandingLow} center ${czN[0].model} + ${czLandingPCount} outer ${czP[0].model} for early landing → center ${czN[0].model} alone for capture. Recovery groups are based on the Long March 10 low-altitude demonstration.`,
       ], 'public', 5],
     ],
     recovery: [
@@ -147,19 +149,20 @@ const SHEETS: Record<VehicleId, {
       [STAGE, meters(zhuque.length)],
       [DIAMETER, meters(zhuque.diameter), 'official', 1],
       [FAIRING, meters(zhuque.fairingDiameter!), 'official', 1],
-      [['遥二起飞质量', 'Y2 Liftoff Mass'], '570 t', 'official', 3],
-      [PAYLOAD, ['76.6 m 产品构型 · 450 km 近地轨道：一次性 21.3 t、航区回收 18.3 t、返场回收 12.5 t',
-        '76.6 m product configuration · 450 km LEO: 21.3 t expendable, 18.3 t downrange, 12.5 t return to launch site'], 'official', 2],
+      [['遥二起飞质量', 'Y2 Liftoff Mass'], `${zqReference.y2LiftoffMassT} t`, 'official', 3],
+      [PAYLOAD, [`${zqReference.productLengthM} m 产品构型 · ${zqReference.payloadOrbitKm} km 近地轨道：一次性 ${zqReference.expendableT} t、航区回收 ${zqReference.downrangeT} t、返场回收 ${zqReference.rtlsT} t`,
+        `${zqReference.productLengthM} m product configuration · ${zqReference.payloadOrbitKm} km LEO: ${zqReference.expendableT} t expendable, ${zqReference.downrangeT} t downrange, ${zqReference.rtlsT} t return to launch site`], 'official', 2],
     ],
     propulsion: [
       [ENGINE, [`${zhuque.engine.count} 台天鹊-12A（TQ-12A），中心 ${zhuque.engineLayout[0].count} 台 + 外圈 ${zhuque.engineLayout[1].count} 台`,
         `${zhuque.engine.count} Tianque-12A (TQ-12A): ${zhuque.engineLayout[0].count} center + ${zhuque.engineLayout[1].count} outer`], 'public', 1],
       [FUEL, METHALOX, 'official', 1],
-      [['二级发动机', 'Second-stage Engine'], ['遥一：1 台天鹊-15A 真空型', 'Y1: one Tianque-15A vacuum engine'], 'official', 1],
+      [['二级发动机', 'Second-stage Engine'], [`遥一：${zqReference.upperStageEngineCount} 台天鹊-15A 真空型`, `Y1: ${zqReference.upperStageEngineCount} Tianque-15A vacuum engine`], 'official', 1],
       [['遥二二级发动机', 'Y2 Second-stage Engine'], [
-        '1 台天鹊-15A（TQ-15A），喷管扩张比 100', 'One Tianque-15A (TQ-15A), nozzle area ratio of 100',
+        `${zqReference.upperStageEngineCount} 台天鹊-15A（TQ-15A），喷管扩张比 ${zqReference.y2NozzleAreaRatio}`,
+        `${zqReference.upperStageEngineCount} Tianque-15A (TQ-15A), nozzle area ratio of ${zqReference.y2NozzleAreaRatio}`,
       ], 'official', 3],
-      [['遥二起飞推力', 'Y2 Liftoff Thrust'], '7542 kN', 'official', 3],
+      [['遥二起飞推力', 'Y2 Liftoff Thrust'], `${zqReference.y2LiftoffThrustKN} kN`, 'official', 3],
     ],
     recovery: [
       [FINS, [`${zhuque.gridFin.count} 组；模型采用 P 型后掠舵`, `${zhuque.gridFin.count} sets; the model uses swept P-type fins`]],
@@ -170,8 +173,8 @@ const SHEETS: Record<VehicleId, {
         '蓝箭航天 2 号工位 / 民勤着陆坪', 'LandSpace Pad 2 / Minqin Landing Pad',
       ], 'official', 3],
       [['民勤着陆坪 / 酒泉返场坪', 'Minqin Downrange / Jiuquan RTLS Pads'], [
-        `民勤 ${coords(MINQIN_LP)} · 酒泉 ${coords(JIUQUAN_RTLS_PAD)} · 两处均为 ${MINQIN_LP.padHalfSize * 2} m 方形场坪`,
-        `Minqin ${coords(MINQIN_LP)} · Jiuquan ${coords(JIUQUAN_RTLS_PAD)} · both pads are ${MINQIN_LP.padHalfSize * 2} m squares`,
+        `民勤 ${coords(MINQIN_LP)} · 酒泉 ${coords(JIUQUAN_RTLS_PAD)} · 均为方形场坪（边长分别为 ${MINQIN_LP.padHalfSize * 2} m / ${JIUQUAN_RTLS_PAD.padHalfSize * 2} m）`,
+        `Minqin ${coords(MINQIN_LP)} · Jiuquan ${coords(JIUQUAN_RTLS_PAD)} · square pads with sides of ${MINQIN_LP.padHalfSize * 2} m and ${JIUQUAN_RTLS_PAD.padHalfSize * 2} m respectively`,
       ]],
     ],
     sources: [
@@ -189,16 +192,17 @@ const SHEETS: Record<VehicleId, {
       [HEIGHT, [`${meters(falcon.totalLength)} · Block 5，标准整流罩构型`, `${meters(falcon.totalLength)} · Block 5, standard fairing`], 'official', 2],
       [STAGE, meters(falcon.length), 'estimate'],
       [DIAMETER, meters(falcon.diameter), 'official', 2],
-      [FAIRING, meters(falcon.fairingDiameter ?? 5.2), 'official', 2],
-      [PAYLOAD, ['22.8 t · 近地轨道，一级一次性构型最大值', '22.8 t to LEO · maximum in the expendable configuration'], 'official', 1],
+      [FAIRING, meters(falcon.fairingDiameter ?? f9Reference.fairingDiameterM), 'official', 2],
+      [PAYLOAD, [`${f9Reference.expendablePayloadT} t · 近地轨道，一级一次性构型最大值`,
+        `${f9Reference.expendablePayloadT} t to LEO · maximum in the expendable configuration`], 'official', 1],
     ],
     propulsion: [
       [ENGINE, [`${falcon.engine.count} 台 Merlin 1D；Octaweb 中心 ${falcon.engineLayout[0].count} 台、外圈 ${falcon.engineLayout[1].count} 台`,
         `${falcon.engine.count} Merlin 1D engines; Octaweb with ${falcon.engineLayout[0].count} center and ${falcon.engineLayout[1].count} outer`], 'official', 2],
       [FUEL, ['液氧 / RP-1 煤油', 'LOX / RP-1 kerosene'], 'official', 2],
-      [['二级发动机', 'Second-stage Engine'], ['1 台 Merlin Vacuum，可重复点火', 'One restartable Merlin Vacuum'], 'official', 2],
+      [['二级发动机', 'Second-stage Engine'], [`${f9Reference.upperStageEngineCount} 台 Merlin Vacuum，可重复点火`, `${f9Reference.upperStageEngineCount} restartable Merlin Vacuum`], 'official', 2],
       [['一级公开海平面推力 / 节流', 'Published First-Stage Sea-Level Thrust / Throttle'],
-        '845 kN · 57–100%', 'official', 2],
+        `${kilonewtons(falcon.engine.thrustSeaLevel)} · ${f9Reference.throttleMinPct}–${falcon.engine.throttleMax * 100}%`, 'official', 2],
     ],
     recovery: [
       [FINS, [`${falcon.gridFin.count} 片钛制可展开栅格舵，一级上端 X 形布置`, `${falcon.gridFin.count} folding titanium grid fins in an X layout near the top of the booster`], 'official', 1],
@@ -233,8 +237,8 @@ const SHEETS: Record<VehicleId, {
     ],
     recovery: [
       [FINS, [
-        '3 片 V3 加大栅格舵，下移至热分离桁架下方，采用 90°/90°/180° 非对称 T 形布局',
-        'Three enlarged V3 grid fins, lowered below the hot-staging truss in an asymmetric 90°/90°/180° T layout',
+        `${booster.gridFin.count} 片 V3 加大栅格舵，下移至热分离桁架下方，采用 ${finSpacing} 非对称 T 形布局`,
+        `${booster.gridFin.count} enlarged V3 grid fins, lowered below the hot-staging truss in an asymmetric ${finSpacing} T layout`,
       ], 'official', 4],
       [['塔臂捕获硬点', 'Tower Catch Hardpoints'], [
         '捕获承力硬点集成在对向双舵根部下方',
@@ -275,7 +279,10 @@ const SHEETS: Record<VehicleId, {
         `${kilonewtons((booster.upperStage.thrustVacuum - ship.engineLayout[0].count * ship.engine.thrustVacuum) / ship.engineLayout[1].count)} / ${booster.upperStage.ispVacuum} s`, 'estimate'],
     ],
     recovery: [
-      [['再入襟翼', 'Entry Flaps'], ['4 片可动襟翼，前后各一对，腹部迎风控制升阻力', 'Four movable flaps in forward and aft pairs control lift and drag during belly-first entry'], 'official', 3],
+      [['再入襟翼', 'Entry Flaps'], [
+        `${MISSION_MODULES.STARSHIP.published.flapCount} 片可动襟翼，前后各一对，腹部迎风控制升阻力`,
+        `${MISSION_MODULES.STARSHIP.published.flapCount} movable flaps in forward and aft pairs control lift and drag during belly-first entry`,
+      ], 'official', 3],
       [['塔臂捕获销', 'Tower Catch Pins'], [`船头附近一对捕获销 · 模型承力面距船底 ${meters(ship.catchPinHeight!)}`,
         `Pair near the nose · modeled load-bearing face ${meters(ship.catchPinHeight!)} above the base`]],
       [RECOVERY, ['从再入界面（EI）开始，腹部迎风下降，翻转后瞄准 Starbase 2 号塔臂', 'Starts at entry interface (EI), descends belly-first, then flips for the Starbase Pad 2 tower catch']],
@@ -307,7 +314,7 @@ export function createVehicleSpecModal() {
   }
 
   function section(title: BilingualText, rows: readonly Row[]): HTMLElement {
-    const group = el('section')
+    const group = el('section', 'ui-doc-card')
     const list = el('dl', 'ui-vehicle-spec-modal__rows')
     for (const [label, value, evidence = 'sim', source] of rows) {
       const row = el('div', 'ui-vehicle-spec-modal__row')
@@ -320,7 +327,7 @@ export function createVehicleSpecModal() {
     return group
   }
 
-  const tabs = Object.values(MISSION_MODULES).map(({ vehicle, titleCopy, site }, index) => {
+  const tabs = Object.values(MISSION_MODULES).map(({ vehicle, titleCopy, site, manufacturer }, index) => {
     const sheet = SHEETS[vehicle]
     const spec = vehicleSpec(vehicle)
     const { engine, engineUsage: usage, rcs, landingLegs } = spec
@@ -332,8 +339,8 @@ export function createVehicleSpecModal() {
     const throttle = `${Number((100 * engine.throttleMin).toFixed(4))}–${Number((100 * engine.throttleMax).toFixed(4))}%`
     const angle = `±${Number((engine.gimbalMax / DEG).toFixed(4))}°`
     const burns: BilingualText = vehicle === 'CZ10B'
-      ? ['7 (3N+2P+2L) → 2N → 1N+2P → 1N。级间分离后由中心 N 型点火翻转，随后滑行至再入。',
-        '7 (3N+2P+2L) → 2N → 1N+2P → 1N. After separation, the center N fires for the flip before coasting to entry.']
+      ? [`${czBurnSequence}。级间分离后由中心 N 型点火翻转，随后滑行至再入。`,
+        `${czBurnSequence}. After separation, the center N fires for the flip before coasting to entry.`]
       : isShip
         ? [`气动再入 → ${usage.flip} 台海平面机点火翻转 → ${usage.landingLow} 台完成捕获`,
           `Aerodynamic entry → ${usage.flip} sea-level engines for landing flip → ${usage.landingLow} for capture`]
@@ -345,7 +352,10 @@ export function createVehicleSpecModal() {
     const rcsType: BilingualText = isShip ? ['热气推力器', 'Hot-gas thrusters']
       : isSuperHeavy ? ['气枕气体推力器', 'Ullage-gas thrusters']
         : isFalcon ? ['氮气冷气推力器', 'Cold nitrogen thrusters'] : ['冷气推力器', 'Cold-gas thrusters']
-    const tab = el('button', 'ui-vehicle-spec-modal__tab', titleCopy)
+    const tab = el('button', 'ui-vehicle-spec-modal__tab')
+    const flag = createCountryFlag(manufacturer.country)
+    flag.setAttribute('aria-hidden', 'true')
+    tab.append(flag, el('span', undefined, titleCopy))
     tab.type = 'button'
     tab.id = `${dialog.element.id}-tab-${vehicle}`
     tab.setAttribute('role', 'tab')
@@ -355,7 +365,11 @@ export function createVehicleSpecModal() {
     panel.setAttribute('aria-labelledby', tab.id)
     tab.setAttribute('aria-controls', panel.id)
 
-    panel.append(
+    const aside = el('div', 'ui-vehicle-spec-modal__aside')
+    aside.append(createVehicleBlueprintCard(vehicle), createEngineClusterDiagram(vehicle))
+    const content = el('div', 'ui-vehicle-spec-modal__content')
+    panel.append(aside, content)
+    content.append(
       section(GROUPS[0], [
         ...sheet.configuration,
         [['回收级干质量', 'Recovery Stage Dry Mass'], tonnes(spec.dryMass), isFalcon || isSuperHeavy || isShip ? 'estimate' : 'sim'],
@@ -385,15 +399,16 @@ export function createVehicleSpecModal() {
       ]),
     )
 
-    const timeline = el('section', 'ui-vehicle-spec-modal__timeline')
+    const timeline = el('section', 'ui-doc-card ui-vehicle-spec-modal__timeline')
     const note = el('p')
     note.append(el('span', undefined, [
       '模拟进度条与任务时钟由物理仿真实时解算，非官方参考时序。',
       'The physics simulation computes the progress bar and mission clock in real time, independently of the official reference timeline.',
     ]), ' ', evidenceTag('sim'))
-    timeline.append(el('h3', undefined, GROUPS[3]), note)
+    timeline.append(el('h3', undefined, GROUPS[3]), createMissionProfileDiagram(vehicle), note)
     if (vehicle === 'zhuque3') {
       timeline.append(el('p', undefined, ['ZQ-3 Y2 · 鸿鹄03星', 'ZQ-3 Y2 · Honghu-03']))
+      const tracks = el('div', 'ui-vehicle-spec-modal__tracks')
       for (const { title, events } of ZQ3_Y2_TIMELINE) {
         const track = el('section')
         const heading = el('h4')
@@ -406,17 +421,18 @@ export function createVehicleSpecModal() {
           list.append(row)
         }
         track.append(heading, list)
-        timeline.append(track)
+        tracks.append(track)
       }
+      timeline.append(tracks)
     } else {
       timeline.append(el('p', undefined, sheet.simulationSequence), el('p', undefined, [
         '完整官方任务时序待补充，欢迎社区提供一手公开资料协助完善。',
         'Full official mission timeline pending — community contributions with primary public sources are welcome.',
       ]))
     }
-    panel.append(timeline)
+    content.append(timeline)
 
-    const sources = el('section')
+    const sources = el('section', 'ui-doc-card')
     const list = el('ol', 'ui-vehicle-spec-modal__sources')
     for (const [url, title] of sheet.sources) {
       const item = el('li')
@@ -428,7 +444,7 @@ export function createVehicleSpecModal() {
       list.append(item)
     }
     sources.append(el('h3', undefined, ['数据来源与出处', 'Verified Public Sources']), list)
-    panel.append(sources)
+    content.append(sources)
 
     tab.addEventListener('click', () => selectTab(index))
     tab.addEventListener('keydown', event => {
@@ -462,8 +478,10 @@ export function createVehicleSpecModal() {
   selectTab(0)
 
   function open(vehicle: VehicleId, trigger?: HTMLButtonElement): void {
-    selectTab(tabs.findIndex(tab => tab.vehicle === vehicle))
+    const index = tabs.findIndex(tab => tab.vehicle === vehicle)
+    selectTab(index)
     dialog.open(trigger)
+    tabs[index]?.tab.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
   }
 
   function createTrigger(className: string, getVehicle: () => VehicleId): HTMLButtonElement {

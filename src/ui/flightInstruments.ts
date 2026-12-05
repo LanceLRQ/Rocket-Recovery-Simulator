@@ -84,9 +84,9 @@ export function createFlightInstruments() {
     if (layoutFor !== vehicle) {
       layout.replaceChildren()
       dots.length = 0
-      for (const { radius, count: ringCount } of spec.engineLayout) {
+      for (const { radius, count: ringCount, angleOffset = 0 } of spec.engineLayout) {
         for (let i = 0; i < ringCount; i++) {
-          const angle = i / ringCount * 2 * Math.PI - Math.PI / 2
+          const angle = i / ringCount * 2 * Math.PI - Math.PI / 2 + angleOffset
           const dot = document.createElementNS(SVG_NS, 'circle')
           dot.setAttribute('class', 'ui-broadcast-engine__dot')
           dot.classList.toggle('ui-broadcast-engine__dot--center', radius === 0)

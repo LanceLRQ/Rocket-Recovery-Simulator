@@ -215,7 +215,7 @@ export function createEngineDiagramPanel() {
       }
       for (let i = 0; i < ring.count; i++) {
         const index = engineLights.length
-        const angle = (i / ring.count) * Math.PI * 2 - Math.PI / 2
+        const angle = (i / ring.count) * Math.PI * 2 - Math.PI / 2 + (ring.angleOffset ?? 0)
         const movable = spec.engine.gimballedNozzles?.includes(index) ?? index < spec.engine.gimballedCount
         const nozzle = spec.engineNozzles?.[index]
         const light = el('span', 'ui-engine-light', nozzle?.code)

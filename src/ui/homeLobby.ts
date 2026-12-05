@@ -1,4 +1,4 @@
-import { bi, type BilingualText } from '@/i18n'
+import { bi, SELECT_ROCKET_LABEL, type BilingualText } from '@/i18n'
 import type { RenderQuality, ShowcaseStage } from '@/render'
 import type { MissionId, SimConfig, VehicleId } from '@/types'
 import { createCountryFlag, type CountryCode } from './countryFlag'
@@ -166,13 +166,13 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     if (!loading && stage === 'select') setStage('prepare')
   })
   select.setAttribute('aria-controls', `${id}-setup`)
-  const selectLabel = el('span', undefined, ['选择此火箭', 'Select Rocket'])
+  const selectLabel = el('span', undefined, SELECT_ROCKET_LABEL)
   const selectBusyLabel = el('span', undefined, ['正在加载载具…', 'Loading Vehicle…'])
   const selectIcon = createIcon(Rocket, { size: 18 })
   const selectSpinner = el('span', 'lobby-select__spinner')
   selectSpinner.append(createIcon(Loader2, { size: 18, className: 'lobby-spinner' }))
   select.append(selectIcon, selectLabel, selectSpinner, selectBusyLabel)
-  attachTooltip(select, ['选择此火箭', 'Select Rocket'])
+  attachTooltip(select, SELECT_ROCKET_LABEL)
   controls.append(dock, select)
   selection.append(identity, controls)
 

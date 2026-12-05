@@ -66,19 +66,26 @@ function mountForTarget(target: HTMLElement, tip: HTMLDivElement): void {
 function positionTooltip(target: HTMLElement, tip: HTMLDivElement, placement: 'auto' | 'top' | 'bottom'): void {
   const rect = target.getBoundingClientRect()
   const tipRect = tip.getBoundingClientRect()
-  const vw = window.innerWidth || 1280
-  const vh = window.innerHeight || 720
+  const host = tip.parentElement
+  const modal = host?.classList.contains('ui-info-modal') ? host : null
+  const bounds = modal?.getBoundingClientRect()
+  const leftEdge = bounds && modal ? bounds.left + modal.clientLeft : 0
+  const topEdge = bounds && modal ? bounds.top + modal.clientTop : 0
+  const vw = modal?.clientWidth || window.innerWidth || 1280
+  const vh = modal?.clientHeight || window.innerHeight || 720
+  const targetTop = rect.top - topEdge
+  const targetBottom = rect.bottom - topEdge
 
-  const canPlaceBottom = rect.bottom + OFFSET_PX + tipRect.height + EDGE_GAP_PX <= vh
-  const canPlaceTop = rect.top - OFFSET_PX - tipRect.height - EDGE_GAP_PX >= 0
+  const canPlaceBottom = targetBottom + OFFSET_PX + tipRect.height + EDGE_GAP_PX <= vh
+  const canPlaceTop = targetTop - OFFSET_PX - tipRect.height - EDGE_GAP_PX >= 0
 
   let side: 'top' | 'bottom'
   if (placement === 'top') side = canPlaceTop || !canPlaceBottom ? 'top' : 'bottom'
   else if (placement === 'bottom') side = canPlaceBottom || !canPlaceTop ? 'bottom' : 'top'
-  else side = rect.top > vh * 0.65 && canPlaceTop ? 'top' : canPlaceBottom ? 'bottom' : 'top'
+  else side = targetTop > vh * 0.65 && canPlaceTop ? 'top' : canPlaceBottom ? 'bottom' : 'top'
 
-  const top = side === 'bottom' ? rect.bottom + OFFSET_PX : rect.top - OFFSET_PX - tipRect.height
-  const centeredLeft = rect.left + rect.width / 2 - tipRect.width / 2
+  const top = side === 'bottom' ? targetBottom + OFFSET_PX : targetTop - OFFSET_PX - tipRect.height
+  const centeredLeft = rect.left - leftEdge + rect.width / 2 - tipRect.width / 2
   const left = Math.max(EDGE_GAP_PX, Math.min(vw - tipRect.width - EDGE_GAP_PX, centeredLeft))
 
   tip.dataset.side = side
@@ -196,6 +203,7 @@ function installGlobalListeners(): void {
 
   onLocaleChange(() => {
     if (activeTarget && tooltipEl?.dataset.open === 'true') renderActive()
+    else if (textEl) textEl.textContent = ''
   })
 }
 

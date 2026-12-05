@@ -18,6 +18,7 @@
  * 冒充实测。
  */
 
+import { MISSION_PHASES } from '@/app/missionModules'
 import type { FlightEvent, Phase, RecoveryMode, VehicleId } from '@/types'
 import { MISSION_MILESTONE_TIMES } from '@/core/missionMilestones'
 import { bi, NET_CATCH_LABEL, NET_CATCH_VERDICT_LABELS, NET_RECOVERY_BURN_LABEL, type BilingualText } from '@/i18n'
@@ -70,9 +71,7 @@ export const CATCH_ARC_PHASES = [
   'CATCH',
 ] as const satisfies readonly Phase[]
 
-export const SHIP_ARC_PHASES = [
-  'HYPERSONIC_ENTRY', 'BELLY_FLOP', 'LANDING_FLIP', 'LANDING_BURN', 'CATCH',
-] as const satisfies readonly Phase[]
+export const SHIP_ARC_PHASES = MISSION_PHASES.SHIP_CATCH
 
 const NET_ARC_PHASES = [
   'LIFTOFF', 'MECO', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH',
