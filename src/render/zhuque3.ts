@@ -56,7 +56,6 @@ export class Zhuque3Model implements VehicleModel {
   readonly stackLength: number
   readonly plumeProfile: PlumeProfile = {
     propellant: 'METHANE',
-    palette: 'BLUE_METHANE',
     exitRadii: Array.from({ length: spec.engine.count }, () => NOZZLE_EXIT_RADIUS),
     minLength: 7,
     maxLength: 29,

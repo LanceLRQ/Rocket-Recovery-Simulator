@@ -27,6 +27,15 @@ function positions(system: ParticleSystem): number[] {
 }
 
 describe('ParticleSystem', () => {
+  it('粒子补光默认是暖色，可更新为甲烷尾焰蓝光', () => {
+    const system = new ParticleSystem()
+    const { uniforms } = system.object.material as THREE.ShaderMaterial
+    expect(uniforms.uGlowColor.value.toArray()).toEqual([1.0, 0.55, 0.20])
+    system.setGlowColor(0.36, 0.68, 1.0)
+    expect(uniforms.uGlowColor.value.toArray()).toEqual([0.36, 0.68, 1.0])
+    system.dispose()
+  })
+
   it('PRNG 确定：同一种子两次序列相同，不同种子不同', () => {
     const a = createRandom(7)
     const b = createRandom(7)

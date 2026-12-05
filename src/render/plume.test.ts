@@ -3,8 +3,23 @@ import * as THREE from 'three'
 import type { ActuatorState, DerivedState } from '@/types'
 import { ATMOSPHERE } from '@/core/constants'
 import { createActuatorState } from '@/vehicle/actuators'
-import { PlumeSystem, firingEngineIndices, perEngineIntensity } from './plume'
+import { PlumeSystem, firingEngineIndices, perEngineIntensity, plumeExpansionFromDensity } from './plume'
 import type { PlumeProfile } from './vehicleModel'
+
+it.each([
+  [1.2, 0, 0],
+  [1, 0, 0],
+  [0.16, 0.12, 0.18],
+  [0.015, 0.32, 0.38],
+  [0.001, 0.56, 0.62],
+  [1e-5, 1, 1],
+  [0, 1, 1],
+  [-0.01, 1, 1],
+])('密度比 %s 对应指定的尾焰膨胀区间', (densityRatio, min, max) => {
+  const expansion = plumeExpansionFromDensity(densityRatio)
+  expect(expansion).toBeGreaterThanOrEqual(min)
+  expect(expansion).toBeLessThanOrEqual(max)
+})
 
 describe('尾焰点火台数映射', () => {
   it('台数与参与点火的发动机索引一一对应（0 = 中心机）', () => {
@@ -72,13 +87,66 @@ function createPlumeFixture(propellant: PlumeProfile['propellant'] = 'KEROSENE',
   const actuator = { ...createActuatorState(), throttleActual: 1 }
   const derived = { airDensity } as DerivedState
   return {
-    plumes, meshes, light, uniforms: meshes[0]!.material.uniforms,
-    update(enginesFiring: number, timeS: number) {
+    plumes, mounts, meshes, light, uniforms: meshes[0]!.material.uniforms,
+    update(enginesFiring: number, timeS: number, density = airDensity) {
       actuator.enginesFiring = enginesFiring
+      derived.airDensity = density
       plumes.update(derived, actuator, timeS)
     },
   }
 }
+
+it.each([
+  { propellant: 'KEROSENE', core: [1.0, 0.90, 0.62], body: [1.0, 0.44, 0.08], lightHex: 0xffa860 },
+  { propellant: 'METHANE', core: [0.76, 0.92, 1.0], body: [0.18, 0.54, 1.0], lightHex: 0x78b4ff },
+] as const)('$propellant 在海平面使用对应的尾焰和灯光颜色', ({ propellant, core, body, lightHex }) => {
+  const { plumes, uniforms, light, update } = createPlumeFixture(propellant)
+  update(1, 0)
+  expect(uniforms.uCoreColor.value.toArray()).toEqual(core.map(channel => expect.closeTo(channel, 8)))
+  expect(uniforms.uBodyColor.value.toArray()).toEqual(body.map(channel => expect.closeTo(channel, 8)))
+  expect(light.color.getHex()).toBe(lightHex)
+  plumes.dispose()
+})
+
+it('高空点火只显示一份共享外焰，关机淡出和重置后隐藏', () => {
+  const { plumes, mounts, meshes, uniforms, update } = createPlumeFixture('METHANE')
+  const bells = mounts.flatMap(mount => mount.getObjectsByProperty('name', 'engine-plume-outer-bell'))
+  expect(bells).toHaveLength(1)
+  const bell = bells[0] as THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>
+  expect(bell.parent).toBe(mounts[0])
+  expect(bell.geometry).toBe(meshes[0]!.geometry)
+  expect(bell.visible).toBe(false)
+
+  update(9, 0)
+  expect(bell.visible).toBe(false)
+  expect(uniforms.uDiamondCount.value).toBe(6)
+  update(9, 0.1, 0.16 * ATMOSPHERE.seaLevelDensity)
+  expect(bell.visible).toBe(false)
+  update(9, 0.2, 0.015 * ATMOSPHERE.seaLevelDensity)
+  expect(bell.visible).toBe(true)
+  const thinAirIntensity = bell.material.uniforms.uIntensity.value
+  expect(thinAirIntensity).toBeGreaterThan(0)
+  expect(uniforms.uDiamondCount.value).toBeGreaterThan(2.5)
+  expect(uniforms.uDiamondCount.value).toBeLessThan(6)
+  update(9, 0.3, 0)
+  expect(bell.material.uniforms.uIntensity.value).toBeGreaterThan(thinAirIntensity)
+  expect(uniforms.uDiamondCount.value).toBe(2.5)
+  expect(uniforms.uDiamondStrength.value).toBe(0)
+
+  update(0, 0.32, 0)
+  expect(bell.visible).toBe(true)
+  update(0, 0.50, 0)
+  expect(bell.visible).toBe(false)
+  update(9, 0.60, 0)
+  expect(bell.visible).toBe(true)
+  plumes.reset()
+  expect(bell.visible).toBe(false)
+
+  const dispose = vi.fn()
+  bell.material.addEventListener('dispose', dispose)
+  plumes.dispose()
+  expect(dispose).toHaveBeenCalledOnce()
+})
 
 it.each([
   { propellant: 'KEROSENE', allLitS: 0.15, halfSpoolS: 0.18, settledS: 0.51 },
@@ -148,8 +216,8 @@ it('甲烷预燃器在前 0.20 秒短暂偏向浅青白', () => {
   const body = uniforms.uBodyColor.value as THREE.Color
   const baseBody = body.clone()
   update(1, 0.10)
-  expect(body.r).toBeCloseTo(0.8875, 5)
-  expect(body.b).toBeCloseTo(0.593, 5)
+  expect(body.r).toBeCloseTo(0.4365, 5)
+  expect(body.g).toBeCloseTo(0.711, 5)
   update(1, 0.201)
   expect(body).toEqual(baseBody)
   plumes.dispose()
@@ -182,7 +250,7 @@ it('回拨立即恢复稳态，快进清除未结束的关机尾焰', () => {
   update(9, 0.10)
   expect(meshes.every(mesh => mesh.visible)).toBe(true)
   expect(uniforms.uLength.value).toBe(42)
-  expect(uniforms.uBodyColor.value.g).toBeCloseTo(0.42)
+  expect(uniforms.uBodyColor.value.g).toBeCloseTo(0.44)
 
   update(0, 0.12)
   expect(meshes.every(mesh => mesh.visible)).toBe(true)

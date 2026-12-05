@@ -80,6 +80,7 @@ attribute vec4 iPositionSize;
 attribute vec4 iColorAlpha;
 attribute vec2 iSpin;
 uniform vec3 uGlowPosition;
+uniform vec3 uGlowColor;
 uniform float uGlowStrength;
 uniform float uAmbient;
 varying vec2 vUv;
@@ -89,9 +90,9 @@ varying float vSeed;
 void main() {
   vUv = uv;
   vSeed = iSpin.y;
-  // 尾焰附近的烟/汽被发动机光染暖：按到箭底的距离指数衰减
+  // 尾焰给附近的烟汽补光，强度随到箭底的距离指数衰减。
   float glow = uGlowStrength * exp(-distance(iPositionSize.xyz, uGlowPosition) / 35.0);
-  vColor = vec4(iColorAlpha.rgb * uAmbient + vec3(1.0, 0.55, 0.2) * glow, iColorAlpha.a);
+  vColor = vec4(iColorAlpha.rgb * uAmbient + uGlowColor * glow, iColorAlpha.a);
 
   vec4 mvPosition = modelViewMatrix * vec4(iPositionSize.xyz, 1.0);
   float c = cos(iSpin.x);
@@ -185,6 +186,7 @@ export class ParticleSystem {
       uniforms: {
         uNoise: { value: this.noise },
         uGlowPosition: { value: new THREE.Vector3() },
+        uGlowColor: { value: new THREE.Vector3(1.0, 0.55, 0.20) },
         uGlowStrength: { value: 0 },
         uAmbient: { value: 1 },
       },
@@ -199,10 +201,15 @@ export class ParticleSystem {
 
   /**
    * 环境照度系数：粒子不走场景光照，颜色是按白天整定的固定值，夜间不压下来的话
-   * 一团团白汽会在黑夜里自己发亮。尾焰附近的暖色染色不受影响（那是发动机光）。
+   * 一团团白汽会在黑夜里自己发亮。发动机补光独立于环境照度。
    */
   setAmbientLevel(level: number): void {
     this.material.uniforms.uAmbient!.value = level
+  }
+
+  setGlowColor(r: number, g: number, b: number): void {
+    const color = this.material.uniforms.uGlowColor!.value as THREE.Vector3
+    color.set(r, g, b)
   }
 
   /** 当前活粒子数（供单测与性能观测）。 */

@@ -10,7 +10,7 @@ import type { ActuatorState, CatchMechanismState, DerivedState, NetCatchMechanis
 import { createSceneContext, setSunShadowForAltitude, type SceneOptions } from './scene'
 import type { RenderQuality } from './quality'
 import { vehicleSpec } from '@/vehicle/spec'
-import type { VehicleModel } from './vehicleModel'
+import type { PlumePropellant, VehicleModel } from './vehicleModel'
 import { getCachedVehicleFactory, loadVehicleFactory, loadVehicleModel } from './vehicleLoader'
 import { yieldToNextFrame } from './nextFrame'
 import { renderSetupFor, type RenderSetup, type RenderVehicle } from './renderSetup'
@@ -33,6 +33,11 @@ import { FloatingOrigin } from './floatingOrigin'
 export type { CameraMode, ShowcaseStage } from './cameras'
 export { defaultRenderQuality, type RenderQuality } from './quality'
 export type { RenderSetup } from './renderSetup'
+
+const PARTICLE_GLOW_COLORS: Record<PlumePropellant, readonly [number, number, number]> = {
+  KEROSENE: [1.0, 0.55, 0.20],
+  METHANE: [0.36, 0.68, 1.0],
+}
 
 export interface AudioListenerPose {
   readonly cameraMode: CameraMode
@@ -163,6 +168,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   const clouds = new CloudLayer()
   clouds.randomize()
   const particles = new ParticleSystem()
+  particles.setGlowColor(...PARTICLE_GLOW_COLORS[rocket.plumeProfile.propellant])
   const postprocessing = new PostProcessingPipeline(sceneContext.renderer, sceneContext.scene)
   if (options.initialQuality) postprocessing.setQuality(options.initialQuality)
   // 尾焰网格挂在箭体的发动机挂点下，必须在 PlumeSystem 构造之后再设阴影标志
@@ -578,6 +584,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
       root.remove(rocket.object)
       rocket = next.rocket
       plume = next.plume
+      particles.setGlowColor(...PARTICLE_GLOW_COLORS[rocket.plumeProfile.propellant])
       root.add(rocket.object)
       cameraTarget.position = rocket.getBodyPosition()
       cameraTarget.quaternion = rocket.getBodyQuaternion()

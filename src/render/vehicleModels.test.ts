@@ -69,6 +69,19 @@ function boxOf(root: THREE.Object3D, name: string): THREE.Box3 {
 }
 
 it.each([
+  ['FALCON9', RocketModel, 'KEROSENE'],
+  ['CZ10B', CZ10BModel, 'KEROSENE'],
+  ['SUPER_HEAVY', SuperHeavyModel, 'METHANE'],
+  ['STARSHIP', StarshipModel, 'METHANE'],
+  ['zhuque3', Zhuque3Model, 'METHANE'],
+] as const)('%s 的尾焰配色由推进剂决定', (_, Model, propellant) => {
+  const model = new Model()
+  expect(model.plumeProfile.propellant).toBe(propellant)
+  expect(model.plumeProfile).not.toHaveProperty('palette')
+  model.dispose()
+})
+
+it.each([
   ['猎鹰 9 号', RocketModel, 'LIFTOFF'],
   ['超重型助推器', SuperHeavyModel, 'LIFTOFF'],
   ['朱雀三号', Zhuque3Model, 'LIFTOFF'],
