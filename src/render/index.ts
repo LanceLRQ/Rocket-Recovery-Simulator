@@ -346,8 +346,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   ): void {
     const mode = cameraRig.getMode()
     const showcase = mode === 'SHOWCASE'
-    // 船桥机位保留画面中的真实拦阻索与烧蚀甲板。
-    trail.object.visible = trajectoryVisible && (mode !== 'TOWER' || appliedConfig.recoveryMode !== 'NET_CATCH')
+    trail.object.visible = trajectoryVisible
     // 历史轨迹只记录物理步，亚步长绘制不会产生额外轨迹点。
     if (!showcase) trail.recordSample(enuToThreeVector3(derived.enuPosition, trailPosition), state.phase, state.t)
     pose.sample(state, derived, previous)

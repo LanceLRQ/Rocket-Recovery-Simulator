@@ -3,9 +3,7 @@
  *
  * docs/04 第 6.4 节：
  *   - 历史轨迹：BufferGeometry 动态追加顶点，按阶段着色
- *   - 预测轨迹：虚线显示（数据来自 guidance/predictor.ts，但渲染层不依赖 guidance
- *     模块——见 docs/04 第 8 节依赖矩阵。predictor 的输出改由外部通过
- *     setPredictedPath() 注入，而不是本模块自己调用制导层）
+ *   - 预测轨迹：外部通过 setPredictedPath() 注入，在此绘制虚线
  *   - 目标点：着陆区标记 + 落点预报误差圈
  */
 
@@ -74,14 +72,12 @@ export function trajectoryColorForPhase(phase: Phase): THREE.Color {
 // 拖尾几何体
 // ============================================================
 
-/**
- * 容量预算：MAX_TRAIL_POINTS × MIN_RECORD_DISTANCE 必须覆盖最长的实际航迹。
- * ASDS 任务下游距离可达 ~650 km（docs/02 第 1 节），加上上升 + 返场的绕行，
- * 取 40,000 点 × 20 m ≈ 800 km 留有余量。
- */
+/** 高速段按速度拉开采样间距，在固定容量内覆盖星舰再入航程。 */
 export const MAX_TRAIL_POINTS = 40_000
 /** 两个记录点之间的最小间距 (m)，避免高频调用把缓冲区迅速打满。 */
 const MIN_RECORD_DISTANCE = 20
+/** 超过 100 km 后，Float32 全局坐标已接近厘米级量化步长。 */
+const HISTORY_LOCAL_ORIGIN_DISTANCE = 100_000
 
 /** 每段预留固定容量，装满后冻结。相邻分段共享一个端点，保证轨迹连续。 */
 export const HISTORY_CHUNK_POINTS = 500
@@ -100,6 +96,7 @@ export class TrajectoryTrail {
   private readonly historyMaterial: LineMaterial
   private readonly historyChunkGroup = new THREE.Group()
   private readonly firstChunkGeometry = this.createChunkGeometry()
+  private readonly chunkPoint = new THREE.Vector3()
   private openChunkLine: Line2 | null = null
 
   /** 历史轨迹垂直投影到地面的淡色影线，帮助读出下游距离——与历史轨迹逐点同步。 */
@@ -127,9 +124,6 @@ export class TrajectoryTrail {
       toneMapped: false,
     })
     this.historyMaterial.resolution.set(1, 1)
-    // 预热时实绘首段，正式记录的第一对端点会覆盖这组相机前方的坐标。
-    this.firstChunkGeometry.attributes.instanceStart.setXYZ(0, -0.05, 0, -2)
-    this.firstChunkGeometry.attributes.instanceEnd.setXYZ(0, 0.05, 0, -2)
     this.historyChunkGroup.name = HISTORY_CHUNK_GROUP_NAME
     this.object.add(this.historyChunkGroup)
 
@@ -191,16 +185,16 @@ export class TrajectoryTrail {
   /** 每个渲染帧调用；内部按最小间距节流，不会让缓冲区无限增长。 */
   recordSample(enuPosition: THREE.Vector3, phase: Phase, t = this.samples.at(-1)?.t ?? 0): void {
     const last = this.samples.at(-1)
-    if (last && last.position.distanceTo(enuPosition) < MIN_RECORD_DISTANCE) return
+    if (last) {
+      const distance = last.position.distanceTo(enuPosition)
+      const dt = t - last.t
+      const minDistance = dt > 0 ? Math.max(MIN_RECORD_DISTANCE, Math.min(400, (distance / dt) * 0.1)) : MIN_RECORD_DISTANCE
+      if (distance < minDistance) return
+    }
     if (this.samples.length >= MAX_TRAIL_POINTS) {
-      // 静默截断会让"航迹后半段没画出来"看起来像渲染 bug 或飞行提前结束。
-      // 容量预算按 800 km 留了余量，真触顶说明航程超出了设计假设，值得知道。
       if (!this.overflowWarned) {
         this.overflowWarned = true
-        console.warn(
-          `[trajectory] 历史航迹已达 ${MAX_TRAIL_POINTS} 点上限` +
-            `（约 ${(MAX_TRAIL_POINTS * MIN_RECORD_DISTANCE) / 1000} km），后续采样不再记录`,
-        )
+        console.warn(`[trajectory] 历史航迹已达 ${MAX_TRAIL_POINTS} 点上限，后续采样不再记录`)
       }
       return
     }
@@ -234,11 +228,13 @@ export class TrajectoryTrail {
     }
     this.openChunkLine = (group.children.at(-1) as Line2 | undefined) ?? null
     if (this.openChunkLine) {
-      const geometry = this.openChunkLine.geometry
+      const { geometry, position } = this.openChunkLine
       const start = (keptChunks - 1) * segmentsPerChunk
       geometry.instanceCount = count - 1 - start
       geometry.boundingBox!.makeEmpty()
-      for (let i = start; i < count; i++) geometry.boundingBox!.expandByPoint(this.samples[i]!.position)
+      for (let i = start; i < count; i++) {
+        geometry.boundingBox!.expandByPoint(this.chunkPoint.subVectors(this.samples[i]!.position, position))
+      }
       geometry.boundingBox!.getBoundingSphere(geometry.boundingSphere!)
     }
   }
@@ -250,7 +246,16 @@ export class TrajectoryTrail {
 
   /** 预热用的绘制对象与第一段航迹共享实际几何缓冲，材质和缓冲均归轨迹所有。 */
   createWarmupLine(): Line2 {
-    const line = new Line2(this.firstChunkGeometry, this.historyMaterial)
+    const geometry = this.firstChunkGeometry
+    if (geometry.instanceCount === 0) {
+      // 切换任务后首段缓冲可能还保存着上一趟飞行的顶点，重新放到预热相机前方。
+      const start = geometry.getAttribute('instanceStart') as THREE.InterleavedBufferAttribute
+      start.setXYZ(0, -0.05, 0, -2)
+      geometry.getAttribute('instanceEnd').setXYZ(0, 0.05, 0, -2)
+      start.data.addUpdateRange(0, 6)
+      start.data.needsUpdate = true
+    }
+    const line = new Line2(geometry, this.historyMaterial)
     line.frustumCulled = false
     return line
   }
@@ -273,17 +278,19 @@ export class TrajectoryTrail {
   private appendToActiveChunk(start: THREE.Vector3, end: THREE.Vector3, startColor: THREE.Color, endColor: THREE.Color): void {
     if (!this.openChunkLine || this.openChunkLine.geometry.instanceCount === HISTORY_CHUNK_POINTS - 1) {
       const geometry = this.openChunkLine ? this.createChunkGeometry() : this.firstChunkGeometry
-      geometry.boundingBox!.makeEmpty().expandByPoint(start)
       this.openChunkLine = new Line2(geometry, this.historyMaterial)
+      if (start.lengthSq() > HISTORY_LOCAL_ORIGIN_DISTANCE ** 2) this.openChunkLine.position.copy(start)
+      geometry.boundingBox!.makeEmpty().expandByPoint(this.chunkPoint.subVectors(start, this.openChunkLine.position))
       this.openChunkLine.frustumCulled = false
       this.historyChunkGroup.add(this.openChunkLine)
     }
 
-    const { geometry } = this.openChunkLine
+    const { geometry, position } = this.openChunkLine
     const { instanceStart, instanceEnd, instanceColorStart, instanceColorEnd } = geometry.attributes
     const segment = geometry.instanceCount
-    instanceStart.setXYZ(segment, start.x, start.y, start.z)
-    instanceEnd.setXYZ(segment, end.x, end.y, end.z)
+    instanceStart.setXYZ(segment, start.x - position.x, start.y - position.y, start.z - position.z)
+    const localEnd = this.chunkPoint.subVectors(end, position)
+    instanceEnd.setXYZ(segment, localEnd.x, localEnd.y, localEnd.z)
     instanceColorStart.setXYZ(segment, startColor.r, startColor.g, startColor.b)
     instanceColorEnd.setXYZ(segment, endColor.r, endColor.g, endColor.b)
     const positions = (instanceStart as THREE.InterleavedBufferAttribute).data
@@ -294,7 +301,7 @@ export class TrajectoryTrail {
     colors.needsUpdate = true
     geometry.instanceCount++
     // Three 仍用包围球中心对透明物体排序。增量扩盒，避免扫描整个分段。
-    geometry.boundingBox!.expandByPoint(end).getBoundingSphere(geometry.boundingSphere!)
+    geometry.boundingBox!.expandByPoint(localEnd).getBoundingSphere(geometry.boundingSphere!)
   }
 
   /** 历史轨迹垂直投影到地面：x/z 与轨迹点相同，y 换成该处地面高度。 */
@@ -323,7 +330,7 @@ export class TrajectoryTrail {
     this.predictedGeometry.setAttribute('lineDistance', distances.setUsage(THREE.DynamicDrawUsage))
   }
 
-  /** 预测轨迹：外部（guidance/predictor.ts 的调用方）注入 ENU 位置点序列。 */
+  /** 预测轨迹：外部注入 ENU 位置点序列。 */
   setPredictedPath(pointsEnu: readonly THREE.Vector3[]): void {
     const count = pointsEnu.length
     if (count < 2) {
@@ -338,13 +345,15 @@ export class TrajectoryTrail {
     const distAttr = this.predictedGeometry.getAttribute('lineDistance') as THREE.BufferAttribute
     const posArr = posAttr.array as Float32Array
     const distArr = distAttr.array as Float32Array
+    // 浮动原点通过物体变换移除大坐标，写入 GPU 的顶点只保留相对位移。
+    const origin = this.predictedLine.position.copy(pointsEnu[0]!)
     let accum = 0
     for (let i = 0; i < count; i++) {
       const p = pointsEnu[i]!
       const j = i * 3
-      posArr[j] = p.x
-      posArr[j + 1] = p.y
-      posArr[j + 2] = p.z
+      posArr[j] = p.x - origin.x
+      posArr[j + 1] = p.y - origin.y
+      posArr[j + 2] = p.z - origin.z
       if (i > 0) {
         const prev = pointsEnu[i - 1]!
         accum += Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z)

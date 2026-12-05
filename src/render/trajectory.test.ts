@@ -1,8 +1,16 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as THREE from 'three'
 import { Line2 } from 'three/examples/jsm/lines/Line2.js'
 import { PHASES } from '@/types'
-import type { Phase } from '@/types'
+import type { DerivedState, Phase, VehicleState } from '@/types'
+import { V, Q } from '@/core/math'
+import { createActuatorState } from '@/vehicle/actuators'
+import { missionConfig } from '@/vehicle/missions'
+import { FloatingOrigin } from './floatingOrigin'
+import { createRenderer } from './index'
+import * as sceneModule from './scene'
+import { loadVehicleFactory } from './vehicleLoader'
 import { groundEnuZ } from './world'
 import {
   GROUND_PROJECTION_NAME,
@@ -25,6 +33,12 @@ function getGroundLine(trail: TrajectoryTrail): THREE.Line {
   const line = trail.object.getObjectByName(GROUND_PROJECTION_NAME)
   if (!(line instanceof THREE.Line)) throw new Error('未找到地面投影线')
   return line
+}
+
+function getPredictedLine(trail: THREE.Group): THREE.Line {
+  return trail.children.find(
+    child => child instanceof THREE.Line && child.material instanceof THREE.LineDashedMaterial,
+  ) as THREE.Line
 }
 
 describe('trajectoryColorBucket', () => {
@@ -71,6 +85,36 @@ describe('trajectoryColorBucket', () => {
 })
 
 describe('TrajectoryTrail：缓冲区上限', () => {
+  it.each([
+    ['低速着陆', 20, 1],
+    ['高速爬升', 120, 0.1],
+    ['高超声速再入', 400, 0.05],
+  ] as const)('%s 在最小间距前跳过采样，到达阈值后记录', (_phase, spacing, dt) => {
+    const trail = new TrajectoryTrail()
+    onTestFinished(() => trail.dispose())
+    const ground = getGroundLine(trail)
+    trail.recordSample(new THREE.Vector3(0, 1000, 0), 'AERO_DESCENT', 0)
+    trail.recordSample(new THREE.Vector3(spacing - 1, 1000, 0), 'AERO_DESCENT', dt * (spacing - 1) / spacing)
+    expect(ground.geometry.drawRange.count).toBe(1)
+    trail.recordSample(new THREE.Vector3(spacing, 1000, 0), 'AERO_DESCENT', dt)
+    expect(ground.geometry.drawRange.count).toBe(2)
+  })
+
+  it('连续采样 5,000 km 再入轨迹仍能保留末端及其地面投影', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const trail = new TrajectoryTrail()
+    onTestFinished(() => trail.dispose())
+    const point = new THREE.Vector3(0, 100_000, 0)
+    for (let distance = 0; distance <= 5_000_000; distance += 100) {
+      point.x = distance
+      trail.recordSample(point, 'HYPERSONIC_ENTRY', distance / 7800)
+    }
+    const geometry = getGroundLine(trail).geometry
+    expect(geometry.drawRange.count).toBe(12_501)
+    expect(geometry.getAttribute('position').getX(12_500)).toBe(5_000_000)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
   it('跨分段截断历史轨迹与影线，后续从保留的末点接续', () => {
     const trail = new TrajectoryTrail()
     const group = getChunkGroup(trail)
@@ -292,6 +336,9 @@ describe('TrajectoryTrail：历史轨迹分段（避免每帧全量重建几何�
     expect(warm.instanceCount).toBe(0)
     expect(releaseSecond).toHaveBeenCalledOnce()
     expect(releaseWarm).not.toHaveBeenCalled()
+    const prewarmed = trail.createWarmupLine().geometry
+    expect(prewarmed.getAttribute('instanceStart').getZ(0)).toBe(-2)
+    expect(prewarmed.getAttribute('instanceEnd').getZ(0)).toBe(-2)
     feed(trail, 3)
     expect((getChunkGroup(trail).children[0] as Line2).geometry).toBe(warm)
     expect(warm.instanceCount).toBe(2)
@@ -300,11 +347,82 @@ describe('TrajectoryTrail：历史轨迹分段（避免每帧全量重建几何�
   })
 })
 
+it('5000 km 外的历史与预测端点在浮动原点偏移后保留厘米级精度', () => {
+  const scene = new THREE.Scene()
+  const trail = new TrajectoryTrail()
+  onTestFinished(() => trail.dispose())
+  scene.add(trail.object)
+  const origin = new FloatingOrigin(scene)
+  const camera = new THREE.PerspectiveCamera()
+  const start = new THREE.Vector3(5_000_000.125, -1_800_000.02, 511_000.007)
+  const end = start.clone().add(new THREE.Vector3(-25.01, 0.04, -0.02))
+  camera.position.copy(start).add(new THREE.Vector3(0, 50, 40))
+  const eye = camera.position.clone()
+  trail.recordSample(start, 'HYPERSONIC_ENTRY', 0)
+  trail.recordSample(end, 'HYPERSONIC_ENTRY', 1)
+  trail.setPredictedPath([start, end])
+  const history = getChunkGroup(trail).children[0] as Line2
+  const predicted = getPredictedLine(trail.object)
+  origin.render(camera, true, () => {
+    for (const [line, attribute, index] of [[history, 'instanceEnd', 0], [predicted, 'position', 1]] as const) {
+      expect(line.frustumCulled).toBe(false)
+      const gpuMatrix = new THREE.Matrix4().fromArray(line.matrixWorld.elements.map(Math.fround))
+      const vertex = new THREE.Vector3().fromBufferAttribute(line.geometry.getAttribute(attribute), index)
+      expect(vertex.applyMatrix4(gpuMatrix).distanceTo(end.clone().sub(eye))).toBeLessThan(0.01)
+    }
+  })
+})
+
+it('长征十号乙切换到 TOWER 后仍由轨道开关控制历史线、预测线和影线', async () => {
+  const scene = new THREE.Scene()
+  const sun = new THREE.DirectionalLight()
+  scene.add(sun, sun.target)
+  const sceneContext = vi.spyOn(sceneModule, 'createSceneContext').mockReturnValue({
+    scene, sun,
+    renderer: { domElement: document.createElement('canvas'), getContext: () => ({ isContextLost: () => true }) },
+    resize() {}, dispose() {},
+  } as unknown as ReturnType<typeof sceneModule.createSceneContext>)
+  onTestFinished(() => sceneContext.mockRestore())
+  const config = missionConfig('CZ10B_NET_CATCH')
+  await Promise.all([loadVehicleFactory('FALCON9'), loadVehicleFactory('CZ10B')])
+  const viewport = document.createElement('div')
+  Object.defineProperties(viewport, { clientWidth: { value: 800 }, clientHeight: { value: 600 } })
+  const renderer = createRenderer(viewport, missionConfig('F9_RTLS'))
+  onTestFinished(() => renderer.dispose())
+  const state: VehicleState = { t: 1, r: V.zero(), v: V.zero(), q: Q.identity(), w: V.zero(), mProp: 0, mRcs: 0, phase: 'LANDING_BURN' }
+  const derived: DerivedState = {
+    altitude: 125, terminalHeight: 100, downrange: 0, speed: 20, groundSpeed: 20,
+    verticalSpeed: -20, mach: 0.06, dynamicPressure: 240, axialAccel: 0, aoa: 0,
+    mass: 50_000, airDensity: 1.2, pitch: Math.PI / 2, yaw: 0, roll: 0,
+    enuPosition: V.create(0, 0, 100), enuVelocity: V.create(0, 0, -20), comOffset: 15, inertia: V.create(1, 1, 1),
+  }
+  const actuator = createActuatorState()
+  const chunks = scene.getObjectByName(HISTORY_CHUNK_GROUP_NAME)!
+  const trail = chunks.parent as THREE.Group
+  renderer.render(state, derived, actuator, undefined, null, 0)
+  renderer.setPredictedPath([derived.enuPosition, V.create(0, 0, 50)])
+  renderer.applyConfig(config)
+  expect(getPredictedLine(trail).visible).toBe(false)
+  expect(trail.getObjectByName(GROUND_PROJECTION_NAME)?.visible).toBe(false)
+  renderer.setCameraMode('TOWER')
+  renderer.render(state, derived, actuator, undefined, null, 0)
+  renderer.render({ ...state, t: 1.9 }, { ...derived, enuPosition: V.create(0, 0, 81) }, actuator, undefined, null, 0)
+  expect(chunks.children).toHaveLength(0)
+  renderer.setPredictedPath([derived.enuPosition, V.create(0, 0, 50)])
+  for (const visible of [true, false, true]) {
+    renderer.setTrajectoryVisible(visible)
+    renderer.render({ ...state, t: 2 }, { ...derived, enuPosition: V.create(0, 0, 75) }, actuator, undefined, null, 0)
+    expect(chunks.children).toHaveLength(1)
+    expect((chunks.children[0] as Line2).material.resolution.toArray()).toEqual([800, 600])
+    expect(trail.visible).toBe(visible)
+    expect(trail.getObjectByName(GROUND_PROJECTION_NAME)?.visible).toBe(true)
+    expect(getPredictedLine(trail).visible).toBe(true)
+  }
+})
+
 it('预测线在预热时已有缓冲，首次写入和重跑共用属性，长序列仍可扩容', () => {
   const trail = new TrajectoryTrail()
-  const predicted = trail.object.children.find(
-    child => child instanceof THREE.Line && child.material instanceof THREE.LineDashedMaterial,
-  ) as THREE.Line
+  const predicted = getPredictedLine(trail.object)
   const position = predicted.geometry.getAttribute('position')
   const distance = predicted.geometry.getAttribute('lineDistance')
   expect(predicted.visible).toBe(false)

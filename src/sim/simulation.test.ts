@@ -210,6 +210,45 @@ describe('预测轨迹缓存', () => {
   })
 })
 
+describe('可视化弹道预测', () => {
+  it.each(['F9_RTLS', 'F9_ASDS', 'SH_CATCH', 'SHIP_CATCH', 'ZQ3_DOWNRANGE', 'ZQ3_RTLS', 'CZ10B_NET_CATCH'] as const)(
+    '%s 在起飞或再入后给出有限的多点轨迹', mission => {
+      const sim = createSimulation(missionConfig(mission))
+      sim.stepBy(5)
+      expect(sim.state.phase).toBe(mission === 'SHIP_CATCH' ? 'HYPERSONIC_ENTRY' : 'LIFTOFF')
+      const path = sim.predictedPathEnu()
+      expect(path.length).toBeGreaterThanOrEqual(10)
+      expect(path[0]).toEqual(sim.derived.enuPosition)
+      expect(path.every(p => [p.x, p.y, p.z].every(Number.isFinite))).toBe(true)
+    },
+  )
+
+  it('星舰在再入初始帧保留 30 秒预测，首步没有被海平面阻力急刹', () => {
+    const sim = createSimulation(missionConfig('SHIP_CATCH'))
+    expect(sim.state.phase).toBe('HYPERSONIC_ENTRY')
+    const path = sim.predictedPathEnu()
+    expect(path).toHaveLength(101)
+    expect(V.distance(path[0]!, path[1]!) / 0.3).toBeCloseTo(sim.derived.groundSpeed, -1)
+  })
+
+  it.each(['F9_RTLS', 'SH_CATCH', 'CZ10B_NET_CATCH'] as const)('%s 的首个 LIFTOFF 状态已有预测线段', mission => {
+    const sim = createSimulation(missionConfig(mission))
+    sim.step()
+    expect(sim.state.phase).toBe('LIFTOFF')
+    const path = sim.predictedPathEnu()
+    expect(path.length).toBeGreaterThan(1)
+    expect(V.distance(path[0]!, path.at(-1)!)).toBeGreaterThan(1)
+  })
+
+  it('捕获后隐藏前一飞行阶段的预测', () => {
+    const sim = createSimulation(missionConfig('SH_CATCH'))
+    sim.stepBy(5)
+    expect(sim.predictedPathEnu().length).toBeGreaterThan(1)
+    sim.state.phase = 'CATCH'
+    expect(sim.predictedPathEnu()).toHaveLength(0)
+  })
+})
+
 describe('createSimulation：可复现性', () => {
   it('相同初始配置跑相同步数两次，末状态逐字段完全一致', () => {
     const run = () => {

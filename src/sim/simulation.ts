@@ -46,13 +46,13 @@ import {
 import { rk4Step, isStateFinite } from '@/core/integrator'
 import { EARTH, G0, TIMING } from '@/core/constants'
 import { launchSiteFor, siteDatumEquals, surfaceElevationOf, targetSiteFor } from '@/core/sites'
-import { clamp, V, Q } from '@/core/math'
+import { clamp, DEG, V, Q } from '@/core/math'
 import { catchSettleMotion, contactSurfaceHeight } from '@/core/towerGeometry'
 import { NET_GANTRY, netContactSurfaceHeight } from '@/core/netGeometry'
 import { createGuidance, type Guidance, type GuidanceContext } from '@/guidance'
 import { CATCH_LANDING_DELTA_V, computeMecoPropellantBudget } from '@/guidance/ascent'
 import { shouldTriggerEntryBurn as triggerEntryBurn } from '@/guidance/entry'
-import { ballisticSurfaceHeight, rk2BallisticStep, type BallisticState } from '@/guidance/predictor'
+import { ballisticReferenceElevation } from '@/guidance/predictor'
 import { createController, type Controller } from '@/control'
 import { allocateFlaps } from '@/control/allocation'
 import { starshipAero } from '@/vehicle/aeroModel'
@@ -178,8 +178,8 @@ const PREDICT_HORIZON_SEC = 30
 const PREDICT_POINTS = 100
 const PREDICT_INTERVAL_TICKS = Math.ceil(0.2 / TIMING.physicsDt)
 const EMPTY_PREDICTED_PATH: readonly Vec3[] = []
-/** 这些阶段的弹道预测没有意义：尚未起飞、已触地、已失败。 */
-const PREDICT_INAPPLICABLE_PHASES = new Set<Phase>(['PRELAUNCH', 'TOUCHDOWN', 'FAILED'])
+const PREDICT_INAPPLICABLE_PHASES = new Set<Phase>(['PRELAUNCH', 'TOUCHDOWN', 'CATCH', 'FAILED'])
+const PREDICT_NEAR_TARGET_M = 30_000
 
 /**
  * 着陆点火高度余量 (m)，正值表示比解出的临界高度**更高**就点火。
@@ -961,26 +961,54 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       }
 
       const dt = PREDICT_HORIZON_SEC / PREDICT_POINTS
-      let s: BallisticState = {
-        t: 0,
-        position: V.clone(derived.enuPosition),
-        velocity: V.clone(derived.enuVelocity),
-        mass: derived.mass,
+      const radius = EARTH.equatorialRadius
+      const centerDepth = radius + ballisticReferenceElevation(ctx.targetSite)
+      const targetSurface = ctx.targetSite.legacyPredictionDatum ? 0 : surfaceElevationOf(ctx.targetSite)
+      const latitude = ctx.targetSite.latitude * DEG
+      const omega = V.create(0, EARTH.rotationRate * Math.cos(latitude), EARTH.rotationRate * Math.sin(latitude))
+      // 远离着陆点时，站心 ENU 的 z 包含地球曲率下沉，需沿地心径向量海拔。
+      const radialDistance = (p: Vec3) => Math.hypot(p.x, p.y, centerDepth + p.z)
+      const nearTarget = (p: Vec3) => Math.hypot(p.x, p.y) < PREDICT_NEAR_TARGET_M
+      const stopAltitudeMsl = (p: Vec3) => nearTarget(p) ? targetSurface : 0
+      // 用当前 WGS-84 海拔校准远场的球面零位。沿用旧零位的起飞段也需校准，
+      // 例如超重的发射台在目标捕获面下方，实际仍高于海平面。
+      const legacyLiftoff = state.phase === 'LIFTOFF' && ctx.targetSite.legacyPredictionDatum
+      const altitudeOffset = derived.altitude - (radialDistance(derived.enuPosition) - radius)
+      const referenceRadius = (p: Vec3) => legacyLiftoff || !nearTarget(p) ? radius - altitudeOffset : radius
+      const clearanceAt = (p: Vec3) => radialDistance(p) - referenceRadius(p) - stopAltitudeMsl(p)
+      const acceleration = (p: Vec3, v: Vec3): Vec3 => {
+        const distance = radialDistance(p)
+        const altitude = Math.max(0, distance - referenceRadius(p))
+        const gravity = V.scale(V.create(-p.x, -p.y, -(centerDepth + p.z)), env.gravityMagnitude(altitude) / distance)
+        const airVelocity = V.sub(v, env.wind(altitude))
+        const airSpeed = V.length(airVelocity)
+        const drag = airSpeed > 1e-9
+          ? V.scale(airVelocity, -env.dragAcceleration(altitude, airSpeed, derived.mass) / airSpeed)
+          : V.zero()
+        const coriolis = V.scale(V.cross(omega, v), -2)
+        return V.add(V.add(gravity, drag), coriolis)
       }
 
-      const points: Vec3[] = [V.clone(s.position)]
-      const surfaceHeight = ballisticSurfaceHeight(ctx.targetSite)
-      const stopOnSurface = !ctx.targetSite.legacyPredictionDatum && surfaceElevationOf(ctx.targetSite) !== 0
-      for (let i = 0; i < PREDICT_POINTS && s.position.z > surfaceHeight; i++) {
-        const next = rk2BallisticStep(s, env, ctx.targetSite, dt)
-        if (stopOnSurface && next.position.z <= surfaceHeight) {
-          const fraction = (s.position.z - surfaceHeight) / (s.position.z - next.position.z)
-          const contact = V.lerp(s.position, next.position, fraction)
-          points.push({ ...contact, z: surfaceHeight })
+      let position = V.clone(derived.enuPosition)
+      let velocity = derived.enuVelocity
+      let clearance = clearanceAt(position)
+      const points: Vec3[] = [position]
+      for (let i = 0; i < PREDICT_POINTS && clearance > 0; i++) {
+        const midpoint = V.add(position, V.scale(velocity, dt / 2))
+        const midpointVelocity = V.add(velocity, V.scale(acceleration(position, velocity), dt / 2))
+        const next = V.add(position, V.scale(midpointVelocity, dt))
+        const nextClearance = clearanceAt(next)
+        if (nextClearance <= 0) {
+          const contact = V.lerp(position, next, clearance / (clearance - nextClearance))
+          const surfaceRadius = referenceRadius(contact) + stopAltitudeMsl(contact)
+          contact.z = Math.sign(centerDepth + contact.z) * Math.sqrt(surfaceRadius ** 2 - contact.x ** 2 - contact.y ** 2) - centerDepth
+          points.push(contact)
           break
         }
-        s = next
-        points.push(V.clone(s.position))
+        velocity = V.add(velocity, V.scale(acceleration(midpoint, midpointVelocity), dt))
+        position = next
+        clearance = nextClearance
+        points.push(position)
       }
       prediction = { tick, phase: state.phase, points }
       return points
