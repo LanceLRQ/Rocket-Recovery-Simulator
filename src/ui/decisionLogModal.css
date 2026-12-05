@@ -21,11 +21,11 @@
   width: min(1040px, calc(100vw - 32px));
   height: min(780px, calc(100dvh - 48px));
   overflow: hidden;
-  border: 1px solid rgb(255 255 255 / 0.20);
+  border: 1px solid rgb(255 255 255 / 0.24);
   border-radius: 16px;
-  background: linear-gradient(155deg, rgb(22 31 46 / 0.86) 0%, rgb(12 18 28 / 0.90) 42%, rgb(8 12 20 / 0.94) 100%);
-  -webkit-backdrop-filter: blur(18px);
-  backdrop-filter: blur(18px);
+  background: linear-gradient(155deg, rgb(255 255 255 / 0.10) 0%, rgb(18 28 42 / 0.64) 38%, rgb(10 16 26 / 0.74) 100%);
+  -webkit-backdrop-filter: blur(28px) saturate(170%) brightness(1.04);
+  backdrop-filter: blur(28px) saturate(170%) brightness(1.04);
   box-shadow:
     0 28px 80px rgb(0 0 0 / 0.44),
     0 2px 10px rgb(0 0 0 / 0.22),

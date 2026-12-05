@@ -18,11 +18,11 @@
   margin: auto;
   padding: 0;
   overflow: hidden;
-  border: 1px solid rgb(255 255 255 / 0.20);
+  border: 1px solid rgb(255 255 255 / 0.24);
   border-radius: var(--glass-radius);
-  background: linear-gradient(155deg, rgb(22 31 46 / 0.84) 0%, rgb(12 18 28 / 0.88) 42%, rgb(8 12 20 / 0.92) 100%);
-  -webkit-backdrop-filter: blur(18px);
-  backdrop-filter: blur(18px);
+  background: linear-gradient(155deg, rgb(255 255 255 / 0.10) 0%, rgb(18 28 42 / 0.62) 38%, rgb(10 16 26 / 0.70) 100%);
+  -webkit-backdrop-filter: blur(28px) saturate(170%) brightness(1.04);
+  backdrop-filter: blur(28px) saturate(170%) brightness(1.04);
   isolation: isolate;
   transform: translateZ(0);
   box-shadow:
@@ -98,9 +98,9 @@
   min-width: 0;
   margin: 0;
   padding: 14px;
-  border: 1px solid rgb(187 214 243 / 0.17);
+  border: 1px solid rgb(187 214 243 / 0.20);
   border-radius: var(--glass-card-radius);
-  background: linear-gradient(152deg, rgb(20 32 49 / 0.83), rgb(9 17 29 / 0.77));
+  background: linear-gradient(152deg, rgb(20 32 49 / 0.56), rgb(9 17 29 / 0.48));
 }
 
 .ui-doc-card > :last-child { margin-bottom: 0; }
