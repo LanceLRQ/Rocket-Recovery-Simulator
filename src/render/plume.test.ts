@@ -301,3 +301,11 @@ it('重置立即清除尾焰和发动机光，下一次更新直接显示稳态'
   expect(uniforms.uLength.value).toBe(42)
   plumes.dispose()
 })
+
+it('片元着色器不把零或负底数传给 pow，避免尾端出现 NaN 黑圈', () => {
+  const { plumes, meshes } = createPlumeFixture()
+  const shader = meshes[0]!.material.fragmentShader
+  expect(shader).not.toMatch(/pow\(\s*1\.0\s*-\s*vS/)
+  expect(shader).not.toMatch(/pow\(\s*max\(\s*0(?:\.0)?\s*,/)
+  plumes.dispose()
+})

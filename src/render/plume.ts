@@ -131,15 +131,19 @@ void main() {
   float facing = clamp(abs(dot(vViewNormal, vViewDir)) * inversesqrt(max(normProduct, 1e-8)), 1e-5, 1.0);
   #ifdef OUTER_BELL
     float filaments = texture2D(uNoise, vec2(vAngle * 8.0, vS * 1.25 - uTime * 0.38)).g;
-    float veil = pow(facing, 1.65) * smoothstep(0.0, 0.08, vS) * pow(1.0 - vS, 1.55);
+    float axialFade = pow(max(1e-4, 1.0 - vS), 1.55) * (1.0 - smoothstep(0.88, 1.0, vS));
+    float veil = pow(facing, 1.65) * smoothstep(0.0, 0.08, vS) * axialFade;
+    float alpha = veil * (0.65 + 0.45 * filaments) * uIntensity;
+    if (alpha < 1e-4) discard;
     vec3 color = mix(uCoreColor, uRimColor, 1.0 - facing);
-    gl_FragColor = vec4(color, veil * (0.65 + 0.45 * filaments) * uIntensity);
+    gl_FragColor = vec4(color * alpha, 1.0);
   #else
     float body = pow(facing, mix(1.4, 2.0, uExpansion));
     // 噪声沿轴向流动，随仿真时间暂停。
     float turbulence = texture2D(uNoise, vec2(vAngle * 2.0, vS * 2.5 - uTime * 3.0)).g;
-    float tail = pow(max(0.0, 1.0 - vS), mix(1.25, 2.1, uExpansion))
-               * (1.0 - smoothstep(0.75, 1.0, vS) * (1.0 - uExpansion * 0.65));
+    float tail = pow(max(1e-4, 1.0 - vS), mix(1.25, 2.1, uExpansion))
+               * (1.0 - smoothstep(0.75, 1.0, vS) * (1.0 - uExpansion * 0.65))
+               * (1.0 - smoothstep(0.94, 1.0, vS));
     float core = exp(-vS * 8.0) * (1.0 - vS);
     float diamondCos = max(0.0, cos(vS * 6.2831853 * uDiamondCount));
     float d2 = diamondCos * diamondCos;
