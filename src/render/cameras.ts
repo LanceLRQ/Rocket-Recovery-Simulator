@@ -653,6 +653,7 @@ export class CameraRig {
   private showcaseLegDurationS = 9
   private showcaseLegElapsedS = 0
   private showcaseYawRate = SHOWCASE_YAW_RATE
+  private showcaseSweepRad = SHOWCASE_AUTO_SWEEP_MAX_RAD
   private showcaseAutoPhase = 0
   private showcaseChoreographyInitialized = false
   private reducedMotion = false
@@ -1043,7 +1044,7 @@ export class CameraRig {
     if (this.reducedMotion || this.mode !== 'SHOWCASE' || !this.showcaseReady || !(durationS > 0)) return
     if (globeCenterY === undefined) {
       // 从发射台大厅进入仿真时，将 CHASE 初始方位对齐到发射场正面无遮挡安全方位，避免转到塔架背后。
-      this.chaseOrbit.azimuth = this.showcaseDefaultAzimuth
+      this.chaseOrbit.azimuth = this.showcaseDefaultAzimuth + this.chaseHeading
       this.chaseOrbit.elevation = DEFAULT_CHASE_ORBIT.elevation
       this.chaseOrbit.distance = DEFAULT_CHASE_ORBIT.distance
       this.chaseOffsetInitialized = false
@@ -1097,8 +1098,10 @@ export class CameraRig {
    */
   updateLaunchPadAnchor(
     launchPadWorldPosition: THREE.Vector3, viewDirection?: THREE.Vector3, fov = PAD_TELEPHOTO_FOV,
+    showcaseSweepRad = SHOWCASE_AUTO_SWEEP_MAX_RAD,
   ): void {
     this.recomputePadPositions(launchPadWorldPosition, viewDirection)
+    this.showcaseSweepRad = showcaseSweepRad
     if (fov !== this.padDefaultFov) {
       this.padDefaultFov = this.padFov = fov
       this.padCamera.fov = fov
@@ -1211,9 +1214,9 @@ export class CameraRig {
 
     const autoMotion = !this.reducedMotion && this.dragPointerId === null && this.activeTouchPointers.size < 2
     if (autoMotion) {
-      const prevSweep = Math.sin(this.showcaseAutoPhase) * SHOWCASE_AUTO_SWEEP_MAX_RAD
+      const prevSweep = Math.sin(this.showcaseAutoPhase) * this.showcaseSweepRad
       this.showcaseAutoPhase += (this.showcaseYawRate / SHOWCASE_AUTO_SWEEP_MAX_RAD) * dt
-      const drift = Math.sin(this.showcaseAutoPhase) * SHOWCASE_AUTO_SWEEP_MAX_RAD - prevSweep
+      const drift = Math.sin(this.showcaseAutoPhase) * this.showcaseSweepRad - prevSweep
       this.showcaseAzimuthTarget += drift
       this.showcaseAzimuth = dampAngleShortestPath(this.showcaseAzimuth + drift, this.showcaseAzimuthTarget, dt, SHOWCASE_DAMPING_TAU)
       if (dt > 0) {

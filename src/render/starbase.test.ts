@@ -90,7 +90,7 @@ describe('星舰基地几何不变量', () => {
     const rail = worldBox(meshNamed(left, 'catch-rail'))
     const beam = worldBox(meshNamed(left, 'catch-arm-beam'))
     expect(rail.max.y).toBeCloseTo(87, 9)
-    expect(rail.min.y).toBeCloseTo(beam.max.y, 6)
+    expect(rail.min.y).toBe(beam.max.y)
     expect(rail.max.x).toBeCloseTo(-TOWER.armClosedGap / 2, 6)
     expect(rail.max.x - rail.min.x).toBeCloseTo(0.5, 6)
   })
@@ -114,6 +114,30 @@ describe('星舰基地几何不变量', () => {
       if (movable.has(child.name) || !(child instanceof THREE.Mesh)) continue
       expect(worldBox(child).min.y, child.name).toBeGreaterThanOrEqual(-1e-6)
     }
+  })
+
+  it('一级加注护罩落在场坪上，最高点到达台面以上 3.5 m，整座设施留在箭体西侧', () => {
+    const apron = worldBox(meshNamed(starbase.group, 'pad-apron'))
+    const bqd = worldBox(meshNamed(starbase.group, 'booster-quick-disconnect'))
+    expect(bqd.min.y).toBe(apron.max.y)
+    expect(bqd.max.y).toBeCloseTo(TOWER.mountTopHeight + 3.5, 6)
+    expect(bqd.max.x).toBeLessThan(-4.5)
+  })
+
+  it('罐区位于 90–220 m 内，储罐与配套设施各自合批且场站网格数不增加', () => {
+    for (const name of ['tank-farm-tank', 'tank-farm-infra']) {
+      expect(starbase.group.children.filter(child => child.name === name)).toHaveLength(1)
+    }
+    const tanks = meshNamed(starbase.group, 'tank-farm-tank')
+    const positions = tanks.geometry.getAttribute('position')
+    for (let i = 0; i < positions.count; i++) {
+      const distance = Math.hypot(positions.getX(i), positions.getZ(i))
+      expect(distance).toBeGreaterThanOrEqual(90)
+      expect(distance).toBeLessThanOrEqual(220)
+    }
+    let meshCount = 0
+    starbase.group.traverse(child => { if (child instanceof THREE.Mesh) meshCount++ })
+    expect(meshCount).toBeLessThanOrEqual(24)
   })
 })
 

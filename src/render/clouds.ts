@@ -15,12 +15,12 @@ import * as THREE from 'three'
 import { EARTH } from '@/core/constants'
 import { WORLD_OFFSET_UNIFORM } from './floatingOrigin'
 import { EARTH_MESH_SINK_M, SUN_DIRECTION } from './sky'
-import { tileableNoiseTexture } from './textures'
+import { cloudNoiseTexture, hash2 } from './textures'
 
 const LAYER_ALTITUDES_M = [1900, 2150, 2400] as const
 const MAIN_LAYER = 1
-/** 一张噪声贴图铺满的地面尺寸 (m)：R 通道周期 4 → 云团主尺度 ~4 km，A 通道 ~500 m 细节。 */
-const CLOUD_TILE_M = 16_000
+/** 主采样尺度 (m)：R 通道周期 4，云团主尺度约 4.5 km。 */
+const CLOUD_TILE_M = 18_000
 const CLOUD_WEATHER_TILE_M = 1_800_000
 const CLOUD_MIN_RADIUS_M = 600_000
 const CLOUD_WEATHER_START_M = 15_000
@@ -31,7 +31,9 @@ const WIND_M_S = new THREE.Vector2(6, -5.3)
 
 export const CLOUD_UNIFORMS = {
   uWorldOffset: WORLD_OFFSET_UNIFORM,
-  uCloudNoise: { value: tileableNoiseTexture({ size: 256, seed: 419 }) as THREE.Texture },
+  uCloudNoise: { value: cloudNoiseTexture({ size: 256, seed: 419 }) },
+  uCloudSeedOffset: { value: new THREE.Vector2() },
+  uCloudCoverageBias: { value: 0 },
   /** 风漂移（噪声贴图坐标），update() 按仿真时间推进，暂停时云也停 */
   uCloudDrift: { value: new THREE.Vector2() },
   uCloudSunDirection: { value: SUN_DIRECTION.clone() },
@@ -42,10 +44,12 @@ export const CLOUD_UNIFORMS = {
 
 /**
  * GLSL：`cloudNoise(xz)` 返回 0..1 的云密度噪声；`cloudLayerDensity(xz, layer)` 按层
- * 收窄阈值，layer = 0/1/2 自下而上。阈值 0.53 时中层约 30% 覆盖率（晴天积云）。
+ * 收窄阈值，layer = 0/1/2 自下而上。中层覆盖最广，上下层保留较密的云团。
  */
 export const CLOUD_DENSITY_GLSL = /* glsl */ `
 uniform sampler2D uCloudNoise;
+uniform vec2 uCloudSeedOffset;
+uniform float uCloudCoverageBias;
 uniform vec2 uCloudDrift;
 uniform vec3 uCloudSunDirection;
 uniform float uCloudWeatherBlend;
@@ -56,21 +60,32 @@ vec4 cloudBandLimit(vec4 cyclesPerPixel) {
 }
 
 float cloudNoise(vec2 xz, vec2 dx, vec2 dy) {
-  vec2 p = xz / ${CLOUD_TILE_M.toFixed(1)} + uCloudDrift;
-  // 细节通道换一个旋转角采样：同一张值噪声贴图的各倍频格子都沿坐标轴，直接叠会
-  // 叠出直角块（同海面色块的教训）
-  mat2 detailBasis = mat2(0.8, 0.6, -0.6, 0.8) * 1.7;
-  dx /= ${CLOUD_TILE_M.toFixed(1)};
-  dy /= ${CLOUD_TILE_M.toFixed(1)};
-  vec4 a = textureGrad(uCloudNoise, p, dx, dy);
-  vec4 b = textureGrad(uCloudNoise, detailBasis * p + 0.31, detailBasis * dx, detailBasis * dy);
-  // 各向异性过滤仍会保留掠射方向的高频对比。按每像素覆盖的周期数逐档去除。
-  vec4 detail = cloudBandLimit(length(abs(dx) + abs(dy)) * vec4(4.0, 13.6, 16.0, 54.4));
-  return 0.5 + dot((vec4(a.r, b.g, a.b, b.a) - 0.5) * detail, vec4(0.5, 0.28, 0.14, 0.08));
+  xz += uCloudSeedOffset + uCloudDrift * ${CLOUD_TILE_M.toFixed(1)};
+  const mat2 macroBasis = mat2(0.8910, 0.4540, -0.4540, 0.8910) / 140000.0;
+  vec2 macro = textureGrad(uCloudNoise, macroBasis * xz, macroBasis * dx, macroBasis * dy).rg;
+  float macroCoverage = mix(0.78, 1.18, smoothstep(0.27, 0.76, mix(macro.r, macro.g, 0.28)));
+  vec2 warp = (macro - vec2(0.52, 0.58)) * 5200.0;
+
+  const float tileA = ${CLOUD_TILE_M.toFixed(1)};
+  // 尺度比为黄金分割，第二组再旋转 53°，避免大范围出现共同的平铺网格。
+  const mat2 basisB = mat2(0.601815, 0.798636, -0.798636, 0.601815) / (tileA * 1.61803399);
+  vec2 dxA = dx / tileA;
+  vec2 dyA = dy / tileA;
+  vec2 dxB = basisB * dx;
+  vec2 dyB = basisB * dy;
+  vec4 a = textureGrad(uCloudNoise, (xz + warp) / tileA, dxA, dyA);
+  vec4 b = textureGrad(uCloudNoise, basisB * (xz - warp * 0.6) + vec2(0.37, 0.71), dxB, dyB);
+  float footprintA = length(abs(dxA) + abs(dyA));
+  float footprintB = length(abs(dxB) + abs(dyB));
+  vec4 detail = cloudBandLimit(vec4(footprintA * 4.0, footprintB * 4.0, footprintB * 8.0, footprintA * 16.0));
+  float fluff = cloudBandLimit(vec4(footprintB * 32.0)).x * (b.a - 0.58);
+  float shape = dot((vec4(a.r, b.r, b.g, a.b) - vec4(0.52, 0.52, 0.58, 0.53)) * detail,
+    vec4(0.43, 0.25, 0.19, 0.08)) + fluff * 0.05;
+  return 0.5 + shape * macroCoverage + (macroCoverage - 1.0) * 0.23 * max(detail.x, detail.y);
 }
 
 float cloudLayerDensity(float n, float layer) {
-  float threshold = 0.53 + abs(layer - 1.0) * 0.05;
+  float threshold = 0.51 + abs(layer - 1.0) * 0.04 - uCloudCoverageBias;
   return smoothstep(threshold, threshold + 0.09, n);
 }
 `
@@ -125,24 +140,24 @@ varying vec3 vWorldRay;
 varying float vViewZ;
 
 // 用较粗的风场扭曲并拉长云带，四档周期覆盖约 30–500 km。
-vec2 weatherCloud(vec2 xz, vec2 sunXZ, vec2 dx, vec2 dy) {
-  vec2 p = (xz + uCloudDrift * ${CLOUD_TILE_M.toFixed(1)}) / ${CLOUD_WEATHER_TILE_M.toFixed(1)};
+vec2 weatherCloud(vec2 xz, vec2 dx, vec2 dy) {
+  vec2 p = (xz + uCloudSeedOffset + uCloudDrift * ${CLOUD_TILE_M.toFixed(1)}) / ${CLOUD_WEATHER_TILE_M.toFixed(1)};
   dx /= ${CLOUD_WEATHER_TILE_M.toFixed(1)};
   dy /= ${CLOUD_WEATHER_TILE_M.toFixed(1)};
   vec2 flow = textureGrad(uCloudNoise, p * 0.53 + vec2(0.39, 0.71), dx * 0.53, dy * 0.53).rg - 0.5;
   mat2 rotate = mat2(0.82, 0.57, -0.57, 0.82);
   vec2 stretch = vec2(0.82, 1.85);
-  vec2 q = (rotate * (p + flow * 0.44)) * stretch;
+  vec2 q = (rotate * (p + flow * 0.21)) * stretch;
   // 风场低频偏移；沿云带的主轴、拉伸比例和球面交点决定采样椭圆。
   dx = (rotate * dx) * stretch;
   dy = (rotate * dy) * stretch;
+  const mat2 secondaryBasis = mat2(0.743145, -0.669131, 0.669131, 0.743145) * 0.70710678;
+  vec4 a = textureGrad(uCloudNoise, q, dx, dy);
+  vec4 b = textureGrad(uCloudNoise, secondaryBasis * q + vec2(0.47, 0.19), secondaryBasis * dx, secondaryBasis * dy);
   vec4 weights = vec4(0.41, 0.32, 0.19, 0.08)
     * cloudBandLimit(length(abs(dx) + abs(dy)) * vec4(4.0, 8.0, 16.0, 32.0));
-  float n = 0.5 + dot(textureGrad(uCloudNoise, q, dx, dy) - 0.5, weights);
-  if (n <= 0.46 && uCloudWeatherBlend == 1.0) discard;
-  vec2 lightOffset = (rotate * sunXZ) * stretch * (32000.0 / ${CLOUD_WEATHER_TILE_M.toFixed(1)});
-  float towardSun = 0.5 + dot(textureGrad(uCloudNoise, q + lightOffset, dx, dy) - 0.5, weights);
-  return vec2(smoothstep(0.46, 0.70, n), clamp((towardSun - n) * 3.0 + 0.5, 0.0, 1.0));
+  float n = 0.5 + dot(mix(a, b, 0.33) - vec4(0.52, 0.58, 0.53, 0.58), weights) + uCloudCoverageBias;
+  return vec2(smoothstep(0.46, 0.68, n), smoothstep(0.46, 0.69, n));
 }
 
 void main() {
@@ -180,18 +195,18 @@ void main() {
   vec2 dx = (rayDx.xz - viewDir.xz * (dot(cloudPoint, rayDx) / radialDot)) * (dist * invLength);
   vec2 dy = (rayDy.xz - viewDir.xz * (dot(cloudPoint, rayDy) / radialDot)) * (dist * invLength);
   vec2 xz = cloudPoint.xz * 1000.0;
-  vec2 sunXZ = normalize(uCloudSunDirection.xz);
+  // 顺风切变只移动上下层，中层仍和地面云影对齐。
+  xz -= (uLayer - 1.0) * 220.0 * normalize(vec2(${WIND_M_S.x.toFixed(1)}, ${WIND_M_S.y.toFixed(1)}));
   vec2 field = vec2(0.0);
   // 每次绘制共用同一混合系数，低空和 100 km 以上各自只采样所需的云场。
   if (uCloudWeatherBlend < 1.0) {
     float n = cloudNoise(xz, dx, dy);
     float density = cloudLayerDensity(n, uLayer);
     if (density == 0.0 && (uCloudWeatherBlend == 0.0 || uLayer != ${MAIN_LAYER.toFixed(1)})) discard;
-    float towardSun = cloudNoise(xz + sunXZ * 400.0, dx, dy);
-    field = vec2(density, clamp((towardSun - n) * 4.0 + 0.5, 0.0, 1.0));
+    field = vec2(density, smoothstep(0.51, 0.75, n + uCloudCoverageBias));
   }
   if (uCloudWeatherBlend > 0.0 && uLayer == ${MAIN_LAYER.toFixed(1)}) {
-    field = mix(field, weatherCloud(xz, sunXZ, dx, dy), uCloudWeatherBlend);
+    field = mix(field, weatherCloud(xz, dx, dy), uCloudWeatherBlend);
   }
   if (field.x <= 0.0) discard;
 
@@ -202,6 +217,8 @@ void main() {
   vec3 color = mix(vec3(0.40, 0.46, 0.57), vec3(0.91, 0.92, 0.94), lit) * uLightColor * (uLight * sunlight);
   float airMass = min(dist / 90000.0, 0.19 / (abs(viewCos) + 0.07));
   float towardSun = max(dot(viewDir, uCloudSunDirection), 0.0);
+  float rim = smoothstep(0.02, 0.22, field.x) * (1.0 - smoothstep(0.28, 0.86, field.x));
+  color += uLightColor * (0.45 * pow(towardSun, 6.0) * rim * sunlight * uLight);
   vec3 haze = uHazeColor * mix(0.55, 1.0, sunlight) * mix(vec3(0.71, 0.83, 1.0), vec3(1.0), towardSun);
   color = mix(color, haze, 1.0 - exp(-airMass));
 
@@ -261,6 +278,15 @@ export class CloudLayer {
       this.object.add(mesh)
       this.layers.push(mesh)
     })
+  }
+
+  /** 只更新共享云场参数，地表云影与三个云壳同时换到同一位置。 */
+  randomize(seed = Math.floor(Math.random() * 0x1_0000_0000)): void {
+    CLOUD_UNIFORMS.uCloudSeedOffset.value.set(
+      (hash2(0, 0, seed) * 2 - 1) * 900_000,
+      (hash2(1, 0, seed) * 2 - 1) * 900_000,
+    )
+    CLOUD_UNIFORMS.uCloudCoverageBias.value = -0.03 + hash2(0, 1, seed) * 0.065
   }
 
   /** 每帧调用一次：风漂移吃仿真时间（暂停时云也停）。 */

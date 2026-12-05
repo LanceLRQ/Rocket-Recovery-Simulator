@@ -16,10 +16,10 @@ import {
 } from './world'
 import { WORLD_OFFSET_UNIFORM } from './floatingOrigin'
 import { preciseGeodeticOffsetEnu } from './adapters'
-import { CloudLayer } from './clouds'
+import { CloudLayer, CLOUD_UNIFORMS } from './clouds'
 import { NOZZLE_GROUND_GAP } from './rocket'
 import { coastSignedDistance, waterPolygonsInScene } from './coastline'
-import { EARTH, SITES } from '@/core/constants'
+import { EARTH, RECOVERY_GEOMETRY, SITES } from '@/core/constants'
 import type { GeodeticSite } from '@/types'
 
 /** 测试里反复要用到的 config 快捷构造，避免每处都手写完整对象。 */
@@ -199,10 +199,61 @@ describe('WorldScenery 场景几何', () => {
 
     const padTopY = new THREE.Box3().setFromObject(pad as THREE.Mesh).max.y
     const trenchBox = new THREE.Box3().setFromObject(trench as THREE.Mesh)
+    const groundY = world.launchPadPosition.y
+    expect(padTopY - groundY).toBeCloseTo(0.3, 6)
+    expect(trenchBox.min.y - groundY).toBeCloseTo(0.35, 6)
+    expect(trenchBox.max.y - groundY).toBeCloseTo(0.65, 6)
 
     // 底面也不能低于圆盘顶面（否则导流道下半截又会扎进圆盘里，另一种共面/
     // 穿插），必须整段都在圆盘之上，留出可辨的间隙。
     expect(trenchBox.min.y).toBeGreaterThan(padTopY + 1e-3)
+  })
+
+  it('LC-39A 勤务塔位于 [26, 6]，两根避雷线由塔上 24 m 桅杆引至南北地锚', () => {
+    const world = new WorldScenery(rtlsConfig())
+    const group = world.object.getObjectByName('launch-pad-complex')!
+    const pad = world.launchPadPosition
+    const tower = group.getObjectByName('fixed-service-structure')!
+    const mast = group.getObjectByName('lightning-mast')!
+    const wires = group.getObjectByName('lightning-catenary') as THREE.LineSegments
+    group.updateWorldMatrix(true, true)
+    expect(tower).toBeInstanceOf(THREE.Mesh)
+    expect(tower.position.x - pad.x).toBeCloseTo(26, 6)
+    expect(tower.position.z - pad.z).toBeCloseTo(6, 6)
+
+    const towerBox = new THREE.Box3().setFromObject(tower)
+    const mastBox = new THREE.Box3().setFromObject(mast)
+    expect(towerBox.max.y - tower.position.y).toBeCloseTo(82, 6)
+    expect(mastBox.min.y).toBeCloseTo(towerBox.max.y, 6)
+    expect(mastBox.max.y - mastBox.min.y).toBeCloseTo(24, 6)
+    expect(wires).toBeInstanceOf(THREE.LineSegments)
+    const ends = []
+    const positions = wires.geometry.getAttribute('position')
+    let mastConnections = 0
+    for (let i = 0; i < positions.count; i++) {
+      const point = new THREE.Vector3().fromBufferAttribute(positions, i).applyMatrix4(wires.matrixWorld)
+      if (Math.abs(point.y - mastBox.max.y) < EPSILON) mastConnections++
+      if (point.y - pad.y < 2) ends.push(point)
+    }
+    expect(mastConnections).toBe(2)
+    expect(ends).toHaveLength(2)
+    expect(ends.some(point => point.z < pad.z)).toBe(true)
+    expect(ends.some(point => point.z > pad.z)).toBe(true)
+    for (const point of ends) {
+      expect(Math.max(Math.abs(point.x - pad.x), Math.abs(point.z - pad.z))).toBeGreaterThanOrEqual(69)
+    }
+    expect(new THREE.Box3().setFromObject(group).max.y - pad.y).toBeLessThan(110)
+    world.dispose()
+  })
+
+  it('LC-39A 起竖架及顶部夹爪约高 65 m', () => {
+    const world = new WorldScenery(rtlsConfig())
+    for (const name of ['strongback', 'strongback-claw']) {
+      const object = world.object.getObjectByName(name)!
+      expect(object).toBeInstanceOf(THREE.Mesh)
+      expect(new THREE.Box3().setFromObject(object).max.y - world.launchPadPosition.y).toBeCloseTo(65, 0)
+    }
+    world.dispose()
   })
 
   it('陆地色块顶点高度仍满足曲率下沉公式（几何逻辑未被材质改动破坏；圆心基准是精确 up，不是 groundEnuZ 绝对值反推——缺陷 5 修复后的口径）', () => {
@@ -505,7 +556,7 @@ describe('WorldScenery 场景几何', () => {
     expect(box.max.y).toBeCloseTo(touchdownY, 3)
   })
 
-  it('ASDS 驳船甲板附属新增几何（标线/警戒条纹/集装箱）不低于甲板顶面——甲板本体、舷侧吃水、艏艉推进器舱是刻意占据甲板顶面以下体积/水面以下的例外，见后续测试', () => {
+  it('ASDS 驳船甲板附属几何（标线、围堰、掩体）不低于甲板顶面', () => {
     const world = new WorldScenery(asdsConfig())
     world.object.updateMatrixWorld(true)
     const group = world.object.getObjectByName('target-site-complex')
@@ -522,12 +573,10 @@ describe('WorldScenery 场景几何', () => {
       expect(box.min.y).toBeGreaterThanOrEqual(deckTopY - EPSILON)
     })
 
-    // 舷侧标线 2 段 + 中心圆环 + 十字 2 段 + 警戒条纹（约 32 段）+ 集装箱 4 个
-    // + 甲板室，远超个位数
     expect(meshCount).toBeGreaterThan(10)
   })
 
-  it('甲板上的附属物（标线/条纹/集装箱/甲板室）底面贴合甲板顶面，既不低于也不悬空——容差只留给刻意的防 z-fighting 抬升（0.02~0.03 m）', () => {
+  it('甲板附属物紧贴顶面，包围盒容差覆盖防 z-fighting 的标线抬升', () => {
     const world = new WorldScenery(asdsConfig())
     world.object.updateMatrixWorld(true)
     const group = world.object.getObjectByName('target-site-complex')
@@ -535,9 +584,7 @@ describe('WorldScenery 场景几何', () => {
 
     const deckTopY = -SITES.droneShip.elevation
     const belowDeckTopNames = new Set(['drone-ship-deck', 'drone-ship-hull-draft', 'drone-ship-thruster', 'drone-ship-hull-shell'])
-    // 防 z-fighting 的抬升量级：markingY/stripeY 都取 deckTopY+0.02~0.03，
-    // 留 0.1 m 容差——足以放过这些刻意的微小抬升，又能抓住"悬在半空"这类
-    // 量级完全不同的真实回归（比如误把某个 sizeY 算错导致漂在几米高处）。
+    // 标线与烧灼贴花微抬离甲板面，其余设备的支座贴住甲板。
     const FLOAT_TOLERANCE_M = 0.1
     let meshCount = 0
     group!.traverse((child) => {
@@ -576,6 +623,57 @@ describe('WorldScenery 场景几何', () => {
     const hullBottomY = deckTopY - DRONE_SHIP_FREEBOARD_M - 6
     expect(box.max.y).toBeLessThanOrEqual(deckTopY + 1e-6)
     expect(box.min.y).toBeGreaterThanOrEqual(hullBottomY - 1e-6)
+  })
+
+  it('ASDS 甲板中央宽 50 m、双端倒角收至 30 m，水线贴合窄船体', () => {
+    const world = new WorldScenery(asdsConfig())
+    world.object.updateMatrixWorld(true)
+    const deck = world.object.getObjectByName('drone-ship-deck')!
+    const draft = world.object.getObjectByName('drone-ship-hull-draft')!
+    const bounds = new THREE.Box3()
+    const size = new THREE.Vector3()
+    bounds.setFromObject(deck, true).getSize(size)
+    expect(size.toArray()).toEqual([RECOVERY_GEOMETRY.deckLengthM, DRONE_SHIP_FREEBOARD_M, RECOVERY_GEOMETRY.deckWidthM])
+    expect(bounds.max.y).toBe(world.touchdownGroundY)
+    bounds.setFromObject(draft, true).getSize(size)
+    expect(size.toArray()).toEqual([RECOVERY_GEOMETRY.deckLengthM - 2, 6, 30])
+    const { shader } = compileSurface(world, 'sea-surface')
+    expect(shader.uniforms.uShipFoamHalfExtent!.value.toArray()).toEqual([45, 16])
+
+    const ray = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, -1, 0))
+    for (const side of [-1, 1]) {
+      ray.ray.origin.set(28, 10, side * 24)
+      expect(ray.intersectObject(deck)).not.toHaveLength(0)
+      ray.ray.origin.set(43, 10, side * 24)
+      expect(ray.intersectObject(deck)).toHaveLength(0)
+      ray.ray.origin.set(-44.5, 10, side * 14.9)
+      expect(ray.intersectObject(deck)[0]?.point.y).toBeCloseTo(world.touchdownGroundY, 5)
+    }
+    world.dispose()
+  })
+
+  it('ASDS 双端设施贴住甲板，四座动力塔与水下推进舱对齐', () => {
+    const world = new WorldScenery(asdsConfig())
+    world.object.updateMatrixWorld(true)
+    const group = world.object.getObjectByName('target-site-complex')!
+    for (const suffix of ['coaming', 'border', 'markings', 'scorch', 'blast-wall-aft', 'blast-wall-fwd', 'garage', 'robot']) {
+      expect(group.getObjectByName(`drone-ship-${suffix}`)).toBeInstanceOf(THREE.Mesh)
+    }
+    for (const suffix of ['hazard-stripes', 'railing', 'crane']) {
+      expect(group.getObjectByName(`drone-ship-${suffix}`)).toBeUndefined()
+    }
+    const towers = group.getObjectByName('drone-ship-thruster-decks')!
+    const pods = group.getObjectByName('drone-ship-thruster')!
+    expect(towers).toBeInstanceOf(THREE.Mesh)
+    const ray = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, -1, 0))
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        ray.ray.origin.set(sx * 37.5, 10, sz * 12.5)
+        expect(ray.intersectObject(towers)[0]?.point.y).toBeGreaterThan(world.touchdownGroundY + 1.5)
+        expect(ray.intersectObject(pods)[0]?.point.y).toBeLessThan(world.touchdownGroundY - DRONE_SHIP_FREEBOARD_M)
+      }
+    }
+    world.dispose()
   })
 
   it('海面色块圆心低于甲板顶面，差值等于设计的干舷高度 DRONE_SHIP_FREEBOARD_M——这是把 E56 类不自洽从"箭体-甲板"这个主体推给海面这个装饰量的实现', () => {
@@ -908,6 +1006,41 @@ describe('地球地平线与云壳', () => {
       clouds.updateForCamera(camera.set(0, altitude, 0))
       expect(clouds.object.children.map((child) => child.visible)).toEqual(layers)
     }
+    clouds.dispose()
+  })
+
+  it('云场种子可复现，云壳与地表共用偏移且保留高度可见性', () => {
+    const clouds = new CloudLayer()
+    const offset = CLOUD_UNIFORMS.uCloudSeedOffset.value
+    const bias = CLOUD_UNIFORMS.uCloudCoverageBias
+    const originalOffset = offset.clone()
+    const originalBias = bias.value
+    const snapshot = () => [...offset.toArray(), bias.value]
+    clouds.randomize(419)
+    const first = snapshot()
+    clouds.randomize(420)
+    expect(offset.toArray()).not.toEqual(first.slice(0, 2))
+    clouds.randomize(419)
+    expect(snapshot()).toEqual(first)
+    for (const value of offset.toArray()) expect(Math.abs(value)).toBeLessThanOrEqual(900_000)
+    expect(bias.value).toBeGreaterThanOrEqual(-0.03)
+    expect(bias.value).toBeLessThanOrEqual(0.035)
+
+    const world = new WorldScenery(rtlsConfig())
+    const { shader } = compileSurface(world, 'land-patch')
+    expect(shader.uniforms.uCloudSeedOffset).toBe(CLOUD_UNIFORMS.uCloudSeedOffset)
+    expect(shader.uniforms.uCloudCoverageBias).toBe(bias)
+    const camera = new THREE.Vector3(0, 26_000, 0)
+    clouds.updateForCamera(camera)
+    expect(clouds.object.children.map(layer => layer.visible)).toEqual([false, true, false])
+    clouds.randomize(421)
+    expect(clouds.object.children.map(layer => layer.visible)).toEqual([false, true, false])
+    camera.y = 0
+    clouds.updateForCamera(camera)
+    expect(clouds.object.children.map(layer => layer.visible)).toEqual([true, true, true])
+    offset.copy(originalOffset)
+    bias.value = originalBias
+    world.dispose()
     clouds.dispose()
   })
 

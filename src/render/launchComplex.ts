@@ -22,7 +22,6 @@ import {
   mergeAll,
   pipeGeometry,
   polylinesToSegments,
-  triangularMastGeometry,
   worldScaledBoxGeometry,
 } from './structureGeometry'
 import {
@@ -41,8 +40,8 @@ export type TrackResource = (geometry: THREE.BufferGeometry, material: THREE.Mat
 // 布局（相对发射台中心的场景偏移，m）
 // ============================================================
 
-/** 固定勤务塔：放在 40 m 外，跟随机位下不挡箭体（实机截图核实过的教训）。 */
-const FSS_ANCHOR = [40, 0] as const
+/** 勤务塔在箭轴东南侧，与东北机位错开。 */
+const FSS_ANCHOR = [26, 6] as const
 /** 起竖架（strongback）中心：箭体与 2.6 m 半径整流罩之外留 0.8 m 间隙。 */
 const STRONGBACK_FACE_X = 3.4
 const STRONGBACK_DEPTH_X = 2.4
@@ -62,7 +61,7 @@ const HIF_ANNEX_ANCHOR = [-260, 182] as const
 
 /**
  * 建筑群的非对称锚点（用于 PAD 机位选边，见 `LAUNCH_PAD_CLUSTER_DIRECTION`）。
- * 对称分布的设施（避雷塔三角、支座四腿、灯杆环）合力为零，不列入。
+ * 对称分布的设施（支座四腿、灯杆环）合力为零，不列入。避雷设施从属于勤务塔。
  * **改布局时只改上面的常量**，方向由下面从这张表算出，不再手抄数值。
  */
 const ASYMMETRIC_ANCHORS: ReadonlyArray<readonly [number, number]> = [
@@ -358,6 +357,7 @@ export function buildLaunchComplex(context: LaunchComplexContext): THREE.Group {
   const { offset, groundYAtLocal, track } = context
   const group = new THREE.Group()
   group.name = 'launch-pad-complex'
+  const padGroundY = groundYAtLocal(0, 0)
 
   // ---- 材质（同类设施共享一份，dispose 重复调用无害）----
   const concreteTex = concreteTextures({ slabs: 4, stains: 0.6 })
@@ -373,14 +373,18 @@ export function buildLaunchComplex(context: LaunchComplexContext): THREE.Group {
   })
   const pipeTex = rustySteelTextures({ baseColor: 0x7a7e83, rust: 0.35 })
   const wallTex = corrugatedTextures({ baseColor: 0xd6d6d0 })
+  const claddingTex = corrugatedTextures({ baseColor: 0x30343a, ribs: 16, seed: 57 })
 
   const concrete = surfaceMaterial(concreteTex)
   const asphalt = surfaceMaterial(asphaltTex)
   const tankPaint = surfaceMaterial(tankTex, { metalness: 0.15 })
   const pipeSteel = surfaceMaterial(pipeTex, { metalness: 0.5 })
   const hangarWall = surfaceMaterial(wallTex, { metalness: 0.3 })
+  const fssCladding = surfaceMaterial(claddingTex, { metalness: 0.38, normalScale: new THREE.Vector2(0.52, 0.52) })
   const towerSteel = new THREE.MeshStandardMaterial({ color: 0x8d9197, metalness: 0.55, roughness: 0.55 })
   const strongbackSteel = new THREE.MeshStandardMaterial({ color: 0xd2d4d6, metalness: 0.45, roughness: 0.5 })
+  const accessWhite = new THREE.MeshStandardMaterial({ color: 0xf7f8f8, metalness: 0.17, roughness: 0.47 })
+  const accessGlass = new THREE.MeshStandardMaterial({ color: 0x19354f, metalness: 0.36, roughness: 0.24 })
   const darkSteel = new THREE.MeshStandardMaterial({ color: 0x3e4247, metalness: 0.5, roughness: 0.6 })
   const sootFloor = new THREE.MeshStandardMaterial({ color: 0x1b1b1b, roughness: 0.95 })
   const doorPanel = new THREE.MeshStandardMaterial({ color: 0x5b5f63, metalness: 0.4, roughness: 0.6 })
@@ -388,7 +392,7 @@ export function buildLaunchComplex(context: LaunchComplexContext): THREE.Group {
   const lampHead = nightLampMaterial(0xfff1d0, 0.4, 8)
   const markingYellow = new THREE.MeshStandardMaterial({ color: 0xd8a524, roughness: 0.7 })
 
-  const textures = [concreteTex, asphaltTex, tankTex, pipeTex, wallTex].flatMap(texturesOf)
+  const textures = [concreteTex, asphaltTex, tankTex, pipeTex, wallTex, claddingTex].flatMap(texturesOf)
   let texturesTracked = false
 
   /** 加一个网格：几何是"以锚点地面为 y=0"的局部坐标，这里只做平移落位。 */
@@ -410,6 +414,10 @@ export function buildLaunchComplex(context: LaunchComplexContext): THREE.Group {
     return mesh
   }
 
+  /** 按各自锚点贴地，再烘焙到以发射台为原点的合批坐标。 */
+  const atAnchor = (geometry: THREE.BufferGeometry, dx: number, dz: number) =>
+    geometry.translate(dx, groundYAtLocal(dx, dz) - padGroundY, dz)
+
   // ---- 发射台场坪 ----
   // 0.3 m 厚混凝土板：顶面 +0.3，与原圆盘同高（火焰导流道 +0.35 起才在它之上）。
   const padSize = 140
@@ -417,7 +425,7 @@ export function buildLaunchComplex(context: LaunchComplexContext): THREE.Group {
   pad.translate(0, 0.15, 0)
   add(pad, concrete, 0, 0, 'launch-pad-surface')
 
-  // 烧灼贴花：比场坪顶面高 5 mm，透明叠加，不写深度
+  // 烧灼贴花沿导流槽延伸到两个出口外侧，比场坪顶面高 5 mm。
   const scorchTexture = scorchDecalTexture({ seed: 71 })
   const scorchMaterial = new THREE.MeshStandardMaterial({
     map: scorchTexture,
@@ -428,9 +436,10 @@ export function buildLaunchComplex(context: LaunchComplexContext): THREE.Group {
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   })
-  const scorch = new THREE.PlaneGeometry(56, 40)
-  scorch.rotateX(-Math.PI / 2)
-  scorch.translate(0, 0.305, 0)
+  const scorch = mergeAll([
+    new THREE.PlaneGeometry(56, 40).rotateX(-Math.PI / 2).translate(0, 0.305, 0),
+    ...[-1, 1].map(side => new THREE.PlaneGeometry(36, 15).rotateX(-Math.PI / 2).translate(side * 49, 0.305, 0)),
+  ])
   add(scorch, scorchMaterial, 0, 0, 'launch-pad-scorch')
   track(scorch, scorchMaterial, [scorchTexture])
 
@@ -439,76 +448,92 @@ export function buildLaunchComplex(context: LaunchComplexContext): THREE.Group {
   const trench = new THREE.BoxGeometry(70, 0.3, 12)
   trench.translate(0, 0.35 + 0.15, 0)
   add(trench, sootFloor, 0, 0, 'flame-trench')
-  // 两侧混凝土挡墙 + 墙顶喷水管（导流槽的消声喷水系统）
+  // 北侧较低，低机位也能看到箭身下缘；两侧台堤外坡均为 35°。
+  const berms: THREE.BufferGeometry[] = []
+  const trenchSteel: THREE.BufferGeometry[] = []
+  const outletProfile = new THREE.Shape([
+    new THREE.Vector2(34.9, 0.38), new THREE.Vector2(42.5, 0.32),
+    new THREE.Vector2(42.5, 0.47), new THREE.Vector2(34.9, 0.68),
+  ])
   for (const side of [-1, 1]) {
-    const wall = worldScaledBoxGeometry(70, 2.2, 1.0, 4)
-    wall.translate(0, 0.35 + 1.1, side * 6.5)
-    add(wall, concrete, 0, 0)
-    const deluge = pipeGeometry(new THREE.Vector3(-34, 2.8, side * 6.2), new THREE.Vector3(34, 2.8, side * 6.2), 0.25)
-    add(deluge, pipeSteel, 0, 0)
+    const crestY = side < 0 ? 1.45 : 2.55
+    const toe = 7.3 + (crestY - 0.3) / Math.tan(THREE.MathUtils.degToRad(35))
+    const section = new THREE.Shape([
+      new THREE.Vector2(6, 0.3), new THREE.Vector2(toe, 0.3),
+      new THREE.Vector2(7.3, crestY), new THREE.Vector2(6, crestY),
+    ])
+    const berm = new THREE.ExtrudeGeometry(section, { depth: 70, bevelEnabled: false })
+    const uv = berm.getAttribute('uv')
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 5, uv.getY(i) / 5)
+    berms.push(berm.rotateY(-side * Math.PI / 2).translate(side * 35, 0, 0))
+
+    const pipeY = crestY - 0.23
+    trenchSteel.push(pipeGeometry(new THREE.Vector3(-33, pipeY, side * 5.85), new THREE.Vector3(33, pipeY, side * 5.85), 0.16))
+    for (const x of [-30, -22, -14, -6, 6, 14, 22, 30]) {
+      trenchSteel.push(pipeGeometry(new THREE.Vector3(x, pipeY, side * 5.97), new THREE.Vector3(x, pipeY - 0.18, side * 5.2), 0.095, 6))
+    }
+    const hood = new THREE.ExtrudeGeometry(outletProfile, { depth: 12, bevelEnabled: false }).translate(0, 0, -6)
+    trenchSteel.push(hood.rotateY(side < 0 ? Math.PI : 0))
   }
+  add(mergeAll(berms), concrete, 0, 0, 'flame-trench-berms')
+  add(mergeAll(trenchSteel), pipeSteel, 0, 0, 'flame-trench-deflectors')
 
   buildLaunchMount(group, add, groundYAtLocal, darkSteel)
-  buildStrongback(add, strongbackSteel, darkSteel)
+  buildStrongback(add, strongbackSteel, darkSteel, accessWhite)
 
   // ---- 固定勤务塔 ----
   {
     const [dx, dz] = FSS_ANCHOR
-    add(
-      latticeTowerGeometry({ width: 10, depth: 10, height: 80, bayHeight: 6.5, columnSize: 0.7, braceSize: 0.28, platformEvery: 2 }),
-      towerSteel,
-      dx,
-      dz,
-    )
-    const core = worldScaledBoxGeometry(3.2, 80, 3.2, 6)
-    core.translate(0, 40, 0)
-    add(core, hangarWall, dx, dz)
-    const mast = pipeGeometry(new THREE.Vector3(0, 80, 0), new THREE.Vector3(0, 102, 0), 0.35)
-    add(mast, towerSteel, dx, dz)
-    // 机组通道臂：收起态，朝远离箭体的 -z 方向伸出
-    const arm = worldScaledBoxGeometry(2.6, 3.0, 18, 4)
-    arm.translate(-3.5, 66, -5 - 9)
-    add(arm, hangarWall, dx, dz)
-  }
+    const towerHeight = 82
+    const fss = latticeTowerGeometry({ width: 10, depth: 10, height: towerHeight, bayHeight: 7.5,
+      columnSize: 0.7, braceSize: 0.28, platformEvery: 2 })
+    const roof = new THREE.BoxGeometry(10, 0.46, 10).translate(0, towerHeight - 0.23, 0)
+    add(mergeAll([fss, roof]), towerSteel, dx, dz, 'fixed-service-structure')
+    // 朝箭侧和顶部节间保留格构，核心电梯井及其余三面为深色波纹板。
+    const cladding = [
+      worldScaledBoxGeometry(3.4, 78, 3.9, 5).translate(1.3, 39, 0),
+      worldScaledBoxGeometry(0.2, 65, 9.4, 4).translate(4.81, 32.5, 0),
+      worldScaledBoxGeometry(9.2, 65, 0.2, 4).translate(0.18, 32.5, -4.81),
+      worldScaledBoxGeometry(9.2, 61.5, 0.2, 4).translate(0.18, 30.75, 4.81),
+    ]
+    add(mergeAll(cladding), fssCladding, dx, dz, 'fss-cladding')
 
-  // ---- 避雷塔三角 + 悬链避雷线 ----
-  {
-    const radius = 180
-    const height = 180
-    const tops: THREE.Vector3[] = []
-    const lines: THREE.Vector3[][] = []
-    const bearings = [0, (2 * Math.PI) / 3, (4 * Math.PI) / 3]
-    for (const bearing of bearings) {
-      const dx = radius * Math.sin(bearing)
-      const dz = -radius * Math.cos(bearing)
-      add(
-        triangularMastGeometry({ baseSide: 4, topSide: 1.6, height, bayHeight: 6, columnSize: 0.4, braceSize: 0.16 }),
-        towerSteel,
-        dx,
-        dz,
-      )
-      add(pipeGeometry(new THREE.Vector3(0, height, 0), new THREE.Vector3(0, height + 8, 0), 0.15), towerSteel, dx, dz)
-      const groundY = groundYAtLocal(dx, dz)
-      tops.push(new THREE.Vector3(offset.x + dx, groundY + height, offset.z + dz))
-      // 每塔向外一根落地拉线 + 混凝土地锚
-      const anchorDx = (radius + 90) * Math.sin(bearing)
-      const anchorDz = -(radius + 90) * Math.cos(bearing)
-      const anchorGeometry = worldScaledBoxGeometry(3, 1.2, 3, 3)
-      anchorGeometry.translate(0, 0.6, 0)
-      add(anchorGeometry, concrete, anchorDx, anchorDz)
-      lines.push(
-        catenaryPoints(
-          tops[tops.length - 1]!,
-          new THREE.Vector3(offset.x + anchorDx, groundYAtLocal(anchorDx, anchorDz) + 1.2, offset.z + anchorDz),
-          0.03,
-        ),
-      )
+    // 通道臂在 62 m 高处沿东南方向收起，末端是加宽的登舱室。
+    const armY = 62
+    const armYaw = THREE.MathUtils.degToRad(22)
+    const arm = mergeAll([
+      new THREE.BoxGeometry(2.7, 2.7, 18.5).translate(0, armY, 9.25),
+      new THREE.BoxGeometry(3.6, 3.25, 3.5).translate(0, armY, 20.25),
+    ])
+    const windows: THREE.BufferGeometry[] = []
+    for (const side of [-1, 1]) {
+      for (const z of [3.5, 6.25, 9, 11.75, 14.5, 17.25]) {
+        windows.push(new THREE.BoxGeometry(0.06, 0.83, 2.58).translate(side * 1.36, armY + 0.33, z))
+      }
+      windows.push(new THREE.BoxGeometry(0.06, 0.96, 1.88).translate(side * 1.81, armY + 0.4, 20.25))
     }
-    for (let i = 0; i < 3; i++) lines.push(catenaryPoints(tops[i]!, tops[(i + 1) % 3]!, 0.06))
+    add(arm.rotateY(armYaw).translate(1.15, 0, 4.5), accessWhite, dx, dz, 'crew-access-arm')
+    add(mergeAll(windows).rotateY(armYaw).translate(1.15, 0, 4.5), accessGlass, dx, dz, 'crew-access-arm-windows')
+
+    const mastTop = towerHeight + 24
+    const mast = new THREE.CylinderGeometry(0.17, 0.48, mastTop - towerHeight, 10)
+    add(mast.translate(0, (towerHeight + mastTop) / 2, 0), towerSteel, dx, dz, 'lightning-mast')
+
+    // 桅杆顶部各引一根接地线到场坪南北边缘，线段以塔脚为原点以保留远 ENU 下的精度。
+    const towerGroundY = groundYAtLocal(dx, dz)
+    const anchorHeight = 1.2
+    const anchors: THREE.BufferGeometry[] = []
+    const lines = ([[-72, -54], [dx, 72]] as const).map(([anchorX, anchorZ]) => {
+      anchors.push(atAnchor(worldScaledBoxGeometry(3, anchorHeight, 3, 3).translate(0, anchorHeight / 2, 0), anchorX, anchorZ))
+      return catenaryPoints(new THREE.Vector3(0, mastTop, 0),
+        new THREE.Vector3(anchorX - dx, groundYAtLocal(anchorX, anchorZ) - towerGroundY + anchorHeight, anchorZ - dz), 0.022)
+    })
+    add(mergeAll(anchors), concrete, 0, 0, 'lightning-anchors')
     const wireGeometry = polylinesToSegments(lines)
     const wireMaterial = new THREE.LineBasicMaterial({ color: 0x2e3033 })
     const wires = new THREE.LineSegments(wireGeometry, wireMaterial)
     wires.name = 'lightning-catenary'
+    wires.position.set(offset.x + dx, towerGroundY, offset.z + dz)
     group.add(wires)
     track(wireGeometry, wireMaterial)
   }
@@ -545,26 +570,29 @@ export function buildLaunchComplex(context: LaunchComplexContext): THREE.Group {
     sphere.translate(0, 0.2 + 3.6 + 9, 0)
     add(sphere, tankPaint, lx, lz)
 
+    const saddles: THREE.BufferGeometry[] = []
     for (const [tx, tz] of RP1_TANK_ANCHORS) {
       const tankLength = 18
       const tankRadius = 2.6
       const body = new THREE.CylinderGeometry(tankRadius, tankRadius, tankLength, 28)
       body.rotateZ(Math.PI / 2)
       body.translate(0, 0.2 + 1.3 + tankRadius, 0)
-      add(body, tankPaint, tx, tz)
+      const tank: THREE.BufferGeometry[] = [body]
       for (const end of [-1, 1]) {
         const cap = new THREE.SphereGeometry(tankRadius, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2)
         cap.scale(1, 0.35, 1)
         cap.rotateZ(-end * (Math.PI / 2))
         cap.translate(end * (tankLength / 2), 0.2 + 1.3 + tankRadius, 0)
-        add(cap, tankPaint, tx, tz)
+        tank.push(cap)
       }
+      add(mergeAll(tank), tankPaint, tx, tz)
       for (const sx of [-6, 0, 6]) {
         const saddle = worldScaledBoxGeometry(1.0, 2.0, 4.2, 2)
         saddle.translate(sx, 0.2 + 1.0, 0)
-        add(saddle, concrete, tx, tz)
+        saddles.push(atAnchor(saddle, tx, tz))
       }
     }
+    add(mergeAll(saddles), concrete, 0, 0, 'rp1-tank-saddles')
 
     {
       const [hx, hz] = HELIUM_BANK_ANCHOR
@@ -671,26 +699,31 @@ export function buildLaunchComplex(context: LaunchComplexContext): THREE.Group {
   }
 
   // ---- 场坪灯杆环 ----
+  const poles: THREE.BufferGeometry[] = []
+  const heads: THREE.BufferGeometry[] = []
   for (let k = 0; k < 6; k++) {
-    const a = (k / 6) * Math.PI * 2 + Math.PI / 6
+    // 东北与正北机位的视线都落在两杆之间。
+    const a = (k / 6) * Math.PI * 2
     const dx = 78 * Math.cos(a)
     const dz = 78 * Math.sin(a)
-    add(pipeGeometry(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 24, 0), 0.25), darkSteel, dx, dz)
+    poles.push(atAnchor(pipeGeometry(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 24, 0), 0.25), dx, dz))
+    poles.push(atAnchor(new THREE.BoxGeometry(1.25, 0.48, 1.25).translate(0, 0.24, 0), dx, dz))
     const head = new THREE.BoxGeometry(1.4, 0.5, 0.9)
     head.translate(0, 24.25, 0)
-    add(head, lampHead, dx, dz)
+    heads.push(atAnchor(head, dx, dz))
     // 隔一根杆装一盏泛光灯，照向箭体中段：夜间发射时被照亮的白色箭体是画面主角
     if (k % 2 === 0) {
-      const mountY = groundYAtLocal(0, 0)
       addFloodlight(
         group,
         new THREE.Vector3(offset.x + dx, groundYAtLocal(dx, dz) + 24, offset.z + dz),
-        new THREE.Vector3(offset.x, mountY + 20, offset.z),
+        new THREE.Vector3(offset.x, padGroundY + 20, offset.z),
         4000,
         0.45,
       )
     }
   }
+  add(mergeAll(poles), darkSteel, 0, 0, 'launch-pad-light-poles')
+  add(mergeAll(heads), lampHead, 0, 0, 'launch-pad-light-heads')
 
   return group
 }
@@ -763,10 +796,13 @@ function buildStrongback(
   add: (geometry: THREE.BufferGeometry, material: THREE.Material, dxM: number, dzM: number, name?: string) => THREE.Mesh,
   steel: THREE.Material,
   darkSteel: THREE.Material,
+  white: THREE.Material,
 ): void {
-  const height = 72
+  const height = 65
   const tilt = (1.5 * Math.PI) / 180
   const farEdgeX = STRONGBACK_FACE_X + STRONGBACK_DEPTH_X
+  const leanBack = (geometry: THREE.BufferGeometry) => geometry.translate(-farEdgeX, 0, 0)
+    .rotateZ(-tilt).translate(farEdgeX, 0, 0)
 
   const frame = latticeTowerGeometry({
     width: STRONGBACK_DEPTH_X,
@@ -777,15 +813,28 @@ function buildStrongback(
     braceSize: 0.14,
   })
   frame.translate(STRONGBACK_ANCHOR[0], 0, 0)
-  frame.translate(-farEdgeX, 0, 0)
-  frame.rotateZ(-tilt) // 负角：顶端向 +x（远离箭体）偏
-  frame.translate(farEdgeX, 0, 0)
-  add(frame, steel, 0, 0, 'strongback')
+  add(leanBack(frame), steel, 0, 0, 'strongback')
 
-  // 底部铰座
-  const hinge = new THREE.BoxGeometry(3.2, 1.6, 3.6)
-  hinge.translate(STRONGBACK_ANCHOR[0], 0.8, 0)
-  add(hinge, darkSteel, 0, 0)
+  // 白色二级夹爪收在起竖架南侧，留出东北机位对箭体的视线。
+  const clawProfile = new THREE.Shape([
+    new THREE.Vector2(1.05, height - 3.2), new THREE.Vector2(5.75, height - 4.5),
+    new THREE.Vector2(5.75, height), new THREE.Vector2(2.2, height),
+  ])
+  const claw: THREE.BufferGeometry[] = [2.45, 3.6].map(z => new THREE.ExtrudeGeometry(clawProfile, { depth: 0.52, bevelEnabled: false })
+    .translate(0, 0, z - 0.26))
+  claw.push(new THREE.BoxGeometry(0.92, 2.35, 2.5).translate(5.25, height - 2.35, 2.67))
+  add(leanBack(mergeAll(claw)), white, 0, 0, 'strongback-claw')
+
+  const hinge = new THREE.BoxGeometry(3.2, 1.6, 3.6).translate(STRONGBACK_ANCHOR[0], 0.8, 0)
+  const base: THREE.BufferGeometry[] = [hinge]
+  for (const z of [-1.45, 1.45]) {
+    base.push(new THREE.BoxGeometry(8.6, 0.68, 0.63).translate(7.7, 0.34, z))
+    const foot = new THREE.Vector3(11.4, 0.92, z)
+    const rod = new THREE.Vector3(5.98, 9.2, z)
+    const sleeve = foot.clone().lerp(rod, 0.61)
+    base.push(pipeGeometry(foot, sleeve, 0.43, 10), pipeGeometry(sleeve, rod, 0.2, 8))
+  }
+  add(mergeAll(base), darkSteel, 0, 0, 'strongback-base')
 
   // 脐带臂：从立架近箭面水平伸到箭体外壁外 0.15 m。立架后倾后近箭面随高度外移。
   const arms: THREE.BufferGeometry[] = []

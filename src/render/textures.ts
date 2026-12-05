@@ -912,6 +912,47 @@ export function tileableNoiseTexture(options: { size?: number; seed?: number } =
   return wrapPixels(data, size, size, 'data')
 }
 
+/** 只对特征点的哈希坐标取模，跨纹理边界的距离仍按相邻格点计算。 */
+function tileableWorley(u: number, v: number, cells: number, seed: number): number {
+  const x = u * cells
+  const y = v * cells
+  const column = Math.floor(x)
+  const row = Math.floor(y)
+  let distanceSq = 1
+  for (let j = row - 1; j <= row + 1; j++) {
+    const cy = wrap(j, cells)
+    for (let i = column - 1; i <= column + 1; i++) {
+      const cx = wrap(i, cells)
+      const dx = i + 0.12 + 0.76 * hash2(cx, cy, seed) - x
+      const dy = j + 0.12 + 0.76 * hash2(cx, cy, seed + 193) - y
+      distanceSq = Math.min(distanceSq, dx * dx + dy * dy)
+    }
+  }
+  return 1 - Math.sqrt(distanceSq)
+}
+
+/** RGBA 分别存周期 4/8/16/32 的主云团、堆叠团块、边缘侵蚀和绒毛。 */
+export function cloudNoiseTexture(options: { size?: number; seed?: number } = {}): THREE.DataTexture {
+  const size = options.size ?? 256
+  const seed = options.seed ?? 419
+  const data = cachedPixels(`cloud-noise:${size}:${seed}`, () => {
+    const out = new Uint8Array(size * size * 4)
+    for (let y = 0; y < size; y++) {
+      const v = (y + 0.5) / size
+      for (let x = 0; x < size; x++) {
+        const u = (x + 0.5) / size
+        const i = (y * size + x) * 4
+        out[i] = toByte(0.62 * tileableFbm(u, v, 4, 3, seed) + 0.38 * tileableWorley(u, v, 4, seed + 101))
+        out[i + 1] = toByte(tileableWorley(u, v, 8, seed + 211))
+        out[i + 2] = toByte(0.65 * tileableFbm(u, v, 16, 2, seed + 307) + 0.35 * tileableWorley(u, v, 16, seed + 401))
+        out[i + 3] = toByte(tileableWorley(u, v, 32, seed + 503))
+      }
+    }
+    return out
+  })
+  return wrapPixels(data, size, size, 'data')
+}
+
 /** 一个周期含 32 个格点。R 存三倍频地貌，G 存单层砾带；每格 8 个纹素。 */
 export const LAND_NOISE_PERIOD = 32
 export const LAND_NOISE_TEXELS_PER_CELL = 8

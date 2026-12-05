@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { NET_GANTRY, netBoxSizeFor } from '@/core/netGeometry'
 import type { NetCatchMechanismState } from '@/types'
 import { addFloodlight, nightLampMaterial } from './siteLighting'
-import { latticeTowerGeometry, mergeAll, pipeGeometry } from './structureGeometry'
+import { beamGeometry, latticeTowerGeometry, mergeAll, pipeGeometry } from './structureGeometry'
 import { canvasColorMap, hash2 } from './textures'
 
 const { deckWidth, hullWidth, deckLength, freeboard, gantryHeight, innerSpan, pillarSize, netPlaneHeight, mainRopeRadius } = NET_GANTRY
@@ -144,10 +144,23 @@ export class Linghangzhe {
     const end = halfL - INNER
     const midEdge = halfW - INNER
 
+    // 干舷向水线收折，船首的首柱比船尾更前倾；上缘保留原有甲板轮廓。
+    const bowRake = 2.6
+    const sternRake = 0.9
+    const freeboardSkin = box(hullWidth, freeboard - 0.24, deckLength, 0, -(freeboard + 0.24) / 2, 0)
+    const skinVertices = freeboardSkin.getAttribute('position')
+    for (let i = 0; i < skinVertices.count; i++) {
+      if (skinVertices.getY(i) > -freeboard / 2) continue
+      const z = skinVertices.getZ(i)
+      skinVertices.setX(i, Math.sign(skinVertices.getX(i)) * (halfHullW - 0.1))
+      skinVertices.setZ(i, z + (z < 0 ? bowRake : -sternRake))
+    }
+    freeboardSkin.computeVertexNormals()
+
     // 主船体（型宽 38 m × 总长 144 m）+ 中段外扩支座平台（宽 50 m × 长 68 m），
     // 让 56.8 m 宽的巨型龙门架视觉上横跨并外挑于船体之上，还原实拍比例。
     add(mergeAll([
-      box(hullWidth, freeboard - 0.24, deckLength, 0, -(freeboard + 0.24) / 2, 0),
+      freeboardSkin,
       box(deckWidth, freeboard - 0.24, midLen, 0, -(freeboard + 0.24) / 2, 0),
       ...[-1, 1].flatMap(sign => [
         box(midEdge, 0.24, innerSpan, sign * (INNER + midEdge / 2), -0.12, 0),
@@ -202,9 +215,13 @@ export class Linghangzhe {
     const draft = new THREE.BoxGeometry(hullWidth - 0.2, 4.6, deckLength - 0.2)
     const draftVertices = draft.getAttribute('position')
     for (let i = 0; i < draftVertices.count; i++) {
+      const z = draftVertices.getZ(i)
+      const waterlineZ = z + (z < 0 ? bowRake - 0.1 : 0.1 - sternRake)
       if (draftVertices.getY(i) < 0) {
         draftVertices.setX(i, draftVertices.getX(i) * 0.87)
-        draftVertices.setZ(i, draftVertices.getZ(i) * 0.90)
+        draftVertices.setZ(i, waterlineZ * 0.90)
+      } else {
+        draftVertices.setZ(i, waterlineZ)
       }
     }
     draft.computeVertexNormals()
@@ -251,24 +268,27 @@ export class Linghangzhe {
       map: titleMap('中国运载火箭技术研究院', '#163954', 0x163954), roughness: 0.71, metalness: 0.13,
     })
     const nameplate = new THREE.MeshStandardMaterial({
-      map: canvasColorMap(512, 128, 0x214d6d, (ctx, w, h) => {
-        ctx.fillStyle = '#214d6d'
+      map: canvasColorMap(768, 144, 0x163954, (ctx, w, h) => {
+        ctx.fillStyle = '#163954'
         ctx.fillRect(0, 0, w, h)
-        ctx.fillStyle = '#f3f6f5'
-        ctx.font = `800 92px ${FONT}`
+        ctx.strokeStyle = '#69869b'
+        ctx.lineWidth = 3
+        ctx.strokeRect(5, 5, w - 10, h - 10)
+        ctx.fillStyle = '#fff'
+        ctx.font = `800 111px ${FONT}`
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
-        ctx.fillText('领航者', w / 2, h / 2 + 3)
+        Array.from('领航者').forEach((char, i) => ctx.fillText(char, w / 2 + (i - 1) * 146, h / 2 + 2))
       }),
       roughness: 0.62,
     })
     for (const sx of [-1, 1]) {
-      const title = add(new THREE.PlaneGeometry(46, 3), institute, 'linghangzhe-institute')
+      const title = add(new THREE.PlaneGeometry(42, 2.8), institute, 'linghangzhe-institute')
       title.rotation.y = sx * Math.PI / 2
-      title.position.set(sx * (halfW + 0.03), -2.6, 0)
-      const name = add(new THREE.PlaneGeometry(11, 2.8), nameplate, 'linghangzhe-nameplate')
+      title.position.set(sx * (halfW + 0.04), -2.6, 0)
+      const name = add(new THREE.PlaneGeometry(11.6, 2.15), nameplate, 'linghangzhe-nameplate')
       name.rotation.y = sx * Math.PI / 2
-      name.position.set(sx * 16.02, 2.61, 54)
+      name.position.set(sx * 13.06, 5.62, 56)
     }
 
     const bowMap = canvasColorMap(1024, 1024, 0x9fa9ac, (ctx, w, h) => {
@@ -310,7 +330,14 @@ export class Linghangzhe {
       box(20.7, 0.34, 11.7, 0, 11.1, 55.5),
       box(14, 0.55, 5.0, 0, 11.49, 58),
     ]), white, 'linghangzhe-bridge')
-    add(mergeAll([box(32.04, 1.05, 24.04, 0, 3.88, 54), box(26.05, 0.34, 17.05, 0, 7.10, 56)]), red, 'linghangzhe-bridge-belt')
+    add(mergeAll([
+      // 一层腰线沿外墙收边，露出吊艇架所落的屋顶。
+      ...[-1, 1].flatMap(side => [
+        box(0.04, 1.05, 24.04, side * 16, 3.88, 54),
+        box(31.96, 1.05, 0.04, 0, 3.88, 54 + side * 12),
+      ]),
+      box(26.05, 0.34, 17.05, 0, 7.10, 56),
+    ]), red, 'linghangzhe-bridge-belt')
     const windows: THREE.BufferGeometry[] = []
     for (const sign of [-1, 1]) {
       for (let i = -4; i <= 4; i++) windows.push(box(1.54, 1.38, 0.06, i * 1.91, 9.41, 55.5 + sign * 5.51))
@@ -325,14 +352,36 @@ export class Linghangzhe {
     ]), armor, 'linghangzhe-radar-mast')
     add(mergeAll([-1, 1].map(s => new THREE.SphereGeometry(1.30, 20, 12).translate(s * 6.0, 12.91, 58.6))),
       white, 'linghangzhe-satcom-domes')
+    const boatX = 14.8
+    const boatZ = 46.5
     add(mergeAll([-1, 1].map(s => new THREE.CapsuleGeometry(0.90, 4.5, 6, 12).rotateX(Math.PI / 2)
-      .scale(1, 0.73, 1).translate(s * 15.6, 5.55, 58))), orange, 'linghangzhe-lifeboats')
+      .scale(1, 0.73, 1).translate(s * boatX, 5.45, boatZ))), orange, 'linghangzhe-lifeboats')
+    const davits: THREE.BufferGeometry[] = []
+    for (const side of [-1, 1]) {
+      for (const z of [boatZ - 1.9, boatZ + 1.9]) {
+        const shoulder = new THREE.Vector3(side * 15.61, 5.87, z)
+        davits.push(
+          box(1.58, 0.18, 0.64, side * 14.84, 4.29, z),
+          box(1.04, 0.44, 0.36, side * boatX, 4.58, z),
+          beamGeometry(new THREE.Vector3(side * 15.47, 4.37, z), shoulder, 0.22),
+          beamGeometry(shoulder, new THREE.Vector3(side * 15.27, 6.03, z), 0.18),
+        )
+      }
+    }
+    add(mergeAll(davits), armor, 'linghangzhe-lifeboat-davits')
 
-    const rail: THREE.BufferGeometry[] = []
+    const bowRailEnd = -67.3
+    const bulwark = new THREE.Shape([
+      new THREE.Vector2(-18.52, -bowRailEnd), new THREE.Vector2(-17.2, 71.7),
+      new THREE.Vector2(17.2, 71.7), new THREE.Vector2(18.52, -bowRailEnd),
+      new THREE.Vector2(18.28, -bowRailEnd), new THREE.Vector2(17.02, 71.46),
+      new THREE.Vector2(-17.02, 71.46), new THREE.Vector2(-18.28, -bowRailEnd),
+    ])
+    const rail: THREE.BufferGeometry[] = [new THREE.ExtrudeGeometry(bulwark, { depth: 1, bevelEnabled: false }).rotateX(-Math.PI / 2)]
     const bollards: THREE.BufferGeometry[] = []
     for (const sx of [-1, 1]) {
       const x = sx * (halfHullW - 0.6)
-      for (const [a, b] of [[-70, -35], [35, 70]] as const) {
+      for (const [a, b] of [[bowRailEnd, -35], [35, 70]] as const) {
         for (const y of [0.63, 1.18]) rail.push(pipeGeometry(new THREE.Vector3(x, y, a), new THREE.Vector3(x, y, b), 0.053))
         for (let z = a; z <= b; z += 2.6) rail.push(box(0.13, 1.19, 0.13, x, 0.59, z))
       }
@@ -344,10 +393,8 @@ export class Linghangzhe {
         }
       }
     }
-    for (const z of [-70, 70]) {
-      rail.push(box(hullWidth - 1.2, 0.075, 0.075, 0, 1.19, z), box(hullWidth - 1.2, 0.06, 0.06, 0, 0.63, z))
-      for (let x = -(halfHullW - 1.5); x <= halfHullW - 1.5; x += 2.6) rail.push(box(0.11, 1.19, 0.11, x, 0.59, z))
-    }
+    rail.push(box(hullWidth - 1.2, 0.075, 0.075, 0, 1.19, 70), box(hullWidth - 1.2, 0.06, 0.06, 0, 0.63, 70))
+    for (let x = -(halfHullW - 1.5); x <= halfHullW - 1.5; x += 2.6) rail.push(box(0.11, 1.19, 0.11, x, 0.59, 70))
     add(mergeAll(rail), white, 'linghangzhe-deck-rails')
     add(mergeAll(bollards), armor, 'linghangzhe-bollards')
     add(new THREE.SphereGeometry(0.3, 12, 8), beacon, 'linghangzhe-port-light').position.set(-16.6, 4.2, 43)

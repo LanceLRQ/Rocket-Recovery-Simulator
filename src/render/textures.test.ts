@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import {
   carbonWeaveTextures,
   clearTexturePixelCache,
+  cloudNoiseTexture,
   hash2,
   hazardStripeTextures,
   paintedMetalTextures,
@@ -71,6 +72,38 @@ describe('确定性哈希与可平铺噪声', () => {
 
 describe('像素缓存与贴图包装', () => {
   beforeEach(() => clearTexturePixelCache())
+
+  it('云噪声像素可复用，四通道线性采样且沿两个方向无可见接缝', () => {
+    const cloud = cloudNoiseTexture()
+    const { width, height } = cloud.image
+    expect([width, height]).toEqual([256, 256])
+    expect(cloud.colorSpace).toBe(THREE.NoColorSpace)
+    expect([cloud.wrapS, cloud.wrapT]).toEqual([THREE.RepeatWrapping, THREE.RepeatWrapping])
+    expect(cloud.generateMipmaps).toBe(true)
+    expect(cloud.minFilter).toBe(THREE.LinearMipmapLinearFilter)
+    const data = pixels(cloud)
+    const same = cloudNoiseTexture({ size: 256, seed: 419 })
+    expect(same).not.toBe(cloud)
+    expect(pixels(same)).toBe(data)
+
+    for (let channel = 0; channel < 4; channel++) {
+      const values = data.filter((_, index) => index % 4 === channel)
+      expect(Math.max(...values) - Math.min(...values)).toBeGreaterThan(40)
+      for (const stride of [1, width]) {
+        let seam = 0
+        let internal = 0
+        for (let i = 0; i < width; i++) {
+          const start = i * (stride === 1 ? width : 1)
+          const end = start + (width - 1) * stride
+          seam += Math.abs(values[start]! - values[end]!)
+          internal += (Math.abs(values[start + stride]! - values[start]!) + Math.abs(values[end]! - values[end - stride]!)) / 2
+        }
+        expect(seam).toBeLessThan(internal * 1.5)
+      }
+    }
+    same.dispose()
+    cloud.dispose()
+  })
 
   it('绕过缓存重新生成，像素逐字节相同（生成器本身确定，不只是缓存在起作用）', () => {
     const first = paintedMetalTextures(SMALL_METAL)

@@ -120,9 +120,9 @@ const LAND_COLOR_LAGOON = new THREE.Color(0x2a4948)
  */
 export const DRONE_SHIP_FREEBOARD_M = 4
 
-/** 驳船四周白浪带的内边界（船体水线处的半长/半宽，含艏艉斜坡外伸，见 droneShip.ts）。 */
-const DRONE_SHIP_FOAM_HALF_LENGTH_M = 51
-const DRONE_SHIP_FOAM_HALF_WIDTH_M = 26
+/** 驳船四周白浪带的内边界，比 88 × 30 m 水线向外留 1 m。 */
+const DRONE_SHIP_FOAM_HALF_LENGTH_M = 45
+const DRONE_SHIP_FOAM_HALF_WIDTH_M = 16
 
 /**
  * 发射场建筑群的质心方向，供 `cameras.ts` 的 PAD 机位选边。由 launchComplex.ts 从

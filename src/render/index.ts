@@ -161,6 +161,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   trail.setTargetSurfaceY(world.targetSurfaceY, config.recoveryMode !== 'NET_CATCH')
   const sky = new SkyAtmosphere()
   const clouds = new CloudLayer()
+  clouds.randomize()
   const particles = new ParticleSystem()
   const postprocessing = new PostProcessingPipeline(sceneContext.renderer, sceneContext.scene)
   if (options.initialQuality) postprocessing.setQuality(options.initialQuality)
@@ -192,8 +193,18 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   )
   function configureSiteCameras(recoveryMode: SimConfig['recoveryMode']): void {
     const wenchang = setup.site === 'WENCHANG'
-    // 从东北侧取景，避开避雷塔，给 63.6 m 堆叠和台面留余量。
-    cameraRig.updateLaunchPadAnchor(world.launchPadPosition, wenchang ? new THREE.Vector3(1, 0, -0.35) : undefined, wenchang ? 24 : undefined)
+    const cape = setup.site === 'CAPE'
+    // 文昌从东北侧取景避开避雷塔；卡角 LC-39A 从北偏东取景，使左侧 FSS/起竖架与箭体清晰错开无遮挡。
+    const viewDirection = wenchang
+      ? new THREE.Vector3(1, 0, -0.35)
+      : cape
+        ? new THREE.Vector3(0.18, 0, -0.98)
+        : undefined
+    cameraRig.updateLaunchPadAnchor(
+      world.launchPadPosition, viewDirection, wenchang ? 24 : undefined,
+      // LC-39A 的 FSS 与起竖架在东侧，自动运镜限制在北偏东安全正面扇区内。
+      cape ? THREE.MathUtils.degToRad(14) : undefined,
+    )
     if (setup.site === 'WENCHANG' && recoveryMode === 'NET_CATCH') {
       const view = netCatchTowerView(world.targetSurfaceY)
       cameraRig.setTowerCameraPosition(view.position, view.aim, view.fov)
@@ -510,6 +521,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     rocket.reset()
     world.updateNetCatch(null)
     particles.reset()
+    clouds.randomize()
     lastT = null
     lastEffectsTimeS = null
     lastListenerCamera = null

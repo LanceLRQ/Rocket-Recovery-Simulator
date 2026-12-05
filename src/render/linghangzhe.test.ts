@@ -38,6 +38,60 @@ describe('领航者', () => {
     ship.dispose()
   })
 
+  it('两侧船名字牌位于二层侧墙，避开玻璃窗和红色腰线', () => {
+    const ship = new Linghangzhe(deckTop)
+    ship.object.updateMatrixWorld(true)
+    const plates = ship.object.getObjectsByProperty('name', 'linghangzhe-nameplate')
+    expect(plates).toHaveLength(2)
+    const plateBounds = plates.map(plate => new THREE.Box3().setFromObject(plate, true))
+    for (const plate of plateBounds) {
+      const center = plate.getCenter(new THREE.Vector3())
+      expect(Math.abs(center.x)).toBeCloseTo(13.06)
+      expect(center.y).toBeCloseTo(deckTop + 5.62)
+      expect(center.z).toBeCloseTo(56)
+      const size = plate.getSize(new THREE.Vector3())
+      expect(size.y).toBeCloseTo(2.15)
+      expect(size.z).toBeCloseTo(11.6)
+    }
+    // 合批网格的总包围盒包含两侧船舷与楼层之间的空白，逐面测量实际窗面与腰线。
+    const face = new THREE.Box3()
+    const point = new THREE.Vector3()
+    for (const name of ['linghangzhe-bridge-windows', 'linghangzhe-bridge-belt']) {
+      const mesh = ship.object.getObjectByName(name) as THREE.Mesh
+      const vertices = mesh.geometry.getAttribute('position')
+      for (let i = 0; i < vertices.count; i += 3) {
+        face.makeEmpty()
+        for (let j = i; j < i + 3; j++) face.expandByPoint(point.fromBufferAttribute(vertices, j).applyMatrix4(mesh.matrixWorld))
+        for (const plate of plateBounds) expect(plate.intersectsBox(face)).toBe(false)
+      }
+    }
+    ship.dispose()
+  })
+
+  it('两艘救生艇的吊艇架落在一层屋顶，并分别承托艇身前后端', () => {
+    const ship = new Linghangzhe(deckTop)
+    ship.object.updateMatrixWorld(true)
+    const davits = ship.object.getObjectByName('linghangzhe-lifeboat-davits')!
+    const boats = ship.object.getObjectByName('linghangzhe-lifeboats')!
+    expect(davits).toBeInstanceOf(THREE.Mesh)
+    const davitBounds = new THREE.Box3().setFromObject(davits, true)
+    const boatBounds = new THREE.Box3().setFromObject(boats, true)
+    expect(davitBounds.min.y).toBeCloseTo(deckTop + 4.2, 5)
+    expect(davitBounds.max.y).toBeGreaterThan(boatBounds.min.y)
+    expect(davitBounds.max.y).toBeLessThan(boatBounds.max.y + 0.1)
+    const boatCenter = boatBounds.getCenter(new THREE.Vector3())
+    const bridge = ['linghangzhe-bridge', 'linghangzhe-bridge-belt'].map(name => ship.object.getObjectByName(name)!)
+    const ray = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, -1, 0))
+    for (const side of [-1, 1]) {
+      for (const dz of [-1.9, 1.9]) {
+        ray.ray.origin.set(side * (boatBounds.max.x - 0.9), boatBounds.min.y + 0.12, boatCenter.z + dz)
+        expect(ray.intersectObject(davits)[0]?.point.y).toBeCloseTo(boatBounds.min.y, 1)
+        expect(ray.intersectObjects(bridge)[0]?.point.y).toBeCloseTo(davitBounds.min.y, 5)
+      }
+    }
+    ship.dispose()
+  })
+
   it('井字节点按 ENU 居中收紧，索端、滑车与交点分别采用物理位移', () => {
     const ship = new Linghangzhe(deckTop)
     const nodes = ship.object.getObjectsByProperty('name', 'net-crossing')

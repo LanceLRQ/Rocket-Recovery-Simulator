@@ -101,6 +101,8 @@ export function snapToShadowTexels(
 // 法兰、冷却环和窗板贴在已有投影的实体表面，保留其受光效果即可。
 const RECEIVE_ONLY_MESHES = new Set([
   'land-patch', 'sea-surface', 'octaweb-flanges', 'ship-aft-flanges', 'cz10b-nozzle-cooling-rings', 'lc2-service-windows',
+  // 塔灯和台面下的喷淋环沿用主体投影。
+  'tower-obstruction-lights', 'deluge-ring',
 ])
 
 /**

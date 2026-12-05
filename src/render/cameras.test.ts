@@ -1033,6 +1033,47 @@ describe('SHOWCASE 展示与起飞转场', () => {
     return () => values[index++ % values.length]!
   }
 
+  it('LC-39A 展示运镜保持在东北正面机位的 8° 范围内', () => {
+    const launch = launchPadWorldPosition('RTLS')
+    const landing = new THREE.Vector3()
+    const direction = padStandoffDirection(launch, landing, LAUNCH_PAD_CLUSTER_DIRECTION)
+    const rig = new CameraRig(document.createElement('div'), launch, landing, undefined, () => 0.4)
+    rig.resize(1280, 720)
+    rig.updateLaunchPadAnchor(launch, undefined, undefined, THREE.MathUtils.degToRad(8))
+    rig.setMode('SHOWCASE')
+    const onPad = makeCameraTarget({ position: launch.clone().add(new THREE.Vector3(0, 35, 0)) })
+    let maxSweep = 0
+    for (let i = 0; i < 240; i++) {
+      rig.update(0.25, onPad)
+      const offset = rig.getActiveCameras()[0]!.camera.position.clone().sub(launch).setY(0)
+      maxSweep = Math.max(maxSweep, offset.angleTo(direction))
+    }
+    expect(maxSweep).toBeGreaterThan(THREE.MathUtils.degToRad(6))
+    expect(maxSweep).toBeLessThanOrEqual(THREE.MathUtils.degToRad(8) + 1e-9)
+    rig.dispose()
+  })
+
+  it('起飞转场的跟随机位保持场站正东方位，即使初始箭体航向偏离正北', () => {
+    const pad = new THREE.Vector3()
+    const rig = new CameraRig(document.createElement('div'), pad, pad)
+    rig.resize(1280, 720)
+    rig.setMode('SHOWCASE')
+    const onPad = makeCameraTarget({
+      position: target.position,
+      quaternion: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -0.01),
+    })
+    rig.update(0, onPad)
+    rig.startLaunchTransition()
+    rig.setMode('CHASE')
+    for (let i = 0; i < 54; i++) {
+      rig.update(1 / 60, onPad)
+      const offset = rig.getActiveCameras()[0]!.camera.position.clone().sub(onPad.position)
+      expect(offset.x).toBeGreaterThan(0)
+      expect(offset.z).toBeCloseTo(0, 6)
+    }
+    rig.dispose()
+  })
+
   it('宽屏箭体水平居中，自动环绕与上下扫掠在不同帧率下路径一致', () => {
     function run(hz: number): THREE.Vector3 {
       const rng = makeSeededRandom([0.1, 0.5, 0.5, 0.2, 0.4, 0.2, 0.5, 0.5, 0.2])
