@@ -35,7 +35,7 @@ import { createFlightInstruments } from './flightInstruments'
 import { createReadouts } from './readouts'
 import { createDrawer } from './drawer'
 import type { AlarmCallbacks } from './alarmPanel'
-import type { MonteCarloCallbacks } from './monteCarloPanel'
+import { createMonteCarloModal, type MonteCarloCallbacks } from './monteCarloPanel'
 import { createBackdrop } from './backdrop'
 import { CAMERA_BUTTONS, createCameraBar } from './cameraBar'
 import { createDecisionLogModal, EXPORT_DEFS, type ExportKind } from './decisionLogModal'
@@ -375,16 +375,15 @@ export function createUi(
   const mutedIcon = createIcon(VolumeX, { size: 16 })
   audioButton.addEventListener('click', () => onAudioMutedChange(!preferences.muted))
 
+  const monteCarloModal = createMonteCarloModal(initialConfig.vehicle, callbacks.monteCarlo)
   const monteCarloButton = el('button', 'ui-button ui-button--with-icon')
   monteCarloButton.type = 'button'
   monteCarloButton.append(createIcon(Crosshair, { size: 14 }), el('span', undefined, ['打靶', 'Monte Carlo']))
-  function openMonteCarlo(): void {
-    hud.setVisible('drawer', true)
-    drawerPanel.openMonteCarlo()
-  }
+  monteCarloButton.setAttribute('aria-haspopup', 'dialog')
+  monteCarloButton.setAttribute('aria-controls', monteCarloModal.element.id)
   monteCarloButton.addEventListener('click', () => {
-    toolsMenu.open = false
-    openMonteCarlo()
+    dismissTools()
+    monteCarloModal.open()
   })
   toolsOptions.appendChild(monteCarloButton)
 
@@ -409,7 +408,7 @@ export function createUi(
   const help = createHelpModal()
   const disclaimer = createDisclaimerModal()
   const specs = createVehicleSpecModal()
-  const infoDialogs = [disclaimer, specs, help]
+  const infoDialogs = [disclaimer, specs, help, monteCarloModal]
   const getVehicle = () => currentConfig.vehicle
   const simulatorDisclaimer = disclaimer.createTrigger('ui-button')
   const lobbyDisclaimer = homeOptions ? disclaimer.createTrigger('lobby-preview__button') : undefined
@@ -422,7 +421,7 @@ export function createUi(
   ]
   actions.append(audioButton, drawerButton, hud.menu, toolsMenu, ...secondaryButtons)
   toolsOptions.append(secondaryActions)
-  root.append(hud.hint, help.element, disclaimer.element, specs.element)
+  root.append(hud.hint, help.element, disclaimer.element, specs.element, monteCarloModal.element)
 
   const cleanControls = el('div', 'ui-clean-controls')
   cleanControls.dataset.revealed = 'false'
@@ -807,13 +806,6 @@ export function createUi(
     onSootEnabledChange,
     onAudioMutedChange,
     onAudioVolumeChange,
-    monteCarlo: callbacks.monteCarlo && {
-      ...callbacks.monteCarlo,
-      load(baseConfig, run) {
-        hud.setVisible('drawer', false)
-        callbacks.monteCarlo?.load(baseConfig, run)
-      },
-    },
   }
   const drawerPanel = createDrawer(initialConfig, drawerCallbacks, {
     onExpandDecisionLog: () => decisionLogModal.open(),
@@ -903,6 +895,7 @@ export function createUi(
       help.close()
       disclaimer.close()
       specs.close()
+      monteCarloModal.dismiss()
       eventArc.closePopover()
     }
     view = next
@@ -1109,6 +1102,7 @@ export function createUi(
     help.close()
     disclaimer.close()
     specs.close()
+    monteCarloModal.dispose()
     stopCleanControls?.()
     stopCleanControls = undefined
     hud.dispose()
@@ -1138,6 +1132,7 @@ export function createUi(
     cameraBar.setRecoveryMode(config.recoveryMode)
     controlHud.setRecoveryMode(config.recoveryMode)
     drawerPanel.applyConfig(config)
+    monteCarloModal.setVehicle(config.vehicle)
   }
 
   applyConfig(initialConfig, summaryModel)
@@ -1153,6 +1148,7 @@ export function createUi(
     renderTaskName()
     if (summaryDialog.open) renderSummary()
     drawerPanel.refreshLocale()
+    monteCarloModal.refreshLocale()
     if (lastSnapshot) update(lastSnapshot)
   })
 
@@ -1180,7 +1176,7 @@ export function createUi(
     setContextLost,
     setLobbyLoading(loading, mission, error) { home?.setLoading(loading, mission, error) },
     setSolveStatus(status) { home?.setSolveStatus(status) },
-    openMonteCarlo,
+    openMonteCarlo: monteCarloModal.open,
     setFps(fps) {
       const text = String(fps)
       if (fpsNumber.data === text) return

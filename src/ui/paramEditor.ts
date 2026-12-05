@@ -32,9 +32,10 @@ export function createViewSettings(vehicle: VehicleId, callbacks: {
   body.className = 'ui-panel__body ui-paramEditor__body'
   element.append(title, body)
 
-  function field(label: BilingualText, control: HTMLElement, readout?: HTMLElement): void {
+  function field(label: BilingualText, control: HTMLInputElement | HTMLSelectElement, readout?: HTMLElement): void {
     const wrap = document.createElement('label')
     wrap.className = 'ui-field'
+    if (control.type === 'checkbox') wrap.classList.add('ui-paramEditor__toggle')
     if (control.id) wrap.htmlFor = control.id
     const name = el('span', 'ui-field__label', label)
     wrap.append(name, control)

@@ -202,8 +202,9 @@
 
 .ui-gauge__endlabel {
   position: absolute;
-  bottom: -15px;
+  bottom: -16px;
   font-size: 11px;
+  line-height: 1;
   color: var(--ink-3, #9aa6b5);
   transform: translateX(-50%);
 }
@@ -241,8 +242,8 @@
 
 .ui-gauge__needle {
   position: absolute;
-  top: -3px;
-  bottom: -3px;
+  top: -2px;
+  bottom: -1px;
   width: 2px;
   background: var(--ink, #fff);
   transform: translateX(-1px);

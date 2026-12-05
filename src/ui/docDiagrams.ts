@@ -375,7 +375,7 @@ export function createHudOverviewDiagram(): HTMLElement {
       cameras(0, 4), cameras(4, 7),
     ] },
     { box: [562, 230, 218, 91], name: ['工程观测 · E', 'Engineering · E'], details: [
-      ['动力 · 制导', 'Propulsion · Guidance'], ['图表 · 时间线', 'Charts · Timeline'],
+      ['动力 · 制导', 'Propulsion · Guidance'], ['图表 · 运行设置', 'Charts · Settings'],
     ] },
     { box: [20, 332, 760, 59], name: ['底栏控制 · B', 'Bottom Controls · B'], details: [
       [`Space 播控   /   居中倍速   /   ${cameras(0, 2)[0]} · 飞行控制开关`,

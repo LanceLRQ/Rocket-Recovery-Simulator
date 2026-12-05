@@ -105,8 +105,8 @@ export function speedAltitudeSeries(
   }))
   const altitudes = trajectory.map((p) => p.altitude)
   const speeds = trajectory.map((p) => p.speed)
-  const altitudeDomain = niceDomain(Math.min(...altitudes, 0), Math.max(...altitudes))
-  const speedDomain = niceDomain(Math.min(...speeds, 0), Math.max(...speeds))
+  const altitudeDomain = nonNegativeDomain(altitudes)
+  const speedDomain = nonNegativeDomain(speeds)
 
   const latestMass = samples[samples.length - 1]?.derived.mass ?? NaN
   const [aMin, aMax] = altitudeDomain
@@ -154,6 +154,12 @@ function niceDomain(min: number, max: number): [number, number] {
   return [min - pad, max + pad]
 }
 
+function nonNegativeDomain(values: readonly number[]): [number, number] {
+  const min = Math.min(0, ...values)
+  const [lower, upper] = niceDomain(min, Math.max(...values))
+  return [min < 0 ? lower : 0, upper]
+}
+
 function makeScale(domainMin: number, domainMax: number, rangeMin: number, rangeMax: number) {
   const span = domainMax - domainMin
   if (!Number.isFinite(span) || span === 0) {
@@ -169,7 +175,7 @@ function clearAndFrame(
   height: number,
 ): { plotLeft: number; plotTop: number; plotWidth: number; plotHeight: number } {
   ctx.clearRect(0, 0, width, height)
-  ctx.fillStyle = '#000000'
+  ctx.fillStyle = '#080c13'
   ctx.fillRect(0, 0, width, height)
   const plotLeft = MARGIN.left
   const plotTop = MARGIN.top
@@ -296,7 +302,7 @@ export function createChartsPanel(): ChartsPanel {
     const ts = samples.map((s) => s.t)
     const alts = samples.map((s) => s.derived.altitude)
     const [tMin, tMax] = niceDomain(Math.min(...ts), Math.max(...ts))
-    const [aMin, aMax] = niceDomain(Math.min(...alts, 0), Math.max(...alts))
+    const [aMin, aMax] = nonNegativeDomain(alts)
     const scaleX = makeScale(tMin, tMax, plotLeft, plotLeft + plotWidth)
     const scaleY = makeScale(aMin, aMax, plotTop + plotHeight, plotTop)
 
@@ -386,7 +392,7 @@ export function createChartsPanel(): ChartsPanel {
     const ts = samples.map((s) => s.t)
     const qs = samples.map((s) => s.derived.dynamicPressure / 1000)
     const [tMin, tMax] = niceDomain(Math.min(...ts), Math.max(...ts))
-    const [qMin, qMax] = niceDomain(Math.min(...qs, 0), Math.max(...qs))
+    const [qMin, qMax] = nonNegativeDomain(qs)
     const scaleX = makeScale(tMin, tMax, plotLeft, plotLeft + plotWidth)
     const scaleY = makeScale(qMin, qMax, plotTop + plotHeight, plotTop)
 
@@ -427,7 +433,7 @@ export function createChartsPanel(): ChartsPanel {
     const divisor = field === 'heatFlux' ? 1000 : 1
     const values = samples.map((sample) => (sample.derived[field] ?? 0) / divisor)
     const [tMin, tMax] = niceDomain(samples[0]!.t, samples[samples.length - 1]!.t)
-    const [yMin, yMax] = niceDomain(0, Math.max(...values))
+    const [yMin, yMax] = nonNegativeDomain(values)
     const scaleX = makeScale(tMin, tMax, plotLeft, plotLeft + plotWidth)
     const scaleY = makeScale(yMin, yMax, plotTop + plotHeight, plotTop)
     drawPolyline(ctx, samples.map((sample, i) => ({ x: scaleX(sample.t), y: scaleY(values[i]!) })), '#ffffff')

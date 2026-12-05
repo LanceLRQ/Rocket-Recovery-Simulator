@@ -1,5 +1,5 @@
 /** 工程观测抽屉按可见 Tab 转发快照，并保留各面板的 DOM。 */
-import { bi } from '@/i18n'
+import { bi, type BilingualText } from '@/i18n'
 import type { SimConfig } from '@/types'
 import type { CameraMode } from '@/render'
 import { vehicleSpec } from '@/vehicle/spec'
@@ -7,14 +7,13 @@ import type { UiCallbacks, UiSnapshot } from './index'
 import { createAlarmPanel } from './alarmPanel'
 import { createChartsPanel } from './charts'
 import { createDecisionLogPanel } from './decisionLog'
-import { EXPORT_DEFS } from './decisionLogModal'
+import { EXPORT_DEFS, type ExportKind } from './decisionLogModal'
 import { createEngineDiagramPanel } from './engineDiagram'
 import { createGuidanceViz } from './guidanceViz'
-import { createMonteCarloPanel } from './monteCarloPanel'
 import { createViewSettings } from './paramEditor'
 import type { ViewPreferences } from './homeLobby'
 import { createIcon, Download } from './icons'
-import { createAttitudePanel, createTelemetryPanel, el } from './panels'
+import { createAttitudePanel, el } from './panels'
 import { bindLocale } from './localizedDom'
 import { attachTooltip } from './tooltip'
 import './drawer.css'
@@ -27,7 +26,6 @@ export interface DrawerPanel {
   element: HTMLElement
   update(snapshot: UiSnapshot): void
   setOpen(open: boolean): void
-  openMonteCarlo(): void
   applyConfig(config: SimConfig): void
   setPreferences(preferences: ViewPreferences): void
   setCameraMode(mode: CameraMode): void
@@ -39,8 +37,14 @@ const TABS = [
   { id: 'power', label: ['动力燃料', 'Propulsion'] },
   { id: 'guidance', label: ['制导算法', 'Guidance'] },
   { id: 'charts', label: ['飞行图表', 'Charts'] },
-  { id: 'timeline', label: ['时间线', 'Timeline'] },
+  { id: 'timeline', label: ['运行设置', 'Settings'] },
 ] as const
+
+const EXPORT_LABELS: Record<ExportKind, BilingualText> = {
+  json: ['JSON', 'JSON'],
+  'samples-csv': ['采样 CSV', 'Samples'],
+  'decisions-csv': ['决策 CSV', 'Decisions'],
+}
 
 type TabId = typeof TABS[number]['id']
 let drawerCount = 0
@@ -77,7 +81,6 @@ export function createDrawer(
       pane.classList.toggle('ui-drawer__pane--active', active)
     }
     panes.scrollTop = 0
-    monteCarloPanel.setVisible(open && tab === 'timeline')
     refresh(true)
   }
 
@@ -116,11 +119,10 @@ export function createDrawer(
   const engine = createEngineDiagramPanel()
   paneEls.get('power')!.append(engine.element)
 
-  const telemetry = createTelemetryPanel()
-  const attitude = createAttitudePanel()
   const guidance = createGuidanceViz()
+  const attitude = createAttitudePanel()
   const decisionLog = createDecisionLogPanel({ onExpand: hooks.onExpandDecisionLog })
-  paneEls.get('guidance')!.append(telemetry.element, attitude.element, guidance.element, decisionLog.element)
+  paneEls.get('guidance')!.append(guidance.element, attitude.element, decisionLog.element)
 
   const charts = createChartsPanel()
   const telemetryExport = el('section', 'ui-panel ui-drawer__telemetry-export')
@@ -130,18 +132,18 @@ export function createDrawer(
   for (const { kind, label } of EXPORT_DEFS) {
     const button = el('button', 'ui-button ui-button--with-icon')
     button.type = 'button'
-    button.append(createIcon(Download, { size: 13 }), el('span', undefined, label))
+    button.append(createIcon(Download, { size: 13 }), el('span', undefined, EXPORT_LABELS[kind]))
+    bindLocale(button, label, 'aria-label')
     attachTooltip(button, label)
     button.addEventListener('click', () => callbacks.onExportRun(kind))
     exportActions.append(button)
   }
   telemetryExport.append(exportTitle, exportCounts, exportActions)
-  paneEls.get('charts')!.append(telemetryExport, charts.element)
+  paneEls.get('charts')!.append(charts.element, telemetryExport)
 
   const alarms = createAlarmPanel(callbacks.alarms)
   const viewSettings = createViewSettings(initialConfig.vehicle, callbacks)
-  const monteCarloPanel = createMonteCarloPanel(initialConfig.vehicle, callbacks.monteCarlo)
-  paneEls.get('timeline')!.append(alarms.element, viewSettings.element, monteCarloPanel.element)
+  paneEls.get('timeline')!.append(alarms.element, viewSettings.element)
   setActive('power')
 
   function refresh(force = false): void {
@@ -155,9 +157,8 @@ export function createDrawer(
         })
         break
       case 'guidance':
-        telemetry.update(snapshot.derived)
-        attitude.update(snapshot.derived, snapshot.actuator, spec)
         guidance.update(snapshot.command.debug, snapshot.derived.heatFlux)
+        attitude.update(snapshot.derived, snapshot.actuator, spec)
         decisionLog.update(snapshot.telemetry.decisions())
         break
       case 'charts': {
@@ -181,28 +182,19 @@ export function createDrawer(
     setOpen(next) {
       if (open === next) return
       open = next
-      monteCarloPanel.setVisible(open && activeTab === 'timeline')
       if (open) refresh(true)
-    },
-    openMonteCarlo() {
-      setActive('timeline')
-      tabButtons.get('timeline')!.focus({ preventScroll: true })
-      monteCarloPanel.element.scrollIntoView?.({ block: 'start' })
     },
     applyConfig(next) {
       viewSettings.setVehicle(next.vehicle)
-      monteCarloPanel.setVehicle(next.vehicle)
     },
     setCameraMode: viewSettings.setCameraMode,
     setPreferences: viewSettings.setPreferences,
     refreshLocale() {
       alarms.refreshLocale()
-      monteCarloPanel.refreshLocale()
       if (activeTab === 'charts') refresh(true)
     },
     dispose() {
       charts.dispose()
-      monteCarloPanel.dispose()
     },
   }
 }

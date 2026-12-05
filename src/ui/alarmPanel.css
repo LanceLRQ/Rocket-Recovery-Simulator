@@ -53,11 +53,27 @@
 .ui-alarm__toggle { margin: 0; accent-color: var(--ink-2); }
 .ui-alarm__empty { color: var(--ink-3); }
 
-.ui-root :is(.ui-alarm__remove, .ui-alarm__restore) {
+.ui-root .ui-alarm :is(.ui-alarm__remove, .ui-alarm__restore) {
   white-space: nowrap;
   min-width: 28px;
   min-height: 28px;
   padding: 5px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-3);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.ui-root .ui-alarm :is(.ui-alarm__remove, .ui-alarm__restore):is(:hover, :focus-visible):not(:disabled) {
+  background: var(--hair-3);
+  border-color: var(--hair-2);
+  color: var(--ink);
+}
+
+.ui-root .ui-alarm .ui-alarm__remove:is(:hover, :focus-visible):not(:disabled) {
+  color: var(--danger);
 }
 
 .ui-alarm__form {

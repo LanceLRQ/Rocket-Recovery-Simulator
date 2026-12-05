@@ -12,6 +12,8 @@ import type {
   TelemetrySample,
   VehicleState,
 } from '@/types'
+import { resetLocaleForTests } from '@/i18n'
+import { computeMonteCarloSummary, type MonteCarloProgress, type MonteCarloResult, type MonteCarloRunResult } from '@/sim/monteCarlo'
 import type { DecisionEntry, TelemetryView } from '@/sim/telemetry'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { defaultSimConfig } from '@/vehicle/falcon9'
@@ -1226,23 +1228,32 @@ describe('createUi', () => {
     }
   })
 
-  it('窄屏通过顶栏打靶键展开抽屉并选中第四个 Tab', () => {
+  it('窄屏从工具菜单打开打靶弹层，关闭后焦点返回扳手', () => {
     const width = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390)
-    const container = document.createElement('div')
-    document.body.appendChild(container)
-    const ui = createUi(container, defaultSimConfig(), makeCallbacks())
+    const container = document.body.appendChild(document.createElement('div'))
+    const callbacks = makeCallbacks()
+    const ui = createUi(container, defaultSimConfig(), callbacks)
     width.mockRestore()
+    onTestFinished(() => { ui.dispose(); container.remove() })
     const drawer = container.querySelector('.ui-drawer')!
+    const tools = container.querySelector<HTMLDetailsElement>('.ui-top__tools')!
     expect(drawer.hasAttribute('inert')).toBe(true)
-    const action = [...container.querySelectorAll<HTMLButtonElement>('.ui-top button')]
+    const action = [...tools.querySelectorAll('button')]
       .find(button => button.textContent === '打靶')!
+    tools.open = true
     action.click()
-    expect(drawer.hasAttribute('inert')).toBe(false)
-    expect(document.activeElement?.textContent).toBe('时间线')
-    expect(drawer.querySelector('.ui-drawer__tab--active')?.textContent).toBe('时间线')
-    expect(drawer.querySelector('.ui-drawer__pane--active .ui-monte-carlo')).not.toBeNull()
-    ui.dispose()
-    container.remove()
+    const modal = container.querySelector<HTMLDialogElement>('.ui-monte-carlo-modal')!
+    expect(modal?.open).toBe(true)
+    expect(modal.parentElement).toBe(container.querySelector('.ui-root'))
+    expect(tools.open).toBe(false)
+    expect(action.getAttribute('aria-controls')).toBe(modal.id)
+    expect(drawer.hasAttribute('inert')).toBe(true)
+    expect(drawer.querySelector('[aria-selected="true"]')?.textContent).toBe('动力燃料')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
+    expect(callbacks.onTogglePause).not.toHaveBeenCalled()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+    expect(modal.open).toBe(false)
+    expect(document.activeElement).toBe(tools.querySelector('summary'))
   })
 
   it('直接在顶栏选择导出格式，操作后收起选项', () => {
@@ -1381,6 +1392,78 @@ describe('createUi', () => {
     const button = container.querySelector<HTMLButtonElement>('.ui-controlhud__cameras [data-mode="PAD"]')
     expect(button?.getAttribute('aria-pressed')).toBe('true')
   })
+})
+
+it('打靶弹层关闭后继续接收结果，重开立即重绘，载入复现时关闭', async () => {
+  const container = document.body.appendChild(document.createElement('div'))
+  const config = defaultSimConfig()
+  const run: MonteCarloRunResult = {
+    index: 1, seed: 16, verdict: 'SUCCESS', stopReason: 'TOUCHDOWN',
+    eastErrorM: 3, northErrorM: 4, radialErrorM: 5,
+    verticalSpeed: -1, horizontalSpeed: 2, tiltDeg: 3, propellantRemainingKg: 200,
+    flightTimeS: 350, windSpeed: 5, windDirectionDeg: 75, dryMassKg: 25600, initialPropellantMassKg: 411000,
+  }
+  let notify!: (update: MonteCarloProgress) => void
+  let finish!: (result: MonteCarloResult) => void
+  const promise = new Promise<MonteCarloResult>(resolve => { finish = resolve })
+  const monteCarlo = {
+    run: vi.fn((settings, onProgress) => {
+      notify = onProgress
+      return { requestId: 7, request: { ...settings, baseConfig: config }, promise }
+    }),
+    cancel: vi.fn(),
+    load: vi.fn(() => expect(modal.open).toBe(false)),
+    export: vi.fn(),
+  } satisfies NonNullable<UiCallbacks['monteCarlo']>
+  const ui = createUi(container, config, { ...makeCallbacks(), monteCarlo })
+  onTestFinished(() => { ui.dispose(); container.remove(); resetLocaleForTests() })
+  const modal = container.querySelector<HTMLDialogElement>('.ui-monte-carlo-modal')!
+  ui.openMonteCarlo()
+  expect(modal?.open).toBe(true)
+  const canvas = modal.querySelector('canvas')!
+  vi.spyOn(canvas, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, modal.open ? 360 : 0, modal.open ? 260 : 0))
+  const arc = vi.fn()
+  const context = new Proxy({ arc }, { get: (target, key) => key === 'arc' ? target.arc : vi.fn() })
+  vi.spyOn(canvas, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D)
+  const button = (label: string) => [...modal.querySelectorAll('button')].find(node => node.textContent === label)!
+  const propellant = modal.querySelector<HTMLInputElement>('input[name="propellantSigmaPct"]')!
+  ui.applyConfig(starshipCatchConfig())
+  expect(propellant.disabled).toBe(false)
+  ui.applyConfig(config)
+  expect(propellant.disabled).toBe(true)
+
+  button('开始打靶').click()
+  modal.querySelector<HTMLButtonElement>('.ui-info-modal__close')!.click()
+  expect(modal.open).toBe(false)
+  arc.mockClear()
+  const summary = computeMonteCarloSummary([run])
+  notify({ completed: 1, total: 20, latestRun: run, summary })
+  expect(monteCarlo.cancel).not.toHaveBeenCalled()
+  expect(arc).not.toHaveBeenCalled()
+
+  ui.openMonteCarlo()
+  expect(modal.querySelector('progress')!.value).toBe(1)
+  expect(button('取消').disabled).toBe(false)
+  expect(arc).toHaveBeenCalledWith(expect.any(Number), expect.any(Number), 3, 0, Math.PI * 2)
+  const select = modal.querySelector<HTMLSelectElement>('select[name="run"]')!
+  select.value = '1'
+  select.dispatchEvent(new Event('change'))
+  modal.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
+  expect(modal.textContent).toContain('Landing Error 5.00 m')
+  expect(modal.textContent).not.toMatch(/\p{Script=Han}/u)
+  button('Replay Selected Run').click()
+  expect(monteCarlo.load).toHaveBeenCalledExactlyOnceWith(config, run)
+  expect(monteCarlo.cancel).not.toHaveBeenCalled()
+
+  const result = { meta: { ...monteCarlo.run.mock.results[0]!.value.request, cancelled: false }, summary, runs: [run] }
+  finish(result)
+  await promise
+  ui.openMonteCarlo()
+  expect(modal.querySelector('[role="status"]')!.textContent).toBe('Completed')
+  expect(select.value).toBe('1')
+  expect(modal.textContent).toContain('100.0%')
+  button('Export JSON').click()
+  expect(monteCarlo.export).toHaveBeenCalledWith('json', result)
 })
 
 describe('createUi · 决策日志弹层', () => {

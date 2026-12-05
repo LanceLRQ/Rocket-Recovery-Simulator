@@ -176,24 +176,26 @@ describe('工程抽屉 · 结构', () => {
     setLocale('en')
     refreshLocalized(drawer.element)
     expect(tablist.getAttribute('aria-label')).toBe('Engineering Panel')
+    expect([...tablist.querySelectorAll('button')].map(tab => tab.textContent)).toEqual(['Propulsion', 'Guidance', 'Charts', 'Settings'])
   })
 
-  it('四个 Tab 分别承载动力、遥测算法、图表和时间线打靶', () => {
+  it('四个 Tab 按优先级展示动力、制导、图表和运行设置', () => {
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
     const tabs = [...drawer.element.querySelectorAll('[role="tab"]')]
-    expect(tabs.map(tab => tab.textContent)).toEqual(['动力燃料', '制导算法', '飞行图表', '时间线'])
+    expect(tabs.map(tab => tab.textContent)).toEqual(['动力燃料', '制导算法', '飞行图表', '运行设置'])
 
     const [power, guidance, charts, timeline] = [...drawer.element.querySelectorAll<HTMLElement>('[role="tabpanel"]')]
     expect(power.hidden).toBe(false)
     expect(power.querySelector('.ui-engine-matrix')).not.toBeNull()
     expect(power.querySelector('.ui-chart__canvas')).toBeNull()
     expect(guidance.hidden).toBe(true)
-    expect(guidance.querySelector('.ui-guidance')).not.toBeNull()
-    expect(guidance.querySelector('.ui-decisionlog')).not.toBeNull()
+    const titles = (pane: HTMLElement) => [...pane.querySelectorAll('.ui-panel__title')].map(title => title.textContent)
+    expect(titles(guidance)).toEqual(['制导观测', '姿态与气动面', '阶段决策日志'])
     expect(charts.querySelectorAll('.ui-chart__canvas')).toHaveLength(4)
-    expect(charts.querySelector('.ui-decisionlog, .ui-engine-matrix')).toBeNull()
-    expect(timeline.querySelector('.ui-alarm')).not.toBeNull()
-    expect(timeline.querySelector('.ui-monte-carlo')).not.toBeNull()
+    expect(titles(charts)).toEqual(['核心曲线', '飞行遥测导出'])
+    expect(titles(timeline)).toEqual(['时间线闹钟', '画面与声音设置'])
+    expect(timeline.querySelector('.ui-panel.ui-alarm')).not.toBeNull()
+    expect(drawer.element.querySelector('.ui-monte-carlo')).toBeNull()
     expect(drawer.element.querySelectorAll('[role="tabpanel"]:not([hidden])')).toHaveLength(1)
     expect(power.querySelector('input, select')).toBeNull()
     expect(guidance.querySelector('input, select')).toBeNull()
@@ -216,6 +218,7 @@ describe('工程抽屉 · 结构', () => {
   it('图表 Tab 展示记录条数并转发单次飞行导出', () => {
     const callbacks = makeCallbacks()
     const drawer = createDrawer(defaultSimConfig(), callbacks)
+    onTestFinished(() => { drawer.dispose(); resetLocaleForTests() })
     drawer.element.querySelectorAll<HTMLButtonElement>('.ui-drawer__tab')[2].click()
     const snapshot = makeSnapshot()
     drawer.update({ ...snapshot, telemetry: {
@@ -226,11 +229,18 @@ describe('工程抽屉 · 结构', () => {
     const section = drawer.element.querySelector('.ui-drawer__telemetry-export')!
     expect(section.textContent).toContain('采样 2400 · 决策 1200')
     const buttons = [...section.querySelectorAll('button')]
+    expect(buttons.map(button => button.textContent)).toEqual(['JSON', '采样 CSV', '决策 CSV'])
+    expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual(['导出 JSON 全量', '导出采样 CSV', '导出决策 CSV'])
     for (const button of buttons) button.click()
     expect(callbacks.onExportRun).toHaveBeenNthCalledWith(1, 'json')
     expect(callbacks.onExportRun).toHaveBeenNthCalledWith(2, 'samples-csv')
     expect(callbacks.onExportRun).toHaveBeenNthCalledWith(3, 'decisions-csv')
-    drawer.dispose()
+    setLocale('en')
+    refreshLocalized(drawer.element)
+    drawer.refreshLocale()
+    expect(section.textContent).toContain('Samples 2400 · Decisions 1200')
+    expect(buttons.map(button => button.textContent)).toEqual(['JSON', 'Samples', 'Decisions'])
+    expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual(['Export JSON', 'Export Samples CSV', 'Export Decision Log'])
   })
 
   it('模拟设置提供五项画面控制和两项声音控制', () => {
@@ -239,6 +249,7 @@ describe('工程抽屉 · 结构', () => {
     expect([...settingsPane.querySelectorAll('.ui-field__label')].map(label => label.textContent)).toEqual([
       '相机视角', '渲染画质', '夜间模式', '镜头微震', '熏黑涂装（彩蛋）', '发动机音效', '音效音量',
     ])
+    expect(settingsPane.querySelectorAll('label.ui-paramEditor__toggle input[type="checkbox"]')).toHaveLength(4)
     expect(settingsPane.querySelector('input[role="switch"]')).not.toBeNull()
     expect(settingsPane.querySelector('input[type="range"]')).not.toBeNull()
     expect(settingsPane.querySelector('button, input[type="number"]')).toBeNull()
@@ -282,21 +293,21 @@ describe('工程抽屉 · update() 转发快照', () => {
     const lit = () => drawer.element.querySelector('.ui-engine-matrix')!.querySelectorAll('.ui-engine-light--on').length
 
     drawer.update(makeSnapshot({
-      derived: makeDerivedState({ altitude: 12000 }),
+      derived: makeDerivedState({ dynamicPressure: 12000 }),
       actuator: makeActuatorState({ enginesFiring: 9 }),
     }))
     expect(lit()).toBe(9)
-    expect(readRowValue(drawer.element, '高度')).toBe('—')
+    expect(readRowValue(drawer.element, '动压 q')).toBe('—')
 
     tabs[1].click()
-    expect(readRowValue(drawer.element, '高度')).toBe('12000')
+    expect(readRowValue(drawer.element, '动压 q')).toBe('12.00')
     tabs[2].click()
     drawer.update(makeSnapshot({
-      derived: makeDerivedState({ altitude: 15000 }),
+      derived: makeDerivedState({ dynamicPressure: 15000 }),
       actuator: makeActuatorState({ enginesFiring: 1 }),
     }))
     expect(lit()).toBe(9)
-    expect(readRowValue(drawer.element, '高度')).toBe('12000')
+    expect(readRowValue(drawer.element, '动压 q')).toBe('12.00')
 
     drawer.setOpen(false)
     tabs[0].click()
@@ -306,13 +317,18 @@ describe('工程抽屉 · update() 转发快照', () => {
     expect(lit()).toBe(3)
   })
 
-  it('遥测 Tab 回显动压和位移，非有限值显示占位符', () => {
+  it('姿态面板以两位小数展示动压和马赫数，非有限值显示占位符', () => {
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
     drawer.element.querySelectorAll<HTMLButtonElement>('.ui-drawer__tab')[1].click()
-    drawer.update(makeSnapshot({ derived: makeDerivedState({ altitude: 15_000, groundSpeed: NaN, dynamicPressure: 12000 }) }))
-    expect(readRowValue(drawer.element, '高度')).toBe('15000')
-    expect(readRowValue(drawer.element, '动压 q')).toBe('12.00')
-    expect(readRowValue(drawer.element, '对地速度')).toBe('—')
+    const observations = drawer.element.querySelector<HTMLElement>('.ui-observations')!
+    expect([...observations.querySelectorAll('.ui-row__label')].map(label => label.textContent)).toEqual(['偏航', '滚转', '动压 q', '马赫数'])
+    drawer.update(makeSnapshot({ derived: makeDerivedState({ dynamicPressure: 12345, mach: 2.126 }) }))
+    expect(readRowValue(observations, '动压 q')).toBe('12.35')
+    expect(readRowValue(observations, '马赫数')).toBe('2.13')
+    expect([...observations.querySelectorAll('.ui-row__unit')].map(unit => unit.textContent)).toEqual(['°', '°', 'kPa', 'Ma'])
+    drawer.update(makeSnapshot({ derived: makeDerivedState({ dynamicPressure: NaN, mach: Infinity }) }))
+    expect(readRowValue(observations, '动压 q')).toBe('—')
+    expect(readRowValue(observations, '马赫数')).toBe('—')
   })
 
   it('动力 Tab 显示推进剂按初始装载的余量与 RCS 状态', () => {

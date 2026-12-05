@@ -1,6 +1,33 @@
+.ui-info-modal.ui-monte-carlo-modal { --info-modal-width: 920px; }
+
 .ui-monte-carlo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
   font-family: var(--font-display);
   font-size: var(--fs-sm);
+}
+
+.ui-monte-carlo__column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 12px;
+}
+
+@media (min-width: 760px) {
+  .ui-monte-carlo { grid-template-columns: minmax(280px, 0.92fr) minmax(320px, 1.08fr); }
+}
+
+@media (max-width: 767px) {
+  .ui-info-modal.ui-monte-carlo-modal {
+    inset: 0;
+    width: min(var(--info-modal-width), calc(100vw - 32px));
+    max-height: calc(100dvh - 32px);
+    margin: auto;
+    border: 1px solid rgb(255 255 255 / 0.20);
+    border-radius: var(--glass-radius);
+  }
 }
 
 .ui-monte-carlo__fields {
@@ -14,10 +41,15 @@
 }
 
 .ui-monte-carlo__fields :is(input, select),
-.ui-monte-carlo > select {
+.ui-monte-carlo__run select {
   min-height: 30px;
   font-family: var(--font-display);
   font-size: var(--fs-sm);
+}
+
+@media (max-width: 767px) {
+  .ui-monte-carlo__fields :is(input, select),
+  .ui-monte-carlo__run select { font-size: 16px; }
 }
 
 .ui-monte-carlo__note {
@@ -40,12 +72,18 @@
   white-space: nowrap;
 }
 
+.ui-monte-carlo__actions .ui-button--primary {
+  --btn-surface: rgb(226 239 255 / 0.96);
+  --btn-surface-hover: rgb(246 251 255 / 0.98);
+  --btn-border: rgb(246 251 255 / 0.75);
+}
+
 .ui-monte-carlo__progress {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
-  margin: 6px 0 12px;
+  margin: 8px 0 0;
   color: var(--ink-2);
 }
 
@@ -74,30 +112,30 @@
 .ui-monte-carlo__plot {
   display: block;
   width: 100%;
-  height: 210px;
-  background: #0a0e14;
+  height: clamp(260px, 38vh, 360px);
+  background: #080c13;
   border: 1px solid var(--hair-2);
+  border-radius: 10px;
 }
 
 .ui-monte-carlo__legend {
-  display: grid;
-  grid-template-columns: repeat(3, max-content);
-  justify-content: space-between;
-  gap: 3px 6px;
-  margin: 5px 0 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  margin-top: 8px;
   color: var(--ink-2);
   font-size: var(--fs-xs);
 }
 
-.ui-monte-carlo__details {
-  margin: 6px 0;
+.ui-monte-carlo__run .ui-monte-carlo__details {
+  margin: 8px 0 0;
   color: var(--ink-2);
   white-space: pre-line;
 }
 
-.ui-monte-carlo > .ui-button {
+.ui-monte-carlo__run .ui-button {
   min-height: 28px;
-  margin: 5px 0 12px;
+  margin-top: 8px;
 }
 
 .ui-monte-carlo__stats {
@@ -124,3 +162,5 @@
   list-style: none;
   color: var(--ink-2);
 }
+
+.ui-monte-carlo__verdicts:empty { display: none; }

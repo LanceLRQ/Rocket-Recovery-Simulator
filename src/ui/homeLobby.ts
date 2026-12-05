@@ -302,6 +302,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   const monteCarlo = button('lobby-monte-carlo ui-button--with-icon', '', () => {
     if (!loading && stage === 'prepare') callbacks.onMonteCarlo()
   })
+  monteCarlo.setAttribute('aria-haspopup', 'dialog')
   monteCarlo.append(createIcon(Crosshair, { size: 15 }), el('span', undefined, ['蒙特卡洛打靶', 'Monte Carlo']))
   attachTooltip(monteCarlo, ['蒙特卡洛打靶', 'Monte Carlo'])
   const setupLoading = el('span', 'lobby-actions__loading')

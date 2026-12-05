@@ -203,6 +203,8 @@ export function createAttitudePanel() {
   const angles = el('div', 'ui-observations')
   const yaw = valueRow(angles, ['偏航', 'Yaw'], '°')
   const roll = valueRow(angles, ['滚转', 'Roll'], '°')
+  const dynamicPressure = valueRow(angles, ['动压 q', 'Dynamic Pressure q'], 'kPa')
+  const mach = valueRow(angles, ['马赫数', 'Mach'], 'Ma')
   body.append(angles)
 
   const gear = el('div', 'ui-attitude__surfaces')
@@ -218,6 +220,8 @@ export function createAttitudePanel() {
     aoa.set(derived.aoa * RAD)
     yaw.textContent = formatDegrees(derived.yaw)
     roll.textContent = formatDegrees(derived.roll)
+    dynamicPressure.textContent = formatNumber(derived.dynamicPressure / 1000, 2)
+    mach.textContent = formatNumber(derived.mach, 2)
 
     legs.parentElement!.hidden = spec.landingLegs.count === 0
     fins.parentElement!.hidden = finAngles.parentElement!.hidden = spec.gridFin.count === 0

@@ -804,7 +804,8 @@ it('Hash 直达与前后导航恢复剖面，打开打靶时保持待机', async
   get<HTMLButtonElement>('.lobby-monte-carlo').click()
   expect(location.hash).toBe('#sim/F9_ASDS')
   expect(get('.ui-root').dataset.view).toBe('SIMULATION')
-  expect(get('.ui-drawer__pane--active .ui-monte-carlo')).not.toBeNull()
+  expect(get<HTMLDialogElement>('.ui-monte-carlo-modal').open).toBe(true)
+  expect(get('.ui-monte-carlo-modal .ui-monte-carlo')).not.toBeNull()
   expect(renderFrame(5000)[3]).toBeUndefined()
   expect(renderFrame(5000)[0].t).toBe(0)
 
@@ -975,7 +976,7 @@ it('载入打靶样本进入该发 3D 并等待启动，返回保留草稿并取
   mass.value = '27000'
   mass.dispatchEvent(new Event('change'))
   get<HTMLButtonElement>('.lobby-monte-carlo').click()
-  const buttons = [...document.querySelectorAll<HTMLButtonElement>('.ui-drawer button')]
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>('.ui-monte-carlo-modal button')]
   buttons.find(button => button.textContent === '开始打靶')!.click()
   expect(worker.request).toHaveBeenCalledWith('runMonteCarlo', expect.objectContaining({
     baseConfig: expect.objectContaining({ dryMass: 27_000 }),
@@ -991,7 +992,7 @@ it('载入打靶样本进入该发 3D 并等待启动，返回保留草稿并取
   samples.value = '1'
   samples.dispatchEvent(new Event('change'))
   buttons.find(button => button.textContent === '载入该发复现')!.click()
-  expect(get('.ui-root').dataset.drawer).toBe('closed')
+  expect(get<HTMLDialogElement>('.ui-monte-carlo-modal').open).toBe(false)
   expect(preview.applyConfig).toHaveBeenLastCalledWith(expect.objectContaining({ dryMass: 26_000, windSpeed: 5 }))
   expect(renderFrame(5000)[3]).toBeUndefined()
   expect(renderFrame(100)[0].t).toBe(0)
@@ -1000,7 +1001,7 @@ it('载入打靶样本进入该发 3D 并等待启动，返回保留草稿并取
   get<HTMLButtonElement>('.ui-top__return').click()
   expect(mass.value).toBe('27000')
   expect(worker.cancel).toHaveBeenCalledWith(50)
-  await vi.waitFor(() => expect(get('.ui-drawer').textContent).toContain('已取消'))
+  await vi.waitFor(() => expect(get('.ui-monte-carlo-modal').textContent).toContain('已取消'))
 })
 
 it('减少动态效果时跳过镜头推进，仿真仍等待用户启动', async () => {

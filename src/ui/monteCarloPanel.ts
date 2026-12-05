@@ -6,6 +6,7 @@ import type {
   MonteCarloProgress, MonteCarloRequest, MonteCarloResult, MonteCarloRunResult, MonteCarloSummary,
 } from '@/sim/monteCarlo'
 import { missionOf } from '@/vehicle/missions'
+import { createInfoModal } from './infoModal'
 import { bindLocale, el } from './localizedDom'
 import { VERDICT_LABELS } from './panels'
 import { workerErrorText } from './workerError'
@@ -170,12 +171,14 @@ let panelCount = 0
 
 export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?: MonteCarloCallbacks) {
   const element = el('section', 'ui-monte-carlo')
-  element.append(el('h2', 'ui-panel__title', ['蒙特卡洛打靶', 'Monte Carlo']))
+  const left = el('div', 'ui-monte-carlo__column')
+  const right = el('div', 'ui-monte-carlo__column')
+  element.append(left, right)
   const id = `monte-carlo-${++panelCount}`
-  const form = el('form')
+  const form = el('form', 'ui-doc-card')
   const fields = el('fieldset', 'ui-monte-carlo__fields')
   form.append(fields)
-  element.append(form)
+  left.append(form)
 
   function field<T extends HTMLInputElement | HTMLSelectElement>(control: T, name: string, label: BilingualText): T {
     control.id = `${id}-${name}`
@@ -235,7 +238,7 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
   const status = el('span')
   status.setAttribute('role', 'status')
   progressRow.append(progress, count, status)
-  element.append(progressRow)
+  form.append(progressRow)
 
   const plotCopy = ['落点散点', 'Landing Scatter'] as const
   const plotTitle = el('h2', 'ui-panel__title', plotCopy)
@@ -256,7 +259,9 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
     item.append(mark, ' ', el('span', undefined, label))
     legend.append(item)
   }
-  element.append(plotTitle, canvas, legend)
+  const plot = el('section', 'ui-doc-card')
+  plot.append(plotTitle, canvas, legend)
+  right.append(plot)
 
   const select = el('select', 'ui-field__select')
   select.name = 'run'
@@ -270,12 +275,16 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
   const details = el('p', 'ui-monte-carlo__details')
   const load = button(['载入该发复现', 'Replay Selected Run'])
   load.disabled = true
-  element.append(selectLabel, select, details, load)
+  const run = el('div', 'ui-doc-card ui-monte-carlo__run')
+  run.append(selectLabel, select, details, load)
+  right.append(run)
 
   const statTitle = el('h2', 'ui-panel__title', ['打靶统计', 'Batch Statistics'])
   const stats = el('dl', 'ui-monte-carlo__stats')
   const verdicts = el('ul', 'ui-monte-carlo__verdicts')
-  element.append(statTitle, stats, verdicts)
+  const statistics = el('section', 'ui-doc-card')
+  statistics.append(statTitle, stats, verdicts)
+  left.append(statistics)
 
   let job: ReturnType<MonteCarloCallbacks['run']> | undefined
   let request: MonteCarloRequest | undefined
@@ -462,6 +471,38 @@ export function createMonteCarloPanel(vehicle: SimConfig['vehicle'], callbacks?:
       visible = false
       resize?.disconnect()
       if (job) callbacks?.cancel(job.requestId)
+    },
+  }
+}
+
+export function createMonteCarloModal(vehicle: SimConfig['vehicle'], callbacks?: MonteCarloCallbacks) {
+  const modal = createInfoModal(
+    'ui-monte-carlo-modal',
+    ['蒙特卡洛打靶', 'Monte Carlo'],
+    ['打靶参数与结果', 'Batch Parameters and Results'],
+    () => panel.setVisible(false),
+  )
+  const panel = createMonteCarloPanel(vehicle, callbacks && {
+    ...callbacks,
+    load(baseConfig, run) {
+      modal.dismiss()
+      callbacks.load(baseConfig, run)
+    },
+  })
+  modal.body.append(panel.element)
+
+  return {
+    element: modal.element,
+    open() {
+      modal.open()
+      panel.setVisible(true)
+    },
+    dismiss: modal.dismiss,
+    setVehicle: panel.setVehicle,
+    refreshLocale: panel.refreshLocale,
+    dispose() {
+      modal.dismiss()
+      panel.dispose()
     },
   }
 }

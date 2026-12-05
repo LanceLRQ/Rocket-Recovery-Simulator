@@ -113,9 +113,13 @@ it('中英文指南说明 Space 启动与暂停，并使用工程数据面板名
   const space = [...dialog.querySelectorAll('dt > kbd')].find(node => node.textContent === 'Space')!
   expect(space.parentElement?.nextElementSibling?.textContent).toBe('启动模拟，或暂停与继续倒计时、飞行。')
   expect(dialog.textContent).toContain('工程数据面板')
+  expect(dialog.textContent).toContain('在「运行设置」管理预设或自定义闹钟')
+  expect(dialog.textContent).toContain('图表 · 运行设置')
   dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
   expect(dialog.textContent).toContain('Start the simulation, or pause and resume the countdown or flight.')
   expect(dialog.textContent).toContain('Engineering Panel')
+  expect(dialog.textContent).toContain('Manage preset and custom alarms in Settings')
+  expect(dialog.textContent).toContain('Charts · Settings')
 })
 
 it('指南列出单步、视角和 Xbox 操作，切换到英文时正文和无障碍文案无汉字', () => {

@@ -80,6 +80,22 @@ describe('speedAltitudeSeries', () => {
     expect(vMax).toBeLessThan(200)
   })
 
+  it('非负高度和速度的域从零起，顶部保留 6% 留白', () => {
+    const samples = [makeSample(0, { altitude: 2_000, groundSpeed: 300 })]
+    const { altitudeDomain, speedDomain } = speedAltitudeSeries(FALCON9_SPEC, samples, 1)
+    expect(altitudeDomain).toEqual([0, 2120])
+    expect(speedDomain).toEqual([0, 318])
+  })
+
+  it('零值域保留绘图空间，真实负高度按样本下界留白', () => {
+    const samples = [makeSample(0, { altitude: 0, groundSpeed: 0 })]
+    const { altitudeDomain, speedDomain } = speedAltitudeSeries(FALCON9_SPEC, samples, 1)
+    expect(altitudeDomain).toEqual([0, 1])
+    expect(speedDomain).toEqual([0, 1])
+    const belowGround = [...samples, makeSample(1, { altitude: -10, groundSpeed: 0 })]
+    expect(speedAltitudeSeries(FALCON9_SPEC, belowGround, 1).altitudeDomain).toEqual([-10.6, 0.6])
+  })
+
   it('边界曲线沿高度域采样，且落在净减速度有解的高度上', () => {
     const samples = [makeSample(0, { altitude: 2_000, groundSpeed: 300 })]
     const series = speedAltitudeSeries(FALCON9_SPEC, samples, 1, 8)
@@ -265,14 +281,14 @@ it('四张核心曲线始终显示，飞船的两张再入曲线默认收起', (
   expect(panel.element.querySelectorAll('.ui-chart__canvas').length).toBe(4)
 })
 
-it('热流与过载曲线标注实际采样峰值', () => {
+it('热流与过载曲线标注实际峰值，非负物理量刻度从零起', () => {
   const fillText = vi.fn()
   const ctx = new Proxy({ fillText }, { get(target, key) { return key in target ? target[key as keyof typeof target] : vi.fn() } })
   const spy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
   try {
     const panel = createChartsPanel()
     const samples = makeSamples(3).map((sample, index) => ({ ...sample, derived: { ...sample.derived,
-      heatFlux: [100000, 300000, 200000][index], gLoad: [1, 2, 3][index],
+      dynamicPressure: 22000, heatFlux: [100000, 300000, 200000][index], gLoad: [1, 2, 3][index],
     } }))
     panel.update(makeFakeView(samples), 1, STARSHIP_SPEC)
     panel.element.querySelector('details')!.open = true
@@ -280,6 +296,9 @@ it('热流与过载曲线标注实际采样峰值', () => {
     const labels = fillText.mock.calls.map((call) => String(call[0]))
     expect(labels.some((label) => label.includes('峰值 300.00 kW/m²'))).toBe(true)
     expect(labels.some((label) => label.includes('峰值 3.00 g'))).toBe(true)
+    expect(labels).toEqual(expect.arrayContaining(['0m', '0m/s', '0kPa']))
+    expect(labels.filter(label => label === '0.0')).toHaveLength(2)
+    expect(labels.filter(label => label.startsWith('-'))).toEqual([])
   } finally {
     spy.mockRestore()
   }
