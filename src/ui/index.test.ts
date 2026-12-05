@@ -79,6 +79,58 @@ it('飞船从 EI 起跑，顶部阶段仅计五段并且遥测采用 EI 时钟',
   expect(root.textContent).not.toContain('PHASE 5/5')
 })
 
+it('顶栏图标、M 键、工程面板开关和音量滑块共享声音状态', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  const onAudioMutedChange = vi.fn()
+  const onAudioVolumeChange = vi.fn()
+  const ui = createUi(root, defaultSimConfig(), { ...makeCallbacks(), onAudioMutedChange, onAudioVolumeChange })
+  const { resetLocaleForTests } = await import('@/i18n')
+  onTestFinished(() => { ui.dispose(); root.remove(); resetLocaleForTests() })
+  const toggle = root.querySelector<HTMLButtonElement>('.ui-top__actions > .ui-top__audio')!
+  const enabled = root.querySelector<HTMLInputElement>('.ui-paramEditor input[role="switch"]')!
+  const volume = root.querySelector<HTMLInputElement>('.ui-paramEditor input[type="range"]')!
+  const key = (target: EventTarget = window, repeat = false) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', repeat, bubbles: true }))
+
+  expect(toggle).not.toBeNull()
+  expect(toggle.getAttribute('aria-keyshortcuts')).toBe('M')
+  expect(toggle.getAttribute('aria-label')).toBe('声音开关')
+  expect(toggle.getAttribute('aria-pressed')).toBe('false')
+  expect(enabled.checked).toBe(true)
+  expect([volume.min, volume.max, volume.step, volume.value]).toEqual(['0', '100', '5', '75'])
+  const soundIcon = toggle.firstElementChild
+  toggle.click()
+  expect(toggle.getAttribute('aria-pressed')).toBe('true')
+  expect(toggle.firstElementChild).not.toBe(soundIcon)
+  expect(enabled.checked).toBe(false)
+  expect(onAudioMutedChange).toHaveBeenLastCalledWith(true)
+  key(volume)
+  key(window, true)
+  expect(onAudioMutedChange).toHaveBeenCalledOnce()
+  key()
+  expect(toggle.firstElementChild).toBe(soundIcon)
+  expect(enabled.checked).toBe(true)
+  expect(onAudioMutedChange).toHaveBeenLastCalledWith(false)
+  enabled.click()
+  expect(toggle.getAttribute('aria-pressed')).toBe('true')
+  expect(onAudioMutedChange).toHaveBeenLastCalledWith(true)
+  volume.value = '35'
+  volume.dispatchEvent(new Event('input'))
+  expect(onAudioVolumeChange).toHaveBeenLastCalledWith(0.35)
+  expect(volume.getAttribute('aria-valuetext')).toBe('35%')
+  expect(enabled.checked).toBe(false)
+
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l' }))
+  key()
+  expect(onAudioMutedChange).toHaveBeenCalledTimes(3)
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l' }))
+  root.querySelector<HTMLButtonElement>('.ui-top .ui-lang-toggle')!.click()
+  expect(toggle.getAttribute('aria-label')).toBe('Toggle Sound')
+  expect(root.querySelector('.ui-paramEditor h2')?.textContent).toBe('View & Audio Settings')
+  expect(volume.value).toBe('35')
+})
+
 const ascent = ['PRELAUNCH', 'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'MECO'] as const
 const legRecovery = ['COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'LEG_DEPLOY', 'TOUCHDOWN'] as const
 const rtls = [...ascent, 'SEPARATION', 'FLIP', 'BOOSTBACK', ...legRecovery] as const

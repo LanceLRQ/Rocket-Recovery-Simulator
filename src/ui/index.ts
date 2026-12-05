@@ -56,6 +56,8 @@ import {
   PanelRight,
   SkipForward,
   SlidersHorizontal,
+  Volume2,
+  VolumeX,
   Wrench,
   X,
 } from './icons'
@@ -108,6 +110,8 @@ export interface UiCallbacks {
   onNightModeChange(night: boolean): void
   onRenderQualityChange?(quality: RenderQuality): void
   onCameraShakeChange?(enabled: boolean): void
+  onAudioMutedChange?(muted: boolean): void
+  onAudioVolumeChange?(volume: number): void
   onTrajectoryVisibleChange?(visible: boolean): void
   alarms?: AlarmCallbacks
   /**
@@ -353,6 +357,16 @@ export function createUi(
     hud.setVisible('drawer', !hud.isVisible('drawer'))
   })
 
+  const audioButton = el('button', 'ui-button ui-button--icon-only ui-top__audio')
+  audioButton.type = 'button'
+  const audioLabel = ['声音开关', 'Toggle Sound'] as const
+  bindLocale(audioButton, audioLabel, 'aria-label')
+  attachTooltip(audioButton, audioLabel, { shortcut: 'M' })
+  audioButton.setAttribute('aria-keyshortcuts', 'M')
+  const soundIcon = createIcon(Volume2, { size: 16 })
+  const mutedIcon = createIcon(VolumeX, { size: 16 })
+  audioButton.addEventListener('click', () => onAudioMutedChange(!preferences.muted))
+
   toolsOptions.appendChild(arcButton)
 
   const monteCarloButton = el('button', 'ui-button ui-button--with-icon')
@@ -396,7 +410,7 @@ export function createUi(
     help.createTrigger('?', 'ui-button ui-top__help'),
     simulatorDisclaimer,
   ]
-  actions.append(drawerButton, hud.menu, toolsMenu, ...secondaryButtons)
+  actions.append(audioButton, drawerButton, hud.menu, toolsMenu, ...secondaryButtons)
   toolsOptions.append(secondaryActions)
   const compactTools = window.matchMedia?.('(max-width: 640px), (max-height: 460px) and (orientation: landscape)')
   const mobileInstruments = window.matchMedia?.('(max-width: 767px), (max-height: 460px) and (orientation: landscape)')
@@ -726,11 +740,14 @@ export function createUi(
   })
   root.appendChild(decisionLogModal.element)
 
-  let preferences: ViewPreferences = { night: false, quality: initialRenderQuality, shake: true }
+  let preferences: ViewPreferences = { night: false, quality: initialRenderQuality, shake: true, muted: false, volume: 0.75 }
   function setPreferences(patch: Partial<ViewPreferences>): void {
     preferences = { ...preferences, ...patch }
     drawerPanel.setPreferences(preferences)
     home?.setPreferences(preferences)
+    audioButton.setAttribute('aria-pressed', String(preferences.muted))
+    const icon = preferences.muted ? mutedIcon : soundIcon
+    if (audioButton.firstElementChild !== icon) audioButton.replaceChildren(icon)
   }
 
   function onNightModeChange(night: boolean): void {
@@ -748,12 +765,24 @@ export function createUi(
     callbacks.onCameraShakeChange?.(enabled)
   }
 
+  function onAudioMutedChange(muted: boolean): void {
+    setPreferences({ muted })
+    callbacks.onAudioMutedChange?.(muted)
+  }
+
+  function onAudioVolumeChange(volume: number): void {
+    setPreferences({ volume })
+    callbacks.onAudioVolumeChange?.(volume)
+  }
+
   const drawerCallbacks: UiCallbacks = {
     ...callbacks,
     onCameraChange: selectCameraMode,
     onNightModeChange,
     onRenderQualityChange,
     onCameraShakeChange,
+    onAudioMutedChange,
+    onAudioVolumeChange,
     monteCarlo: callbacks.monteCarlo && {
       ...callbacks.monteCarlo,
       load(baseConfig, run) {
@@ -937,6 +966,11 @@ export function createUi(
       case 'l':
       case 'L':
         if (!hud.clean) decisionLogModal.open()
+        break
+      case 'm':
+      case 'M':
+        event.preventDefault()
+        if (!event.repeat) onAudioMutedChange(!preferences.muted)
         break
       default: {
         const directMode = CAMERA_BUTTONS.find(({ hint }) => hint === event.key)?.mode

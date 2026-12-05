@@ -706,6 +706,20 @@ body {
   background: var(--brand);
 }
 
+.ui-paramEditor__volume {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 6px;
+}
+
+.ui-paramEditor__volume input {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  min-block-size: 24px;
+  margin: 0;
+}
+
 /* ---- 全宽控制轨道与无框底部遥测 ---- */
 
 .ui-broadcast-footer {

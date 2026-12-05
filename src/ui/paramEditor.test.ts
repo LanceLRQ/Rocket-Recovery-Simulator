@@ -11,7 +11,7 @@ it('模拟设置同步四项画面控制，并随载具提供塔顶机位', () =
   const select = settings.element.querySelector<HTMLSelectElement>('.ui-paramEditor__cameraSelect')!
   const quality = settings.element.querySelectorAll('select')[1]!
   const [night, shake] = [...settings.element.querySelectorAll('input')]
-  settings.setPreferences({ night: false, quality: 'high', shake: true })
+  settings.setPreferences({ night: false, quality: 'high', shake: true, muted: false, volume: 0.75 })
   expect([...select.options].map(option => option.value)).not.toContain('TOWER')
   expect(quality.value).toBe('high')
   expect(quality.labels?.[0]?.textContent).toContain('渲染画质')

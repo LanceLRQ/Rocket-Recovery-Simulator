@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { Renderer } from '@/render'
+import type { RocketAudioController } from '@/audio'
 import { computeMonteCarloSummary, type MonteCarloProgress, type MonteCarloRunResult } from '@/sim/monteCarlo'
 import { missionConfig } from '@/vehicle/missions'
 
@@ -22,11 +23,21 @@ const preview = vi.hoisted(() => ({
   setQuality: vi.fn(),
   setCameraShakeEnabled: vi.fn(),
   setTrajectoryVisible: vi.fn(),
+  getAudioListenerPose: vi.fn<Renderer['getAudioListenerPose']>(),
+}))
+const audio = vi.hoisted(() => ({
+  unlock: vi.fn(),
+  update: vi.fn<RocketAudioController['update']>(),
+  silence: vi.fn(),
+  setMuted: vi.fn(),
+  setVolume: vi.fn(),
+  dispose: vi.fn(),
 }))
 const worker = vi.hoisted(() => ({ request: vi.fn(), cancel: vi.fn() }))
 const DISCLAIMER_ACK_KEY = 'landing-sim-disclaimer-ack-v1'
 const createRendererAsync = vi.hoisted(() => vi.fn())
 vi.mock('@/render', () => ({ createRendererAsync }))
+vi.mock('@/audio', () => ({ createRocketAudio: () => audio }))
 vi.mock('@/render/vehicleLoader', () => ({ prefetchVehicleModels: vi.fn() }))
 vi.mock('@/sim/workerClient', () => ({ WorkerClient: class {
   request = worker.request
@@ -43,6 +54,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   createRendererAsync.mockReset().mockResolvedValue(preview)
   preview.applyConfigAsync.mockReset().mockResolvedValue({ applied: true })
+  preview.getAudioListenerPose.mockReset().mockReturnValue(null)
   sessionStorage.clear()
   listeners = []
   documentListeners = []
@@ -100,6 +112,84 @@ function prepare(): void {
 }
 
 const focusedVehicle = () => get('.lobby-card[data-offset="0"] [data-vehicle]').dataset.vehicle
+
+it('首次手势解锁音频，顶栏、M 键和抽屉同步控制静音及音量', async () => {
+  history.replaceState(null, '', '#sim/F9_RTLS')
+  await start()
+  expect(audio.unlock).not.toHaveBeenCalled()
+  const toggle = get<HTMLButtonElement>('.ui-top__audio')
+  expect(toggle).not.toBeNull()
+  expect(listeners).toContainEqual(['pointerdown', expect.any(Function), expect.objectContaining({ capture: true, passive: true })])
+  expect(listeners).toContainEqual(['keydown', expect.any(Function), expect.objectContaining({ capture: true, passive: true })])
+  toggle.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+  expect(audio.unlock).toHaveBeenCalledOnce()
+  toggle.click()
+  expect(audio.setMuted).toHaveBeenLastCalledWith(true)
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'm' }))
+  expect(audio.setMuted).toHaveBeenLastCalledWith(false)
+
+  const volume = get<HTMLInputElement>('.ui-paramEditor input[type="range"]')
+  volume.value = '45'
+  volume.dispatchEvent(new Event('input', { bubbles: true }))
+  expect(audio.setVolume).toHaveBeenLastCalledWith(0.45)
+})
+
+it('倒计时跟随超重分环点火，倒计时暂停、仿真暂停、切后台和返回大厅时淡出', async () => {
+  history.replaceState(null, '', '#sim/SH_CATCH')
+  const listener = {
+    cameraMode: 'PAD' as const,
+    cameraPosition: { x: 30, y: 2, z: 0 },
+    cameraRight: { x: 0, y: 0, z: 1 },
+    cameraVelocity: { x: 0, y: 0, z: 0 },
+    nozzlePosition: { x: 0, y: 0, z: 0 },
+    exhaustDirection: { x: 0, y: -1, z: 0 },
+    rocketVelocity: { x: 0, y: 0, z: 0 },
+    groundClearanceM: 0,
+  }
+  preview.getAudioListenerPose.mockReturnValue(listener)
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  await start()
+  expect(audio.update).not.toHaveBeenCalled()
+  const play = get<HTMLButtonElement>('.ui-controlbar__play')
+  play.click()
+  renderFrame()
+  renderFrame(2100)
+  expect(audio.update).toHaveBeenLastCalledWith(expect.objectContaining({
+    vehicle: 'SUPER_HEAVY', enginesFiring: 3, totalEngines: 33, listener,
+    ambientPressurePa: expect.any(Number), dynamicPressurePa: expect.any(Number), timeScale: 1,
+  }))
+  renderFrame(600)
+  expect(audio.update.mock.lastCall![0].enginesFiring).toBe(13)
+  play.click()
+  audio.update.mockClear()
+  renderFrame(500)
+  expect(audio.update).not.toHaveBeenCalled()
+  expect(audio.silence).toHaveBeenCalled()
+  play.click()
+  renderFrame()
+  renderFrame(600)
+  expect(audio.update.mock.lastCall![0].enginesFiring).toBe(33)
+
+  audio.silence.mockClear()
+  hidden.mockReturnValue(true)
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(audio.silence).toHaveBeenCalledOnce()
+  audio.update.mockClear()
+  renderFrame(100)
+  expect(audio.update).not.toHaveBeenCalled()
+  hidden.mockReturnValue(false)
+  renderFrame(1700)
+  expect(audio.update).toHaveBeenCalled()
+  play.click()
+  audio.silence.mockClear()
+  audio.update.mockClear()
+  renderFrame(100)
+  expect(audio.silence).toHaveBeenCalled()
+  expect(audio.update).not.toHaveBeenCalled()
+  audio.silence.mockClear()
+  get<HTMLButtonElement>('.ui-top__return').click()
+  expect(audio.silence).toHaveBeenCalledWith(true)
+})
 
 it('粗指针小屏用流畅画质启动，并可在首页和工程抽屉切换画质', async () => {
   vi.stubGlobal('innerWidth', 390)

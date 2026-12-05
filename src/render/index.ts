@@ -34,8 +34,21 @@ export type { CameraMode, ShowcaseStage } from './cameras'
 export { defaultRenderQuality, type RenderQuality } from './quality'
 export type { RenderSetup } from './renderSetup'
 
+export interface AudioListenerPose {
+  readonly cameraMode: CameraMode
+  readonly cameraPosition: Readonly<Vec3>
+  readonly cameraRight: Readonly<Vec3>
+  readonly cameraVelocity: Readonly<Vec3>
+  readonly nozzlePosition: Readonly<Vec3>
+  readonly exhaustDirection: Readonly<Vec3>
+  readonly rocketVelocity: Readonly<Vec3>
+  readonly groundClearanceM: number
+}
+
 export interface Renderer {
   render(state: VehicleState, derived: DerivedState, actuator: ActuatorState, countdownRemainingS?: number, netCatchMechanism?: NetCatchMechanismState | null, wallDt?: number, previous?: RenderInterpolation | null): void
+  /** 最近一帧的场景世界坐标。数据由渲染器复用，只在当前帧内读取。 */
+  getAudioListenerPose(): AudioListenerPose | null
   /** 兼容既有演示页。 */
   update: Renderer['render']
   setCameraMode(mode: CameraMode): void
@@ -200,6 +213,18 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     onboardLocalOffset: rocket.getOnboardCameraOffset(),
     onboardLocalAim: rocket.getOnboardCameraAim(),
   }
+  const audioListener = {
+    cameraMode: 'SHOWCASE' as CameraMode,
+    cameraPosition: new THREE.Vector3(),
+    cameraRight: new THREE.Vector3(),
+    cameraVelocity: new THREE.Vector3(),
+    nozzlePosition: new THREE.Vector3(),
+    exhaustDirection: new THREE.Vector3(),
+    rocketVelocity: new THREE.Vector3(),
+    groundClearanceM: 0,
+  } satisfies AudioListenerPose
+  const cameraDisplacement = new THREE.Vector3()
+  let lastListenerCamera: THREE.Camera | null = null
 
   let lastT: number | null = null
   let lastEffectsTimeS: number | null = null
@@ -431,6 +456,33 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     }
     cameraRig.update(cameraDt, cameraTarget)
 
+    // 分屏读取首个视口，并在绘制临时移动浮动原点前采集世界坐标。
+    const camera = cameraRig.getActiveCameras()[0]!.camera
+    cameraDisplacement.copy(audioListener.cameraPosition).negate()
+    camera.getWorldPosition(audioListener.cameraPosition)
+    cameraDisplacement.add(audioListener.cameraPosition)
+    if (camera === lastListenerCamera && mode === audioListener.cameraMode
+      && wallDt > 0 && wallDt <= TIMING.maxFrameTime && cameraDisplacement.lengthSq() < 150 ** 2) {
+      cameraDisplacement.multiplyScalar(1 / wallDt).clampLength(0, 340)
+      audioListener.cameraVelocity.lerp(cameraDisplacement, 1 - Math.exp(-wallDt / 0.14))
+    } else {
+      // 换机位、地面机位跳转或切回标签页时，位移不代表听者速度。
+      audioListener.cameraVelocity.set(0, 0, 0)
+    }
+    lastListenerCamera = camera
+    audioListener.cameraMode = mode
+    audioListener.cameraRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize()
+    audioListener.nozzlePosition.copy(particleContext.rocketBase)
+    audioListener.exhaustDirection.copy(particleContext.rocketAxis).negate().normalize()
+    audioListener.rocketVelocity.copy(cameraTarget.velocity)
+    const { x, y, z } = audioListener.nozzlePosition
+    const pad = particleContext.launchPad
+    const aboveLaunchPad = onLaunch && Math.hypot(x - pad.x, z - pad.z) < 50
+    const groundY = aboveLaunchPad
+      ? pad.y + (setup.site === 'STARBASE' ? TOWER.mountTopHeight : 0)
+      : world.surfaceHeightAt(x, z)
+    audioListener.groundClearanceM = Math.max(0, y - groundY)
+
     draw()
   }
 
@@ -458,6 +510,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     particles.reset()
     lastT = null
     lastEffectsTimeS = null
+    lastListenerCamera = null
     if (cameraRig.getMode() !== 'SHOWCASE') cameraRig.resetTracking()
   }
 
@@ -466,6 +519,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     particles.reset()
     lastT = null
     lastEffectsTimeS = null
+    lastListenerCamera = null
     setPredictedPath([])
     setImpactError(null)
     cameraRig.resetTracking()
@@ -537,6 +591,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     trail.reset()
     lastT = null
     lastEffectsTimeS = null
+    lastListenerCamera = null
     disposeScene(old)
   }
 
@@ -638,6 +693,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   }
 
   function dispose(): void {
+    lastListenerCamera = null
     disposeScene({ rocket, plume, world })
     trail.dispose()
     particles.dispose()
@@ -651,6 +707,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   const renderer: Renderer = {
     render,
     update: render,
+    getAudioListenerPose: () => lastListenerCamera ? audioListener : null,
     setCameraMode,
     transitionFromShowcaseTo,
     setShowcaseStage(stage) { cameraRig.setShowcaseStage(stage) },

@@ -35,6 +35,8 @@ export interface ViewPreferences {
   night: boolean
   quality: RenderQuality
   shake: boolean
+  muted: boolean
+  volume: number
 }
 
 export type LobbySolver = 'solveDroneShipSite' | 'solveEntryInterface'

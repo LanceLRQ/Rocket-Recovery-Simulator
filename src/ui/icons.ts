@@ -42,6 +42,8 @@ export {
   TriangleAlert,
   Vibrate,
   Video,
+  Volume2,
+  VolumeX,
   Wrench,
   X,
 } from 'lucide'

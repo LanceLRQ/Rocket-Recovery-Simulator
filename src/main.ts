@@ -1,6 +1,7 @@
 /** 装配层管理任务草稿、视图与飞行播放，并把仿真快照交给 UI 和渲染器。 */
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { pickRandomHomeMission, readViewLocation, rememberHomeMission, viewHash, type AppView } from '@/app/viewState'
+import { createRocketAudio } from '@/audio'
 import type { BilingualText } from '@/i18n'
 import { siteDatumEquals } from '@/core/sites'
 import { createSimulation } from '@/sim/simulation'
@@ -28,6 +29,7 @@ import { STEP_SECONDS } from '@/ui/controlBar'
 import type { LobbySolver } from '@/ui/homeLobby'
 import { workerErrorText } from '@/ui/workerError'
 import { missionConfig, missionOf } from '@/vehicle/missions'
+import { vehicleSpec } from '@/vehicle/spec'
 import type { MissionId, SimConfig, Vec3 } from '@/types'
 
 const app = document.querySelector<HTMLDivElement>('#app')
@@ -42,6 +44,18 @@ let config = missionConfig(initialMission)
 const drafts = new Map<MissionId, SimConfig>([[initialMission, config]])
 const simulation = createSimulation(config)
 simulation.setPaused(true)
+const rocketAudio = createRocketAudio()
+const audioGesture = { capture: true, passive: true }
+window.addEventListener('pointerdown', rocketAudio.unlock, audioGesture)
+window.addEventListener('keydown', rocketAudio.unlock, audioGesture)
+// 触屏的用户激活在抬起时才生效。
+window.addEventListener('pointerup', event => {
+  if (event.pointerType !== 'mouse') rocketAudio.unlock()
+}, audioGesture)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) rocketAudio.silence()
+})
+let finalAudioFramePlayed = false
 const alarmClock = new AlarmClock()
 alarmClock.presetAlarmsForMission(missionOf(config))
 let initialFuel = { mProp: simulation.state.mProp, mRcs: simulation.state.mRcs }
@@ -79,6 +93,8 @@ function cancelBatch(): void {
 }
 
 function resetPlayback(): void {
+  rocketAudio.silence(true)
+  finalAudioFramePlayed = false
   simulation.setPaused(true)
   countdown.reset()
   alarmClock.resetTriggered()
@@ -253,6 +269,8 @@ const ui = createUi(app, config, {
   onNightModeChange(night: boolean) { renderer?.setNightMode(night) },
   onRenderQualityChange(quality: RenderQuality) { renderer?.setQuality(quality) },
   onCameraShakeChange(enabled) { renderer?.setCameraShakeEnabled(enabled) },
+  onAudioMutedChange: rocketAudio.setMuted,
+  onAudioVolumeChange: rocketAudio.setVolume,
   onTrajectoryVisibleChange(visible) {
     trajectoryVisible = visible
     renderer?.setTrajectoryVisible(visible)
@@ -285,6 +303,8 @@ const ui = createUi(app, config, {
   onRewindTo(targetTimeS) {
     const result = simulation.rewindTo(targetTimeS)
     if (!result.rewound) return
+    rocketAudio.silence()
+    finalAudioFramePlayed = false
     if (result.t <= 0) countdown.reset()
     else countdown.skip()
     alarmClock.resetTriggeredAfter(result.t)
@@ -297,6 +317,7 @@ const ui = createUi(app, config, {
   onTogglePause() {
     if (countdown.status === 'running') {
       countdown.pause()
+      rocketAudio.silence()
     } else if (countdown.status === 'paused') {
       lastFrameMs = null
       countdown.resume()
@@ -304,6 +325,7 @@ const ui = createUi(app, config, {
       startCountdown()
     } else {
       simulation.setPaused(!simulation.paused)
+      if (simulation.paused) rocketAudio.silence()
     }
   },
   onStep() {
@@ -527,6 +549,24 @@ function frame(nowMs: number): void {
   if (view === 'SIMULATION') {
     const displayedActuator = countdownRemainingS === undefined ? actuator : renderedActuator
     const pressure = atmosphereAt(derived.altitude, activeConfig.atmosphereDensityScale).pressure
+    const { enginesFiring, throttleActual, rcsFiring } = renderedActuator
+    const { dynamicPressure, mach } = derived
+    // 停机后的仿真快照会冻结，最后一帧活动交给音频淡出。
+    const terminalActivity = !finalAudioFramePlayed && stopReason !== 'NUMERICAL'
+      && (enginesFiring > 0 || rcsFiring || (dynamicPressure > 0 && mach > 0))
+    const audioPlaying = !document.hidden && !countdownPaused
+      && (countdown.status === 'running' || (!paused && (stopReason === null || terminalActivity)))
+    const listener = audioPlaying ? renderer.getAudioListenerPose() : null
+    if (listener) {
+      rocketAudio.update({
+        listener, vehicle: activeConfig.vehicle, ambientPressurePa: pressure, enginesFiring,
+        totalEngines: vehicleSpec(activeConfig.vehicle).engineUsage.ascent, throttle: throttleActual,
+        dynamicPressurePa: dynamicPressure, mach, rcsFiring, timeScale: activeConfig.timeScale,
+      })
+      if (stopReason !== null) finalAudioFramePlayed = true
+    } else {
+      rocketAudio.silence()
+    }
     const thrustN = computeThrust(state, displayedActuator, activeConfig, pressure).magnitude
     if (alarmToast && nowMs >= alarmToast.expiresMs) alarmToast = undefined
     ui.update({

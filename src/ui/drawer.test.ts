@@ -233,11 +233,15 @@ describe('工程抽屉 · 结构', () => {
     drawer.dispose()
   })
 
-  it('模拟设置只提供四项画面控制', () => {
+  it('模拟设置提供四项画面控制和两项声音控制', () => {
     const drawer = createDrawer({ ...defaultSimConfig(), recoveryMode: 'ASDS' }, makeCallbacks())
     const settingsPane = drawer.element.querySelector('.ui-paramEditor')!
-    expect([...settingsPane.querySelectorAll('label span')].map(label => label.textContent)).toEqual(['相机视角', '渲染画质', '夜间模式', '镜头微震'])
-    expect(settingsPane.querySelector('button, input[type="number"], input[type="range"]')).toBeNull()
+    expect([...settingsPane.querySelectorAll('.ui-field__label')].map(label => label.textContent)).toEqual([
+      '相机视角', '渲染画质', '夜间模式', '镜头微震', '发动机音效', '音效音量',
+    ])
+    expect(settingsPane.querySelector('input[role="switch"]')).not.toBeNull()
+    expect(settingsPane.querySelector('input[type="range"]')).not.toBeNull()
+    expect(settingsPane.querySelector('button, input[type="number"]')).toBeNull()
     drawer.dispose()
   })
 })
