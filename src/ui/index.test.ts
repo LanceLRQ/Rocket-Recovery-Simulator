@@ -1659,4 +1659,52 @@ describe('createUi · 渲染画质同步磨砂开关', () => {
     ui.dispose()
     expect(document.documentElement.dataset.uiQuality).toBeUndefined()
   })
+
+  it('工具菜单独立分组支持单击热切换昼夜光照与渲染画质并与运行设置双向同步', () => {
+    const container = document.createElement('div')
+    const onNightModeChange = vi.fn()
+    const onRenderQualityChange = vi.fn()
+    const ui = createUi(container, defaultSimConfig(), { ...makeCallbacks(), onNightModeChange, onRenderQualityChange }, undefined, 'high')
+    onTestFinished(() => { ui.dispose(); resetLocaleForTests() })
+
+    const tools = container.querySelector<HTMLDetailsElement>('.ui-top__tools')!
+    const quickGroup = tools.querySelector<HTMLElement>('.ui-top__quick-toggles')!
+    const lighting = quickGroup.querySelector<HTMLButtonElement>('.ui-top__lighting-toggle')!
+    const quality = quickGroup.querySelector<HTMLButtonElement>('.ui-top__quality-toggle')!
+    const drawerQuality = container.querySelectorAll<HTMLSelectElement>('.ui-paramEditor select')[1]!
+    const drawerNight = container.querySelectorAll<HTMLInputElement>('.ui-paramEditor input[type="checkbox"]')[0]!
+
+    tools.open = true
+    expect(lighting.textContent).toBe('白天光照')
+    expect(lighting.getAttribute('aria-pressed')).toBe('false')
+    expect(quality.textContent).toBe('高画质')
+    expect(quality.getAttribute('aria-pressed')).toBe('false')
+
+    lighting.click()
+    expect(tools.open).toBe(true)
+    expect(onNightModeChange).toHaveBeenCalledWith(true)
+    expect(lighting.textContent).toBe('夜间光照')
+    expect(lighting.getAttribute('aria-pressed')).toBe('true')
+    expect(drawerNight.checked).toBe(true)
+
+    quality.click()
+    expect(tools.open).toBe(true)
+    expect(onRenderQualityChange).toHaveBeenCalledWith('balanced')
+    expect(quality.textContent).toBe('流畅优先')
+    expect(quality.getAttribute('aria-pressed')).toBe('true')
+    expect(drawerQuality.value).toBe('balanced')
+    expect(container.querySelector<HTMLElement>('.ui-root')!.dataset.quality).toBe('balanced')
+
+    container.querySelector<HTMLButtonElement>('.ui-top .ui-lang-toggle')!.click()
+    expect(lighting.textContent).toBe('Night Lighting')
+    expect(quality.textContent).toBe('Balanced')
+    expect(quickGroup.textContent).not.toMatch(/\p{Script=Han}/u)
+
+    lighting.click()
+    quality.click()
+    expect(lighting.textContent).toBe('Day Lighting')
+    expect(quality.textContent).toBe('High Quality')
+    expect(drawerNight.checked).toBe(false)
+    expect(drawerQuality.value).toBe('high')
+  })
 })

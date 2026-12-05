@@ -55,13 +55,17 @@ import {
   Download,
   Eye,
   FileText,
+  Moon,
   PanelRight,
   SkipForward,
   SlidersHorizontal,
+  Sparkles,
+  Sun,
   Volume2,
   VolumeX,
   Wrench,
   X,
+  Zap,
 } from './icons'
 import { bindLocale, createLanguageToggle, el, refreshLocalized, setText } from './localizedDom'
 import { attachTooltip, hideTooltip } from './tooltip'
@@ -403,6 +407,32 @@ export function createUi(
     decisionLogModal.open()
   })
   toolsOptions.append(decisionLogButton)
+
+  const quickToggles = el('div', 'ui-top__quick-toggles')
+  const lightingButton = el('button', 'ui-button ui-button--with-icon ui-top__lighting-toggle')
+  lightingButton.type = 'button'
+  const dayIcon = createIcon(Sun, { size: 14 })
+  const nightIcon = createIcon(Moon, { size: 14 })
+  const lightingLabel = el('span')
+  lightingButton.append(dayIcon, lightingLabel)
+  attachTooltip(lightingButton, () => preferences.night
+    ? bi('当前夜间光照 · 点击切换白天', 'Night Lighting · Switch to Day')
+    : bi('当前白天光照 · 点击切换夜间', 'Day Lighting · Switch to Night'))
+  lightingButton.addEventListener('click', () => onNightModeChange(!preferences.night))
+
+  const qualityButton = el('button', 'ui-button ui-button--with-icon ui-top__quality-toggle')
+  qualityButton.type = 'button'
+  const highQualityIcon = createIcon(Sparkles, { size: 14 })
+  const balancedQualityIcon = createIcon(Zap, { size: 14 })
+  const qualityLabel = el('span')
+  qualityButton.append(highQualityIcon, qualityLabel)
+  attachTooltip(qualityButton, () => preferences.quality === 'balanced'
+    ? bi('当前流畅优先 · 点击切换高画质', 'Balanced · Switch to High Quality')
+    : bi('当前高画质 · 点击切换流畅优先', 'High Quality · Switch to Balanced'))
+  qualityButton.addEventListener('click', () => onRenderQualityChange(preferences.quality === 'high' ? 'balanced' : 'high'))
+
+  quickToggles.append(lightingButton, qualityButton)
+  toolsOptions.append(quickToggles)
 
   const exportOptions = el('div', 'ui-top__export-options')
   for (const { kind, label } of EXPORT_DEFS) {
@@ -776,6 +806,17 @@ export function createUi(
     audioButton.setAttribute('aria-pressed', String(preferences.muted))
     const icon = preferences.muted ? mutedIcon : soundIcon
     if (audioButton.firstElementChild !== icon) audioButton.replaceChildren(icon)
+
+    lightingButton.setAttribute('aria-pressed', String(preferences.night))
+    const nextLightIcon = preferences.night ? nightIcon : dayIcon
+    if (lightingButton.firstElementChild !== nextLightIcon) lightingButton.replaceChildren(nextLightIcon, lightingLabel)
+    bindLocale(lightingLabel, preferences.night ? ['夜间光照', 'Night Lighting'] : ['白天光照', 'Day Lighting'])
+
+    const balanced = preferences.quality === 'balanced'
+    qualityButton.setAttribute('aria-pressed', String(balanced))
+    const nextQualityIcon = balanced ? balancedQualityIcon : highQualityIcon
+    if (qualityButton.firstElementChild !== nextQualityIcon) qualityButton.replaceChildren(nextQualityIcon, qualityLabel)
+    bindLocale(qualityLabel, balanced ? ['流畅优先', 'Balanced'] : ['高画质', 'High Quality'])
   }
 
   function onNightModeChange(night: boolean): void {

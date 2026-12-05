@@ -35,6 +35,7 @@ export {
   RotateCcw,
   SkipForward,
   SlidersHorizontal,
+  Sparkles,
   Square,
   StepForward,
   Sun,
@@ -46,6 +47,7 @@ export {
   VolumeX,
   Wrench,
   X,
+  Zap,
 } from 'lucide'
 
 export interface IconOptions {
