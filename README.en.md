@@ -11,15 +11,20 @@
   <img alt="Zero Framework" src="https://img.shields.io/badge/Frontend-Zero%20Framework-2ea44f.svg" />
 </p>
 
+<p align="center">
+  <img src="./docs/images/lobby-cz10b.webp" alt="Rocket Recovery Simulator Lobby — Long March 10B at Hainan Commercial Space Launch Site LC-2" width="100%" /><br />
+  <sub>Mission Lobby Showcase · Long March 10B at Hainan Commercial Space Launch Site LC-2</sub>
+</p>
+
 <table>
   <tr>
     <td align="center" width="50%">
       <img src="./docs/images/superheavy-liftoff.webp" alt="Super Heavy 33-Raptor methalox liftoff from Starbase" width="100%" /><br />
-      <sub>Super Heavy · 33-Raptor methalox liftoff from Starbase</sub>
+      <sub>Super Heavy · 33-Raptor methalox liftoff</sub>
     </td>
     <td align="center" width="50%">
-      <img src="./docs/images/cz10b-net-catch.webp" alt="Long March 10B offshore net capture on Linghangzhe with live flight charts" width="100%" /><br />
-      <sub>Long March 10B · Offshore net capture on Linghangzhe &amp; live telemetry</sub>
+      <img src="./docs/images/cz10b-net-catch.webp" alt="Long March 10B offshore net capture on Linghangzhe" width="100%" /><br />
+      <sub>Long March 10B · Offshore net capture on Linghangzhe</sub>
     </td>
   </tr>
 </table>

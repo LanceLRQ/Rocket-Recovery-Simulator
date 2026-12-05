@@ -11,15 +11,20 @@
   <img alt="Zero Framework" src="https://img.shields.io/badge/Frontend-Zero%20Framework-2ea44f.svg" />
 </p>
 
+<p align="center">
+  <img src="./docs/images/lobby-cz10b.webp" alt="火箭回收三维仿真系统首页大厅 · 长征十号乙与海南商业航天发射场 LC-2" width="100%" /><br />
+  <sub>首页展台大厅 · 长征十号乙与海南商业航天发射场 LC-2</sub>
+</p>
+
 <table>
   <tr>
     <td align="center" width="50%">
       <img src="./docs/images/superheavy-liftoff.webp" alt="超重助推器 33 台猛禽甲烷蓝焰升空与 Starbase 发射台" width="100%" /><br />
-      <sub>超重助推器 · 33 发猛禽液氧甲烷蓝焰升空与 Starbase 发射台</sub>
+      <sub>超重助推器 · 33 发猛禽液氧甲烷蓝焰升空</sub>
     </td>
     <td align="center" width="50%">
-      <img src="./docs/images/cz10b-net-catch.webp" alt="长征十号乙南海领航者号网系软捕获与实时工程图表" width="100%" /><br />
-      <sub>长征十号乙 · 南海“领航者”号网系软捕获与实时工程图表</sub>
+      <img src="./docs/images/cz10b-net-catch.webp" alt="长征十号乙南海领航者号网系软捕获与终局操作栏" width="100%" /><br />
+      <sub>长征十号乙 · 南海“领航者”号网系软捕获</sub>
     </td>
   </tr>
 </table>
