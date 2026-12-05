@@ -105,17 +105,17 @@ pnpm preview      # Preview production build
   - Vehicle-specific grid fins, folding/deploying A-frame landing legs with telescoping struts, Merlin 1D / Raptor engine clusters, hot-stage ring, chines, heat-shield tiles, and aero flap hinge covers
   - Long March 10B has a seven-engine layout. Four hooks latch onto the cinching cable grid during recovery, and a second-order spring–damper model drives the animation as the suspended booster settles.
   - The Long March 10B and Zhuque-3 specifications support additional vehicle variants with different fairing and stack dimensions.
-- **WebGL2 + HDR Post-Processing & Procedural Audio** includes MSAA, Bloom, AgX tone mapping, tracking shadows, propellant-coded methalox blue / kerolox yellow plumes with logarithmic high-altitude vacuum expansion, launch/impact particles, layered clouds, ocean wave normals, and synthesized engine roar, double sonic booms, and landing/impact transients. Supports day/night lighting and **7 flight camera modes** (Chase / Onboard / Pad / Orbit / Split / Tower or Recovery Platform / Entry).
+- **WebGL2 + HDR Post-Processing & Procedural Audio** includes MSAA, 4-mip Dual-Kawase Bloom, AgX tone mapping, on-demand tracking shadows, single-pass 3-layer cumulus clouds, propellant-coded methalox blue / kerolox yellow plumes with logarithmic high-altitude vacuum expansion, launch/impact particles, ocean wave normals, and synthesized engine roar, double sonic booms, and landing/impact transients. Supports live day/night lighting, High Quality / Balanced rendering, and **7 flight camera modes** (Chase / Onboard / Pad / Orbit / Split / Tower or Recovery Platform / Entry).
 
 ### 3. Aerospace Broadcast UI (Bilingual ZH / EN)
 
 - **Full-Width Broadcast Footer** includes playback controls (Start / Pause / Single-Step +0.5 s / Reset / `0.25×–16×` speed across both countdown and flight), a mission event arc (with coast milestones and instant rewind/resimulation), post-flight quick actions (Retry / Replay -15s / Lobby), and camera selection.
-- **Right Telemetry Drawer (4 Tabs)**:
-  - **Propulsion & Fuel**: Live engine cluster diagram, thrust/TWR, throttle, propellant & RCS status
-  - **Guidance**: Active guidance phase, `t_go`, ZEM/ZEV magnitude, actuator saturation flags, and human-readable decision rationale
-  - **Flight Charts**: Altitude profile, throttle history, dynamic pressure, and velocity-altitude suicide-burn boundary plot
-  - **Timeline**: Nominal mission stages and event timestamps
-- **Mission Setup & Decision Log** let you tune mission parameters and compute offshore platform placement in the lobby, then inspect guidance decisions in flight. The interface switches between Chinese and English.
+- **Right Engineering Panel (4 Tabs)**:
+  - **Propulsion**: Live engine cluster diagram, thrust/TWR, throttle, propellant & RCS status
+  - **Guidance**: Impact/ZEM radar, `t_go`, ZEM/ZEV, ignition margin, side-by-side pitch/AoA gauges, dynamic pressure `q`, Mach number, and control surfaces, with a header shortcut to the full decision log
+  - **Charts**: Altitude profile, speed–altitude suicide-burn boundary, throttle history, and dynamic pressure (plus reentry heat flux and g-load for Starship), with compact bottom JSON/CSV telemetry exports
+  - **Settings**: Timeline alarms, camera mode, render quality, night lighting, camera shake, sooty livery toggle, and engine audio volume
+- **Tools Menu & Frosted-Glass Modals**: The top-bar Tools menu gathers three dedicated frosted-glass modals—**Parameters**, **Monte Carlo** (two-column scatter & statistics with background worker persistence and single-run replay), and **Decision Log** (active-phase filters, saturated-only toggle, keyword search, and `L` shortcut)—plus one-click live switches for **Day/Night Lighting** and **High Quality / Balanced** (which globally disables CSS backdrop blur for smoother performance). The interface switches seamlessly between Chinese and English with self-hosted offline fonts.
 
 ---
 
@@ -132,11 +132,11 @@ src/
 ├── control/    Attitude control · control allocation (TVC / grid fins / flaps / RCS) · throttle
 ├── sim/        Simulation runner · Web Worker · telemetry · Monte Carlo · tower and net catch · export
 ├── render/     Three.js scene · procedural vehicle models & liveries · plumes/particles/world · cameras
-├── ui/         Broadcast HUD · event arc · drawer · engine diagram · charts · decision log · modals
+├── ui/         Broadcast HUD · event arc · engineering panel · engine diagram · charts · standalone modals
 └── app/        Application bootstrap, routing & state coordination
 ```
 
-`src/` contains **134 TypeScript source files (~36.6k lines) and 101 test files (~20.9k lines)**. The project uses `strict` mode and has no frontend framework dependencies.
+`src/` contains **152 TypeScript source files (~43.1k lines) and 111 test files (~26.4k lines)**. The project uses `strict` mode and has no frontend framework dependencies.
 
 ---
 

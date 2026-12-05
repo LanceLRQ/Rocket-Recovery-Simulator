@@ -18,7 +18,8 @@
 | [10-ui-design-directions.md](./10-ui-design-directions.md) | UI 设计方向三选一 + "AI 味"成因复盘（**已选定 C · 电影级 FUI**） | 三套设计方向文字复盘（早期静态比选草稿已移出仓库） |
 | [11-ui-c-deepening.md](./11-ui-c-deepening.md) | C 方案深化：广播层 + 工程抽屉 + **旋转自适应弧形事件轴**（**已实施**） | 含旋转弧的几何推导与两处自激振荡的踩坑记录；文首列出实施时的三处偏离 |
 | [12-render-modernization.md](./12-render-modernization.md) | 3D 渲染现代化改造：WebGL2 后期管线、程序化贴图、箭体/发射场/LZ/驳船重建模、海面、尾焰、粒子、云层、夜间模式（**已实施**） | §6 列出与规格的偏离、性能实测与已知局限；渲染层新缺陷 E71~E75 记在 docs/06 |
-| [13-starship-tower-catch.md](./13-starship-tower-catch.md) | 星舰 / 超重助推器塔臂回收方案：箭型参数化、星舰基地与塔臂建模、超重全剖面捕获、飞船从再入界面起算的捕获（**实施中**） | §3 参数表注明 2026-10 取值时间；§12 为分期 TODO，§13 列出待确认事项 |
+| [13-starship-tower-catch.md](./13-starship-tower-catch.md) | 星舰 / 超重助推器塔臂回收方案：箭型参数化、星舰基地与塔臂建模、超重全剖面捕获、飞船从再入界面起算的捕获（**已实施**） | §3 参数表注明 2026-10 取值时间；§12 为分期 TODO，§13 列出待确认事项 |
+| [14-ui-perf-montecarlo-audit.md](./14-ui-perf-montecarlo-audit.md) | UI 清晰度审查、3D 渲染/仿真性能诊断与前端蒙特卡洛/遥测规划（**已实施**） | 记录 UI 审查基线、性能诊断与蒙特卡洛打靶/遥测导出落地方案 |
 
 ## 项目定位
 
