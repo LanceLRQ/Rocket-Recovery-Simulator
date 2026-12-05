@@ -104,6 +104,33 @@ describe('LaunchCountdown', () => {
     expect(countdown.applyToActuator(base)).toBe(base)
   })
 
+  it('暂停冻结剩余时间与建压，继续后从原进度推进', () => {
+    const countdown = new LaunchCountdown('SUPER_HEAVY')
+    const base = createActuatorState()
+    countdown.pause()
+    countdown.resume()
+    expect(countdown.status).toBe('idle')
+    countdown.start()
+    countdown.update(2.7)
+    const remaining = countdown.remainingS
+    const building = countdown.applyToActuator(base)
+    expect(building).toMatchObject({ enginesFiring: 13 })
+    expect(building.throttleActual).toBeGreaterThan(0)
+
+    countdown.pause()
+    countdown.start()
+    countdown.update(20)
+    expect(countdown.status).toBe('paused')
+    expect(countdown.remainingS).toBe(remaining)
+    expect(countdown.applyToActuator(base)).toEqual(building)
+
+    countdown.resume()
+    expect(countdown.status).toBe('running')
+    countdown.update(0.6)
+    expect(countdown.remainingS).toBeCloseTo(remaining - 0.6)
+    expect(countdown.applyToActuator(base).enginesFiring).toBe(33)
+  })
+
   it('支持取消、跳过和重置，重复开始不会把倒计时拨回去', () => {
     const countdown = new LaunchCountdown('FALCON9')
     const base = createActuatorState()

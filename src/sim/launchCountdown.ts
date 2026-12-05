@@ -28,7 +28,7 @@ export function formatCountdownClock(remainingS: number): string {
   return `T-${parts.map(part => String(part).padStart(2, '0')).join(':')}`
 }
 
-type CountdownStatus = 'idle' | 'running' | 'complete' | 'skipped'
+type CountdownStatus = 'idle' | 'running' | 'paused' | 'complete' | 'skipped'
 
 /** 发射台上按墙钟计时的建压工况。输出只供展示，由装配层在归零后启动仿真。 */
 export class LaunchCountdown {
@@ -48,6 +48,14 @@ export class LaunchCountdown {
 
   start(): void {
     if (this.currentStatus === 'idle') this.currentStatus = this.durationS === 0 ? 'skipped' : 'running'
+  }
+
+  pause(): void {
+    if (this.currentStatus === 'running') this.currentStatus = 'paused'
+  }
+
+  resume(): void {
+    if (this.currentStatus === 'paused') this.currentStatus = 'running'
   }
 
   update(wallDt: number): void {

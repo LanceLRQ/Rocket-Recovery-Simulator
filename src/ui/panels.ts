@@ -239,7 +239,6 @@ export interface StatusBarUpdate {
   phase: Phase
   recoveryMode: RecoveryMode
   paused: boolean
-  /** 尚未起跑。暂停徽标据此在"待发射"与"已暂停"之间切换。 */
   atStart: boolean
   outcome: FlightOutcome | null
   stopReason: StopReason
@@ -288,11 +287,7 @@ export function createStatusBar(): StatusBarPanel {
       ? ZQ3_RECOVERY_LABELS[data.recoveryMode === 'ASDS' ? 'ZQ3_DOWNRANGE' : 'ZQ3_RTLS']
       : RECOVERY_LABELS[data.recoveryMode]
     setText(recoveryMode, bi(...recovery))
-    // 加载后仿真默认暂停，此时写"已暂停"会读成"有人把它停下了"。分开表述：
-    // 还没动过的叫"待发射"，动过之后停下的才叫"已暂停"。
-    setText(pausedBadge, data.atStart
-      ? data.vehicle === 'STARSHIP' ? bi('待再入', 'Entry Standby') : bi('待发射', 'Standby')
-      : bi('已暂停', 'Paused'))
+    setText(pausedBadge, bi('已暂停', 'Paused'))
     pausedBadge.style.display = data.paused && !data.stopReason ? '' : 'none'
 
     if (data.stopReason && data.stopReason !== 'TOUCHDOWN' && data.stopReason !== 'CATCH') {

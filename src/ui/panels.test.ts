@@ -239,18 +239,23 @@ describe('状态条', () => {
     expect(badge.textContent).toBe('已暂停')
   })
 
-  it('尚未起跑时徽标写「待发射」——页面加载即暂停，写"已暂停"会读成有人把它停了', () => {
+  it('尚未起跑时也显示已暂停徽标，并随语言切换', () => {
+    onTestFinished(resetLocaleForTests)
     const bar = createStatusBar()
-    bar.update({
+    const ready = {
       phase: 'PRELAUNCH',
       recoveryMode: 'RTLS',
       paused: true,
       atStart: true,
       outcome: null,
       stopReason: null,
-    })
+    } as const
+    bar.update(ready)
     const badge = bar.element.querySelector('.ui-statusbar__badge--paused') as HTMLElement
     expect(badge.style.display).not.toBe('none')
-    expect(badge.textContent).toBe('待发射')
+    expect(badge.textContent).toBe('已暂停')
+    setLocale('en')
+    bar.update(ready)
+    expect(badge.textContent).toBe('Paused')
   })
 })

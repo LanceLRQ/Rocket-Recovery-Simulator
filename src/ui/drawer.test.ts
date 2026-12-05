@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { resetLocaleForTests, setLocale } from '@/i18n'
 import type {
   ActuatorState,
   DerivedState,
@@ -13,6 +14,12 @@ import type { DecisionEntry, TelemetryView } from '@/sim/telemetry'
 import { defaultSimConfig } from '@/vehicle/falcon9'
 import type { UiCallbacks, UiSnapshot } from './index'
 import { createDrawer } from './drawer'
+import { refreshLocalized } from './localizedDom'
+
+beforeEach(() => {
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  return () => { context.mockRestore() }
+})
 
 function makeVehicleState(overrides: Partial<VehicleState> = {}): VehicleState {
   return {
@@ -161,6 +168,16 @@ function readRowValue(root: HTMLElement, label: string): string | null | undefin
 }
 
 describe('工程抽屉 · 结构', () => {
+  it('分页在中英文界面使用工程数据面板名称', () => {
+    const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
+    onTestFinished(() => { drawer.dispose(); resetLocaleForTests() })
+    const tablist = drawer.element.querySelector('[role="tablist"]')!
+    expect(tablist.getAttribute('aria-label')).toBe('工程数据面板')
+    setLocale('en')
+    refreshLocalized(drawer.element)
+    expect(tablist.getAttribute('aria-label')).toBe('Engineering Panel')
+  })
+
   it('四个 Tab 分别承载动力、遥测算法、图表和时间线打靶', () => {
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
     const tabs = [...drawer.element.querySelectorAll('[role="tab"]')]

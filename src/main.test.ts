@@ -190,7 +190,7 @@ it('飞行中切换语言保留倒计时、飞行时间和已打开的决策日�
 
   get<HTMLButtonElement>('.ui-top .ui-lang-toggle').click()
   expect(stage.textContent).toBe('IGNITION')
-  expect(play.textContent).toBe('Cancel')
+  expect(play.textContent).toBe('Pause')
   expect(renderFrame(100)[3]).toBeCloseTo(2.5)
   get<HTMLButtonElement>('.ui-countdown__skip').click()
   renderFrame()
@@ -311,7 +311,7 @@ it('切箭失败恢复已挂载的火箭和可用操作', async () => {
   expect(preview.resetTrajectory).not.toHaveBeenCalled()
 })
 
-it('猎鹰 9 号大厅待机，启动自动建压；地面倒计时按墙钟，节点闹钟仍让 16× 降回 1×', async () => {
+it('大厅发射后默认暂停，Space 启动，倒计时可冻结建压并继续，闹钟仍让 16× 降回 1×', async () => {
   history.replaceState(null, '', '#home/F9_RTLS')
   await start()
   expect(get('.ui-root').dataset.view).toBe('HOME')
@@ -333,10 +333,20 @@ it('猎鹰 9 号大厅待机，启动自动建压；地面倒计时按墙钟，�
   expect(get('.ui-root').dataset.view).toBe('SIMULATION')
   expect(location.hash).toBe('#sim/F9_RTLS')
   expect(preview.transitionFromShowcaseTo).toHaveBeenLastCalledWith('CHASE')
+  expect(document.activeElement).toBe(viewport)
+  expect(renderFrame(5000)[3]).toBeUndefined()
+  expect(renderFrame(1000)[0]).toEqual(atPad)
+  expect(get('.ui-launch-prompt').hidden).toBe(false)
+  expect(get('.ui-controlbar__play').textContent).toBe('开始')
+  const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+  document.activeElement!.dispatchEvent(space)
+  expect(space.defaultPrevented).toBe(true)
+  expect(location.hash).toBe('#sim/F9_RTLS')
   expect(renderFrame(500)[5]).toBe(0)
   const clock = get('.ui-arc__clock-time')
   const countdown = get('.ui-countdown')
   expect(clock.textContent).toBe('T-00:05')
+  expect(get('.ui-launch-prompt').hidden).toBe(true)
   expect(countdown.textContent).toContain('压紧臂锁定')
   const speeds = [...document.querySelectorAll<HTMLButtonElement>('.ui-button--scale')]
   speeds.find(button => button.textContent === '16×')!.click()
@@ -347,14 +357,21 @@ it('猎鹰 9 号大厅待机，启动自动建压；地面倒计时按墙钟，�
   expect(countdown.textContent).toContain('点火建压')
   expect(selectedSpeed()).toBe('16×')
 
-  get<HTMLButtonElement>('.ui-controlbar__play').click()
-  const [cancelled, , cancelledActuator] = renderFrame(1)
-  expect(cancelled).toEqual(atPad)
-  expect(cancelledActuator.enginesFiring).toBe(0)
-  expect(clock.textContent).toBe('T+00:00:00')
-  get<HTMLButtonElement>('.ui-controlbar__play').click()
-  renderFrame()
-  const [released, , releasedActuator, remaining] = renderFrame(5000)
+  const play = get<HTMLButtonElement>('.ui-controlbar__play')
+  const trajectoryResets = preview.resetTrajectory.mock.calls.length
+  play.click()
+  const [paused, , pausedActuator, pausedRemaining] = renderFrame(3000)
+  expect(paused).toEqual(atPad)
+  expect(pausedActuator).toEqual(buildingActuator)
+  expect(pausedRemaining).toBeCloseTo(2.6)
+  expect(clock.textContent).toBe('T-00:03')
+  expect(play.textContent).toBe('继续')
+  expect(preview.resetTrajectory).toHaveBeenCalledTimes(trajectoryResets)
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+  expect(renderFrame(1000)[0]).toEqual(atPad)
+  play.click()
+  expect(renderFrame(1000)[3]).toBeCloseTo(2.6)
+  const [released, , releasedActuator, remaining] = renderFrame(2600)
   expect(clock.textContent).toBe('T-00:00')
   expect(remaining).toBe(0)
   expect(released).toEqual(atPad)
@@ -386,11 +403,15 @@ it('首页倒计时草稿用于启动和重跑，长倒计时按墙钟推进并�
   duration.value = '01:30:00'
   duration.dispatchEvent(new Event('change'))
   get<HTMLButtonElement>('.lobby-launch').click()
+  expect(renderFrame()[3]).toBeUndefined()
+  get<HTMLButtonElement>('.ui-launch-prompt').click()
   expect(renderFrame()[3]).toBe(5400)
   const [waiting, , actuator, remaining] = renderFrame(1500)
   expect(waiting.t).toBe(0)
   expect(remaining).toBe(5398.5)
   expect(actuator).toMatchObject({ enginesFiring: 0, throttleActual: 0 })
+  get<HTMLButtonElement>('.ui-controlbar__play').click()
+  expect(renderFrame(500)[3]).toBe(5398.5)
   get<HTMLButtonElement>('.ui-countdown__skip').click()
   renderFrame()
   expect(renderFrame(100)[0].t).toBeCloseTo(0.1)
@@ -400,7 +421,7 @@ it('首页倒计时草稿用于启动和重跑，长倒计时按墙钟推进并�
   expect(renderFrame()[3]).toBe(5400)
 })
 
-it('首页设为零时启动直接进入飞行', async () => {
+it('首页设为零时仍等待开始，启动后直接进入飞行', async () => {
   history.replaceState(null, '', '#home/F9_RTLS')
   await start()
   prepare()
@@ -409,6 +430,9 @@ it('首页设为零时启动直接进入飞行', async () => {
   duration.value = '0'
   duration.dispatchEvent(new Event('change'))
   get<HTMLButtonElement>('.lobby-launch').click()
+  expect(renderFrame()[3]).toBeUndefined()
+  expect(renderFrame(100)[0].t).toBe(0)
+  get<HTMLButtonElement>('.ui-controlbar__play').click()
   expect(renderFrame()[3]).toBeUndefined()
   expect(renderFrame(100)[0].t).toBeCloseTo(0.1)
 })
@@ -454,7 +478,7 @@ it('自定义闹钟触发后可重跑，切换任务时装入对应预设', asyn
   expect(get('.ui-alarm').textContent).toContain('着陆翻转')
 })
 
-it('星舰自动执行 3 秒再入接入倒计时，跳过与返回都能结束倒计时', async () => {
+it('星舰由用户启动 3 秒再入接入倒计时，跳过与返回都能结束倒计时', async () => {
   history.replaceState(null, '', '#home/F9_RTLS')
   await start()
   get<HTMLButtonElement>('[data-vehicle="STARSHIP"]').click()
@@ -471,6 +495,8 @@ it('星舰自动执行 3 秒再入接入倒计时，跳过与返回都能结束�
   }))
   get<HTMLButtonElement>('.lobby-launch').click()
   expect(preview.transitionFromShowcaseTo).toHaveBeenLastCalledWith('CHASE')
+  expect(renderFrame()[3]).toBeUndefined()
+  get<HTMLButtonElement>('.ui-controlbar__play').click()
   const [initial, , actuator, remaining] = renderFrame()
   expect(initial.phase).toBe('HYPERSONIC_ENTRY')
   expect(remaining).toBe(3)
@@ -498,6 +524,8 @@ it('星舰自动执行 3 秒再入接入倒计时，跳过与返回都能结束�
   expect(altitude.value).toBe('123')
 
   get<HTMLButtonElement>('.lobby-launch').click()
+  renderFrame()
+  get<HTMLButtonElement>('.ui-controlbar__play').click()
   renderFrame()
   get<HTMLButtonElement>('.ui-countdown__skip').click()
   renderFrame()
@@ -668,7 +696,7 @@ it('星舰 EI 解算读取当前草稿并将迭代结果回填大厅', async () 
   expect(get('.lobby-solve-status').textContent).toContain('已收敛')
 })
 
-it('载入打靶样本直接进入该发 3D 倒计时，返回保留草稿并取消打靶', async () => {
+it('载入打靶样本进入该发 3D 并等待启动，返回保留草稿并取消打靶', async () => {
   history.replaceState(null, '', '#home/F9_RTLS')
   let progress!: (update: MonteCarloProgress) => void
   let cancel!: (error: DOMException) => void
@@ -702,6 +730,9 @@ it('载入打靶样本直接进入该发 3D 倒计时，返回保留草稿并取
   buttons.find(button => button.textContent === '载入该发复现')!.click()
   expect(get('.ui-root').dataset.drawer).toBe('closed')
   expect(preview.applyConfig).toHaveBeenLastCalledWith(expect.objectContaining({ dryMass: 26_000, windSpeed: 5 }))
+  expect(renderFrame(5000)[3]).toBeUndefined()
+  expect(renderFrame(100)[0].t).toBe(0)
+  get<HTMLButtonElement>('.ui-controlbar__play').click()
   expect(renderFrame()[3]).toBe(5)
   get<HTMLButtonElement>('.ui-top__return').click()
   expect(mass.value).toBe('27000')
@@ -709,7 +740,7 @@ it('载入打靶样本直接进入该发 3D 倒计时，返回保留草稿并取
   await vi.waitFor(() => expect(get('.ui-drawer').textContent).toContain('已取消'))
 })
 
-it('减少动态效果时跳过镜头推进，仿真仍自动倒计时', async () => {
+it('减少动态效果时跳过镜头推进，仿真仍等待用户启动', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn() }))
   history.replaceState(null, '', '#home/F9_RTLS')
   await start()
@@ -722,7 +753,7 @@ it('减少动态效果时跳过镜头推进，仿真仍自动倒计时', async (
   get<HTMLButtonElement>('.lobby-launch').click()
   expect(preview.setCameraMode).toHaveBeenLastCalledWith('CHASE')
   expect(preview.transitionFromShowcaseTo).not.toHaveBeenCalled()
-  expect(renderFrame()[3]).toBe(5)
+  expect(renderFrame()[3]).toBeUndefined()
 })
 
 it('大厅按 C 不切机位，进入倒计时后 C 与 Shift+C 在纯净画面同样生效', async () => {
@@ -736,6 +767,7 @@ it('大厅按 C 不切机位，进入倒计时后 C 与 Shift+C 在纯净画面�
 
   prepare()
   get<HTMLButtonElement>('.lobby-launch').click()
+  press(' ')
   expect(renderFrame()[3]).toBe(5)
   press('c')
   expect(preview.setCameraMode).toHaveBeenLastCalledWith('ONBOARD')

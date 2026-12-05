@@ -5,6 +5,8 @@ import { defaultSimConfig } from '@/vehicle/falcon9'
 import { createUi } from './index'
 
 function mount() {
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  onTestFinished(() => { context.mockRestore() })
   const container = document.body.appendChild(document.createElement('div'))
   const config = defaultSimConfig()
   const callbacks = {
@@ -101,6 +103,19 @@ it('中英文指南列出正反向机位循环与数字直达', async () => {
     ['Shift+C', 'Cycle to the previous camera'],
   ])
   expect(dialog.querySelector('.ui-help-modal__camera-keys')?.textContent).toContain('Entry(7)')
+})
+
+it('中英文指南说明 Space 启动与暂停，并使用工程数据面板名称', async () => {
+  const { dialog } = mount()
+  const { resetLocaleForTests } = await import('@/i18n')
+  onTestFinished(resetLocaleForTests)
+  press('F1')
+  const space = [...dialog.querySelectorAll('dt > kbd')].find(node => node.textContent === 'Space')!
+  expect(space.parentElement?.nextElementSibling?.textContent).toBe('启动模拟，或暂停与继续倒计时、飞行。')
+  expect(dialog.textContent).toContain('工程数据面板')
+  dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
+  expect(dialog.textContent).toContain('Start the simulation, or pause and resume the countdown or flight.')
+  expect(dialog.textContent).toContain('Engineering Panel')
 })
 
 it('界面导览标注六个区域，并随进度回退说明即时切换语言', () => {

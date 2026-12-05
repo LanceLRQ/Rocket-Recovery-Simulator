@@ -24,13 +24,19 @@ function mount(callbacks = makeCallbacks()) {
 }
 
 describe('控制栏 · 主按钮三态', () => {
-  it('倒计时时主按钮可取消', () => {
+  it('倒计时进行中主按钮显示高亮的暂停，暂停后显示继续', () => {
     const callbacks = makeCallbacks()
     const { panel, play } = mount(callbacks)
     panel.update(status({ countingDown: true }))
-    expect(play.textContent).toBe('取消')
+    expect(play.textContent).toBe('暂停')
+    expect(play.classList.contains('ui-button--active')).toBe(true)
+    const pauseIcon = play.querySelector('svg')
     play.click()
     expect(callbacks.onTogglePause).toHaveBeenCalledOnce()
+    panel.update(status({ countdownPaused: true }))
+    expect(play.textContent).toBe('继续')
+    expect(play.classList.contains('ui-button--active')).toBe(false)
+    expect(play.querySelector('svg')).not.toBe(pauseIcon)
   })
 
   it('未起跑且暂停时写「开始」——不是「继续」，页面刚加载没有可继续的东西', () => {

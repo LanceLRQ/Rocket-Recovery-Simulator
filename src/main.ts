@@ -273,7 +273,7 @@ const ui = createUi(app, config, {
     enterHome(missionOf(config), writeHash)
   },
   onSkipCountdown() {
-    if (countdown.status !== 'running') return
+    if (countdown.status !== 'running' && countdown.status !== 'paused') return
     countdown.skip()
     lastFrameMs = null
     simulation.setPaused(false)
@@ -296,8 +296,10 @@ const ui = createUi(app, config, {
   },
   onTogglePause() {
     if (countdown.status === 'running') {
-      countdown.cancel()
-      renderer.resetTrajectory()
+      countdown.pause()
+    } else if (countdown.status === 'paused') {
+      lastFrameMs = null
+      countdown.resume()
     } else if (countdown.status === 'idle') {
       startCountdown()
     } else {
@@ -305,7 +307,7 @@ const ui = createUi(app, config, {
     }
   },
   onStep() {
-    if (!simulation.paused || countdown.status === 'running') return
+    if (!simulation.paused || countdown.status === 'running' || countdown.status === 'paused') return
     if (countdown.status === 'idle') countdown.skip()
     simulation.stepBy(STEP_SECONDS)
   },
@@ -349,7 +351,7 @@ const ui = createUi(app, config, {
       const next = monteCarloRunConfig(baseConfig, run)
       const apply = () => {
         resetRun(next)
-        enterSimulation(true, false)
+        enterSimulation(false, false)
         writeHash()
       }
       if (missionOf(next) === missionOf(config) && siteDatumEquals(config.droneShipSite, next.droneShipSite)) {
@@ -398,7 +400,7 @@ const ui = createUi(app, config, {
     },
     onLaunch() {
       if (!renderer || sceneSwitch) return
-      enterSimulation(true, true)
+      enterSimulation(false, true)
       writeHash()
     },
     onMonteCarlo() {
@@ -448,6 +450,7 @@ async function boot(): Promise<void> {
     bootLoader.addEventListener('transitionend', () => bootLoader.remove(), { once: true })
     setTimeout(() => bootLoader.remove(), 400)
     app!.removeAttribute('inert')
+    if (initialLocation.view === 'SIMULATION') ui.viewportElement.focus({ preventScroll: true })
   }
   prefetchNeighbors()
   ui.showFirstVisitDisclaimer()
@@ -486,11 +489,14 @@ function frame(nowMs: number): void {
   lastFrameMs = nowMs
 
   let countdownRemainingS: number | undefined
+  const countdownPaused = countdown.status === 'paused'
   if (view === 'SIMULATION') {
     if (countdown.status === 'running') {
       countdown.update(wallDt)
       countdownRemainingS = countdown.remainingS
       if (countdownRemainingS === 0) simulation.setPaused(false)
+    } else if (countdownPaused) {
+      countdownRemainingS = countdown.remainingS
     } else {
       const prevTimeS = simulation.state.t
       if (simulation.advance(wallDt) > 0) {
@@ -524,7 +530,7 @@ function frame(nowMs: number): void {
     const thrustN = computeThrust(state, displayedActuator, activeConfig, pressure).magnitude
     if (alarmToast && nowMs >= alarmToast.expiresMs) alarmToast = undefined
     ui.update({
-      state, derived, command, telemetry, outcome, stopReason, paused, countdownRemainingS,
+      state, derived, command, telemetry, outcome, stopReason, paused, countdownRemainingS, countdownPaused,
       actuator: displayedActuator, config: activeConfig, thrustN, initialFuel,
       alarms: alarmClock.alarms, alarmToast: alarmToast?.text,
     })

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type {
   ActuatorState,
   DerivedState,
@@ -18,6 +18,11 @@ import { defaultSimConfig } from '@/vehicle/falcon9'
 import { missionConfig } from '@/vehicle/missions'
 import { starshipCatchConfig } from '@/vehicle/starship'
 import { createUi, type UiCallbacks, type UiSnapshot } from './index'
+
+beforeEach(() => {
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  return () => { context.mockRestore() }
+})
 
 it('抽屉和独立弹窗共用暗色细滚动条，底部控制条仍隐藏滚动条', () => {
   const css = readFileSync('src/ui/ui.css', 'utf8')
@@ -58,11 +63,12 @@ it('飞船从 EI 起跑，顶部阶段仅计五段并且遥测采用 EI 时钟',
   const root = document.createElement('div')
   const config = starshipCatchConfig()
   const ui = createUi(root, config, makeCallbacks())
+  onTestFinished(() => ui.dispose())
   ui.update(makeSnapshot({ config, paused: true,
     state: { ...makeVehicleState(), t: 0, phase: 'HYPERSONIC_ENTRY' } }))
   expect(root.textContent).toContain('PHASE 1/5')
   expect(root.querySelector('.ui-controlbar__play')!.textContent).toBe('开始')
-  expect(root.querySelector('.ui-statusbar__badge--paused')!.textContent).toBe('待再入')
+  expect(root.querySelector('.ui-statusbar__badge--paused')!.textContent).toBe('已暂停')
   expect(root.textContent).toContain('EI+00:00')
   expect(root.querySelector('.ui-arc__clock-time')!.textContent).toBe('EI+00:00')
   ui.update(makeSnapshot({ config, state: { ...makeVehicleState(), t: 1042, phase: 'LANDING_BURN' } }))
@@ -71,7 +77,6 @@ it('飞船从 EI 起跑，顶部阶段仅计五段并且遥测采用 EI 时钟',
   ui.update(makeSnapshot({ config, state: { ...makeVehicleState(), t: 1077, phase: 'TOUCHDOWN' } }))
   expect(root.textContent).toContain('PHASE —/5')
   expect(root.textContent).not.toContain('PHASE 5/5')
-  ui.dispose()
 })
 
 const ascent = ['PRELAUNCH', 'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'MECO'] as const
@@ -438,7 +443,32 @@ describe('HUD 显隐与快捷键', () => {
     }
   })
 
-  it('角标默认关闭，HUD 菜单和纯净画面按钮共享勾选状态，触屏可恢复 HUD', () => {
+  it('极简角标默认关闭，并随纯净画面及返回大厅自动开闭', () => {
+    const { root, check, press, ui } = mountHud(true)
+    const overlay = root.querySelector<HTMLElement>('.ui-corner-hud')!
+    const corner = check('cornerOverlay')
+    ui.setView('SIMULATION')
+    expect(corner.checked).toBe(false)
+    expect(overlay.hidden).toBe(true)
+
+    press('H')
+    expect(corner.checked).toBe(true)
+    expect(overlay.hidden).toBe(false)
+    press('H')
+    expect(corner.checked).toBe(false)
+    expect(overlay.hidden).toBe(true)
+
+    press('H')
+    ui.setView('HOME')
+    expect(root.dataset.cleanHud).toBe('false')
+    expect(corner.checked).toBe(false)
+    ui.setView('SIMULATION')
+    expect(overlay.hidden).toBe(true)
+    press('H')
+    expect(overlay.hidden).toBe(false)
+  })
+
+  it('HUD 菜单手动开启后保留极简角标，纯净画面按钮可覆盖选择', () => {
     const { root, check, press, ui } = mountHud()
     const overlay = root.querySelector<HTMLElement>('.ui-corner-hud')
     const corner = check('cornerOverlay')
@@ -460,14 +490,227 @@ describe('HUD 显隐与快捷键', () => {
     toggle.click()
     expect(corner.checked).toBe(false)
     expect(overlay?.hidden).toBe(true)
+    restore.click()
+    press('H')
+    expect(overlay?.hidden).toBe(true)
     toggle.click()
     expect(overlay?.hidden).toBe(false)
     restore.click()
     expect(root.dataset.cleanHud).toBe('false')
     expect(controls.hidden).toBe(true)
     expect(corner.checked).toBe(true)
+    ui.setView('HOME')
+    ui.setView('SIMULATION')
+    expect(overlay?.hidden).toBe(false)
     corner.click()
     expect(overlay?.hidden).toBe(true)
+  })
+
+  it('HUD 菜单与工程数据面板使用新的中英文名称', async () => {
+    const { setLocale, resetLocaleForTests } = await import('@/i18n')
+    const { root, menu } = mountHud()
+    onTestFinished(resetLocaleForTests)
+    const labels = () => [...menu.querySelectorAll('label span')].map(node => node.textContent)
+    const clean = menu.querySelector('button[aria-keyshortcuts="H"]')!
+    const drawerLabels = () => ['.ui-top__drawer', 'aside.ui-drawer', '.ui-drawer__close']
+      .map(selector => root.querySelector(selector)?.getAttribute('aria-label'))
+    expect(clean.textContent).toBe('纯净画面(H)')
+    expect(labels()).toEqual([
+      '顶部状态栏(T)', '制导监测(G)', '快捷控制面板', '播放与机位栏(B)', '飞行进度与仪表(S)',
+      '发射倒计时', '工程数据面板(E)', '画面网格装饰', '极简角标', '飞行轨道线',
+    ])
+    expect(drawerLabels()).toEqual(['工程数据面板', '工程数据面板', '关闭数据面板'])
+    setLocale('en')
+    expect(clean.textContent).toBe('Clean View(H)')
+    expect(labels()).toEqual([
+      'Top Status Bar(T)', 'Guidance Monitor(G)', 'Quick Controls', 'Playback & Cameras(B)', 'Mission Arc & Gauges(S)',
+      'Launch Countdown', 'Engineering Panel(E)', 'Grid Overlay', 'Minimal Corner HUD', 'Flight Trajectory',
+    ])
+    expect(drawerLabels()).toEqual(['Engineering Panel', 'Engineering Panel', 'Close Engineering Panel'])
+  })
+
+  it('暂停待机时显示双语启动胶囊，倒计时暂停时保留时间和跳过按钮', async () => {
+    const { setLocale, resetLocaleForTests } = await import('@/i18n')
+    const { root, callbacks, press, ui } = mountHud(true)
+    onTestFinished(resetLocaleForTests)
+    const prompt = root.querySelector<HTMLButtonElement>('.ui-launch-prompt')!
+    const countdown = root.querySelector<HTMLElement>('.ui-countdown')!
+    const badge = root.querySelector<HTMLElement>('.ui-statusbar__badge--paused')!
+    const live = root.querySelector<HTMLElement>('.ui-top__live')!
+    const skip = countdown.querySelector('button')!
+    callbacks.onSkipCountdown = vi.fn()
+    const ready = makeSnapshot({ paused: true, state: { ...makeVehicleState(), t: 0, phase: 'PRELAUNCH' } })
+    ui.update(ready)
+    expect(prompt.hidden).toBe(true)
+    ui.setView('SIMULATION', true)
+    expect(document.activeElement).toBe(ui.viewportElement)
+    ui.update(ready)
+    expect(prompt.hidden).toBe(false)
+    expect(prompt.type).toBe('button')
+    expect(prompt.querySelector('kbd')?.textContent).toBe('Space')
+    const promptCopy = () => [...prompt.children].map(node => node.textContent)
+    expect(promptCopy()).toEqual(['按 Space 键开始模拟', '轻触此处或点击“开始”启动模拟'])
+    expect(badge.textContent).toBe('已暂停')
+    expect(live.hidden).toBe(true)
+    press(' ')
+    prompt.click()
+    expect(callbacks.onTogglePause).toHaveBeenCalledTimes(2)
+
+    ui.update({ ...ready, countdownRemainingS: 2.4 })
+    expect(prompt.hidden).toBe(true)
+    expect(badge.style.display).toBe('none')
+    ui.update({ ...ready, countdownRemainingS: 2.4, countdownPaused: true })
+    expect(prompt.hidden).toBe(true)
+    expect(countdown.dataset.paused).toBe('true')
+    expect(countdown.textContent).toContain('T-00:03')
+    expect(countdown.textContent).toContain('已暂停')
+    expect(countdown.hasAttribute('inert')).toBe(false)
+    expect(skip.hidden).toBe(false)
+    skip.click()
+    expect(callbacks.onSkipCountdown).toHaveBeenCalledOnce()
+    expect(live.hidden).toBe(true)
+
+    setLocale('en')
+    expect(promptCopy()).toEqual(['Press Space to start', 'Tap here or press Start'])
+    expect(badge.textContent).toBe('Paused')
+    expect(countdown.textContent).toContain('PAUSED')
+    ui.update(ready)
+    expect(root.querySelector('.ui-controlbar__play')?.textContent).toBe('Start')
+    ui.setView('HOME')
+    expect(prompt.hidden).toBe(true)
+  })
+
+  it('纯净操作栏 3 秒收起，鼠标只在右上角热区唤起，悬停和聚焦保留展开', () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const { root, ui, press } = mountHud()
+    const controls = root.querySelector<HTMLElement>('.ui-clean-controls')!
+    const revealed = () => controls.dataset.revealed
+    vi.spyOn(ui.viewportElement, 'getBoundingClientRect').mockReturnValue(new DOMRect(30, 60, 1000, 600))
+    const move = (clientX: number, clientY: number, pointerType = 'mouse') => {
+      window.dispatchEvent(new PointerEvent('pointermove', { pointerType, clientX, clientY }))
+    }
+    press('H')
+    expect(revealed()).toBe('true')
+    vi.advanceTimersByTime(2999)
+    expect(revealed()).toBe('true')
+    vi.advanceTimersByTime(1)
+    expect(revealed()).toBe('false')
+    expect(controls.hasAttribute('inert')).toBe(true)
+    move(809, 148)
+    move(810, 149)
+    move(1031, 61)
+    move(1030, 59)
+    move(810, 148, 'pen')
+    expect(revealed()).toBe('false')
+    move(810, 148)
+    vi.advanceTimersByTime(4000)
+    expect(revealed()).toBe('true')
+    controls.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }))
+    move(400, 300)
+    vi.advanceTimersByTime(4000)
+    expect(revealed()).toBe('true')
+    controls.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }))
+    const corner = controls.querySelector('button')!
+    corner.focus()
+    vi.advanceTimersByTime(4000)
+    expect(revealed()).toBe('true')
+    ui.viewportElement.focus()
+    vi.advanceTimersByTime(3000)
+    expect(revealed()).toBe('false')
+  })
+
+  it('触屏仅接受单指短点，拖回原位、多指、长按和取消均不切换操作栏', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    onTestFinished(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+    const { root, ui, press } = mountHud()
+    const controls = root.querySelector<HTMLElement>('.ui-clean-controls')!
+    const revealed = () => controls.dataset.revealed
+    const canvas = ui.viewportElement.appendChild(document.createElement('canvas'))
+    const touch = (type: string, x = 100, pointerId = 1, timeStamp = 0) => {
+      const event = new PointerEvent(`pointer${type}`, {
+        pointerType: 'touch', pointerId, isPrimary: pointerId === 1, clientX: x, clientY: 100, bubbles: true,
+      })
+      Object.defineProperty(event, 'timeStamp', { value: timeStamp })
+      canvas.dispatchEvent(event)
+    }
+    press('H')
+    vi.advanceTimersByTime(3000)
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse' }))
+    expect(revealed()).toBe('false')
+    touch('down')
+    touch('move', 111)
+    touch('up')
+    expect(revealed()).toBe('false')
+    touch('down')
+    touch('down', 140, 2)
+    touch('up', 140, 2)
+    touch('up')
+    expect(revealed()).toBe('false')
+    touch('down')
+    touch('up', 100, 1, 351)
+    expect(revealed()).toBe('false')
+    touch('down')
+    touch('cancel')
+    touch('up')
+    expect(revealed()).toBe('false')
+    touch('down')
+    touch('up', 110, 1, 350)
+    expect(revealed()).toBe('true')
+    const corner = controls.querySelector('button')!
+    touch('down')
+    corner.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', pointerId: 2, bubbles: true }))
+    touch('up')
+    expect(revealed()).toBe('true')
+
+    vi.advanceTimersByTime(2500)
+    corner.focus()
+    corner.dispatchEvent(new PointerEvent('click', { pointerType: 'touch', bubbles: true }))
+    vi.advanceTimersByTime(2999)
+    expect(revealed()).toBe('true')
+    vi.advanceTimersByTime(1)
+    expect(revealed()).toBe('false')
+    touch('down')
+    touch('up')
+    expect(revealed()).toBe('true')
+    touch('down')
+    touch('up')
+    expect(revealed()).toBe('false')
+  })
+
+  it('恢复 HUD、返回大厅和卸载时清理操作栏的计时与手势监听', () => {
+    vi.useFakeTimers()
+    const schedule = vi.spyOn(window, 'setTimeout')
+    const cancel = vi.spyOn(window, 'clearTimeout')
+    onTestFinished(() => { schedule.mockRestore(); cancel.mockRestore(); vi.useRealTimers() })
+    const { root, ui, press } = mountHud()
+    const controls = root.querySelector<HTMLElement>('.ui-clean-controls')!
+    const move = () => window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse' }))
+    const enterCleanView = () => {
+      const before = schedule.mock.calls.length
+      press('H')
+      const timer = schedule.mock.calls.slice(before).findIndex(([, delay]) => delay === 3000)
+      expect(timer).toBeGreaterThanOrEqual(0)
+      return schedule.mock.results[before + timer].value
+    }
+    let timer = enterCleanView()
+    press('H')
+    expect(controls.hidden).toBe(true)
+    expect(cancel).toHaveBeenCalledWith(timer)
+    move()
+    expect(controls.dataset.revealed).toBe('false')
+
+    timer = enterCleanView()
+    ui.setView('HOME')
+    expect(controls.hidden).toBe(true)
+    expect(cancel).toHaveBeenCalledWith(timer)
+    ui.setView('SIMULATION')
+    timer = enterCleanView()
+    ui.dispose()
+    move()
+    expect(controls.dataset.revealed).toBe('false')
+    expect(cancel).toHaveBeenCalledWith(timer)
   })
 
   it('飞行轨道线默认开启，切换时通知渲染器，纯净画面沿用勾选状态', () => {

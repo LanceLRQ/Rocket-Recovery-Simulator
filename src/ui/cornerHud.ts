@@ -11,7 +11,7 @@ import './cornerHud.css'
 export function createCornerHud() {
   const element = el('div', 'ui-corner-hud')
   element.setAttribute('role', 'group')
-  bindLocale(element, ['纯净角标遥测', 'Corner Telemetry'], 'aria-label')
+  bindLocale(element, ['极简角标', 'Minimal Corner HUD'], 'aria-label')
   const telemetry = el('div', 'ui-corner-hud__telemetry')
   const mission = el('div', 'ui-corner-hud__mission')
   const clock = el('time', 'ui-corner-hud__clock')

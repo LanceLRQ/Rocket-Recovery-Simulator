@@ -26,11 +26,11 @@ export function createHelpModal() {
       ['猎鹰 9 的 ASDS 任务可点「按弹道解算位置」，长征十号乙可点「解算平台位置」，星舰可点「重新解算 EI」。',
         'Use Compute Drone Ship Position for Falcon 9 ASDS, Compute Platform Position for Long March 10B, or Recompute EI for Starship.']],
     [Play, ['启动模拟。', 'Launch the simulation.'],
-      ['倒计时结束后，发射任务点火起飞，星舰从再入接口（EI）接入。',
-        'After the countdown, launch missions lift off and Starship begins at entry interface (EI).']],
+      ['进入模拟后，按 Space 或点「开始」启动倒计时。倒计时结束后，发射任务起飞，星舰从再入接口（EI）接入。',
+        'In the simulation, press Space or select Start to begin the countdown. After it ends, launch missions lift off and Starship begins at entry interface (EI).']],
     [Activity, ['观演和分析。', 'Watch and analyze.'],
-      ['在工程抽屉查看实时遥测、制导决策和图表。网系结果显示挂钩相对井字框中心的偏差。',
-        'Open the engineering drawer for live telemetry, guidance decisions, and charts. Net-catch results show hook offsets from the center of the cable opening.']],
+      ['在工程数据面板查看实时遥测、制导决策和图表。网系结果显示挂钩相对井字框中心的偏差。',
+        'Open the Engineering Panel for live telemetry, guidance decisions, and charts. Net-catch results show hook offsets from the center of the cable opening.']],
     [RotateCcw, ['微调重飞。', 'Tune and rerun.'],
       ['用顶栏「返回大厅」调整任务参数，再启动一轮模拟。',
         'Use Lobby in the top bar to adjust the mission parameters and launch another run.']],
@@ -58,8 +58,8 @@ export function createHelpModal() {
         <h3>${bi('快捷键速查', 'Keyboard Shortcuts')}</h3>
         <h4>${bi('飞行控制', 'Flight Controls')}</h4>
         <dl class="ui-help-modal__keys">
-          <dt><kbd>Space</kbd></dt><dd>${bi('启动倒计时或播放 / 暂停。倒计时中按下可取消。', 'Start or cancel the countdown, or resume or pause the flight.')}</dd>
-          <dt><kbd>→</kbd></dt><dd>${bi('暂停时单步推进', 'Step forward while paused')}</dd>
+          <dt><kbd>Space</kbd></dt><dd>${bi('启动模拟，或暂停与继续倒计时、飞行。', 'Start the simulation, or pause and resume the countdown or flight.')}</dd>
+          <dt><kbd>→</kbd></dt><dd>${bi('待机或飞行暂停时单步推进', 'Step forward before launch or while the flight is paused')}</dd>
           <dt><kbd>R</kbd></dt><dd>${bi('重置本次飞行', 'Reset the current flight')}</dd>
         </dl>
         <h4>${bi('机位切换', 'Cameras')}</h4>
@@ -73,9 +73,9 @@ export function createHelpModal() {
         <h4>${bi('HUD 显隐与纯净录屏', 'HUD Visibility & Clean View')}</h4>
         <dl class="ui-help-modal__keys">
           <dt><kbd>H</kbd></dt><dd>${bi('进入纯净画面，再按恢复先前布局。顶栏单独关掉时可用 H 找回。', 'Enter Clean View. Press again to restore the previous layout. H also brings back the top bar if it was hidden separately.')}</dd>
-          <dt><kbd>G</kbd> / <kbd>B</kbd></dt><dd>${bi('左侧制导浮层 / 底部控制', 'Guidance overlay / Flight controls')}</dd>
-          <dt><kbd>S</kbd> / <kbd>E</kbd></dt><dd>${bi('底部转播带 / 右侧工程抽屉', 'Flight instruments / Engineering drawer')}</dd>
-          <dt><kbd>T</kbd></dt><dd>${bi('顶栏显隐。网格与扫描线可在 HUD 菜单切换。', 'Toggle the top bar. Use the HUD menu to toggle the grid and scanlines.')}</dd>
+          <dt><kbd>G</kbd> / <kbd>B</kbd></dt><dd>${bi('制导监测 / 播放与机位栏', 'Guidance Monitor / Playback & Cameras')}</dd>
+          <dt><kbd>S</kbd> / <kbd>E</kbd></dt><dd>${bi('飞行进度与仪表 / 工程数据面板', 'Mission Arc & Gauges / Engineering Panel')}</dd>
+          <dt><kbd>T</kbd></dt><dd>${bi('顶部状态栏显隐。画面网格装饰可在 HUD 菜单切换。', 'Toggle the Top Status Bar. Use the HUD menu to toggle the Grid Overlay.')}</dd>
         </dl>
         <h4>${bi('帮助', 'Help')}</h4>
         <dl class="ui-help-modal__keys">
@@ -104,7 +104,7 @@ export function createHelpModal() {
         <p>${bi('回退只能到更早的时刻，操作后自动暂停。继续播放时，后续轨迹将实时重新演算。', 'Rewind moves strictly to an earlier time and automatically pauses the flight. Resuming recalculates the remaining trajectory in real time.')}</p>
         <h4>${bi('倍速与时间线闹钟', 'Playback Speed & Timeline Alarms')}</h4>
         <p>${bi(`底部可选 ${scales.join('、')}。在「时间线」管理预设或自定义闹钟。以高于 1× 的速度接近已启用的节点时，会自动降回 1×。`, `Choose ${scales.slice(0, -1).join(', ')}, or ${scales.at(-1)} in the flight controls. Manage preset and custom alarms in Timeline. Playback automatically returns to 1× when approaching an active alarm.`)}</p>
-        <h4>${bi('工程观测抽屉', 'Engineering Drawer')}</h4>
+        <h4>${bi('工程数据面板', 'Engineering Panel')}</h4>
         <dl class="ui-help-modal__details">
           <dt>${bi('动力燃料', 'Propulsion')}</dt><dd>${bi('各发动机点火、总推力及推进剂和 RCS 余量。', 'Individual engine firing, total thrust, remaining propellant, and RCS reserves.')}</dd>
           <dt>${bi('制导算法', 'Guidance')}</dt><dd>${bi('飞行遥测、姿态、算法读数和决策日志。可按 <kbd>L</kbd> 展开决策日志。', 'Flight telemetry, attitude, guidance readouts, and decisions. Press <kbd>L</kbd> to expand the decision log.')}</dd>

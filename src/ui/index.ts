@@ -77,6 +77,7 @@ export interface UiSnapshot {
   stopReason: StopReason
   paused: boolean
   countdownRemainingS?: number
+  countdownPaused?: boolean
   /** 当前发动机总推力 (N)，倒计时阶段来自建压展示工况。 */
   thrustN: number
   /** 本次运行起始装载量 (kg)，用于计算当前余量比例。 */
@@ -123,6 +124,7 @@ export interface UiCallbacks {
 export type { ExportKind }
 
 type ViewMode = 'HOME' | 'SIMULATION'
+const CLEAN_CONTROLS_HIDE_MS = 3000
 type UiHomeOptions = Omit<HomeLobbyOptions, 'callbacks' | 'guideButton' | 'specsButton'> & {
   callbacks: Omit<HomeLobbyOptions['callbacks'], 'onNightModeChange' | 'onRenderQualityChange' | 'onCameraShakeChange'>
 }
@@ -136,7 +138,7 @@ export interface UiRoot {
   /** 每个渲染帧调用一次。必须是幂等的纯展示更新，不得有副作用。 */
   update(snapshot: UiSnapshot): void
   applyConfig(config: SimConfig, model?: HomeLobbyModel): void
-  setView(view: ViewMode): void
+  setView(view: ViewMode, focus?: boolean): void
   showFirstVisitDisclaimer(): void
   setCameraMode(mode: CameraMode): void
   setContextLost(lost: boolean): void
@@ -344,8 +346,8 @@ export function createUi(
   const drawerButton = el('button', 'ui-button ui-button--icon-only ui-top__drawer')
   drawerButton.type = 'button'
   drawerButton.append(createIcon(PanelRight, { size: 16 }))
-  bindLocale(drawerButton, ['工程观测抽屉', 'Engineering Drawer'], 'aria-label')
-  attachTooltip(drawerButton, ['工程观测抽屉', 'Engineering Drawer'], { shortcut: 'E' })
+  bindLocale(drawerButton, ['工程数据面板', 'Engineering Panel'], 'aria-label')
+  attachTooltip(drawerButton, ['工程数据面板', 'Engineering Panel'], { shortcut: 'E' })
   drawerButton.setAttribute('aria-keyshortcuts', 'E')
   drawerButton.addEventListener('click', () => {
     hud.setVisible('drawer', !hud.isVisible('drawer'))
@@ -402,18 +404,125 @@ export function createUi(
   root.append(hud.hint, help.element, disclaimer.element, specs.element)
 
   const cleanControls = el('div', 'ui-clean-controls')
+  cleanControls.dataset.revealed = 'false'
+  cleanControls.setAttribute('inert', '')
   cleanControls.setAttribute('role', 'group')
   bindLocale(cleanControls, ['纯净画面', 'Clean View'], 'aria-label')
   const cornerToggle = el('button', 'ui-button ui-button--with-icon')
   cornerToggle.type = 'button'
   cornerToggle.append(createIcon(Activity, { size: 14 }), el('span', undefined, ['角标', 'Corner']))
-  cornerToggle.addEventListener('click', () => hud.setVisible('cornerOverlay', !hud.isVisible('cornerOverlay')))
   const restoreHud = el('button', 'ui-button ui-button--with-icon')
   restoreHud.type = 'button'
   restoreHud.append(createIcon(Eye, { size: 14 }), el('span', undefined, ['恢复 HUD', 'Show HUD']))
-  restoreHud.addEventListener('click', () => hud.setClean(false))
   cleanControls.append(cornerToggle, restoreHud)
   root.append(cleanControls)
+
+  let stopCleanControls: (() => void) | undefined
+  function startCleanControls(): () => void {
+    const listeners = new AbortController()
+    const { signal } = listeners
+    const input = { signal }
+    const finePointer = window.matchMedia?.('(hover: hover) and (pointer: fine)')
+    let hideTimer: number | undefined
+    let mouseOverControls = false
+    let mouseInHotspot = false
+    let focusInControls = false
+    let tap: PointerEvent | undefined
+
+    function clearHideTimer(): void {
+      window.clearTimeout(hideTimer)
+      hideTimer = undefined
+    }
+
+    function setRevealed(revealed: boolean): void {
+      clearHideTimer()
+      cleanControls.dataset.revealed = String(revealed)
+      cleanControls.toggleAttribute('inert', !revealed)
+    }
+
+    function scheduleHide(): void {
+      if (hideTimer !== undefined || cleanControls.dataset.revealed !== 'true' ||
+          mouseOverControls || mouseInHotspot || focusInControls) return
+      hideTimer = window.setTimeout(() => setRevealed(false), CLEAN_CONTROLS_HIDE_MS)
+    }
+
+    cleanControls.addEventListener('pointerenter', event => {
+      if (event.pointerType !== 'mouse') return
+      mouseOverControls = true
+      clearHideTimer()
+    }, input)
+    cleanControls.addEventListener('pointerleave', event => {
+      if (event.pointerType !== 'mouse') return
+      mouseOverControls = false
+      scheduleHide()
+    }, input)
+    cleanControls.addEventListener('focusin', () => {
+      focusInControls = true
+      clearHideTimer()
+    }, input)
+    cleanControls.addEventListener('focusout', event => {
+      if (event.relatedTarget instanceof Node && cleanControls.contains(event.relatedTarget)) return
+      focusInControls = false
+      scheduleHide()
+    }, input)
+    cornerToggle.addEventListener('click', event => {
+      hud.setVisible('cornerOverlay', !hud.isVisible('cornerOverlay'))
+      if (event instanceof PointerEvent && event.pointerType === 'touch' && focusInControls) {
+        viewportElement.focus({ preventScroll: true })
+      }
+      clearHideTimer()
+      scheduleHide()
+    }, input)
+    restoreHud.addEventListener('click', () => hud.setClean(false), input)
+
+    window.addEventListener('pointermove', event => {
+      if (event.pointerType !== 'mouse' || finePointer?.matches === false) return
+      const rect = viewportElement.getBoundingClientRect()
+      const x = rect.right - event.clientX
+      const y = event.clientY - rect.top
+      mouseInHotspot = x >= 0 && x <= 220 && y >= 0 && y <= 88
+      if (mouseInHotspot) setRevealed(true)
+      else scheduleHide()
+    }, input)
+    window.addEventListener('pointerout', event => {
+      if (event.pointerType !== 'mouse' || event.relatedTarget !== null) return
+      mouseInHotspot = false
+      scheduleHide()
+    }, input)
+
+    function tapDistance(event: PointerEvent, start: PointerEvent): number {
+      return Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY)
+    }
+
+    const touchInput = { signal, capture: true }
+    window.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'touch' && !event.isPrimary) tap = undefined
+    }, touchInput)
+    viewportElement.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'touch' && event.isPrimary) tap = event
+    }, touchInput)
+    viewportElement.addEventListener('pointermove', event => {
+      if (tap?.pointerId === event.pointerId && tapDistance(event, tap) > 10) tap = undefined
+    }, touchInput)
+    viewportElement.addEventListener('pointerup', event => {
+      if (tap?.pointerId !== event.pointerId) return
+      const start = tap
+      tap = undefined
+      if (event.timeStamp - start.timeStamp > 350 || tapDistance(event, start) > 10) return
+      setRevealed(cleanControls.dataset.revealed !== 'true')
+      scheduleHide()
+    }, touchInput)
+    viewportElement.addEventListener('pointercancel', event => {
+      if (tap?.pointerId === event.pointerId) tap = undefined
+    }, touchInput)
+
+    setRevealed(true)
+    scheduleHide()
+    return () => {
+      listeners.abort()
+      setRevealed(false)
+    }
+  }
 
   const countdown = el('div', 'ui-countdown')
   const countdownStatus = el('div', 'ui-countdown__announce')
@@ -428,13 +537,26 @@ export function createUi(
   skip.addEventListener('click', () => {
     callbacks.onSkipCountdown?.()
     countdown.toggleAttribute('inert', true)
-    const focusTarget = back.hidden || top.hidden ? viewportElement : back
-    focusTarget.focus({ preventScroll: true })
+    viewportElement.focus({ preventScroll: true })
   })
   countdownStatus.append(countdownStage, countdownClock)
   countdown.append(countdownStatus, skip)
   countdown.setAttribute('inert', '')
   root.append(countdown)
+
+  const launchPrompt = el('button', 'ui-launch-prompt')
+  launchPrompt.type = 'button'
+  launchPrompt.hidden = true
+  const launchKeyboard = el('span', 'ui-launch-prompt__keyboard')
+  launchKeyboard.append(el('span', undefined, ['按 ', 'Press ']), el('kbd', undefined, 'Space'),
+    el('span', undefined, [' 键开始模拟', ' to start']))
+  launchPrompt.append(launchKeyboard, el('span', 'ui-launch-prompt__touch',
+    ['轻触此处或点击“开始”启动模拟', 'Tap here or press Start']))
+  launchPrompt.addEventListener('click', () => {
+    callbacks.onTogglePause()
+    viewportElement.focus({ preventScroll: true })
+  })
+  root.append(launchPrompt)
 
   // ---- 左浮层：制导四项 + 剖面 sparkline（C） ----
   const overlayLeft = el('div', 'ui-overlay-left')
@@ -582,12 +704,12 @@ export function createUi(
 
   // ---- 工程观测抽屉 ----
   const drawer = el('aside', 'ui-drawer')
-  bindLocale(drawer, ['工程抽屉', 'Engineering Drawer'], 'aria-label')
+  bindLocale(drawer, ['工程数据面板', 'Engineering Panel'], 'aria-label')
   const drawerClose = el('button', 'ui-button ui-button--icon-only ui-drawer__close')
   drawerClose.type = 'button'
   drawerClose.append(createIcon(X, { size: 16 }))
-  bindLocale(drawerClose, ['关闭抽屉', 'Close Drawer'], 'aria-label')
-  attachTooltip(drawerClose, ['关闭工程抽屉', 'Close Engineering Drawer'], { shortcut: 'E' })
+  bindLocale(drawerClose, ['关闭数据面板', 'Close Engineering Panel'], 'aria-label')
+  attachTooltip(drawerClose, ['关闭数据面板', 'Close Engineering Panel'], { shortcut: 'E' })
   drawerClose.setAttribute('aria-keyshortcuts', 'E')
   drawerClose.addEventListener('click', () => hud.setVisible('drawer', false))
   drawer.append(drawerClose)
@@ -684,6 +806,12 @@ export function createUi(
     if (!cornerHud.element.hidden && lastSnapshot) cornerHud.update(lastSnapshot)
     cornerToggle.setAttribute('aria-pressed', String(cornerVisible))
     cleanControls.hidden = atHome || !hud.clean
+    if (cleanControls.hidden) {
+      stopCleanControls?.()
+      stopCleanControls = undefined
+    } else {
+      stopCleanControls ??= startCleanControls()
+    }
     const trajectoryVisible = hud.isVisible('trajectory')
     if (trajectoryVisible !== lastTrajectoryVisible) {
       lastTrajectoryVisible = trajectoryVisible
@@ -707,8 +835,8 @@ export function createUi(
       toolsMenu.open = false
     }
     if (!atHome && focused instanceof HTMLElement && root.contains(focused) &&
-        (focused.closest('[inert]') || cleanControls.hidden && cleanControls.contains(focused))) {
-      const fallback = hud.clean ? restoreHud : top.hidden ? viewportElement : drawer.contains(focused) ? drawerButton : hud.trigger
+        (focused.closest('[inert]') || hud.clean && focused === launchPrompt)) {
+      const fallback = hud.clean || top.hidden ? viewportElement : drawer.contains(focused) ? drawerButton : hud.trigger
       fallback.focus({ preventScroll: true })
     }
     if (drawerOpen && !atHome && !drawer.contains(focused) && drawerClose.getClientRects().length) {
@@ -732,12 +860,13 @@ export function createUi(
       dismissSummary()
       decisionLogModal.close()
       countdown.dataset.active = 'false'
+      launchPrompt.hidden = true
     }
     if (atHome && hud.clean) hud.setClean(false)
     else renderHud()
     if (focus) {
       if (atHome) home?.focus()
-      else (top.hidden || back.hidden ? viewportElement : back).focus({ preventScroll: true })
+      else viewportElement.focus({ preventScroll: true })
     }
   }
 
@@ -844,11 +973,13 @@ export function createUi(
     const message = snapshot.alarmToast ?? ''
     const toast = typeof message === 'string' ? message : bi(...message)
     if (alarmToast.textContent !== toast) alarmToast.textContent = toast
-    const countingDown = (snapshot.countdownRemainingS ?? 0) > 0
     const remaining = snapshot.countdownRemainingS
+    const countdownActive = (remaining ?? 0) > 0
+    const countingDown = countdownActive && !snapshot.countdownPaused
     countdown.dataset.active = String(remaining !== undefined)
-    countdown.toggleAttribute('inert', !countingDown || !hud.isVisible('countdown'))
-    skip.hidden = !countingDown
+    countdown.dataset.paused = String(!!snapshot.countdownPaused)
+    countdown.toggleAttribute('inert', !countdownActive || !hud.isVisible('countdown'))
+    skip.hidden = !countdownActive
     if (remaining !== undefined) {
       const time = formatCountdownClock(remaining)
       const stage = snapshot.config.vehicle === 'STARSHIP'
@@ -856,14 +987,14 @@ export function createUi(
         : remaining === 0 ? bi('释放起飞', 'LIFTOFF') : remaining > 3
           ? bi('压紧臂锁定', 'HOLD-DOWN') : bi('点火建压', 'IGNITION')
       if (countdownClock.textContent !== time) countdownClock.textContent = time
-      if (countdownStage.textContent !== stage) countdownStage.textContent = stage
+      setText(countdownStage, snapshot.countdownPaused ? `${bi('已暂停', 'PAUSED')} · ${stage}` : stage)
     }
     // "尚未起跑"是派生的，不是仿真层的状态位：还在发射台上且仿真时间为零。
-    // 单步过一次之后 t > 0，此后就是"已暂停"而非"待发射"。
     const atStart = snapshot.state.t === 0 && (snapshot.state.phase === 'PRELAUNCH' ||
       snapshot.config.vehicle === 'STARSHIP' && snapshot.state.phase === 'HYPERSONIC_ENTRY')
 
-    live.hidden = snapshot.paused || countingDown || snapshot.stopReason !== null
+    launchPrompt.hidden = !(atStart && snapshot.paused && !countingDown && !snapshot.countdownPaused && snapshot.stopReason === null)
+    live.hidden = snapshot.paused || countingDown || !!snapshot.countdownPaused || snapshot.stopReason !== null
     statusBar.update({
       vehicle: snapshot.config.vehicle,
       phase: snapshot.state.phase,
@@ -881,13 +1012,14 @@ export function createUi(
     controlBar.update({
       paused: snapshot.paused,
       countingDown,
+      countdownPaused: snapshot.countdownPaused,
       atStart,
       stopped: snapshot.stopReason !== null,
       timeScale: snapshot.config.timeScale,
     })
     controlHud.update({
       t: snapshot.state.t, phase: snapshot.state.phase, vehicle: snapshot.config.vehicle,
-      paused: snapshot.paused, countingDown, stopped: snapshot.stopReason !== null,
+      paused: snapshot.paused, countingDown: countdownActive, stopped: snapshot.stopReason !== null,
     })
 
     readouts.update(snapshot.state, snapshot.derived, snapshot.command, snapshot.telemetry)
@@ -910,6 +1042,8 @@ export function createUi(
     help.close()
     disclaimer.close()
     specs.close()
+    stopCleanControls?.()
+    stopCleanControls = undefined
     hud.dispose()
     backdrop.dispose()
     readouts.dispose()

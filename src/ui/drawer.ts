@@ -53,7 +53,7 @@ export function createDrawer(
   const element = el('div', 'ui-drawer__panel')
   const tabsBar = el('div', 'ui-drawer__tabs')
   tabsBar.setAttribute('role', 'tablist')
-  bindLocale(tabsBar, ['工程观测', 'Engineering'], 'aria-label')
+  bindLocale(tabsBar, ['工程数据面板', 'Engineering Panel'], 'aria-label')
   const panes = el('div', 'ui-drawer__panes')
   element.append(tabsBar, panes)
 

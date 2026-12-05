@@ -16,6 +16,7 @@ it('显示四项实时读数、俯仰和任务时钟，切换英文后所有标�
   onTestFinished(resetLocaleForTests)
   const hud = createCornerHud()
   const { element } = hud
+  expect(element.getAttribute('aria-label')).toBe('极简角标')
   hud.update(frame)
   const values = () => [...element.querySelectorAll('.ui-telemetry-reading__value')].map(node => node.textContent)
   expect(values()).toEqual(['627.4', '12.5', '-304.8', '6.2'])
@@ -26,6 +27,7 @@ it('显示四项实时读数、俯仰和任务时钟，切换英文后所有标�
 
   setLocale('en')
   refreshLocalized(element)
+  expect(element.getAttribute('aria-label')).toBe('Minimal Corner HUD')
   hud.update({ ...frame, countdownRemainingS: 2, derived: { ...frame.derived, groundSpeed: 0, pitch: 0 } })
   expect(values()[0]).toBe('0.0')
   expect(element.querySelector('.ui-corner-hud__clock')?.textContent).toBe('T-00:02')

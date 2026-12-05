@@ -316,6 +316,41 @@ body {
 .ui-countdown__stage { overflow: hidden; text-overflow: ellipsis; color: #ffae7d; font: 700 11px/1.2 var(--font-mono); }
 .ui-root .ui-countdown__skip { flex: none; min-height: 30px; padding-inline: 8px; }
 
+.ui-root .ui-launch-prompt {
+  position: absolute;
+  z-index: 23;
+  top: 66px;
+  left: calc((100% - var(--hud-inset)) / 2);
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  min-height: 36px;
+  padding: 5px 14px;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: 999px;
+  background: rgb(10 14 20 / 0.44);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: var(--ink);
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.65);
+}
+
+.ui-root .ui-launch-prompt:is(:hover, :focus-visible) { background: rgb(10 14 20 / 0.62); }
+.ui-root .ui-launch-prompt[hidden],
+.ui-root[data-clean-hud='true'] .ui-launch-prompt { display: none; }
+.ui-launch-prompt kbd {
+  padding: 1px 5px;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  border-radius: 4px;
+  font: 600 0.9em var(--font-mono);
+}
+.ui-launch-prompt__touch { display: none; }
+
+@media (pointer: coarse) {
+  .ui-root .ui-launch-prompt { min-height: 44px; }
+  .ui-launch-prompt__keyboard { display: none; }
+  .ui-launch-prompt__touch { display: inline; }
+}
+
 .ui-param-summary {
   width: min(450px, calc(100% - 24px));
   max-height: min(82dvh, 700px);
@@ -463,26 +498,48 @@ body {
   top: max(10px, var(--safe-top));
   right: max(12px, var(--safe-right));
   display: flex;
-  gap: 2px;
-  padding-inline: 4px;
-  background: rgb(0 0 0 / 0.7);
+  gap: 3px;
+  padding: 3px 4px;
+  background: rgb(10 14 20 / 0.26);
+  -webkit-backdrop-filter: blur(10px) saturate(1.15);
+  backdrop-filter: blur(10px) saturate(1.15);
+  border: 1px solid rgb(255 255 255 / 0.16);
   border-radius: 999px;
-  opacity: 0.55;
-  transition: opacity 180ms;
+  transition: transform 280ms var(--ease), opacity 220ms ease, background-color 180ms ease;
 }
 
 .ui-clean-controls[hidden] { display: none; }
-.ui-clean-controls:is(:hover, :focus-within, :active) { opacity: 1; }
+.ui-clean-controls[data-revealed='true'] {
+  transform: translateY(0);
+  opacity: 0.76;
+  pointer-events: auto;
+}
+.ui-clean-controls[data-revealed='true']:is(:hover, :focus-within, :active) {
+  opacity: 1;
+  background: rgb(10 14 20 / 0.44);
+}
+.ui-clean-controls[data-revealed='false'] {
+  transform: translateY(calc(-100% - max(20px, var(--safe-top))));
+  opacity: 0;
+  pointer-events: none;
+}
 
 .ui-root .ui-clean-controls .ui-button {
   min-height: 36px;
   padding-inline: 9px;
   border-radius: 999px;
+  background: transparent;
+  color: #fff;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.65);
   white-space: nowrap;
 }
 
-.ui-root .ui-clean-controls [aria-pressed='true'] {
-  background: rgb(255 255 255 / 0.2);
+.ui-root .ui-clean-controls .ui-button:hover {
+  background: rgb(255 255 255 / 0.14);
+}
+
+.ui-root .ui-clean-controls .ui-button[aria-pressed='true'] {
+  background: rgb(255 255 255 / 0.22);
 }
 
 .ui-clean-hint {
@@ -912,7 +969,7 @@ body {
     padding-top: var(--safe-top);
     padding-inline: max(10px, var(--safe-left)) max(10px, var(--safe-right));
   }
-  .ui-countdown { top: calc(58px + var(--safe-top)); }
+  .ui-countdown, .ui-root .ui-launch-prompt { top: calc(58px + var(--safe-top)); }
   .ui-drawer {
     bottom: 0;
     padding-top: max(10px, var(--safe-top));
@@ -921,7 +978,7 @@ body {
     -webkit-mask-image: none;
     mask-image: none;
   }
-  .ui-root[data-drawer='open'] > :is(.ui-topbar, .ui-overlay-left, .ui-broadcast-footer, .ui-countdown) {
+  .ui-root[data-drawer='open'] > :is(.ui-topbar, .ui-overlay-left, .ui-broadcast-footer, .ui-countdown, .ui-launch-prompt) {
     visibility: hidden;
   }
   .ui-root .ui-drawer__close {
@@ -1053,7 +1110,7 @@ body {
     padding-top: var(--safe-top);
     padding-inline: max(12px, var(--safe-left)) max(12px, var(--safe-right));
   }
-  .ui-countdown { top: calc(46px + var(--safe-top)); }
+  .ui-countdown, .ui-root .ui-launch-prompt { top: calc(46px + var(--safe-top)); }
   .ui-broadcast-footer {
     --broadcast-scrim-top: -26px;
     grid-template: 'dock timeline' auto 'strip strip' auto / minmax(max-content, 1fr) minmax(0, 1fr);

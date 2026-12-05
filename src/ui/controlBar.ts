@@ -9,7 +9,6 @@ import {
   Pause,
   Play,
   Square,
-  X,
 } from './icons'
 import type { UiCallbacks } from './index'
 import { bindLocale, el } from './localizedDom'
@@ -24,6 +23,7 @@ const COMPACT_TIME_SCALES = new Set([1, 2, 4])
 export interface ControlBarStatus {
   paused: boolean
   countingDown?: boolean
+  countdownPaused?: boolean
   /**
    * 尚未起跑（还在发射台上且仿真时间为零）。
    *
@@ -82,13 +82,12 @@ export function createControlBar(
 
   const playIcon = createIcon(Play, { size: 14 })
   const pauseIcon = createIcon(Pause, { size: 14 })
-  const cancelIcon = createIcon(X, { size: 14 })
   const stopIcon = createIcon(Square, { size: 13 })
-  const playLabelSpan = el('span', 'ui-controlbar__play-label', ['开始', 'Launch'])
+  const playLabelSpan = el('span', 'ui-controlbar__play-label', ['开始', 'Start'])
   const playButton = button('ui-button ui-button--with-icon ui-controlbar__play', '')
   playButton.append(playIcon, playLabelSpan)
   playButton.setAttribute('aria-keyshortcuts', 'Space')
-  let playTooltipCopy: BilingualText = ['开始倒计时并起飞', 'Start Countdown & Launch']
+  let playTooltipCopy: BilingualText = ['开始模拟', 'Start Simulation']
   attachTooltip(playButton, () => bi(...playTooltipCopy), { shortcut: 'Space', placement: 'top' })
   playButton.addEventListener('click', () => callbacks.onTogglePause())
 
@@ -148,24 +147,24 @@ export function createControlBar(
   updateScales()
 
   function update(status: ControlBarStatus): void {
-    const nextIcon = status.stopped ? stopIcon
-      : status.countingDown ? cancelIcon
-      : !status.paused ? pauseIcon : playIcon
+    const running = status.countingDown || !status.paused
+    const ready = status.atStart && !status.countdownPaused
+    const nextIcon = status.stopped ? stopIcon : running ? pauseIcon : playIcon
     if (playButton.firstElementChild !== nextIcon) playButton.replaceChild(nextIcon, playButton.firstElementChild!)
 
     const playLabel = status.stopped ? bi('已结束', 'Ended')
-      : status.countingDown ? bi('取消', 'Cancel')
-      : !status.paused ? bi('暂停', 'Pause')
-      : status.atStart ? bi('开始', 'Launch') : bi('继续', 'Resume')
+      : running ? bi('暂停', 'Pause')
+      : ready ? bi('开始', 'Start') : bi('继续', 'Resume')
     if (playLabelSpan.textContent !== playLabel) playLabelSpan.textContent = playLabel
 
     playTooltipCopy = status.stopped ? ['本次飞行已结束，请点重跑', 'Flight ended — reset to fly again']
-      : status.countingDown ? ['取消发射倒计时', 'Cancel Launch Countdown']
-      : !status.paused ? ['暂停模拟', 'Pause Simulation']
-      : status.atStart ? ['开始倒计时并起飞', 'Start Countdown & Launch'] : ['继续模拟', 'Resume Simulation']
+      : status.countingDown ? ['暂停倒计时', 'Pause Countdown']
+      : running ? ['暂停模拟', 'Pause Simulation']
+      : status.countdownPaused ? ['继续倒计时', 'Resume Countdown']
+      : ready ? ['开始模拟', 'Start Simulation'] : ['继续模拟', 'Resume Simulation']
 
     playButton.disabled = status.stopped
-    playButton.classList.toggle('ui-button--active', !status.paused && !status.countingDown && !status.stopped)
+    playButton.classList.toggle('ui-button--active', running && !status.stopped)
 
     if (timeScale !== status.timeScale) {
       timeScale = status.timeScale
