@@ -413,6 +413,27 @@ describe('超重模型：渲染器在飞行中途创建', () => {
   })
 })
 
+it('超重回拨到热分离前或重置时清除上面级尾焰', () => {
+  const model = new SuperHeavyModel()
+  const hot = sample('HOT_STAGING', 100)
+  const separated = sample('SEPARATION', 101)
+  const before = sample('LIFTOFF', 1)
+  const plumes = model.object.getObjectsByProperty('name', 'engine-plume')
+  expect(plumes).toHaveLength(6)
+
+  model.update(hot.state, hot.derived, hot.actuator, 0)
+  expect(plumes.every(plume => plume.visible)).toBe(true)
+  model.update(separated.state, separated.derived, separated.actuator, 0)
+  model.update(before.state, before.derived, before.actuator, 0)
+  expect(plumes.every(plume => !plume.visible)).toBe(true)
+
+  model.update(hot.state, hot.derived, hot.actuator, 0)
+  expect(plumes.every(plume => plume.visible)).toBe(true)
+  model.reset()
+  expect(plumes.every(plume => !plume.visible)).toBe(true)
+  model.dispose()
+})
+
 describe('飞船模型', () => {
   const model = new StarshipModel()
   const s = sample('PRELAUNCH')

@@ -330,6 +330,12 @@ export class SuperHeavyModel implements VehicleModel {
       this.upperPlume.update(derived, this.upperActuatorOff, t)
       return
     }
+    if (attached && this.upperSeparated) {
+      // 回拨越过分离点时恢复附着状态，再由当前阶段决定是否点火。
+      this.upperSeparated = false
+      this.upper.group.visible = true
+      this.upperPlume.reset()
+    }
     if (!this.upper.group.visible) return
     if (!attached && !this.upperSeparated) {
       this.upperSeparated = true
@@ -359,6 +365,7 @@ export class SuperHeavyModel implements VehicleModel {
     this.upperSeparated = false
     this.updatedSinceReset = false
     this.upper.group.visible = true
+    this.upperPlume.reset()
     for (const fin of this.gridfins) fin.deflectPivot.rotation.y = 0
   }
 

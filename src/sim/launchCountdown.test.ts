@@ -51,6 +51,33 @@ describe('LaunchCountdown', () => {
     expect(countdown.applyToActuator(base)).toMatchObject({ enginesFiring: 33, throttleActual: 1 })
   })
 
+  it.each([
+    { vehicle: 'CZ10B', fullCount: 7, rampS: 1.8 },
+    { vehicle: 'zhuque3', fullCount: 9, rampS: 1.5 },
+  ] as const)('$vehicle 在 T-3 后分批点火，$rampS 秒建压到满节流', ({ vehicle, fullCount, rampS }) => {
+    const countdown = new LaunchCountdown(vehicle)
+    const base = createActuatorState()
+    countdown.start()
+
+    countdown.update(2)
+    expect(countdown.applyToActuator(base)).toMatchObject({ enginesFiring: 1, throttleActual: 0 })
+    countdown.update(0.249)
+    expect(countdown.applyToActuator(base).enginesFiring).toBe(1)
+    countdown.update(0.001)
+    expect(countdown.applyToActuator(base).enginesFiring).toBe(3)
+    countdown.update(0.299)
+    expect(countdown.applyToActuator(base).enginesFiring).toBe(3)
+    countdown.update(0.001)
+    expect(countdown.applyToActuator(base).enginesFiring).toBe(fullCount)
+
+    countdown.update(rampS / 2 - 0.55)
+    expect(countdown.applyToActuator(base).throttleActual).toBeCloseTo(0.5, 9)
+    countdown.update(rampS / 2 - 0.001)
+    expect(countdown.applyToActuator(base).throttleActual).toBeLessThan(1)
+    countdown.update(0.001)
+    expect(countdown.applyToActuator(base)).toMatchObject({ enginesFiring: fullCount, throttleActual: 1 })
+  })
+
   it('星舰任务在 3 秒后接入高空再入，倒计时期间保持发动机关机', () => {
     const countdown = new LaunchCountdown('STARSHIP')
     const base = createActuatorState()
@@ -65,7 +92,7 @@ describe('LaunchCountdown', () => {
     expect(countdown.applyToActuator(base)).toBe(base)
   })
 
-  it.each(['FALCON9', 'SUPER_HEAVY', 'zhuque3'] as const)('%s 长倒计时只延长点火前的等待', vehicle => {
+  it.each(['FALCON9', 'SUPER_HEAVY', 'CZ10B', 'zhuque3'] as const)('%s 长倒计时只延长点火前的等待', vehicle => {
     const countdown = new LaunchCountdown(vehicle, 5400)
     const reference = new LaunchCountdown(vehicle)
     const base = createActuatorState()

@@ -100,12 +100,16 @@ export class LaunchCountdown {
     const ignitionElapsedS = IGNITION_REMAINING_S - this.timeRemainingS
     if (ignitionElapsedS < -TIME_EPSILON_S) return { ...baseActuator, throttleActual: 0, enginesFiring: 0 }
 
-    const rampS = this.vehicle === 'FALCON9' ? 0.8 : 2.4
+    let rampS = this.vehicle === 'FALCON9' ? 0.8 : 2.4
     let enginesFiring = this.fullEngineCount
     if (this.vehicle === 'SUPER_HEAVY') {
       // 中心 3 台、中环 10 台、外环 20 台依次加入，环序与喷口挂点一致。
       if (ignitionElapsedS < 0.6 - TIME_EPSILON_S) enginesFiring = 3
       else if (ignitionElapsedS < 1.2 - TIME_EPSILON_S) enginesFiring = 13
+    } else if (this.vehicle === 'CZ10B' || this.vehicle === 'zhuque3') {
+      rampS = this.vehicle === 'CZ10B' ? 1.8 : 1.5
+      if (ignitionElapsedS < 0.25 - TIME_EPSILON_S) enginesFiring = 1
+      else if (ignitionElapsedS < 0.55 - TIME_EPSILON_S) enginesFiring = 3
     }
     const throttleActual = ignitionElapsedS >= rampS - TIME_EPSILON_S ? 1 : clamp(ignitionElapsedS / rampS, 0, 1)
     return { ...baseActuator, throttleActual, enginesFiring }

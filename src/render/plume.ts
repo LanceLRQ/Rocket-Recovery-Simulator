@@ -22,6 +22,10 @@ import { tileableNoiseTexture } from './textures'
 
 // 以下均为渲染层视觉参数，不引自任何文档
 const LENGTH_VACUUM_BOOST = 1.6
+const SHUTDOWN_S = 0.18
+const TEA_TEB_CORE = new THREE.Color(0.48, 1.0, 0.62)
+const TEA_TEB_BODY = new THREE.Color(0.12, 0.92, 0.36)
+const METHANE_FLASH_COLOR = new THREE.Color(0.75, 0.92, 1.0)
 /** 海平面马赫环个数（沿尾焰全长） */
 const MACH_DIAMOND_COUNT = 6
 
@@ -171,9 +175,15 @@ export class PlumeSystem {
   private readonly plumeMeshes: THREE.Mesh[]
   private readonly plumeMaterials: THREE.ShaderMaterial[]
   private readonly flickerRow: Float32Array
-  private firingCount = -1
-  private firingIndices: readonly number[] = []
+  private readonly firingMasks: Uint8Array[]
+  private readonly nozzleActive: Uint8Array
+  private readonly ignitionAge: Float32Array
+  private readonly shutdownAge: Float32Array
+  private readonly lastThrottle: Float32Array
+  private readonly lastLightEnvelope: Float32Array
+  private lastSimTimeS: number | null = null
   private readonly engineLight: THREE.PointLight
+  private readonly engineLightBaseColor: THREE.Color
   private readonly vehicle: PlumeSource
 
   constructor(vehicle: PlumeSource) {
@@ -195,6 +205,18 @@ export class PlumeSystem {
 
     const exhaustMounts = vehicle.getEngineExhaustMounts()
     const { exitRadii, minLength, propellant, palette } = vehicle.plumeProfile
+    const nozzleCount = exhaustMounts.length
+    this.nozzleActive = new Uint8Array(nozzleCount)
+    this.ignitionAge = new Float32Array(nozzleCount).fill(-1)
+    this.shutdownAge = new Float32Array(nozzleCount).fill(-1)
+    this.lastThrottle = new Float32Array(nozzleCount)
+    this.lastLightEnvelope = new Float32Array(nozzleCount)
+    // 一些箭型通过 slice 返回喷口索引，预先生成掩码以免切换台数时分配数组。
+    this.firingMasks = Array.from({ length: nozzleCount + 1 }, (_, count) => {
+      const mask = new Uint8Array(nozzleCount)
+      for (const i of vehicle.plumeProfile.firingIndices(count)) mask[i] = 1
+      return mask
+    })
     // 顶点着色器拉伸几何。用最大真空焰长和半径包住所有挂点的局部尾焰，供视锥裁剪。
     const halfLength = vehicle.plumeProfile.maxLength * LENGTH_VACUUM_BOOST / 2
     this.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, -halfLength, 0), Math.hypot(halfLength, 8 * Math.max(...exitRadii)))
@@ -233,11 +255,28 @@ export class PlumeSystem {
     // 发动机光源常驻（强度为 0 时等于关闭）：灯的数量变化会让所有材质重新编译，
     // 每次点火/关机都会卡一帧
     this.engineLight = new THREE.PointLight(palette === 'BLUE_METHANE' ? 0x7a9fff : 0xffa860, 0, ENGINE_LIGHT_RANGE_M, 2)
+    this.engineLightBaseColor = this.engineLight.color.clone()
     this.engineLight.position.y = -2
     exhaustMounts[0]!.add(this.engineLight)
   }
 
+  reset(): void {
+    this.nozzleActive.fill(0)
+    this.ignitionAge.fill(-1)
+    this.shutdownAge.fill(-1)
+    this.lastThrottle.fill(0)
+    this.lastLightEnvelope.fill(0)
+    for (const mesh of this.plumeMeshes) mesh.visible = false
+    this.engineLight.intensity = 0
+    this.engineLight.color.copy(this.engineLightBaseColor)
+    this.lastSimTimeS = null
+  }
+
   update(derived: DerivedState, actuator: ActuatorState, simTimeS: number): void {
+    const dt = this.lastSimTimeS === null ? null : simTimeS - this.lastSimTimeS
+    const snap = dt === null || !Number.isFinite(dt) || dt < -1e-4 || dt > 1.5
+    const stepS = snap ? 0 : Math.max(0, dt)
+    this.lastSimTimeS = simTimeS
     const densityRatio = Number.isFinite(derived.airDensity) ? clamp(derived.airDensity / ATMOSPHERE.seaLevelDensity, 0, 1) : 0
     // 膨胀程度按密度的平方根插值：真空泡在 30~40 km 以上才真正鼓起来，海平面附近
     // 维持紧凑锥形
@@ -247,34 +286,90 @@ export class PlumeSystem {
     const profile = this.vehicle.plumeProfile
     const colors = PLUME_COLORS[profile.palette ?? profile.propellant]
     const length = lerp(profile.minLength, profile.maxLength, throttle) * lerp(LENGTH_VACUUM_BOOST, 1, densityRatio)
-    if (actuator.enginesFiring !== this.firingCount) {
-      for (const i of this.firingIndices) this.plumeMeshes[i]!.visible = false
-      this.firingCount = actuator.enginesFiring
-      this.firingIndices = profile.firingIndices(actuator.enginesFiring)
-    }
+    const firingMask = this.firingMasks[actuator.enginesFiring]
     const intensity = (0.6 + 0.6 * throttle) * profile.perEngineIntensity(actuator.enginesFiring) * lerp(1, 0.65, expansion)
+    const kerosene = profile.propellant === 'KEROSENE'
+    const spoolS = kerosene ? 0.36 : 0.50
+    const flashS = kerosene ? 0.22 : 0.20
+    const staggerStepS = ((kerosene ? 0.14 : 0.18) - 0.03) / Math.max(1, this.plumeMeshes.length - 2)
+    let lightPower = 0
+    let flashTotal = 0
+    let firingNozzles = 0
 
-    for (const i of this.firingIndices) {
+    for (let i = 0; i < this.plumeMeshes.length; i++) {
       const mesh = this.plumeMeshes[i]!
-      mesh.visible = throttle > 0
-      if (!mesh.visible) continue
+      const lit = throttle > 0 && firingMask?.[i] === 1
+      const wasLit = this.nozzleActive[i] === 1
+      this.nozzleActive[i] = lit ? 1 : 0
       const u = this.plumeMaterials[i]!.uniforms as PlumeUniforms
-      u.uLength.value = length
+      const phase = time + i * 0.37 // 各台相位错开，免得多台同步闪烁
+
+      if (!lit) {
+        this.ignitionAge[i] = -1
+        if (snap || !mesh.visible) {
+          this.shutdownAge[i] = -1
+          mesh.visible = false
+          continue
+        }
+        const previousAge = wasLit ? 0 : this.shutdownAge[i]!
+        this.shutdownAge[i] = previousAge + stepS
+        const age = this.shutdownAge[i]!
+        const previousFade = 1 - previousAge / SHUTDOWN_S
+        const fade = age >= SHUTDOWN_S - 1e-7 ? 0 : 1 - age / SHUTDOWN_S
+        // 从最后可见的一帧继续淡出，保留关机前的排焰长度和亮度。
+        u.uLength.value *= lerp(0.25, 1, fade) / lerp(0.25, 1, previousFade)
+        u.uIntensity.value *= fade / previousFade
+        u.uTime.value = phase
+        u.uCoreColor.value.lerpColors(colors.vacuumCore, colors.seaCore, densityRatio)
+        u.uBodyColor.value.lerpColors(colors.vacuumBody, colors.seaBody, densityRatio)
+        if (fade === 0) {
+          this.shutdownAge[i] = -1
+          mesh.visible = false
+        }
+        const lightThrottle = this.lastThrottle[i]! * this.lastLightEnvelope[i]! * fade
+        lightPower += lightThrottle * lightThrottle
+        continue
+      }
+
+      this.shutdownAge[i] = -1
+      this.ignitionAge[i] = snap ? Infinity : (wasLit ? this.ignitionAge[i]! : 0) + stepS
+      const staggerS = i === 0 ? 0 : Math.fround(0.03 + (i - 1) * staggerStepS)
+      const localT = this.ignitionAge[i]! - staggerS
+      mesh.visible = localT >= 0
+      if (!mesh.visible) continue
+
+      if (localT >= spoolS) this.ignitionAge[i] = Infinity
+      const progress = clamp(localT / spoolS, 0, 1)
+      const ease = 1 - (1 - progress) * (1 - progress)
+      const flash = localT < flashS ? Math.sin(localT / flashS * Math.PI) : 0
+      const intensityScale = lerp(0.28, 1, ease) * (kerosene ? 1 + 0.22 * flash : 1)
+      u.uLength.value = length * lerp(0.16, 1, ease)
       u.uExpansion.value = expansion
       u.uDiamondStrength.value = densityRatio
-      const phase = time + i * 0.37 // 各台相位错开，免得多台同步闪烁
       u.uTime.value = phase
       const x = phase * 0.7 * this.flickerRow.length - 0.5
       const left = Math.floor(x)
       const mask = this.flickerRow.length - 1 // 噪声宽度为 256，按纹理的 RepeatWrapping 取样
       const flicker = lerp(this.flickerRow[left & mask]!, this.flickerRow[(left + 1) & mask]!, x - left)
-      u.uIntensity.value = intensity * (0.85 + 0.3 * flicker)
+      u.uIntensity.value = intensity * (0.85 + 0.3 * flicker) * intensityScale
       u.uCoreColor.value.lerpColors(colors.vacuumCore, colors.seaCore, densityRatio)
       u.uBodyColor.value.lerpColors(colors.vacuumBody, colors.seaBody, densityRatio)
+      if (flash > 0) {
+        u.uCoreColor.value.lerp(kerosene ? TEA_TEB_CORE : METHANE_FLASH_COLOR, flash * (kerosene ? 0.82 : 0.45))
+        u.uBodyColor.value.lerp(kerosene ? TEA_TEB_BODY : METHANE_FLASH_COLOR, flash * (kerosene ? 0.88 : 0.45))
+      }
+      this.lastThrottle[i] = throttle
+      this.lastLightEnvelope[i] = intensityScale
+      const lightThrottle = throttle * intensityScale
+      lightPower += lightThrottle * lightThrottle
+      flashTotal += flash
+      firingNozzles++
     }
 
-    this.engineLight.intensity =
-      ENGINE_LIGHT_INTENSITY * throttle * Math.sqrt(this.firingIndices.length)
+    // 各喷口按实际包络贡献亮度，稳态仍按点火台数的平方根缩放。
+    this.engineLight.intensity = ENGINE_LIGHT_INTENSITY * Math.sqrt(lightPower)
+    this.engineLight.color.copy(this.engineLightBaseColor)
+    if (kerosene && firingNozzles > 0) this.engineLight.color.lerp(TEA_TEB_BODY, flashTotal / firingNozzles)
   }
 
   dispose(): void {

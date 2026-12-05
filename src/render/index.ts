@@ -519,6 +519,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   function resetTrajectory(): void {
     trail.reset()
     rocket.reset()
+    plume.reset()
     world.updateNetCatch(null)
     particles.reset()
     clouds.randomize()
@@ -530,6 +531,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
 
   function rewindTo(timeS: number): void {
     trail.truncateAfter(timeS)
+    plume.reset()
     particles.reset()
     lastT = null
     lastEffectsTimeS = null

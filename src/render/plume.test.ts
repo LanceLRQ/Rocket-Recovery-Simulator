@@ -2,7 +2,9 @@ import { describe, it, expect, vi } from 'vitest'
 import * as THREE from 'three'
 import type { ActuatorState, DerivedState } from '@/types'
 import { ATMOSPHERE } from '@/core/constants'
+import { createActuatorState } from '@/vehicle/actuators'
 import { PlumeSystem, firingEngineIndices, perEngineIntensity } from './plume'
+import type { PlumeProfile } from './vehicleModel'
 
 describe('尾焰点火台数映射', () => {
   it('台数与参与点火的发动机索引一一对应（0 = 中心机）', () => {
@@ -36,6 +38,7 @@ it('多机切换清掉已关喷口，倒计时的负时间仍产生可复现的�
     getEngineExhaustMounts: () => mounts,
     plumeProfile: { propellant: 'KEROSENE', minLength: 4, maxLength: 42, exitRadii: mounts.map(() => 0.4), firingIndices, perEngineIntensity },
   })
+  firingIndices.mockClear()
   const meshes = mounts.map(m => m.getObjectByName('engine-plume') as THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>)
   const derived = { airDensity: ATMOSPHERE.seaLevelDensity } as DerivedState
   const actuator = { enginesFiring: 9, throttleActual: 1 } as ActuatorState
@@ -47,7 +50,6 @@ it('多机切换清掉已关喷口，倒计时的负时间仍产生可复现的�
   expect(new Set(intensities).size).toBeGreaterThan(1)
   plumes.update(derived, actuator, -1)
   expect(meshes.map(m => m.material.uniforms.uIntensity.value)).toEqual(intensities)
-  expect(firingIndices).toHaveBeenCalledTimes(1)
 
   actuator.enginesFiring = 3
   plumes.update(derived, actuator, 3)
@@ -55,5 +57,179 @@ it('多机切换清掉已关喷口，倒计时的负时间仍产生可复现的�
   actuator.throttleActual = 0
   plumes.update(derived, actuator, 4)
   expect(meshes.every(m => !m.visible)).toBe(true)
+  expect(firingIndices).not.toHaveBeenCalled()
+  plumes.dispose()
+})
+
+function createPlumeFixture(propellant: PlumeProfile['propellant'] = 'KEROSENE', airDensity: number = ATMOSPHERE.seaLevelDensity) {
+  const mounts = Array.from({ length: 9 }, () => new THREE.Object3D())
+  const plumes = new PlumeSystem({
+    getEngineExhaustMounts: () => mounts,
+    plumeProfile: { propellant, minLength: 4, maxLength: 42, exitRadii: mounts.map(() => 0.4), firingIndices: firingEngineIndices, perEngineIntensity },
+  })
+  const meshes = mounts.map(m => m.getObjectByName('engine-plume') as THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>)
+  const light = mounts[0]!.children.find(child => child instanceof THREE.PointLight)!
+  const actuator = { ...createActuatorState(), throttleActual: 1 }
+  const derived = { airDensity } as DerivedState
+  return {
+    plumes, meshes, light, uniforms: meshes[0]!.material.uniforms,
+    update(enginesFiring: number, timeS: number) {
+      actuator.enginesFiring = enginesFiring
+      plumes.update(derived, actuator, timeS)
+    },
+  }
+}
+
+it.each([
+  { propellant: 'KEROSENE', allLitS: 0.15, halfSpoolS: 0.18, settledS: 0.51 },
+  { propellant: 'METHANE', allLitS: 0.19, halfSpoolS: 0.25, settledS: 0.69 },
+] as const)('$propellant 喷口错峰点火并逐渐拉长尾焰', ({ propellant, allLitS, halfSpoolS, settledS }) => {
+  const { plumes, meshes, light, uniforms, update } = createPlumeFixture(propellant)
+  update(0, 0)
+  update(9, 0)
+  expect(meshes[0]!.visible).toBe(true)
+  expect(meshes.filter(mesh => mesh.visible)).toHaveLength(1)
+  expect(uniforms.uLength.value).toBeCloseTo(6.72, 5)
+  const initialIntensity = uniforms.uIntensity.value
+  const initialLight = light.intensity
+
+  update(9, 0.02)
+  expect(meshes.filter(mesh => mesh.visible)).toHaveLength(1)
+  update(9, 0.08)
+  expect(meshes[1]!.visible).toBe(true)
+  expect(meshes[8]!.visible).toBe(false)
+  update(9, allLitS)
+  expect(meshes.every(mesh => mesh.visible)).toBe(true)
+  update(9, halfSpoolS)
+  expect(uniforms.uLength.value).toBeCloseTo(33.18, 5)
+
+  update(9, settledS)
+  expect(meshes.map(mesh => mesh.material.uniforms.uLength.value)).toEqual(Array(9).fill(42))
+  expect(uniforms.uIntensity.value).toBeGreaterThan(initialIntensity)
+  expect(light.intensity).toBeGreaterThan(initialLight)
+  expect(light.intensity).toBeCloseTo(4500)
+  plumes.dispose()
+})
+
+it.each([ATMOSPHERE.seaLevelDensity, 0])('煤油在大气密度 %s 时呈现短暂的翡翠绿点火闪光', airDensity => {
+  const { plumes, light, uniforms, update } = createPlumeFixture('KEROSENE', airDensity)
+  update(0, 0)
+  update(1, 0)
+  const core = uniforms.uCoreColor.value as THREE.Color
+  const body = uniforms.uBodyColor.value as THREE.Color
+  const baseCore = core.clone()
+  const baseBody = body.clone()
+  const baseLight = light.color.clone()
+
+  update(1, 0.055)
+  const earlyGreen = body.g
+  update(1, 0.11)
+  expect(core.r).toBeCloseTo(0.5736, 5)
+  expect(body.g).toBeGreaterThan(0.85)
+  expect(body.g).toBeGreaterThan(earlyGreen)
+  expect(light.color.g).toBeGreaterThan(baseLight.g)
+  const peakIntensity = uniforms.uIntensity.value
+  update(1, 0.165)
+  expect(body.g).toBeCloseTo(earlyGreen, 5)
+  update(1, 0.221)
+  expect(core).toEqual(baseCore)
+  expect(body).toEqual(baseBody)
+  expect(light.color).toEqual(baseLight)
+  plumes.reset()
+  update(1, 0.11)
+  expect(peakIntensity / uniforms.uIntensity.value).toBeCloseTo(0.796389, 5)
+  plumes.dispose()
+})
+
+it('甲烷预燃器在前 0.20 秒短暂偏向浅青白', () => {
+  const { plumes, uniforms, update } = createPlumeFixture('METHANE')
+  update(0, 0)
+  update(1, 0)
+  const body = uniforms.uBodyColor.value as THREE.Color
+  const baseBody = body.clone()
+  update(1, 0.10)
+  expect(body.r).toBeCloseTo(0.8875, 5)
+  expect(body.b).toBeCloseTo(0.593, 5)
+  update(1, 0.201)
+  expect(body).toEqual(baseBody)
+  plumes.dispose()
+})
+
+it('重复同一时刻会冻结点火包络和闪光', () => {
+  const { plumes, uniforms, light, update } = createPlumeFixture()
+  update(0, 0)
+  update(1, 0.09)
+  const length = uniforms.uLength.value
+  const green = uniforms.uBodyColor.value.g
+  const intensity = light.intensity
+  update(1, 0.09)
+  expect(uniforms.uLength.value).toBe(length)
+  expect(uniforms.uBodyColor.value.g).toBe(green)
+  expect(light.intensity).toBe(intensity)
+  update(1, 0.11)
+  expect(uniforms.uLength.value).toBeGreaterThan(length)
+  expect(uniforms.uBodyColor.value.g).toBeGreaterThan(green)
+  plumes.dispose()
+})
+
+it('回拨立即恢复稳态，快进清除未结束的关机尾焰', () => {
+  const { plumes, meshes, uniforms, update } = createPlumeFixture()
+  update(0, 0)
+  update(9, 0.11)
+  expect(meshes[8]!.visible).toBe(false)
+  expect(uniforms.uBodyColor.value.g).toBeGreaterThan(0.85)
+
+  update(9, 0.10)
+  expect(meshes.every(mesh => mesh.visible)).toBe(true)
+  expect(uniforms.uLength.value).toBe(42)
+  expect(uniforms.uBodyColor.value.g).toBeCloseTo(0.42)
+
+  update(0, 0.12)
+  expect(meshes.every(mesh => mesh.visible)).toBe(true)
+  update(0, 2)
+  expect(meshes.every(mesh => !mesh.visible)).toBe(true)
+  update(9, 4)
+  expect(meshes.every(mesh => mesh.visible)).toBe(true)
+  expect(uniforms.uLength.value).toBe(42)
+  plumes.dispose()
+})
+
+it('关机尾焰随仿真时间缩短、淡出，0.18 秒后隐藏', () => {
+  const { plumes, meshes, uniforms, light, update } = createPlumeFixture()
+  update(9, 0)
+  const intensity = uniforms.uIntensity.value
+  update(0, 0.016)
+  expect(meshes.every(mesh => mesh.visible)).toBe(true)
+  expect(uniforms.uLength.value).toBeCloseTo(39.2, 5)
+  expect(uniforms.uIntensity.value).toBeCloseTo(intensity * (0.164 / 0.18), 5)
+  const tailLight = light.intensity
+  expect(tailLight).toBeLessThan(4500)
+  update(0, 0.016)
+  expect(light.intensity).toBe(tailLight)
+
+  update(0, 0.09)
+  expect(uniforms.uLength.value).toBeCloseTo(26.25, 5)
+  expect(uniforms.uIntensity.value).toBeCloseTo(intensity * 0.5, 5)
+  expect(light.intensity).toBeGreaterThan(0)
+  expect(light.intensity).toBeLessThan(tailLight)
+  update(0, 0.18)
+  expect(meshes.every(mesh => !mesh.visible)).toBe(true)
+  expect(uniforms.uLength.value).toBeCloseTo(10.5, 5)
+  expect(uniforms.uIntensity.value).toBe(0)
+  expect(light.intensity).toBe(0)
+  plumes.dispose()
+})
+
+it('重置立即清除尾焰和发动机光，下一次更新直接显示稳态', () => {
+  const { plumes, meshes, uniforms, light, update } = createPlumeFixture()
+  expect(typeof plumes.reset).toBe('function')
+  update(9, 0)
+  update(0, 0.016)
+  plumes.reset()
+  expect(meshes.every(mesh => !mesh.visible)).toBe(true)
+  expect(light.intensity).toBe(0)
+  update(9, 0.016)
+  expect(meshes.every(mesh => mesh.visible)).toBe(true)
+  expect(uniforms.uLength.value).toBe(42)
   plumes.dispose()
 })

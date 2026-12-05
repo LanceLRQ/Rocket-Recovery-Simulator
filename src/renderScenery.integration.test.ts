@@ -242,6 +242,7 @@ describe('朱雀三号渲染模型', () => {
     const plume = new PlumeSystem(rocket)
     const meshes = rocket.getEngineExhaustMounts().map(mount => mount.getObjectByName('engine-plume') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>)
     for (const [count, expected] of [[9, [0, 1, 2, 3, 4, 5, 6, 7, 8]], [3, [0, 1, 5]], [1, [0]], [0, []]] as const) {
+      plume.reset()
       plume.update(sim.derived, { ...sim.actuator, throttleActual: 1, enginesFiring: count }, 0)
       expect(meshes.flatMap((mesh, i) => mesh.visible ? [i] : [])).toEqual(expected)
     }
@@ -270,6 +271,7 @@ it('长征十号乙按箭底机盘的方位点亮尾焰，只有 N 型喷管可�
   for (const [enginesFiring, expected] of [[7, [0, 1, 2, 3, 4, 5, 6]], [2, [1, 4]], [3, [0, 2, 5]], [1, [0]]] as const) {
     const actuator = { ...sim.actuator, enginesFiring, throttleActual: 0.5, gimbalPitch: 0.05, gimbalYaw: 0.02 }
     rocket.update(sim.state, sim.derived, actuator, 0)
+    plume.reset()
     plume.update(sim.derived, actuator, sim.state.t)
     expect(nozzles.flatMap((nozzle, index) => nozzle.getObjectByName('engine-plume')?.visible ? [index] : []))
       .toEqual(expected)
