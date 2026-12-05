@@ -372,6 +372,15 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     popup.hidden = true
   }
 
+  function dismissOverlay(): boolean {
+    if (helpTrigger) closeHelp(true)
+    else if (masthead.dataset.menuOpen === 'true') {
+      setMenuOpen(false)
+      more.focus({ preventScroll: true })
+    } else return false
+    return true
+  }
+
   function positionHelp(): void {
     if (!helpTrigger) return
     const anchor = helpTrigger.getBoundingClientRect()
@@ -434,11 +443,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     const menuOpen = masthead.dataset.menuOpen === 'true'
     if (event.key === 'Escape' && (helpTrigger || stage === 'prepare' || menuOpen)) {
       event.preventDefault()
-      if (helpTrigger) closeHelp(true)
-      else if (menuOpen) {
-        setMenuOpen(false)
-        more.focus({ preventScroll: true })
-      } else setStage('select')
+      if (!dismissOverlay()) setStage('select')
       return
     }
     if (stage !== 'select' || helpTrigger || menuOpen || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
@@ -752,6 +757,12 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
 
   return {
     element,
+    get stage() { return stage },
+    get overlayOpen() { return !!helpTrigger || masthead.dataset.menuOpen === 'true' },
+    dismissOverlay,
+    cycle,
+    confirm() { (stage === 'select' ? select : launch).click() },
+    backToSelection() { back.click() },
     update,
     refreshLocale() {
       notice.textContent = loadError ? bi(...loadError) : ''

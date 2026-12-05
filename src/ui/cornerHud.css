@@ -29,20 +29,23 @@
 .ui-corner-hud__clock {
   display: block;
   font: 700 clamp(15px, 2.3vw, 22px)/1.1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+  white-space: nowrap;
 }
 
 .ui-corner-hud__phase { font: 600 11px/1.2 var(--font-display); }
 
 .ui-corner-hud .ui-telemetry-readouts {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 10px;
+  grid-template-columns: repeat(2, max-content);
+  gap: 4px 12px;
 }
 
 .ui-corner-hud .ui-telemetry-reading {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: max-content max-content;
   align-items: baseline;
-  gap: 0 3px;
+  gap: 0 4px;
 }
 
 .ui-corner-hud .ui-telemetry-reading__label {
@@ -54,14 +57,21 @@
 
 .ui-corner-hud .ui-telemetry-reading__value {
   color: #ffffff;
+  font-family: var(--font-mono);
   font-size: clamp(14px, 2.3vw, 22px);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+  min-width: 6.8ch;
   text-align: left;
+  white-space: nowrap;
 }
 
 .ui-corner-hud .ui-telemetry-reading__unit {
   color: #ffffff;
   font-size: 9px;
+  min-width: 2.8ch;
   text-transform: none;
+  white-space: nowrap;
 }
 
 .ui-corner-hud .ui-corner-hud__instruments {
@@ -100,7 +110,12 @@
 .ui-corner-hud__instruments :is(.ui-broadcast-engine__readout, .ui-broadcast-attitude__readout) {
   color: #ffffff;
   font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
   letter-spacing: 0.02em;
+  min-width: 8ch;
+  text-align: center;
+  white-space: nowrap;
 }
 
 .ui-corner-hud__instruments .ui-broadcast-engine__readout > :not(.ui-broadcast-engine__count) { display: none; }

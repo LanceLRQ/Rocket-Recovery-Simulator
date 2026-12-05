@@ -11,13 +11,13 @@ The source code of this project is released under the [GNU General Public Licens
 
 ### 中文
 
-- **AI 辅助与生成**：本模拟项目全程由 AI 辅助与生成（参与制作的模型包括：Claude Opus 5.0、Claude Opus 5.5、GPT 6.2 Astra、GPT 6.2 Sol、Gemini 4 Neon）。全部动力学方程、推力与比冲曲线、气动升阻表、制导控制律、大气与重力模型及地理高程，均基于公开文献与公开报道进行了工程简化与数值近似。
+- **AI 辅助与生成**：本模拟项目全程由 AI 辅助与生成（参与制作的模型包括：Gemini 4 Neon、GPT 6.2 Astra、GPT 6.2 Sol、Claude Fable、Claude Opus；特别感谢 [@cycsics](https://github.com/cycsics/) 提供 AI 订阅支持）。全部动力学方程、推力与比冲曲线、气动升阻表、制导控制律、大气与重力模型及地理高程，均基于公开文献与公开报道进行了工程简化与数值近似。
 - **工程安全免责声明**：**模拟数据绝不代表真实航天飞行环境、实际发射场测控遥测、真实火箭内部设计参数或任何商业或涉密数据。本项目不保证仿真精度与工程适用性，不适用于任何真实航天工程设计、安全评估或决策，任何因使用本项目算法、参数或输出所产生的风险与后果均由使用者自行承担。**
 - **开源协议与无担保条款**：本项目源代码依据 GNU GPL-3.0 开源（要求衍生作品同样以 GPL-3.0 开源），项目定位为航天科普、制导与控制（GNC）算法演示与技术交流。软件按“现状（AS IS）”提供，不附带任何明示或默示担保；详见 [LICENSE](./LICENSE) 第 15–17 条。
 
 ### English
 
-- **AI-Assisted Generation**: This simulator was built with AI assistance and generation throughout (models used include Claude Opus 5.0, Claude Opus 5.5, GPT 6.2 Astra, GPT 6.2 Sol, and Gemini 4 Neon). All equations of motion, thrust and specific impulse curves, aerodynamic lift and drag tables, guidance and control laws, atmosphere and gravity models, and terrain elevations use engineering simplifications and numerical approximations based on public literature and reporting.
+- **AI-Assisted Generation**: This simulator was built with AI assistance and generation throughout (models used include Gemini 4 Neon, GPT 6.2 Astra, GPT 6.2 Sol, Claude Fable, and Claude Opus; special thanks to [@cycsics](https://github.com/cycsics/) for AI subscription support). All equations of motion, thrust and specific impulse curves, aerodynamic lift and drag tables, guidance and control laws, atmosphere and gravity models, and terrain elevations use engineering simplifications and numerical approximations based on public literature and reporting.
 - **Engineering Safety Disclaimer**: **Simulation data do not represent real spaceflight environments, actual launch-site tracking and telemetry, internal rocket design parameters, or any commercial or classified data. This project makes no guarantee of accuracy or engineering suitability and is not suitable for real aerospace engineering design, safety assessment, or operational decisions. Any risk or consequence arising from using the algorithms, parameters, or outputs of this project rests solely with the user.**
 - **Open-Source License & No Warranty**: The source code is licensed under GNU GPL-3.0 (requiring derivative works to remain open source under GPL-3.0). The project is intended for spaceflight education, guidance, navigation & control (GNC) algorithm demonstrations, and technical discussion. The software is provided "AS IS", without warranty of any kind; see Sections 15–17 of [LICENSE](./LICENSE).
 

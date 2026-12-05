@@ -52,6 +52,8 @@ export interface Renderer {
   /** 兼容既有演示页。 */
   update: Renderer['render']
   setCameraMode(mode: CameraMode): void
+  applyViewInput(yawDeltaRad: number, pitchDeltaRad: number, zoomDelta: number): void
+  resetView(): void
   setShowcaseStage(stage: ShowcaseStage): void
   setShowcaseParallax(nx: number, ny: number): void
   setReducedMotion(reduced: boolean): void
@@ -709,6 +711,8 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     update: render,
     getAudioListenerPose: () => lastListenerCamera ? audioListener : null,
     setCameraMode,
+    applyViewInput(yawDeltaRad, pitchDeltaRad, zoomDelta) { cameraRig.applyViewInput(yawDeltaRad, pitchDeltaRad, zoomDelta) },
+    resetView() { cameraRig.resetView() },
     transitionFromShowcaseTo,
     setShowcaseStage(stage) { cameraRig.setShowcaseStage(stage) },
     setShowcaseParallax(nx, ny) { cameraRig.setShowcaseParallax(nx, ny) },

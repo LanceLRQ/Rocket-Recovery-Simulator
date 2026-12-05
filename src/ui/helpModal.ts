@@ -1,6 +1,6 @@
 import { bi, SELECT_ROCKET_LABEL, type BilingualText } from '@/i18n'
 import { CAMERA_BUTTONS } from './cameraBar'
-import { TIME_SCALES } from './controlBar'
+import { STEP_SECONDS, TIME_SCALES } from './controlBar'
 import { REWIND_PRESETS } from './controlHud'
 import { createHudOverviewDiagram } from './docDiagrams'
 import { Activity, CircleHelp, createIcon, Crosshair, Play, Rocket, RotateCcw, SlidersHorizontal } from './icons'
@@ -59,13 +59,17 @@ export function createHelpModal() {
         <h4>${bi('飞行控制', 'Flight Controls')}</h4>
         <dl class="ui-help-modal__keys">
           <dt><kbd>Space</kbd></dt><dd>${bi('启动模拟，或暂停与继续倒计时、飞行。', 'Start the simulation, or pause and resume the countdown or flight.')}</dd>
-          <dt><kbd>→</kbd></dt><dd>${bi('待机或飞行暂停时单步推进', 'Step forward before launch or while the flight is paused')}</dd>
+          <dt><kbd>.</kbd></dt><dd>${bi(`待机或飞行暂停时推进 ${STEP_SECONDS} 秒`, `Step forward ${STEP_SECONDS} s before launch or while the flight is paused`)}</dd>
           <dt><kbd>R</kbd></dt><dd>${bi('重置本次飞行', 'Reset the current flight')}</dd>
         </dl>
         <h4>${bi('机位切换', 'Cameras')}</h4>
         <dl class="ui-help-modal__keys">
           <dt><kbd>C</kbd></dt><dd>${bi('循环切到下一个机位，倒计时和纯净画面中可用', 'Cycle to the next camera, including during the countdown and in Clean View')}</dd>
           <dt><kbd>Shift+C</kbd></dt><dd>${bi('循环切到上一个机位', 'Cycle to the previous camera')}</dd>
+          <dt><kbd>↑ ↓ ← →</kbd></dt><dd>${bi('按住旋转或俯仰。在大厅选箭时，左右键切换火箭，上下键调整预览。', 'Hold to rotate or tilt the view. In the lobby carousel, Left and Right select a rocket and Up and Down tilt the preview.')}</dd>
+          <dt><kbd>+</kbd> / <kbd>-</kbd></dt><dd>${bi('按住拉近或拉远，也可用数字小键盘。', 'Hold to zoom in or out. The numeric keypad also works.')}</dd>
+          <dt><kbd>0</kbd> / <kbd>Home</kbd></dt><dd>${bi('复位当前视角', 'Reset the current view')}</dd>
+          <dt><kbd>Shift</kbd></dt><dd>${bi('按住使视角旋转与缩放速度翻倍', 'Hold to double the rotation and zoom speed')}</dd>
         </dl>
         <p class="ui-help-modal__camera-keys">
           ${CAMERA_BUTTONS.map(({ label, hint }) => `<span><kbd>${bi(...label)}(${hint})</kbd></span>`).join('')}
@@ -94,6 +98,19 @@ export function createHelpModal() {
           <dt>${bi('分屏', 'Split')} <code>SPLIT</code></dt><dd>${bi('左侧跟随，右侧地面。拖拽、滚轮和双击作用于跟随镜头。', 'Chase on the left and Pad on the right. Dragging, scrolling, and double-clicking control the Chase camera.')}</dd>
           <dt>${bi('塔顶 / 回收平台', 'Tower / Recovery Platform')} <code>TOWER</code></dt><dd>${bi('6 号固定机位，滚轮调整视野，双击复位。长征十号乙任务从“领航者”号船桥上方看龙门架与钢索。无塔场景使用地面机位。', 'Fixed camera 6. Scroll to adjust the field of view and double-click to reset it. On Long March 10B, it shows the gantry and cables from above the Linghangzhe bridge. Sites without a tower use the Pad camera.')}</dd>
           <dt>${bi('再入', 'Entry')} <code>ENTRY</code></dt><dd>${bi('左键或右键拖拽围绕飞船，滚轮调整跟随距离，双击复位再入取景。', 'Drag with either mouse button to orbit Starship. Scroll to adjust the follow distance. Double-click to reset the entry view.')}</dd>
+        </dl>
+      </section>
+      <section class="ui-doc-card">
+        <h3>${bi('Xbox 手柄操控', 'Xbox Controller')}</h3>
+        <dl class="ui-help-modal__keys">
+          <dt>${bi('摇杆', 'Sticks')}</dt><dd>${bi('右摇杆旋转和俯仰，右摇杆静止时可用左摇杆。', 'Use the right stick to rotate and tilt the view. The left stick also works when the right stick is idle.')}</dd>
+          <dt><kbd>RT</kbd> / <kbd>LT</kbd></dt><dd>${bi('拉近 / 拉远', 'Zoom in / out')}</dd>
+          <dt><kbd>R3</kbd></dt><dd>${bi('按下右摇杆复位视角', 'Press the right stick to reset the view')}</dd>
+          <dt><kbd>LB</kbd> / <kbd>RB</kbd></dt><dd>${bi('仿真中切到上一个 / 下一个机位', 'Switch to the previous / next camera in the simulation')}</dd>
+          <dt><kbd>A</kbd> / <kbd>Menu/Start</kbd></dt><dd>${bi('仿真中开始或暂停。在大厅按 A 确认火箭或启动模拟。', 'Start or pause the simulation. In the lobby, press A to confirm the rocket or launch the simulation.')}</dd>
+          <dt><kbd>X</kbd></dt><dd>${bi('仿真中切换纯净画面', 'Toggle Clean View in the simulation')}</dd>
+          <dt><kbd>B</kbd></dt><dd>${bi('关闭弹层，或在整备时返回选箭', 'Close the open overlay or return from setup to the rocket carousel')}</dd>
+          <dt>${bi('十字键', 'D-Pad')} <kbd>←</kbd> / <kbd>→</kbd></dt><dd>${bi('仿真中降低 / 提高倍速，在大厅切换上一款 / 下一款火箭。', 'Decrease / increase playback speed in the simulation or select the previous / next rocket in the lobby.')}</dd>
         </dl>
       </section>
       <section class="ui-doc-card">

@@ -28,7 +28,8 @@ export interface EventArcPanel {
   update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number): void
   /** 折叠态下弧要停止自适应缩放（省算力），由外壳调用 */
   setCollapsed(collapsed: boolean): void
-  closePopover(): void
+  readonly popoverOpen: boolean
+  closePopover(restoreFocus?: boolean): void
   dispose(): void
 }
 
@@ -626,5 +627,5 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
     element.remove()
   }
 
-  return { element, update, setCollapsed, closePopover, dispose }
+  return { element, update, setCollapsed, get popoverOpen() { return !popover.hidden }, closePopover, dispose }
 }

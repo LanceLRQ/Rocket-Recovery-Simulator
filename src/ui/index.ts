@@ -8,6 +8,7 @@
  */
 
 import { MISSION_PHASES } from '@/app/missionModules'
+import type { CameraInputUi } from '@/app/cameraInput'
 import type {
   ActuatorState,
   DerivedState,
@@ -139,6 +140,7 @@ export interface UiRoot {
    * createRenderer 挂载 canvas。这样布局只有一处实现，不会 UI 与渲染各画一半。
    */
   readonly viewportElement: HTMLElement
+  readonly cameraInput: CameraInputUi
   /** 每个渲染帧调用一次。必须是幂等的纯展示更新，不得有副作用。 */
   update(snapshot: UiSnapshot): void
   applyConfig(config: SimConfig, model?: HomeLobbyModel): void
@@ -338,15 +340,6 @@ export function createUi(
     else { summaryDialog.setAttribute('open', ''); closeSummary.focus() }
   })
 
-  const arcButton = el('button', 'ui-button ui-button--with-icon')
-  arcButton.type = 'button'
-  arcButton.append(createIcon(Activity, { size: 14 }), el('span', undefined, ['事件轴(S)', 'Timeline(S)']))
-  arcButton.setAttribute('aria-keyshortcuts', 'S')
-  arcButton.addEventListener('click', () => {
-    dismissTools()
-    hud.setVisible('eventArc', !hud.isVisible('eventArc'))
-  })
-
   const drawerButton = el('button', 'ui-button ui-button--icon-only ui-top__drawer')
   drawerButton.type = 'button'
   drawerButton.append(createIcon(PanelRight, { size: 16 }))
@@ -366,8 +359,6 @@ export function createUi(
   const soundIcon = createIcon(Volume2, { size: 16 })
   const mutedIcon = createIcon(VolumeX, { size: 16 })
   audioButton.addEventListener('click', () => onAudioMutedChange(!preferences.muted))
-
-  toolsOptions.appendChild(arcButton)
 
   const monteCarloButton = el('button', 'ui-button ui-button--with-icon')
   monteCarloButton.type = 'button'
@@ -591,7 +582,7 @@ export function createUi(
   mobileGuidance.type = 'button'
   mobileGuidance.append(createIcon(Activity, { size: 14 }), el('span', undefined, ['制导遥测', 'Guidance Telemetry']))
   mobileGuidance.setAttribute('aria-controls', readouts.leftElement.id)
-  toolsOptions.insertBefore(mobileGuidance, arcButton)
+  toolsOptions.insertBefore(mobileGuidance, monteCarloButton)
   mobileGuidance.addEventListener('click', () => {
     const show = !hud.isVisible('leftTelemetry') || readouts.leftElement.hidden
     setLeftCollapsed(!show)
@@ -641,6 +632,11 @@ export function createUi(
   overlayBottom.append(controlBar.element, cameraBar.element)
 
   const menus = [hud.menu, toolsMenu]
+  function dismissMenu(menu: HTMLDetailsElement): void {
+    menu.open = false
+    menu.querySelector('summary')?.focus({ preventScroll: true })
+  }
+
   function closeOutsideMenus(event: MouseEvent): void {
     const target = event.target
     if (!(target instanceof Node)) return
@@ -672,6 +668,12 @@ export function createUi(
   function selectCameraMode(mode: CameraMode): void {
     setCameraMode(mode)
     callbacks.onCameraChange(mode)
+  }
+
+  function cycleCamera(direction: -1 | 1): void {
+    const current = Math.max(0, CAMERA_BUTTONS.findIndex(({ mode }) => mode === cameraMode))
+    const count = CAMERA_BUTTONS.length
+    selectCameraMode(CAMERA_BUTTONS[(current + direction + count) % count]!.mode)
   }
 
   // ---- 转播带：飞行仪表、事件轴、遥测表 ----
@@ -854,7 +856,6 @@ export function createUi(
     root.dataset.drawer = drawerOpen ? 'open' : 'closed'
     root.dataset.arc = arcOpen ? 'open' : 'closed'
     drawerButton.setAttribute('aria-pressed', String(drawerOpen))
-    arcButton.setAttribute('aria-pressed', String(arcOpen))
     instrumentsToggle.disabled = !arcOpen
     mobileGuidance.setAttribute('aria-expanded', String(hud.isVisible('leftTelemetry') && !readouts.leftElement.hidden))
     drawerPanel.setOpen(drawerOpen && !atHome)
@@ -908,6 +909,18 @@ export function createUi(
     return target instanceof HTMLElement && (target.matches('input, select, textarea') || target.isContentEditable)
   }
 
+  function inputOverlayDismissal(): (() => void) | undefined {
+    const info = infoDialogs.find(modal => modal.element.open)
+    if (info) return info.dismiss
+    if (summaryDialog.open) return dismissSummary
+    if (decisionLogModal.isOpen()) return decisionLogModal.close
+    if (eventArc.popoverOpen) return () => eventArc.closePopover(true)
+    if (view === 'HOME') return home?.overlayOpen ? home.dismissOverlay : undefined
+    const menu = menus.find(item => item.open)
+    if (menu) return () => dismissMenu(menu)
+    if (controlHud.open) return () => controlHud.setOpen(false)
+  }
+
   function onInfoDialogKeyDown(event: KeyboardEvent): void {
     if (root.closest('[inert]') || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
     const openModal = infoDialogs.find(modal => modal.element.open)
@@ -949,7 +962,7 @@ export function createUi(
         event.preventDefault()
         callbacks.onTogglePause()
         break
-      case 'ArrowRight':
+      case '.':
         callbacks.onStep()
         break
       case 'r':
@@ -960,8 +973,7 @@ export function createUi(
         const menu = menus.find(item => item.open)
         if (menu) {
           event.preventDefault()
-          menu.open = false
-          menu.querySelector('summary')?.focus({ preventScroll: true })
+          dismissMenu(menu)
         } else if (controlHud.open) {
           event.preventDefault()
           controlHud.setOpen(false)
@@ -982,14 +994,8 @@ export function createUi(
         const cycle = (event.key === 'c' || event.key === 'C') && !event.repeat
         if ((!directMode && !cycle) || menus.some(menu => menu.open)) break
         event.preventDefault()
-        if (directMode) {
-          selectCameraMode(directMode)
-        } else {
-          const current = Math.max(0, CAMERA_BUTTONS.findIndex(({ mode }) => mode === cameraMode))
-          const count = CAMERA_BUTTONS.length
-          const next = (current + (event.shiftKey ? -1 : 1) + count) % count
-          selectCameraMode(CAMERA_BUTTONS[next]!.mode)
-        }
+        if (directMode) selectCameraMode(directMode)
+        else cycleCamera(event.shiftKey ? -1 : 1)
         break
       }
     }
@@ -1130,6 +1136,20 @@ export function createUi(
 
   return {
     viewportElement,
+    cameraInput: {
+      getContext(target) {
+        if (root.closest('[inert]')) return 'blocked'
+        if (inputOverlayDismissal()) return 'overlay'
+        if (isTypingTarget(target instanceof HTMLElement ? target : document.activeElement)) return 'blocked'
+        return view === 'SIMULATION' ? view : home?.stage ?? 'blocked'
+      },
+      dismissOverlay() { inputOverlayDismissal()?.() },
+      cycleCamera,
+      toggleCleanView() { hud.handleShortcut('H', false) },
+      cycleVehicle(direction) { home?.cycle(direction) },
+      confirmLobby() { home?.confirm() },
+      backToSelection() { home?.backToSelection() },
+    },
     update,
     applyConfig,
     setView,

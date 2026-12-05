@@ -271,6 +271,8 @@ export function clampWheelStepPixels(pixelDelta: number): number {
 const ORBIT_MIN_DISTANCE = CHASE_MIN_DISTANCE
 /** 与 controls.maxDistance 对齐。 */
 const ORBIT_MAX_DISTANCE = 4_000_000
+const ORBIT_MIN_POLAR_ANGLE = 0.05
+const ORBIT_MAX_POLAR_ANGLE = Math.PI - ORBIT_MIN_POLAR_ANGLE
 
 export function clampOrbitDistance(distance: number): number {
   return Math.max(ORBIT_MIN_DISTANCE, Math.min(ORBIT_MAX_DISTANCE, distance))
@@ -468,11 +470,16 @@ const DEFAULT_ORBIT_LOG_DISTANCE = Math.log(DEFAULT_ORBIT_OFFSET.length())
 const ORBIT_ZOOM_TAU = 0.14
 const CHASE_LOOK_AHEAD_TAU = 0.28
 const SHOWCASE_FOV = 42
-const SHOWCASE_YAW_RATE = 0.08
+const SHOWCASE_YAW_RATE = 0.04
+const SHOWCASE_AUTO_SWEEP_MAX_RAD = (42 * Math.PI) / 180
 const SHOWCASE_ELEVATION = -0.22
 const SHOWCASE_DAMPING_TAU = 0.18
+const SHOWCASE_MIN_ELEVATION = -0.6
+const SHOWCASE_MAX_ELEVATION = 0.78
 const SHOWCASE_NARROW_MIN_ELEVATION = -0.22
 const SHOWCASE_NARROW_MAX_ELEVATION = 0.34
+const SHOWCASE_MIN_MANUAL_ZOOM = 0.65
+const SHOWCASE_MAX_MANUAL_ZOOM = 1.55
 const SHOWCASE_BANDS = {
   high: [0.46, 0.76],
   mid: [0.04, 0.26],
@@ -621,6 +628,7 @@ export class CameraRig {
   // ORBIT 的 target 需要阻尼跟随箭体，否则火箭高速飞行时画面会抖；
   // 首帧直接对齐，避免从场景原点向箭体位置猛跳一次。
   private readonly orbitTarget = new THREE.Vector3()
+  private readonly orbitSpherical = new THREE.Spherical()
   private orbitTargetInitialized = false
   private orbitLogDistance = DEFAULT_ORBIT_LOG_DISTANCE
   private orbitLogDistanceTarget = DEFAULT_ORBIT_LOG_DISTANCE
@@ -634,6 +642,7 @@ export class CameraRig {
   private showcaseAzimuthTarget = 0
   private showcaseElevation = SHOWCASE_ELEVATION
   private showcaseElevationTarget = SHOWCASE_ELEVATION
+  private showcaseElevationOffset = 0
   private showcaseZoom = 1
   private showcaseManualZoom = 1
   private showcaseBand: ShowcaseBand = 'high'
@@ -644,6 +653,7 @@ export class CameraRig {
   private showcaseLegDurationS = 9
   private showcaseLegElapsedS = 0
   private showcaseYawRate = SHOWCASE_YAW_RATE
+  private showcaseAutoPhase = 0
   private showcaseChoreographyInitialized = false
   private reducedMotion = false
 
@@ -706,6 +716,8 @@ export class CameraRig {
     this.controls.dampingFactor = 0.08
     this.controls.minDistance = ORBIT_MIN_DISTANCE
     this.controls.maxDistance = ORBIT_MAX_DISTANCE
+    this.controls.minPolarAngle = ORBIT_MIN_POLAR_ANGLE
+    this.controls.maxPolarAngle = ORBIT_MAX_POLAR_ANGLE
     // OrbitControls 常驻监听同一个 domElement，但只在 ORBIT 模式下才应该响应拖拽——
     // 否则和下面 CHASE/ONBOARD 自己的拖拽逻辑会同时收到同一批指针事件，互相打架。
     // 缩放改由我们自己的 onWheel 接管（见下），与 CHASE/ONBOARD/PAD 走同一套
@@ -789,7 +801,13 @@ export class CameraRig {
       this.onboardPitch = clampOnboardPitch(this.onboardPitch + dy * DRAG_ELEVATION_SENSITIVITY)
     } else if (this.mode === 'SHOWCASE') {
       this.showcaseAzimuthTarget -= dx * DRAG_AZIMUTH_SENSITIVITY
-      this.showcaseElevationTarget = THREE.MathUtils.clamp(this.showcaseElevationTarget + dy * DRAG_ELEVATION_SENSITIVITY, -0.6, 0.78)
+      if (dy !== 0 && this.showcaseElevationOffset !== 0) {
+        const elevation = this.clampShowcaseElevation(this.showcaseElevation + this.showcaseElevationOffset)
+        this.showcaseElevation = this.showcaseElevationTarget = elevation
+        this.showcaseElevationOffset = 0
+      }
+      this.showcaseElevationTarget = THREE.MathUtils.clamp(this.showcaseElevationTarget + dy * DRAG_ELEVATION_SENSITIVITY,
+        SHOWCASE_MIN_ELEVATION, SHOWCASE_MAX_ELEVATION)
     } else {
       const orbit = this.mode === 'ENTRY' ? this.entryOrbit : this.chaseOrbit
       orbit.azimuth -= dx * DRAG_AZIMUTH_SENSITIVITY
@@ -886,16 +904,51 @@ export class CameraRig {
       case 'SHOWCASE':
         this.showcaseManualZoom = THREE.MathUtils.clamp(
           applyExponentialZoom(this.showcaseManualZoom, pixelDelta, WHEEL_DISTANCE_SENSITIVITY_PER_PIXEL),
-          0.65, 1.55,
+          SHOWCASE_MIN_MANUAL_ZOOM, SHOWCASE_MAX_MANUAL_ZOOM,
         )
         break
     }
   }
 
-  /** 复位方式：双击画面。选双击而非按键，是因为按键复位要和输入框聚焦判断打通，
-   *  而那套判断在 ui/paramEditor.ts（另一位 Agent 负责），双击直接绑在 canvas 上
-   *  不会和其它交互抢事件。每个模式各自复位。 */
-  private readonly onDoubleClick = (): void => {
+  /** 应用方位角、俯仰角和对数距离增量。 */
+  applyViewInput(yawDeltaRad: number, pitchDeltaRad: number, zoomDelta: number): void {
+    if (Math.abs(yawDeltaRad) < 1e-6 && Math.abs(pitchDeltaRad) < 1e-6 && Math.abs(zoomDelta) < 1e-6) return
+    switch (this.mode) {
+      case 'CHASE':
+      case 'ENTRY': {
+        const orbit = this.mode === 'ENTRY' ? this.entryOrbit : this.chaseOrbit
+        orbit.azimuth -= yawDeltaRad
+        orbit.elevation = clampChaseElevation(orbit.elevation + pitchDeltaRad)
+        orbit.distance = clampChaseDistance(orbit.distance * Math.exp(zoomDelta))
+        break
+      }
+      case 'ORBIT': {
+        const offset = this.scratchOffset.subVectors(this.orbitCamera.position, this.controls.target)
+        const spherical = this.orbitSpherical.setFromVector3(offset)
+        spherical.theta -= yawDeltaRad
+        spherical.phi = THREE.MathUtils.clamp(spherical.phi - pitchDeltaRad, ORBIT_MIN_POLAR_ANGLE, ORBIT_MAX_POLAR_ANGLE)
+        this.orbitCamera.position.copy(this.controls.target).add(offset.setFromSpherical(spherical))
+        this.orbitLogDistanceTarget = Math.log(clampOrbitDistance(Math.exp(this.orbitLogDistanceTarget) * Math.exp(zoomDelta)))
+        this.controls.update()
+        break
+      }
+      case 'SHOWCASE': {
+        this.showcaseAzimuthTarget -= yawDeltaRad
+        if (pitchDeltaRad !== 0) {
+          // 手动偏移叠加在当前运镜上，避免下一帧自动俯仰覆盖输入。
+          const elevation = this.clampShowcaseElevation(this.showcaseElevation + this.showcaseElevationOffset)
+          this.showcaseElevationOffset = this.clampShowcaseElevation(elevation + pitchDeltaRad) - this.showcaseElevation
+        }
+        this.showcaseManualZoom = THREE.MathUtils.clamp(this.showcaseManualZoom * Math.exp(zoomDelta),
+          SHOWCASE_MIN_MANUAL_ZOOM, SHOWCASE_MAX_MANUAL_ZOOM)
+        break
+      }
+    }
+  }
+
+  private readonly onDoubleClick = (): void => this.resetView()
+
+  resetView(): void {
     switch (this.mode) {
       case 'CHASE':
       case 'SPLIT':
@@ -919,10 +972,17 @@ export class CameraRig {
       case 'ORBIT':
         this.orbitTargetInitialized = false
         this.orbitLogDistance = this.orbitLogDistanceTarget = DEFAULT_ORBIT_LOG_DISTANCE
+        // 清掉鼠标拖拽的阻尼余量，防止复位后继续旋转。
+        this.controls.enableDamping = false
+        this.controls.update()
+        this.controls.enableDamping = true
+        this.controls.target.copy(this.orbitTarget)
         this.orbitCamera.position.copy(this.orbitTarget).add(DEFAULT_ORBIT_OFFSET)
+        this.controls.update()
         break
       case 'SHOWCASE':
         this.showcaseManualZoom = 1
+        this.showcaseElevationOffset = 0
         this.showcaseElevationTarget = SHOWCASE_ELEVATION
         this.showcaseAzimuthTarget = this.showcaseDefaultAzimuth
         if (!this.reducedMotion) {
@@ -981,6 +1041,13 @@ export class CameraRig {
   /** 先保存当前展示镜头，再用 setMode 选择过渡目标。 */
   startLaunchTransition(durationS = 0.9, globeCenterY?: number): void {
     if (this.reducedMotion || this.mode !== 'SHOWCASE' || !this.showcaseReady || !(durationS > 0)) return
+    if (globeCenterY === undefined) {
+      // 从发射台大厅进入仿真时，将 CHASE 初始方位对齐到发射场正面无遮挡安全方位，避免转到塔架背后。
+      this.chaseOrbit.azimuth = this.showcaseDefaultAzimuth
+      this.chaseOrbit.elevation = DEFAULT_CHASE_ORBIT.elevation
+      this.chaseOrbit.distance = DEFAULT_CHASE_ORBIT.distance
+      this.chaseOffsetInitialized = false
+    }
     this.transitionFromPosition.copy(this.showcaseCamera.position)
     this.transitionFromQuaternion.copy(this.showcaseCamera.quaternion)
     this.transitionFromFov = this.showcaseCamera.fov
@@ -1114,6 +1181,7 @@ export class CameraRig {
   private initShowcaseChoreography(): void {
     this.showcaseChoreographyInitialized = true
     this.showcaseManualZoom = 1
+    this.showcaseElevationOffset = 0
     if (this.reducedMotion) {
       this.showcaseElevation = this.showcaseElevationTarget = SHOWCASE_ELEVATION
       this.showcaseZoom = 1
@@ -1125,9 +1193,17 @@ export class CameraRig {
     const startZoom = 0.96 + this.random() * 0.08
     const direction = this.random() < 0.5 ? 1 : -1
     this.showcaseYawRate = direction * SHOWCASE_YAW_RATE * (0.85 + this.random() * 0.35)
+    this.showcaseAutoPhase = 0
     this.showcaseElevation = this.showcaseElevationTarget = startElevation
     this.showcaseZoom = startZoom
     this.startShowcaseLeg(startElevation, startZoom, this.pickNextShowcaseBand(startBand))
+  }
+
+  private clampShowcaseElevation(elevation: number): number {
+    const narrow = this.fullViewport.width <= 820
+    return THREE.MathUtils.clamp(elevation,
+      narrow ? SHOWCASE_NARROW_MIN_ELEVATION : SHOWCASE_MIN_ELEVATION,
+      narrow ? SHOWCASE_NARROW_MAX_ELEVATION : SHOWCASE_MAX_ELEVATION)
   }
 
   private updateShowcase(dt: number, target: CameraTarget): void {
@@ -1135,7 +1211,9 @@ export class CameraRig {
 
     const autoMotion = !this.reducedMotion && this.dragPointerId === null && this.activeTouchPointers.size < 2
     if (autoMotion) {
-      const drift = this.showcaseYawRate * dt
+      const prevSweep = Math.sin(this.showcaseAutoPhase) * SHOWCASE_AUTO_SWEEP_MAX_RAD
+      this.showcaseAutoPhase += (this.showcaseYawRate / SHOWCASE_AUTO_SWEEP_MAX_RAD) * dt
+      const drift = Math.sin(this.showcaseAutoPhase) * SHOWCASE_AUTO_SWEEP_MAX_RAD - prevSweep
       this.showcaseAzimuthTarget += drift
       this.showcaseAzimuth = dampAngleShortestPath(this.showcaseAzimuth + drift, this.showcaseAzimuthTarget, dt, SHOWCASE_DAMPING_TAU)
       if (dt > 0) {
@@ -1178,9 +1256,7 @@ export class CameraRig {
     const distance = (target.showcaseSpanM ?? 70) * 1.7 * frameScale * (narrow ? 1 : this.showcaseZoom)
       * this.showcaseStageZoom * this.showcaseManualZoom
     const azimuth = this.showcaseAzimuth
-    const elevation = narrow
-      ? THREE.MathUtils.clamp(this.showcaseElevation, SHOWCASE_NARROW_MIN_ELEVATION, SHOWCASE_NARROW_MAX_ELEVATION)
-      : this.showcaseElevation
+    const elevation = this.clampShowcaseElevation(this.showcaseElevation + this.showcaseElevationOffset)
     const horizontal = distance * Math.cos(elevation)
     const offset = this.scratchOffset.set(horizontal * Math.sin(azimuth), distance * Math.sin(elevation), horizontal * Math.cos(azimuth))
     camera.position.copy(center).add(offset)

@@ -46,7 +46,7 @@ it('大厅和模拟页打开同一个有名称的模态指南，关闭后焦点�
   expect(title.textContent).toBe('操作指南')
   expect(document.activeElement).toBe(title)
   expect([...dialog.querySelectorAll('section > h3')].map(node => node.textContent)).toEqual([
-    '快速上手', '快捷键速查', '鼠标与镜头', '进阶功能',
+    '快速上手', '快捷键速查', '鼠标与镜头', 'Xbox 手柄操控', '进阶功能',
   ])
   dialog.querySelector<HTMLButtonElement>('.ui-info-modal__close')!.click()
   expect(dialog.open).toBe(false)
@@ -68,7 +68,7 @@ it.each(['HOME', 'SIMULATION'] as const)('%s 的 ?、Shift+/ 和 F1 可打开或
   ui.setView(view)
   expect(press('?', { shiftKey: true }).defaultPrevented).toBe(true)
   expect(dialog.open).toBe(true)
-  for (const key of [' ', 'ArrowRight', '1', 'r', 'h', 'c']) press(key)
+  for (const key of [' ', '.', '1', 'r', 'h', 'c']) press(key)
   expect(callbacks.onTogglePause).not.toHaveBeenCalled()
   expect(callbacks.onStep).not.toHaveBeenCalled()
   expect(callbacks.onCameraChange).not.toHaveBeenCalled()
@@ -118,6 +118,28 @@ it('中英文指南说明 Space 启动与暂停，并使用工程数据面板名
   expect(dialog.textContent).toContain('Engineering Panel')
 })
 
+it('指南列出单步、视角和 Xbox 操作，切换到英文时正文和无障碍文案无汉字', () => {
+  const { dialog } = mount()
+  onTestFinished(async () => { (await import('@/i18n')).resetLocaleForTests() })
+  press('F1')
+  const keyboard = () => [...dialog.querySelectorAll('section kbd')].map(node => node.textContent)
+  expect(keyboard()).toEqual(expect.arrayContaining(['.', '↑ ↓ ← →', '+', '-', '0', 'Home', 'Shift']))
+  const controller = () => [...dialog.querySelectorAll('section')].find(section => section.querySelector('h3')?.textContent?.startsWith('Xbox'))!
+  expect(controller().querySelector('h3')?.textContent).toBe('Xbox 手柄操控')
+  expect([...controller().querySelectorAll('kbd')].map(node => node.textContent)).toEqual(expect.arrayContaining([
+    'RT', 'LT', 'R3', 'LB', 'RB', 'A', 'Menu/Start', 'X', 'B',
+  ]))
+  expect(controller().textContent).toContain('十字键')
+  dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
+  expect(controller().querySelector('h3')?.textContent).toBe('Xbox Controller')
+  expect(controller().textContent).toContain('D-Pad')
+  expect(dialog.textContent).not.toMatch(/\p{Script=Han}/u)
+  for (const element of dialog.querySelectorAll('[aria-label], [title]')) {
+    expect(element.getAttribute('aria-label') ?? '').not.toMatch(/\p{Script=Han}/u)
+    expect(element.getAttribute('title') ?? '').not.toMatch(/\p{Script=Han}/u)
+  }
+})
+
 it('界面导览标注六个区域，并随进度回退说明即时切换语言', () => {
   const { dialog } = mount()
   onTestFinished(async () => { (await import('@/i18n')).resetLocaleForTests() })
@@ -125,14 +147,14 @@ it('界面导览标注六个区域，并随进度回退说明即时切换语言'
   const overview = dialog.querySelector('.ui-help-modal__overview svg[role="img"]')
   const labels = () => [...overview!.querySelectorAll('text')].map(text => text.textContent).join(' ')
   expect(overview).not.toBeNull()
-  for (const label of ['顶栏', '制导遥测', '飞行控制', '工程观测', '底栏控制', '任务事件弧']) {
+  for (const label of ['顶栏', '制导遥测', '飞行控制', '工程观测', '底栏控制', '任务事件弧', '单步 (.)']) {
     expect(labels()).toContain(label)
   }
   for (const copy of ['选择此火箭', '进度回退', '-5s', '-60s', 'mm:ss', '自动暂停', '重新演算']) {
     expect(dialog.textContent).toContain(copy)
   }
   dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
-  for (const label of ['Top Bar', 'Guidance', 'Flight Controls', 'Engineering', 'Bottom Controls', 'Event Arc', 'Entry(7)']) {
+  for (const label of ['Top Bar', 'Guidance', 'Flight Controls', 'Engineering', 'Bottom Controls', 'Event Arc', 'Entry(7)', 'Step (.)']) {
     expect(labels()).toContain(label)
   }
   expect(dialog.textContent).toContain('Rewind')

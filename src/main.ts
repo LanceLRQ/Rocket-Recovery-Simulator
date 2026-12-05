@@ -1,4 +1,5 @@
 /** 装配层管理任务草稿、视图与飞行播放，并把仿真快照交给 UI 和渲染器。 */
+import { createCameraInput } from '@/app/cameraInput'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { pickRandomHomeMission, readViewLocation, rememberHomeMission, viewHash, type AppView } from '@/app/viewState'
 import { createRocketAudio } from '@/audio'
@@ -25,7 +26,7 @@ import { yieldToNextFrame } from '@/render/nextFrame'
 import { defaultRenderQuality } from '@/render/quality'
 import { prefetchVehicleModels } from '@/render/vehicleLoader'
 import { createUi } from '@/ui'
-import { STEP_SECONDS } from '@/ui/controlBar'
+import { STEP_SECONDS, TIME_SCALES } from '@/ui/controlBar'
 import type { LobbySolver } from '@/ui/homeLobby'
 import { workerErrorText } from '@/ui/workerError'
 import { missionConfig, missionOf } from '@/vehicle/missions'
@@ -201,6 +202,25 @@ function startCountdown(): void {
   if (countdown.status === 'skipped') simulation.setPaused(false)
 }
 
+function togglePause(): void {
+  if (countdown.status === 'running') {
+    countdown.pause()
+    rocketAudio.silence()
+  } else if (countdown.status === 'paused') {
+    lastFrameMs = null
+    countdown.resume()
+  } else if (countdown.status === 'idle') {
+    startCountdown()
+  } else {
+    simulation.setPaused(!simulation.paused)
+    if (simulation.paused) rocketAudio.silence()
+  }
+}
+
+function setTimeScale(timeScale: number): void {
+  if (view === 'SIMULATION') simulation.updateConfig({ timeScale })
+}
+
 function placementDistance(m: number): string {
   return m < 1000 ? `${m.toFixed(1)} m` : `${(m / 1000).toFixed(1)} km`
 }
@@ -275,9 +295,7 @@ const ui = createUi(app, config, {
     trajectoryVisible = visible
     renderer?.setTrajectoryVisible(visible)
   },
-  onTimeScaleChange(timeScale) {
-    if (view === 'SIMULATION') simulation.updateConfig({ timeScale })
-  },
+  onTimeScaleChange: setTimeScale,
   alarms: {
     add(timeS, label) {
       if (label) alarmClock.addAlarm(timeS, label)
@@ -314,20 +332,7 @@ const ui = createUi(app, config, {
     renderer.rewindTo(result.t)
     simulation.setPaused(true)
   },
-  onTogglePause() {
-    if (countdown.status === 'running') {
-      countdown.pause()
-      rocketAudio.silence()
-    } else if (countdown.status === 'paused') {
-      lastFrameMs = null
-      countdown.resume()
-    } else if (countdown.status === 'idle') {
-      startCountdown()
-    } else {
-      simulation.setPaused(!simulation.paused)
-      if (simulation.paused) rocketAudio.silence()
-    }
-  },
+  onTogglePause: togglePause,
   onStep() {
     if (!simulation.paused || countdown.status === 'running' || countdown.status === 'paused') return
     if (countdown.status === 'idle') countdown.skip()
@@ -435,6 +440,21 @@ const ui = createUi(app, config, {
   },
 }, initialRenderQuality)
 
+const cameraInput = createCameraInput({
+  ...ui.cameraInput,
+  applyViewInput(yaw, pitch, zoom) { renderer?.applyViewInput(yaw, pitch, zoom) },
+  resetView() { renderer?.resetView() },
+  togglePlayback() {
+    rocketAudio.unlock()
+    togglePause()
+  },
+  stepTimeScale(direction) {
+    const current = simulation.config.timeScale
+    const next = direction < 0 ? TIME_SCALES.filter(scale => scale < current).at(-1) : TIME_SCALES.find(scale => scale > current)
+    if (next !== undefined) setTimeScale(next)
+  },
+})
+
 const bootLoader = document.querySelector<HTMLElement>('#boot-loader')
 ui.setLobbyLoading(true, initialMission)
 if (bootLoader) app.setAttribute('inert', '')
@@ -507,7 +527,9 @@ const frameTimes: number[] = []
 let lastFpsUpdateMs: number | undefined
 
 function frame(nowMs: number): void {
-  const wallDt = lastFrameMs === null ? 0 : (nowMs - lastFrameMs) / 1000
+  const frameDt = lastFrameMs === null ? 0 : (nowMs - lastFrameMs) / 1000
+  cameraInput.update(Math.min(frameDt, 0.1))
+  const wallDt = lastFrameMs === null ? 0 : frameDt
   lastFrameMs = nowMs
 
   let countdownRemainingS: number | undefined

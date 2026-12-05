@@ -73,7 +73,7 @@ describe('飞行控制 HUD', () => {
     hud.setRecoveryMode('NET_CATCH')
     expect(buttons[5]!.textContent).toBe('回收平台(6)')
     expect(buttons.filter(button => button.getAttribute('aria-pressed') === 'true')).toEqual([buttons[5]])
-    const step = hud.element.querySelector<HTMLButtonElement>('[aria-keyshortcuts="ArrowRight"]')!
+    const step = hud.element.querySelector<HTMLButtonElement>('[aria-keyshortcuts="."]')!
     step.click()
     hud.element.querySelector<HTMLButtonElement>('[aria-keyshortcuts="R"]')!.click()
     expect(callbacks.onStep).toHaveBeenCalledOnce()

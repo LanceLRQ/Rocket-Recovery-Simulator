@@ -86,8 +86,8 @@ export function createControlHud(
   const step = el('button', 'ui-button ui-button--with-icon')
   step.type = 'button'
   step.append(createIcon(StepForward), el('span', undefined, stepLabel))
-  step.setAttribute('aria-keyshortcuts', 'ArrowRight')
-  attachTooltip(step, ['暂停时推进半秒', 'Advance half a second while paused'], { shortcut: '→' })
+  step.setAttribute('aria-keyshortcuts', '.')
+  attachTooltip(step, ['暂停时推进半秒', 'Advance half a second while paused'], { shortcut: '.' })
   step.addEventListener('click', callbacks.onStep)
   const reset = el('button', 'ui-button ui-button--with-icon')
   reset.type = 'button'

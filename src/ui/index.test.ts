@@ -490,8 +490,8 @@ describe('HUD 显隐与快捷键', () => {
     press(key)
     expect(isHidden()).toBe(false)
     expect(check(module).checked).toBe(true)
-    if (key === 's' || key === 'E') {
-      expect(root.querySelector(`[aria-keyshortcuts="${key.toUpperCase()}"][aria-pressed]`)?.getAttribute('aria-pressed')).toBe('true')
+    if (key === 'E') {
+      expect(root.querySelector('button[aria-keyshortcuts="E"]')?.getAttribute('aria-pressed')).toBe('true')
     }
   })
 
@@ -980,8 +980,12 @@ describe('HUD 显隐与快捷键', () => {
   })
 
   it('底部转播带包含两翼仪表与中间事件轴，由 S 键统一显隐', () => {
-    const { root, press, ui } = mountHud()
+    const { root, menu, press, ui } = mountHud()
     ui.update(makeSnapshot())
+    const tools = root.querySelector('.ui-top__tools-options')!
+    expect(tools.querySelector('[aria-keyshortcuts="S"]')).toBeNull()
+    expect(tools.querySelector('.ui-top__mobile-guidance')?.nextElementSibling?.textContent).toBe('打靶')
+    expect(menu.querySelector('[aria-keyshortcuts="S"]')).toBe(menu.querySelector('input[name="eventArc"]'))
     const arcbar = root.querySelector<HTMLElement>('.ui-arcbar')!
     expect(arcbar.firstElementChild?.classList.contains('ui-arc')).toBe(true)
     expect(arcbar.querySelector('.ui-arcbar__instruments-content')?.children).toHaveLength(2)
@@ -1014,6 +1018,8 @@ describe('HUD 显隐与快捷键', () => {
     press('h')
     press(' ')
     press('ArrowRight')
+    expect(callbacks.onStep).not.toHaveBeenCalled()
+    press('.')
     press('R')
     for (const key of '1234567') press(key)
     press('c')
@@ -1059,25 +1065,28 @@ describe('createUi', () => {
   it.each([['arc', 'S', 'open'], ['drawer', 'E', 'closed']])(
     '窄屏下 %s 的点击和快捷键同步折叠状态', (panel, key, initial) => {
       const width = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390)
-      const container = document.createElement('div')
+      const container = document.body.appendChild(document.createElement('div'))
       const ui = createUi(container, defaultSimConfig(), makeCallbacks())
+      onTestFinished(() => { ui.dispose(); container.remove() })
       width.mockRestore()
       const root = container.querySelector<HTMLElement>('.ui-root')!
-      const button = root.querySelector<HTMLButtonElement>(`button[aria-keyshortcuts="${key}"]`)!
+      if (panel === 'arc') root.querySelector<HTMLDetailsElement>('.ui-top__hud')!.open = true
+      const tag = panel === 'arc' ? 'input' : 'button'
+      const toggle = root.querySelector<HTMLInputElement | HTMLButtonElement>(`${tag}[aria-keyshortcuts="${key}"]`)!
+      const pressed = () => toggle instanceof HTMLInputElement ? toggle.checked : toggle.getAttribute('aria-pressed') === 'true'
       expect(root.dataset[panel]).toBe(initial)
-      expect(button.getAttribute('aria-pressed')).toBe(String(initial === 'open'))
+      expect(pressed()).toBe(initial === 'open')
 
-      button.click()
+      toggle.click()
       expect(root.dataset[panel]).toBe(initial === 'open' ? 'closed' : 'open')
-      expect(button.getAttribute('aria-pressed')).toBe(String(initial === 'closed'))
+      expect(pressed()).toBe(initial === 'closed')
       if (panel === 'arc') expect(root.querySelector('.ui-arc--collapsed')).not.toBeNull()
       else expect(root.querySelector('.ui-drawer')?.hasAttribute('inert')).toBe(false)
       window.dispatchEvent(new KeyboardEvent('keydown', { key: key.toLowerCase() }))
       expect(root.dataset[panel]).toBe(initial)
-      expect(button.getAttribute('aria-pressed')).toBe(String(initial === 'open'))
+      expect(pressed()).toBe(initial === 'open')
       if (panel === 'arc') expect(root.querySelector('.ui-arc--collapsed')).toBeNull()
       else expect(root.querySelector('.ui-drawer')?.hasAttribute('inert')).toBe(true)
-      ui.dispose()
     },
   )
 

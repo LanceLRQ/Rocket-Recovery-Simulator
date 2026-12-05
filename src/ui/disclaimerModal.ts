@@ -10,7 +10,8 @@ export const PROJECT_GITHUB_URL: string = 'https://github.com/LanceLRQ/Rocket-Re
 export const PROJECT_LICENSE = 'GPL-3.0'
 
 const ACK_KEY = 'landing-sim-disclaimer-ack-v1'
-const MODEL_NAMES = ['Claude Opus 5.0', 'Claude Opus 5.5', 'GPT 6.2 Astra', 'GPT 6.2 Sol', 'Gemini 4 Neon']
+const SPONSOR_GITHUB_URL = 'https://github.com/cycsics/'
+const MODEL_NAMES = ['Gemini 4 Neon', 'GPT 6.2 Astra', 'GPT 6.2 Sol', 'Claude Fable', 'Claude Opus']
 const REFERENCES: readonly { label: BilingualText; sources: readonly (readonly [url: string, title: BilingualText])[] }[] = [
   {
     label: ['通用与算法', 'General & GNC'],
@@ -132,6 +133,15 @@ export function createDisclaimerModal() {
   const models = el('section', 'ui-doc-card ui-disclaimer-modal__model-card')
   const modelList = el('ul', 'ui-disclaimer-modal__models')
   for (const name of MODEL_NAMES) modelList.append(el('li', undefined, name))
+  const sponsor = el('li', 'ui-disclaimer-modal__sponsor')
+  const sponsorLink = externalLink(SPONSOR_GITHUB_URL)
+  sponsorLink.textContent = '@cycsics'
+  sponsor.append(
+    el('span', undefined, ['特别感谢 ', 'Special thanks to ']),
+    sponsorLink,
+    el('span', undefined, [' 提供 AI 订阅支持', ' for AI subscription support']),
+  )
+  modelList.append(sponsor)
   models.append(el('h3', undefined, ['参与制作的 AI 模型', 'AI Models Used']), modelList)
 
   const references = el('section', 'ui-doc-card ui-disclaimer-modal__references')

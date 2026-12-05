@@ -57,7 +57,7 @@ it('首页与模拟器顶栏共用声明弹层，关闭按钮和 Escape 将焦�
   expect(sim.previousElementSibling?.classList.contains('ui-top__help')).toBe(true)
   sim.click()
   expect(dialog.open).toBe(true)
-  for (const key of [' ', 'ArrowRight', 'F1', 'Escape']) {
+  for (const key of [' ', '.', 'F1', 'Escape']) {
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
   }
   expect(callbacks.onTogglePause).not.toHaveBeenCalled()
@@ -122,8 +122,13 @@ it('打开时可实时切换中英文 AI 仿真条款、五个模型名称和确
   const home = trigger('.home-lobby')
   expect(home).not.toBeNull()
   home.click()
-  const models = ['Claude Opus 5.0', 'Claude Opus 5.5', 'GPT 6.2 Astra', 'GPT 6.2 Sol', 'Gemini 4 Neon']
-  for (const text of [...models, '全程由 AI 辅助与生成', '动力学方程', '推力与比冲曲线', '气动升阻表', '制导控制律',
+  const models = ['Gemini 4 Neon', 'GPT 6.2 Astra', 'GPT 6.2 Sol', 'Claude Fable', 'Claude Opus']
+  expect([...dialog.querySelectorAll('.ui-disclaimer-modal__models li:not(.ui-disclaimer-modal__sponsor)')].map(li => li.textContent)).toEqual(models)
+  const sponsor = dialog.querySelector<HTMLAnchorElement>('.ui-disclaimer-modal__sponsor a')!
+  expect(sponsor.getAttribute('href')).toBe('https://github.com/cycsics/')
+  expect(sponsor.target).toBe('_blank')
+  expect(sponsor.rel).toBe('noopener noreferrer')
+  for (const text of [...models, '@cycsics', 'AI 订阅支持', '全程由 AI 辅助与生成', '动力学方程', '推力与比冲曲线', '气动升阻表', '制导控制律',
     '大气与重力模型', '地理高程', '实际发射场测控遥测', '真实火箭内部设计参数', '商业或涉密数据',
     '不适用于任何真实航天工程设计、安全评估或决策', '现状（AS IS）', '我已知晓并进入']) {
     expect(dialog.textContent).toContain(text)

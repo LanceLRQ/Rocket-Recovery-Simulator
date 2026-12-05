@@ -21,6 +21,7 @@
 .ui-disclaimer-modal__models {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   margin: 0;
   padding: 0;
@@ -29,11 +30,15 @@
   font: 400 11px/1.5 var(--font-mono);
 }
 
-.ui-disclaimer-modal__models li {
+.ui-disclaimer-modal__models li:not(.ui-disclaimer-modal__sponsor) {
   padding: 3px 8px;
   border: 1px solid var(--hair-2);
   border-radius: 6px;
   background: rgb(255 255 255 / 0.04);
+}
+
+.ui-disclaimer-modal__references {
+  min-height: 360px;
 }
 
 .ui-disclaimer-modal__tabs {
@@ -73,6 +78,17 @@
 }
 
 .ui-disclaimer-modal__sources a:hover { color: var(--ink); }
+.ui-disclaimer-modal__sponsor {
+  margin: 0 0 0 4px;
+  color: var(--ink-3);
+  font: 400 12px/1.5 var(--font-body);
+}
+.ui-disclaimer-modal__sponsor a {
+  color: #b6deff;
+  text-decoration-color: rgb(182 222 255 / 0.36);
+  text-underline-offset: 3px;
+}
+.ui-disclaimer-modal__sponsor a:hover { color: var(--ink); }
 .ui-disclaimer-modal__external { flex: none; font-family: var(--font-mono); }
 
 .ui-disclaimer-modal__github {
@@ -132,7 +148,17 @@ a.ui-disclaimer-modal__github:hover { border-color: var(--brand); background: rg
   .ui-disclaimer-modal__trademarks { grid-area: trademarks; }
   .ui-disclaimer-modal__model-card { grid-area: models; }
   .ui-disclaimer-modal__github { grid-area: github; }
-  .ui-disclaimer-modal__references { grid-area: references; }
+  .ui-disclaimer-modal__references {
+    grid-area: references;
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+  }
+  .ui-disclaimer-modal__references [role='tabpanel']:not([hidden]) {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
   .ui-disclaimer-modal__tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .ui-root .ui-disclaimer-modal__tab { padding-inline: 4px; white-space: normal; }
 }

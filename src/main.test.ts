@@ -8,6 +8,8 @@ import { missionConfig } from '@/vehicle/missions'
 const preview = vi.hoisted(() => ({
   render: vi.fn<Renderer['render']>(),
   setCameraMode: vi.fn(),
+  applyViewInput: vi.fn(),
+  resetView: vi.fn(),
   transitionFromShowcaseTo: vi.fn(),
   resetTrajectory: vi.fn(),
   rewindTo: vi.fn<Renderer['rewindTo']>(),
@@ -112,6 +114,90 @@ function prepare(): void {
 }
 
 const focusedVehicle = () => get('.lobby-card[data-offset="0"] [data-vehicle]').dataset.vehicle
+
+function mockXbox() {
+  const pad = { connected: true, index: 0, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) }
+  vi.stubGlobal('navigator', { getGamepads: () => [pad] })
+  function sample(...pressed: number[]) {
+    for (const [index, button] of pad.buttons.entries()) button.pressed = pressed.includes(index)
+    return renderFrame(50)
+  }
+  return { pad, sample }
+}
+
+it('仿真动画帧连续应用键盘视角，只有句点单步推进 0.5 s', async () => {
+  history.replaceState(null, '', '#sim/F9_RTLS')
+  await start()
+  renderFrame()
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+  expect(renderFrame(50)[0].t).toBe(0)
+  expect(renderFrame(50)[0].t).toBe(0)
+  expect(preview.applyViewInput).toHaveBeenCalledTimes(2)
+  expect(preview.applyViewInput.mock.lastCall![0]).toBeCloseTo(0.07)
+  window.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight' }))
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: '0' }))
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: '.' }))
+  expect(renderFrame(50)[0].t).toBeCloseTo(0.5)
+  expect(preview.resetView).toHaveBeenCalledOnce()
+  expect(preview.applyViewInput).toHaveBeenCalledTimes(2)
+})
+
+it('Xbox 手柄使用真实 UI 机位、倍速和纯净画面状态，播控边沿尝试解锁音频', async () => {
+  history.replaceState(null, '', '#sim/F9_RTLS')
+  const { pad, sample } = mockXbox()
+  await start()
+  const guide = get<HTMLDialogElement>('.ui-help-modal')
+  get<HTMLButtonElement>('.ui-top__help').click()
+  expect(guide.open).toBe(true)
+  pad.axes[2] = 1
+  expect(sample(0, 1)[3]).toBeUndefined()
+  expect(guide.open).toBe(false)
+  expect(preview.applyViewInput).not.toHaveBeenCalled()
+  expect(sample(0)[3]).toBeUndefined()
+  expect(preview.applyViewInput).toHaveBeenCalledOnce()
+  const input = get<HTMLInputElement>('.ui-paramEditor input[type="range"]')
+  input.focus()
+  sample()
+  expect(sample(0)[3]).toBeUndefined()
+  expect(preview.applyViewInput).toHaveBeenCalledOnce()
+  input.blur()
+  expect(sample(0)[3]).toBeUndefined()
+  sample()
+  expect(sample(0)[3]).toBeGreaterThan(0)
+  expect(audio.unlock).toHaveBeenCalledOnce()
+  sample(5, 15)
+  expect(get('[data-mode="ONBOARD"]').getAttribute('aria-pressed')).toBe('true')
+  expect(preview.setCameraMode).toHaveBeenLastCalledWith('ONBOARD')
+  expect(selectedSpeed()).toBe('2×')
+  sample(4, 14)
+  expect(preview.setCameraMode).toHaveBeenLastCalledWith('CHASE')
+  expect(selectedSpeed()).toBe('1×')
+  sample(2, 9, 11)
+  expect(get('.ui-root').dataset.cleanHud).toBe('true')
+  expect(preview.resetView).toHaveBeenCalledOnce()
+  expect(audio.unlock).toHaveBeenCalledTimes(2)
+  expect(get('.ui-countdown').dataset.paused).toBe('true')
+})
+
+it('Xbox 手柄在真实大厅切换火箭、进入整备、返回并启动模拟', async () => {
+  history.replaceState(null, '', '#home/F9_RTLS')
+  const { sample } = mockXbox()
+  await start()
+  expect(focusedVehicle()).toBe('FALCON9')
+  sample(15)
+  await vi.waitFor(() => expect(focusedVehicle()).not.toBe('FALCON9'))
+  await vi.waitFor(() => expect(get<HTMLButtonElement>('.lobby-select').disabled).toBe(false))
+  sample(0)
+  expect(get('.home-lobby').dataset.stage).toBe('prepare')
+  sample(0)
+  expect(get('.ui-root').dataset.view).toBe('HOME')
+  sample(1)
+  expect(get('.home-lobby').dataset.stage).toBe('select')
+  sample(0)
+  sample()
+  sample(0)
+  expect(get('.ui-root').dataset.view).toBe('SIMULATION')
+})
 
 it('首次手势解锁音频，顶栏、M 键和抽屉同步控制静音及音量', async () => {
   history.replaceState(null, '', '#sim/F9_RTLS')
@@ -226,7 +312,7 @@ it('HUD 回退保留机位和倍速并立即暂停，回到零秒后重新进入
   renderFrame()
   const play = get<HTMLButtonElement>('.ui-controlbar__play')
   get<HTMLButtonElement>('[data-group-toggle="camera"]').click()
-  get<HTMLButtonElement>('.ui-controlhud [aria-keyshortcuts="ArrowRight"]').click()
+  get<HTMLButtonElement>('.ui-controlhud [aria-keyshortcuts="."]').click()
   expect(renderFrame()[0].t).toBeCloseTo(0.5)
   get<HTMLButtonElement>('.ui-controlhud [data-mode="ORBIT"]').click()
   get<HTMLButtonElement>('[data-speed="4"]').click()
@@ -457,7 +543,7 @@ it('大厅发射后默认暂停，Space 启动，倒计时可冻结建压并继�
   expect(clock.textContent).toBe('T-00:03')
   expect(play.textContent).toBe('继续')
   expect(preview.resetTrajectory).toHaveBeenCalledTimes(trajectoryResets)
-  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: '.' }))
   expect(renderFrame(1000)[0]).toEqual(atPad)
   play.click()
   expect(renderFrame(1000)[3]).toBeCloseTo(2.6)

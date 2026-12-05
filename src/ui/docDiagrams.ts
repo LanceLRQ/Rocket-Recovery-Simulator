@@ -371,7 +371,7 @@ export function createHudOverviewDiagram(): HTMLElement {
       ['左侧浮层', 'Left overlay'], ['姿态、制导与飞行读数', 'Attitude & flight readouts'],
     ] },
     { box: [329, 99, 451, 122], hot: true, name: ['飞行控制 HUD', 'Flight Controls HUD'], details: [
-      ['单步 (→) · 重跑 (R) · 单向进度回退', 'Step (→) · Reset (R) · Backward-only rewind'],
+      ['单步 (.) · 重跑 (R) · 单向进度回退', 'Step (.) · Reset (R) · Backward-only rewind'],
       cameras(0, 4), cameras(4, 7),
     ] },
     { box: [562, 230, 218, 91], name: ['工程观测 · E', 'Engineering · E'], details: [

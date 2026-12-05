@@ -1297,3 +1297,134 @@ it('ORBIT 滚轮缩放平滑，高速飞行时仍把箭体留在画面内', () =
   expect(projected.z).toBeLessThan(1)
   rig.dispose()
 })
+
+it.each([
+  ['CHASE', 85 * Math.PI / 180, 2_000_000],
+  ['ENTRY', 85 * Math.PI / 180, 2_000_000],
+  ['ORBIT', Math.PI / 2 - 0.05, 4_000_000],
+] as const)('%s 统一输入旋转、指数缩放、限幅和复位', (mode, maxElevation, maxDistance) => {
+  const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3())
+  const target = makeCameraTarget({ position: new THREE.Vector3(110, 500, -80), velocity: new THREE.Vector3(0, 0, -120) })
+  rig.setMode(mode)
+  rig.update(10, target)
+  const camera = rig.getActiveCameras()[0]!.camera
+  const pose = () => new THREE.Spherical().setFromVector3(camera.position.clone().sub(target.position))
+  const initial = pose()
+
+  rig.applyViewInput(0.3, 0.2, Math.log(0.75))
+  if (mode === 'ORBIT') expect(pose().radius).toBeCloseTo(initial.radius)
+  rig.update(10, target)
+  expect(pose().theta).toBeCloseTo(initial.theta - 0.3)
+  expect(pose().phi).toBeCloseTo(initial.phi - 0.2)
+  expect(pose().radius).toBeCloseTo(initial.radius * 0.75)
+  rig.applyViewInput(0, 10, -100)
+  rig.update(10, target)
+  expect(pose().phi).toBeCloseTo(Math.PI / 2 - maxElevation, 6)
+  expect(pose().radius).toBeCloseTo(8, 6)
+  rig.applyViewInput(0, -20, 100)
+  rig.update(10, target)
+  expect(pose().phi).toBeCloseTo(Math.PI / 2 + maxElevation, 6)
+  expect(pose().radius).toBeCloseTo(maxDistance, 4)
+
+  rig.resetView()
+  rig.update(10, target)
+  expect(pose().theta).toBeCloseTo(initial.theta, 6)
+  expect(pose().phi).toBeCloseTo(initial.phi, 6)
+  expect(pose().radius).toBeCloseTo(initial.radius, 6)
+  rig.applyViewInput(5e-7, -5e-7, 5e-7)
+  rig.update(10, target)
+  expect(pose().theta).toBeCloseTo(initial.theta, 8)
+  expect(pose().phi).toBeCloseTo(initial.phi, 8)
+  expect(pose().radius).toBeCloseTo(initial.radius, 8)
+  rig.dispose()
+})
+
+it.each([[1280, -0.6, 0.78], [390, -0.22, 0.34]] as const)('SHOWCASE 在 %s px 下限幅并恢复默认构图', (width, minElevation, maxElevation) => {
+  const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3())
+  const target = makeCameraTarget({ position: new THREE.Vector3(80, 200, 90) })
+  rig.resize(width, 720)
+  rig.setReducedMotion(true)
+  rig.setMode('SHOWCASE')
+  rig.update(0, target)
+  const camera = rig.getActiveCameras()[0]!.camera
+  const pose = () => new THREE.Spherical().setFromVector3(camera.position.clone().sub(target.position))
+  const initial = pose()
+
+  rig.applyViewInput(-0.5, 0.2, Math.log(1.25))
+  rig.update(6, target)
+  expect(pose().theta).toBeCloseTo(initial.theta + 0.5)
+  expect(pose().phi).toBeCloseTo(initial.phi - 0.2)
+  expect(pose().radius).toBeCloseTo(initial.radius * 1.25)
+  rig.applyViewInput(0, 10, 100)
+  rig.update(6, target)
+  expect(pose().phi).toBeCloseTo(Math.PI / 2 - maxElevation)
+  expect(pose().radius).toBeCloseTo(initial.radius * 1.55)
+  rig.applyViewInput(0, -10, -100)
+  rig.update(6, target)
+  expect(pose().phi).toBeCloseTo(Math.PI / 2 - minElevation)
+  expect(pose().radius).toBeCloseTo(initial.radius * 0.65)
+
+  rig.resetView()
+  rig.update(6, target)
+  expect(pose().theta).toBeCloseTo(initial.theta)
+  expect(pose().phi).toBeCloseTo(initial.phi)
+  expect(pose().radius).toBeCloseTo(initial.radius)
+  rig.dispose()
+})
+
+it('SHOWCASE 自动运镜期间仍保留手动俯仰', () => {
+  const target = makeCameraTarget()
+  const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3(), undefined, () => 0.5)
+  const reference = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3(), undefined, () => 0.5)
+  for (const cameraRig of [rig, reference]) {
+    cameraRig.resize(1280, 720)
+    cameraRig.setMode('SHOWCASE')
+    cameraRig.update(0, target)
+  }
+  rig.applyViewInput(0, -0.2, 0)
+  for (const cameraRig of [rig, reference]) cameraRig.update(1, target)
+  const elevation = (cameraRig: CameraRig) => {
+    const { position } = cameraRig.getActiveCameras()[0]!.camera
+    return Math.asin(position.y / position.length())
+  }
+  expect(elevation(rig) - elevation(reference)).toBeCloseTo(-0.2)
+  rig.dispose()
+  reference.dispose()
+})
+
+it('SHOWCASE 键盘俯仰到下限后，鼠标拖拽仍能到达上限', () => {
+  const dom = document.createElement('div')
+  Object.assign(dom, { setPointerCapture: () => {} })
+  const target = makeCameraTarget()
+  const rig = new CameraRig(dom, new THREE.Vector3(), new THREE.Vector3())
+  rig.resize(1280, 720)
+  rig.setReducedMotion(true)
+  rig.setMode('SHOWCASE')
+  rig.update(0, target)
+  rig.applyViewInput(0, -10, 0)
+  rig.update(1, target)
+  dom.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, clientY: 100 }))
+  dom.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientY: 500 }))
+  rig.update(4, target)
+  const { position } = rig.getActiveCameras()[0]!.camera
+  expect(Math.asin(position.y / position.length())).toBeCloseTo(0.78)
+  rig.dispose()
+})
+
+it.each(['ONBOARD', 'PAD', 'TOWER', 'SPLIT'] as const)('%s 忽略统一视角增量', mode => {
+  const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3())
+  rig.setTowerCameraPosition(new THREE.Vector3(15, 140, 30))
+  rig.setMode(mode)
+  const target = makeCameraTarget()
+  rig.update(10, target)
+  const views = rig.getActiveCameras()
+  const original = views.map(({ camera }) => ({ position: camera.position.clone(), orientation: camera.quaternion.clone(), fov: camera.fov }))
+  rig.applyViewInput(0.3, 0.2, 0.4)
+  rig.update(10, target)
+  for (const [index, { camera }] of views.entries()) {
+    expect(camera.position.distanceTo(original[index]!.position)).toBeLessThan(1e-8)
+    expect(camera.quaternion.angleTo(original[index]!.orientation)).toBeLessThan(1e-7)
+    expect(camera.fov).toBe(original[index]!.fov)
+  }
+  rig.dispose()
+})
