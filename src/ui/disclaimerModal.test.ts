@@ -35,7 +35,12 @@ it('首页与模拟器顶栏共用声明弹层，关闭按钮和 Escape 将焦�
   const home = trigger('.lobby-masthead__actions')
   expect(home?.querySelector('svg')).not.toBeNull()
   expect(home?.getAttribute('aria-label')).toBe('声明')
-  expect(home.closest('.lobby-masthead__secondary')?.lastElementChild).toBe(home)
+  expect(home.closest('.lobby-masthead__secondary')).not.toBeNull()
+  const github = home.nextElementSibling as HTMLAnchorElement | null
+  expect(github?.classList.contains('lobby-masthead__github')).toBe(true)
+  expect(github?.getAttribute('href')).toBe('https://github.com/LanceLRQ/Rocket-Recovery-Simulator')
+  expect(github?.target).toBe('_blank')
+  expect(github?.rel).toBe('noopener noreferrer')
   home.click()
   expect(dialog.open).toBe(true)
   expect(dialog.getAttribute('aria-modal')).toBe('true')
@@ -177,10 +182,10 @@ it('五个参考标签页切换对应外链，并在切换语言后保留选中�
     ['https://www.spacex.com/vehicles/starship/', 'https://www.faa.gov/space/stakeholder_engagement/spacex_starship'],
     ['https://www.landspace.com/', 'https://en.wikipedia.org/wiki/Zhuque-3', 'https://www.news.cn/',
       'https://sat.huijiwiki.com/', 'https://www.people.com.cn/',
-      'https://weibo.com/', 'https://weibo.com/u/5658451754', 'https://weibo.com/u/7604660608'],
+      'https://weibo.com/', 'https://weibo.com/u/5658451754', 'https://www.bilibili.com/video/BV1F5Nc6nEgY/'],
     ['https://zh.wikipedia.org/wiki/%E9%95%BF%E5%BE%81%E5%8D%81%E5%8F%B7%E8%BF%90%E8%BD%BD%E7%81%AB%E7%AE%AD',
       'https://sat.huijiwiki.com/', 'https://www.news.cn/', 'https://www.people.com.cn/',
-      'https://weibo.com/', 'https://weibo.com/u/5658451754', 'https://weibo.com/u/7604660608', 'https://news.cctv.com/'],
+      'https://weibo.com/', 'https://weibo.com/u/5658451754', 'https://www.bilibili.com/video/BV1F5Nc6nEgY/', 'https://news.cctv.com/'],
   ]
   for (const [index, tab] of tabs.entries()) {
     tab.click()

@@ -69,7 +69,7 @@ The 3D models and livery textures for the vehicles, sites, and recovery platform
   - [人民日报（@人民日报）· 朱雀三号报道 / People’s Daily · Zhuque-3 Coverage](https://www.people.com.cn/)
   - [微博 @空天逐梦 · 朱雀三号科普与实拍 / Weibo @空天逐梦 · Zhuque-3 Explainers and Footage](https://weibo.com/)
   - [微博 @卡尔达瓦里希 · 朱雀三号资料与实拍 / Weibo @卡尔达瓦里希 · Zhuque-3 References and Footage](https://weibo.com/u/5658451754)
-  - [微博 @云上天镜SpaceLens · 朱雀三号科普与影像 / Weibo @云上天镜SpaceLens · Zhuque-3 Explainers and Imagery](https://weibo.com/u/7604660608)
+  - [B站 @云上天镜SpaceLens · 朱雀三号科普与影像 / Bilibili @云上天镜SpaceLens · Zhuque-3 Explainers and Imagery](https://www.bilibili.com/video/BV1F5Nc6nEgY/)
 - **长征十号乙 / Long March 10B**
   - [维基百科 · 长征十号系列与长征十号乙 / Wikipedia · Long March 10 Family and Long March 10B](https://zh.wikipedia.org/wiki/%E9%95%BF%E5%BE%81%E5%8D%81%E5%8F%B7%E8%BF%90%E8%BD%BD%E7%81%AB%E7%AE%AD)
   - [灰机百科 / 卫星百科 · 长征十号乙与“领航者”号 / HuijiWiki / Satellite Wiki · Long March 10B and Linghangzhe](https://sat.huijiwiki.com/)
@@ -77,7 +77,7 @@ The 3D models and livery textures for the vehicles, sites, and recovery platform
   - [人民日报（@人民日报）· 长征十号乙与海南商业航天发射场 / People’s Daily · Long March 10B and Hainan Commercial Space Launch Site](https://www.people.com.cn/)
   - [微博 @空天逐梦 · “领航者”号与长征十号系列实拍 / Weibo @空天逐梦 · Linghangzhe and Long March 10 Family Footage](https://weibo.com/)
   - [微博 @卡尔达瓦里希 · 长征十号系列资料与实拍 / Weibo @卡尔达瓦里希 · Long March 10 Family References and Footage](https://weibo.com/u/5658451754)
-  - [微博 @云上天镜SpaceLens · 长征十号乙构型参数与科普 / Weibo @云上天镜SpaceLens · Long March 10B Configuration and Explainers](https://weibo.com/u/7604660608)
+  - [B站 @云上天镜SpaceLens · 长征十号乙构型参数与科普 / Bilibili @云上天镜SpaceLens · Long March 10B Configuration and Explainers](https://www.bilibili.com/video/BV1F5Nc6nEgY/)
   - [央视新闻《中国造物记》、人民画报等公开新闻与影像 / CCTV News (China’s Creations), China Pictorial, and Other Public Coverage and Imagery](https://news.cctv.com/)
 
 ---

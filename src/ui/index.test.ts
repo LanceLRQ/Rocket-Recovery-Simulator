@@ -1148,6 +1148,29 @@ describe('createUi', () => {
     ui.dispose()
   })
 
+  it('移动端从大厅进入仿真时自动收起工程数据面板，不遮挡发射画面', () => {
+    const container = document.createElement('div')
+    const config = defaultSimConfig()
+    const ui = createUi(container, config, makeCallbacks(), {
+      model: missionLobbyModel(config),
+      vehicles: Object.values(MISSION_MODULES),
+      callbacks: {
+        onMissionChange: vi.fn(), onConfigChange: vi.fn(), onRestoreDefaults: vi.fn(),
+        onLaunch: vi.fn(), onMonteCarlo: vi.fn(), onSolve: vi.fn(),
+      },
+    })
+    const root = container.querySelector<HTMLElement>('.ui-root')!
+    vi.stubGlobal('innerWidth', 390)
+    try {
+      ui.setView('SIMULATION', false)
+      expect(root.dataset.drawer).toBe('closed')
+      expect(container.querySelector<HTMLInputElement>('input[name="drawer"]')!.checked).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+      ui.dispose()
+    }
+  })
+
   it('窄屏通过顶栏打靶键展开抽屉并选中第四个 Tab', () => {
     const width = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390)
     const container = document.createElement('div')

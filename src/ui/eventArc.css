@@ -132,14 +132,14 @@
   position: fixed;
   z-index: 30;
   inset: auto;
-  width: min(290px, calc(100vw - 16px));
+  width: min(304px, calc(100vw - 16px));
   margin: 0;
-  padding: 13px;
-  border: 1px solid rgb(151 190 232 / 0.33);
+  padding: 12px 14px;
+  border: 1px solid rgb(151 190 232 / 0.28);
   border-radius: 10px;
   color: var(--ink);
-  background: rgb(12 22 35 / 0.96);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.36);
+  background: rgb(11 18 29 / 0.94);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.42);
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
   pointer-events: auto;
@@ -148,9 +148,10 @@
 .ui-arc__popover [hidden] { display: none; }
 .ui-arc__popover-details {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 7px;
-  padding-right: 25px;
+  min-height: 24px;
+  padding-right: 30px;
   font-size: 12px;
 }
 .ui-arc__popover-details time,
@@ -160,24 +161,44 @@
 }
 .ui-arc__popover-details time { color: var(--brand); }
 .ui-arc__popover p {
-  margin: 7px 22px 0 0;
+  margin: 0 30px 0 0;
   color: var(--ink-2);
-  font-size: 12px;
-  line-height: 1.4;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.ui-arc__popover-details:not([hidden]) + p {
+  margin: 7px 0 0;
 }
 .ui-root .ui-arc__close {
   position: absolute;
-  top: 5px;
-  right: 5px;
+  top: 9px;
+  right: 9px;
+  width: 26px;
+  height: 26px;
   min-width: 26px;
   min-height: 26px;
-  padding: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+}
+.ui-root .ui-arc__close:is(:hover, :focus-visible) {
+  background: rgb(255 255 255 / 0.12);
+  color: var(--ink);
+}
+.ui-arc__popover:has(.ui-arc__popover-details[hidden]) .ui-arc__close {
+  top: 50%;
+  transform: translateY(-50%);
 }
 .ui-arc__popover-actions {
   display: flex;
   gap: 6px;
   justify-content: flex-end;
   margin-top: 10px;
+}
+.ui-root .ui-arc__popover-actions .ui-button {
+  border-radius: 6px;
 }
 .ui-root .ui-arc__confirm {
   border-color: var(--brand);
@@ -195,11 +216,21 @@
     top: auto !important;
     bottom: max(12px, var(--safe-bottom)) !important;
     width: auto;
-    border-radius: 16px;
+    padding: 13px 14px;
+    border-radius: 14px;
   }
-  .ui-root .ui-arc__popover .ui-button { min-height: 40px; }
-  .ui-root .ui-arc__close { min-width: 40px; }
+  .ui-root .ui-arc__popover-actions .ui-button { min-height: 40px; }
+  .ui-root .ui-arc__close {
+    top: 7px;
+    right: 7px;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
   .ui-arc__popover-details { padding-right: 40px; }
+  .ui-arc__popover p { margin-right: 40px; }
+  .ui-arc__popover-details:not([hidden]) + p { margin-right: 0; }
 }
 
 @media (max-height: 460px) and (orientation: landscape) {

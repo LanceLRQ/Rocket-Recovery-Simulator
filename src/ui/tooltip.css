@@ -45,6 +45,10 @@
   white-space: nowrap;
 }
 
+.ui-tooltip__kbd[hidden] {
+  display: none;
+}
+
 .ui-icon {
   display: block;
   flex: none;

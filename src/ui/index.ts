@@ -129,7 +129,7 @@ export type { ExportKind }
 
 type ViewMode = 'HOME' | 'SIMULATION'
 const CLEAN_CONTROLS_HIDE_MS = 3000
-type UiHomeOptions = Omit<HomeLobbyOptions, 'callbacks' | 'guideButton' | 'specsButton'> & {
+type UiHomeOptions = Omit<HomeLobbyOptions, 'callbacks' | 'guideButton' | 'mastheadSpecsButton' | 'specsButton'> & {
   callbacks: Omit<HomeLobbyOptions['callbacks'], 'onNightModeChange' | 'onRenderQualityChange' | 'onCameraShakeChange'>
 }
 
@@ -395,7 +395,11 @@ export function createUi(
   }
   toolsOptions.appendChild(exportOptions)
 
-  const hud = createHudVisibility(window.innerWidth > 900, renderHud)
+  const compactTools = window.matchMedia?.('(max-width: 640px), (max-height: 460px) and (orientation: landscape)')
+  const mobileInstruments = window.matchMedia?.('(max-width: 767px), (max-height: 460px) and (orientation: landscape)')
+  const cinema = window.matchMedia?.('(max-height: 460px) and (orientation: landscape)')
+  const isCompactDrawerViewport = () => window.innerWidth <= 900 || !!mobileInstruments?.matches
+  const hud = createHudVisibility(!isCompactDrawerViewport(), renderHud)
   const help = createHelpModal()
   const disclaimer = createDisclaimerModal()
   const specs = createVehicleSpecModal()
@@ -412,9 +416,6 @@ export function createUi(
   ]
   actions.append(audioButton, drawerButton, hud.menu, toolsMenu, ...secondaryButtons)
   toolsOptions.append(secondaryActions)
-  const compactTools = window.matchMedia?.('(max-width: 640px), (max-height: 460px) and (orientation: landscape)')
-  const mobileInstruments = window.matchMedia?.('(max-width: 767px), (max-height: 460px) and (orientation: landscape)')
-  const cinema = window.matchMedia?.('(max-height: 460px) and (orientation: landscape)')
   root.append(hud.hint, help.element, disclaimer.element, specs.element)
 
   const cleanControls = el('div', 'ui-clean-controls')
@@ -800,6 +801,7 @@ export function createUi(
     ...homeOptions,
     guideButton: help.createTrigger(['操作指南 ?', 'Guide ?'], 'lobby-preview__button'),
     disclaimerButton: lobbyDisclaimer,
+    mastheadSpecsButton: specs.createTrigger('lobby-preview__button', getVehicle),
     specsButton: specs.createTrigger('lobby-text-button', getVehicle),
     callbacks: {
       ...homeOptions.callbacks,
@@ -874,6 +876,7 @@ export function createUi(
   }
 
   function setView(next: ViewMode, focus = true): void {
+    const enteringSimulation = next === 'SIMULATION' && view !== 'SIMULATION'
     if (next !== view) {
       help.close()
       disclaimer.close()
@@ -890,6 +893,8 @@ export function createUi(
       decisionLogModal.close()
       countdown.dataset.active = 'false'
       launchPrompt.hidden = true
+    } else if (enteringSimulation && isCompactDrawerViewport()) {
+      hud.setVisible('drawer', false)
     }
     if (atHome && hud.clean) hud.setClean(false)
     else renderHud()

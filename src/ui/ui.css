@@ -116,6 +116,16 @@ body {
   font: 400 12px/1.45 var(--font-body);
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.ui-root :is(input, textarea, [contenteditable='true']),
+.ui-info-modal__body {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 .ui-root[data-drawer='open'] { --hud-inset: var(--drawer-w); }
@@ -500,7 +510,7 @@ body {
   display: flex;
   gap: 3px;
   padding: 3px 4px;
-  background: rgb(10 14 20 / 0.26);
+  background: rgb(0 0 0 / 0.72);
   -webkit-backdrop-filter: blur(10px) saturate(1.15);
   backdrop-filter: blur(10px) saturate(1.15);
   border: 1px solid rgb(255 255 255 / 0.16);
@@ -511,12 +521,12 @@ body {
 .ui-clean-controls[hidden] { display: none; }
 .ui-clean-controls[data-revealed='true'] {
   transform: translateY(0);
-  opacity: 0.76;
+  opacity: 0.86;
   pointer-events: auto;
 }
 .ui-clean-controls[data-revealed='true']:is(:hover, :focus-within, :active) {
   opacity: 1;
-  background: rgb(10 14 20 / 0.44);
+  background: rgb(0 0 0 / 0.82);
 }
 .ui-clean-controls[data-revealed='false'] {
   transform: translateY(calc(-100% - max(20px, var(--safe-top))));

@@ -214,7 +214,19 @@ it('打开时选中当前任务载具，切换标签与语言保持焦点和对�
 
 it('大厅和飞行入口跟随任务，Escape 返回焦点，切换视图关闭说明书', () => {
   const { prepare, container, dialog, trigger, tabs, press, ui, callbacks } = mount()
+  const mastheadSpecs = trigger('.lobby-masthead__actions')
+  mastheadSpecs.click()
+  expect(dialog.open).toBe(true)
+  expect(tabs()[0].getAttribute('aria-selected')).toBe('true')
+  press('Escape')
+  expect(dialog.open).toBe(false)
+  expect(document.activeElement).toBe(mastheadSpecs)
+
   container.querySelector<HTMLButtonElement>('[data-vehicle="zhuque3"]')!.click()
+  mastheadSpecs.click()
+  expect(tabs()[1].getAttribute('aria-selected')).toBe('true')
+  press('Escape')
+
   prepare()
   const lobby = trigger('.lobby-setup__tools')
   lobby.click()
