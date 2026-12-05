@@ -30,7 +30,7 @@ export function formatCountdownClock(remainingS: number): string {
 
 type CountdownStatus = 'idle' | 'running' | 'paused' | 'complete' | 'skipped'
 
-/** 发射台上按墙钟计时的建压工况。输出只供展示，由装配层在归零后启动仿真。 */
+/** 发射台建压倒计时，按墙钟乘以当前倍速推进。输出只供展示，由装配层在归零后启动仿真。 */
 export class LaunchCountdown {
   private readonly durationS: number
   private readonly fullEngineCount: number
@@ -58,9 +58,9 @@ export class LaunchCountdown {
     if (this.currentStatus === 'paused') this.currentStatus = 'running'
   }
 
-  update(wallDt: number): void {
-    if (this.currentStatus !== 'running' || !(wallDt > 0)) return
-    this.timeRemainingS = Math.max(0, this.timeRemainingS - wallDt)
+  update(wallDt: number, timeScale = 1): void {
+    if (this.currentStatus !== 'running' || !(wallDt > 0) || !(timeScale > 0)) return
+    this.timeRemainingS = Math.max(0, this.timeRemainingS - wallDt * timeScale)
     if (this.timeRemainingS <= TIME_EPSILON_S) {
       this.timeRemainingS = 0
       this.currentStatus = 'complete'

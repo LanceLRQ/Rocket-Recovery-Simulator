@@ -158,6 +158,36 @@ describe('LaunchCountdown', () => {
     expect(countdown.applyToActuator(base).enginesFiring).toBe(33)
   })
 
+  it('支持按倍速快进或慢放，暂停与无效倍速不推进倒计时', () => {
+    const countdown = new LaunchCountdown('FALCON9', 60)
+    const base = createActuatorState()
+    countdown.start()
+
+    countdown.update(1, 16)
+    expect(countdown.remainingS).toBe(44)
+    countdown.update(2, 0.25)
+    expect(countdown.remainingS).toBe(43.5)
+
+    for (const invalid of [0, -4, Number.NaN]) {
+      countdown.update(1, invalid)
+      expect(countdown.remainingS).toBe(43.5)
+    }
+
+    countdown.pause()
+    countdown.update(5, 16)
+    expect(countdown.remainingS).toBe(43.5)
+    countdown.resume()
+
+    countdown.update(2.55, 16)
+    expect(countdown.remainingS).toBeCloseTo(2.7, 9)
+    expect(countdown.applyToActuator(base).enginesFiring).toBe(9)
+
+    countdown.update(1, 4)
+    expect(countdown.remainingS).toBe(0)
+    expect(countdown.status).toBe('complete')
+    expect(countdown.applyToActuator(base)).toMatchObject({ enginesFiring: 9, throttleActual: 1 })
+  })
+
   it('支持取消、跳过和重置，重复开始不会把倒计时拨回去', () => {
     const countdown = new LaunchCountdown('FALCON9')
     const base = createActuatorState()

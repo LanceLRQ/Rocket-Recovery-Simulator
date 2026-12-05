@@ -4,6 +4,7 @@ import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { pickRandomHomeMission, readViewLocation, rememberHomeMission, viewHash, type AppView } from '@/app/viewState'
 import { createRocketAudio } from '@/audio'
 import type { BilingualText } from '@/i18n'
+import { TIMING } from '@/core/constants'
 import { siteDatumEquals } from '@/core/sites'
 import { createSimulation } from '@/sim/simulation'
 import { AlarmClock } from '@/sim/alarmClock'
@@ -537,7 +538,7 @@ function frame(nowMs: number): void {
   const countdownPaused = countdown.status === 'paused'
   if (view === 'SIMULATION') {
     if (countdown.status === 'running') {
-      countdown.update(wallDt)
+      countdown.update(Math.min(wallDt, TIMING.maxFrameTime), simulation.config.timeScale)
       countdownRemainingS = countdown.remainingS
       if (countdownRemainingS === 0) simulation.setPaused(false)
     } else if (countdownPaused) {
