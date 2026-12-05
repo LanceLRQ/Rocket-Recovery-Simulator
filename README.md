@@ -11,6 +11,19 @@
   <img alt="Zero Framework" src="https://img.shields.io/badge/Frontend-Zero%20Framework-2ea44f.svg" />
 </p>
 
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/images/superheavy-liftoff.webp" alt="超重助推器 33 台猛禽甲烷蓝焰升空与 Starbase 发射台" width="100%" /><br />
+      <sub>超重助推器 · 33 发猛禽液氧甲烷蓝焰升空与 Starbase 发射台</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/images/cz10b-net-catch.webp" alt="长征十号乙南海领航者号网系软捕获与实时工程图表" width="100%" /><br />
+      <sub>长征十号乙 · 南海“领航者”号网系软捕获与实时工程图表</sub>
+    </td>
+  </tr>
+</table>
+
 运行在浏览器中的**可复用火箭回收全流程 6-DOF 物理仿真与三维可视化系统**。支持 **5 款载具、7 个回收任务**，覆盖猎鹰 9 号（Falcon 9 Block 5）、超重助推器（Super Heavy）、星舰飞船（Starship）、朱雀三号（Zhuque-3 / ZQ-3）和长征十号乙（CZ-10B）。
 
 **核心不是动画，是闭环算法**——完整六自由度变质量刚体动力学、多段闭环制导与姿态控制、真实执行机构延迟与饱和约束，以及**把制导每个周期的在线决策过程实时摊开给你看**。全程无脚本、无预设关键帧：箭体在哪里、姿态是多少、何时点火、烧多少推进剂，全部由物理积分与闭环制导实时求解。
@@ -43,6 +56,16 @@ pnpm preview      # 预览生产构建产物
 
 ## 支持箭型与任务剖面
 
+<table>
+  <tr>
+    <td align="center" width="20%"><img src="./src/assets/vehicles/falcon9.svg" alt="猎鹰 9 号" height="92" /><br /><sub><strong>猎鹰 9 号</strong><br />液氧煤油 · 陆地/海船</sub></td>
+    <td align="center" width="20%"><img src="./src/assets/vehicles/super-heavy.svg" alt="超重助推器" height="92" /><br /><sub><strong>超重助推器</strong><br />液氧甲烷 · 塔臂捕获</sub></td>
+    <td align="center" width="20%"><img src="./src/assets/vehicles/starship.svg" alt="星舰飞船" height="92" /><br /><sub><strong>星舰飞船</strong><br />液氧甲烷 · 再入捕获</sub></td>
+    <td align="center" width="20%"><img src="./src/assets/vehicles/zhuque3.svg" alt="朱雀三号" height="92" /><br /><sub><strong>朱雀三号</strong><br />液氧甲烷 · 返场/下程</sub></td>
+    <td align="center" width="20%"><img src="./src/assets/vehicles/cz10b.svg" alt="长征十号乙" height="92" /><br /><sub><strong>长征十号乙</strong><br />液氧煤油 · 海上网捕</sub></td>
+  </tr>
+</table>
+
 | 箭型 | 任务 ID | 发射 / 起点 | 回收方式与目标 | 关键特征 |
 |---|---|---|---|---|
 | **猎鹰 9 号 Block 5**<br>Falcon 9 | `F9_RTLS` | LC-39A | 陆地返场（LZ-1） | 9 台梅林 1D、四片钛合金栅格舵、折叠式碳纤维着陆腿、hoverslam 着陆 |
@@ -73,16 +96,16 @@ pnpm preview      # 预览生产构建产物
 
 - **程序化模型与涂装**由 Three.js `BufferGeometry` 与 Canvas 纹理生成，涵盖箭体、场站和回收设施。地球远景采用 NASA Blue Marble 底图。
 - **精细火箭外观建模**：
-  - 独立涂装与随再入加深的箭体积碳（含猎鹰 9 号着陆腿遮蔽留白、朱雀三号不锈钢/涂装与尾裙加强筋）
+  - 独立洁净涂装（并在画面设置中提供“熏黑涂装（彩蛋）”开关，含猎鹰 9 号着陆腿遮蔽留白、朱雀三号不锈钢/涂装与尾裙加强筋）
   - 三款差异化栅格舵建模、猎鹰 9 号与朱雀三号折叠/展开着陆腿及三级伸缩撑杆
   - 猎鹰 9 号 9 台梅林 1D、超重 33 台猛禽与热分离环/导流脊、星舰 6 台猛禽与隔热瓦/襟翼铰链罩
   - 长征十号乙采用七机布局。回收时，动态井字拦阻索收紧，四个挂钩锁扣，二阶弹簧-阻尼模型驱动悬吊缓冲动画。
   - 长征十号乙与朱雀三号在底层规格中预留构型变体，可扩展整流罩与全栈尺寸。
-- **WebGL2 + HDR 后期渲染**包括 MSAA、Bloom、AgX 色调映射、追焦阴影、尾焰与粒子、积云和海浪法线。支持昼夜切换与 **7 种飞行机位**（跟随 / 箭载 / 地面 / 环绕 / 分屏 / 塔顶或回收平台 / 再入）。
+- **WebGL2 + HDR 后期渲染与程序化声学**包括 MSAA、Bloom、AgX 色调映射、追焦阴影、按推进剂区分的甲烷蓝/煤油黄尾焰与高空对数扩散羽流、起飞水汽/撞击粒子、积云、海浪法线，以及实时程序化发动机轰鸣、双响音爆与触地/撞击音效。支持昼夜切换与 **7 种飞行机位**（跟随 / 箭载 / 地面 / 环绕 / 分屏 / 塔顶或回收平台 / 再入）。
 
 ### 3. 航天直播风交互界面（中英双语）
 
-- **全宽底部直播条**集成播放控制（开始 / 暂停 / 单步 +0.5 s / 重跑 / `0.25×–16×` 倍速）、里程碑事件弧和机位切换。
+- **全宽底部直播条**集成播放控制（开始 / 暂停 / 单步 +0.5 s / 重跑 / 倒计时与飞行全程 `0.25×–16×` 倍速）、里程碑事件弧（含自由滑行节点与随时回退重演）、终局快捷操作（重飞 / 回看 -15s / 换任务）和机位切换。
 - **右侧信息抽屉（四标签页）**：
   - **动力燃料**：实时发动机点阵与推力/推重比、总节流、推进剂余量与 RCS 姿控
   - **制导算法**：当前制导模式、`t_go`、ZEM/ZEV、约束饱和标记与在线决策理由

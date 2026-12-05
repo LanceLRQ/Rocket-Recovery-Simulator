@@ -11,6 +11,19 @@
   <img alt="Zero Framework" src="https://img.shields.io/badge/Frontend-Zero%20Framework-2ea44f.svg" />
 </p>
 
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/images/superheavy-liftoff.webp" alt="Super Heavy 33-Raptor methalox liftoff from Starbase" width="100%" /><br />
+      <sub>Super Heavy · 33-Raptor methalox liftoff from Starbase</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/images/cz10b-net-catch.webp" alt="Long March 10B offshore net capture on Linghangzhe with live flight charts" width="100%" /><br />
+      <sub>Long March 10B · Offshore net capture on Linghangzhe &amp; live telemetry</sub>
+    </td>
+  </tr>
+</table>
+
 A browser-based **6-DOF physics simulation and 3D visualization system for reusable rocket recovery**. It covers **5 vehicles and 7 recovery missions** across Falcon 9 Block 5, Super Heavy, Starship, Zhuque-3 (ZQ-3), and Long March 10B (CZ-10B).
 
 **It is about closed-loop guidance, not scripted animation.** Every trajectory is integrated in real time with 6-DOF variable-mass rigid-body dynamics, multi-phase closed-loop guidance and attitude control, actuator rate/saturation limits, and a live decision log that exposes *why* the guidance computer commands every maneuver at every cycle—zero scripts, zero keyframes.
@@ -43,6 +56,16 @@ pnpm preview      # Preview production build
 
 ## Supported Vehicles & Mission Profiles
 
+<table>
+  <tr>
+    <td align="center" width="20%"><img src="./src/assets/vehicles/falcon9.svg" alt="Falcon 9 Block 5" height="92" /><br /><sub><strong>Falcon 9</strong><br />Kerolox · RTLS / ASDS</sub></td>
+    <td align="center" width="20%"><img src="./src/assets/vehicles/super-heavy.svg" alt="Super Heavy" height="92" /><br /><sub><strong>Super Heavy</strong><br />Methalox · Tower Catch</sub></td>
+    <td align="center" width="20%"><img src="./src/assets/vehicles/starship.svg" alt="Starship" height="92" /><br /><sub><strong>Starship</strong><br />Methalox · Entry Catch</sub></td>
+    <td align="center" width="20%"><img src="./src/assets/vehicles/zhuque3.svg" alt="Zhuque-3" height="92" /><br /><sub><strong>Zhuque-3</strong><br />Methalox · RTLS / Land</sub></td>
+    <td align="center" width="20%"><img src="./src/assets/vehicles/cz10b.svg" alt="Long March 10B" height="92" /><br /><sub><strong>Long March 10B</strong><br />Kerolox · Net Capture</sub></td>
+  </tr>
+</table>
+
 | Vehicle | Mission ID | Launch / Entry | Recovery Mode & Target | Highlights |
 |---|---|---|---|---|
 | **Falcon 9 Block 5** | `F9_RTLS` | LC-39A | Return to Launch Site (LZ-1) | 9× Merlin 1D, titanium grid fins, folding carbon-fiber landing legs, hoverslam landing |
@@ -73,15 +96,15 @@ pnpm preview      # Preview production build
 
 - **Procedural Models and Liveries** use Three.js `BufferGeometry` and Canvas textures for vehicles, sites, and recovery facilities. The distant Earth view uses NASA Blue Marble imagery.
 - **Detailed Vehicle Modeling**:
-  - Dedicated liveries and progressive reentry soot (including Falcon 9 leg-shadow masking and Zhuque-3 stainless/painted aft skirt details)
+  - Dedicated pristine factory liveries with an optional **Sooty Livery (Easter Egg)** toggle in view settings (including Falcon 9 leg-shadow masking and Zhuque-3 stainless/painted aft skirt details)
   - Vehicle-specific grid fins, folding/deploying A-frame landing legs with telescoping struts, Merlin 1D / Raptor engine clusters, hot-stage ring, chines, heat-shield tiles, and aero flap hinge covers
   - Long March 10B has a seven-engine layout. Four hooks latch onto the cinching cable grid during recovery, and a second-order spring–damper model drives the animation as the suspended booster settles.
   - The Long March 10B and Zhuque-3 specifications support additional vehicle variants with different fairing and stack dimensions.
-- **WebGL2 + HDR Post-Processing** includes MSAA, Bloom, AgX tone mapping, tracking shadows, plumes and particles, layered clouds, and ocean wave normals. The simulator offers day and night lighting and **7 flight camera modes** (Chase / Onboard / Pad / Orbit / Split / Tower or Recovery Platform / Entry).
+- **WebGL2 + HDR Post-Processing & Procedural Audio** includes MSAA, Bloom, AgX tone mapping, tracking shadows, propellant-coded methalox blue / kerolox yellow plumes with logarithmic high-altitude vacuum expansion, launch/impact particles, layered clouds, ocean wave normals, and synthesized engine roar, double sonic booms, and landing/impact transients. Supports day/night lighting and **7 flight camera modes** (Chase / Onboard / Pad / Orbit / Split / Tower or Recovery Platform / Entry).
 
 ### 3. Aerospace Broadcast UI (Bilingual ZH / EN)
 
-- **Full-Width Broadcast Footer** includes playback controls (Start / Pause / Single-Step +0.5 s / Reset / `0.25×–16×` speed), a mission event arc, and camera selection.
+- **Full-Width Broadcast Footer** includes playback controls (Start / Pause / Single-Step +0.5 s / Reset / `0.25×–16×` speed across both countdown and flight), a mission event arc (with coast milestones and instant rewind/resimulation), post-flight quick actions (Retry / Replay -15s / Lobby), and camera selection.
 - **Right Telemetry Drawer (4 Tabs)**:
   - **Propulsion & Fuel**: Live engine cluster diagram, thrust/TWR, throttle, propellant & RCS status
   - **Guidance**: Active guidance phase, `t_go`, ZEM/ZEV magnitude, actuator saturation flags, and human-readable decision rationale
