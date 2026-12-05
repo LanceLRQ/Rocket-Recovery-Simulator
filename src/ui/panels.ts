@@ -20,6 +20,7 @@ import { RAD } from '@/core/math'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import type { VehicleSpec } from '@/vehicle/spec'
 import { createTickScale } from './gauges'
+import { ArrowLeft, createIcon, Rewind, RotateCcw } from './icons'
 import { bindLocale, el, setText } from './localizedDom'
 import './readouts.css'
 
@@ -242,6 +243,13 @@ export interface StatusBarUpdate {
   atStart: boolean
   outcome: FlightOutcome | null
   stopReason: StopReason
+  flightTimeS?: number
+}
+
+export interface StatusBarActions {
+  onRetry?(): void
+  onRewindLast?(): void
+  onReturnHome?(): void
 }
 
 export interface StatusBarPanel {
@@ -249,7 +257,7 @@ export interface StatusBarPanel {
   update(data: StatusBarUpdate): void
 }
 
-export function createStatusBar(): StatusBarPanel {
+export function createStatusBar(actions?: StatusBarActions): StatusBarPanel {
   const element = el('div', 'ui-statusbar')
 
   const phase = el('span', 'ui-statusbar__phase', PLACEHOLDER)
@@ -269,6 +277,24 @@ export function createStatusBar(): StatusBarPanel {
   const verdictTitle = el('div', 'ui-verdict__title')
   const verdictDetail = el('div', 'ui-verdict__detail')
   verdictBanner.append(verdictTitle, verdictDetail)
+  const verdictActions = el('div', 'ui-verdict__actions')
+
+  function addAction(callback: (() => void) | undefined, icon: Parameters<typeof createIcon>[0], text: BilingualText) {
+    if (!callback) return
+    const button = el('button', 'ui-button ui-button--with-icon')
+    button.type = 'button'
+    const label = el('span')
+    button.append(createIcon(icon, { size: 14 }), label)
+    button.addEventListener('click', () => callback())
+    verdictActions.append(button)
+    return { button, label, text }
+  }
+
+  const retry = addAction(actions?.onRetry, RotateCcw, ['重飞一次', 'Retry'])
+  const rewind = addAction(actions?.onRewindLast, Rewind, ['回看 -15s', 'Replay -15s'])
+  const lobby = addAction(actions?.onReturnHome, ArrowLeft, ['换任务', 'Lobby'])
+  const actionButtons = [retry, rewind, lobby]
+  if (verdictActions.childElementCount > 0) verdictBanner.append(verdictActions)
   element.appendChild(verdictBanner)
   let previousDetail = ''
 
@@ -308,6 +334,12 @@ export function createStatusBar(): StatusBarPanel {
       verdictTitle.textContent = verdict === 'SUCCESS'
         ? bi('TOUCHDOWN CONFIRMED · 成功着陆', 'TOUCHDOWN CONFIRMED')
         : bi(...verdictLabel)
+      const canRewind = (data.flightTimeS ?? 0) > 1
+      if (rewind) rewind.button.hidden = !canRewind
+      verdictActions.hidden = !(retry || lobby || (rewind && canRewind))
+      for (const action of actionButtons) {
+        if (action) setText(action.label, bi(...action.text))
+      }
 
       // 网捕偏差量到井字框中心，塔臂捕获沿导轨的两轴显示。
       const metrics = [

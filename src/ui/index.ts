@@ -64,9 +64,12 @@ import {
 } from './icons'
 import { bindLocale, createLanguageToggle, el, refreshLocalized, setText } from './localizedDom'
 import { attachTooltip, hideTooltip } from './tooltip'
-// 为离线时的工程数值保留本地等宽字体。
-import '@fontsource/jetbrains-mono/400.css'
-import '@fontsource/jetbrains-mono/500.css'
+// 本地自托管标题与工程等宽字体（仅拉取 latin 子集，零外网阻塞且离线保真）。
+import '@fontsource/chakra-petch/latin-500.css'
+import '@fontsource/chakra-petch/latin-600.css'
+import '@fontsource/chakra-petch/latin-700.css'
+import '@fontsource/jetbrains-mono/latin-400.css'
+import '@fontsource/jetbrains-mono/latin-500.css'
 import './ui.css'
 
 /** 装配层每帧传给 UI 的展示快照。 */
@@ -257,7 +260,18 @@ export function createUi(
   fpsLabel.hidden = true
   counters.append(phaseCounter, fpsLabel)
 
-  const statusBar = createStatusBar()
+  const statusBar = createStatusBar({
+    onRetry() {
+      resetPlayback()
+      callbacks.onTogglePause()
+      viewportElement.focus({ preventScroll: true })
+    },
+    onRewindLast() {
+      callbacks.onRewindTo(Math.max(0, (lastSnapshot?.state.t ?? 0) - 15))
+      viewportElement.focus({ preventScroll: true })
+    },
+    ...(callbacks.onReturnHome ? { onReturnHome: () => callbacks.onReturnHome?.() } : {}),
+  })
   topLeft.append(back, mission, counters, statusBar.element)
   const actions = el('div', 'ui-top__actions')
   top.append(topLeft, actions)
@@ -1055,6 +1069,7 @@ export function createUi(
       outcome: snapshot.outcome,
       stopReason: snapshot.stopReason,
       atStart,
+      flightTimeS: snapshot.state.t,
     })
 
     const sequence: readonly Phase[] = MISSION_PHASES[missionOf(snapshot.config)]

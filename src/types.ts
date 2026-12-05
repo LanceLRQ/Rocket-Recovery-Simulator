@@ -169,6 +169,20 @@ export interface RenderInterpolation {
   readonly alpha: number
 }
 
+export type CameraMode = 'CHASE' | 'ONBOARD' | 'PAD' | 'ORBIT' | 'SPLIT' | 'TOWER' | 'ENTRY' | 'SHOWCASE'
+
+/** 空间音频所需的听者与箭底位姿，使用渲染世界坐标。 */
+export interface AudioListenerPose {
+  readonly cameraMode: CameraMode
+  readonly cameraPosition: Readonly<Vec3>
+  readonly cameraRight: Readonly<Vec3>
+  readonly cameraVelocity: Readonly<Vec3>
+  readonly nozzlePosition: Readonly<Vec3>
+  readonly exhaustDirection: Readonly<Vec3>
+  readonly rocketVelocity: Readonly<Vec3>
+  readonly groundClearanceM: number
+}
+
 /**
  * 由 VehicleState 派生的量，每个物理步重算。
  * 制导与 UI 都消费这里的数据，避免各自重复推导。

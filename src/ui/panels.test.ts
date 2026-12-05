@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { resetLocaleForTests, setLocale } from '@/i18n'
 import type { ActuatorState, DerivedState, FlightOutcome } from '@/types'
 import { STARSHIP_SPEC } from '@/vehicle/starship'
@@ -222,6 +222,48 @@ describe('状态条', () => {
     expect(banner.className).toBe(`ui-verdict ui-verdict--${severity}`)
     expect(banner.querySelector('.ui-verdict__title')?.textContent).toContain(title)
     expect(banner.querySelectorAll('.ui-verdict__detail strong').length).toBeGreaterThan(0)
+  })
+
+  it('仅在终局提供快捷操作，切换语言时保留按钮和焦点', () => {
+    onTestFinished(resetLocaleForTests)
+    const onRetry = vi.fn()
+    const onRewindLast = vi.fn()
+    const onReturnHome = vi.fn()
+    const bar = createStatusBar({ onRetry, onRewindLast, onReturnHome })
+    document.body.appendChild(bar.element)
+    onTestFinished(() => bar.element.remove())
+    const flight = { phase: 'TOUCHDOWN', recoveryMode: 'RTLS', paused: true, atStart: false, flightTimeS: 20 } as const
+    bar.update({ ...flight, outcome: null, stopReason: null })
+    expect((bar.element.querySelector('.ui-verdict') as HTMLElement).style.display).toBe('none')
+
+    const result = { ...flight, outcome: makeOutcome(), stopReason: 'TOUCHDOWN' } as const
+    bar.update(result)
+    const row = bar.element.querySelector<HTMLElement>('.ui-verdict__actions')!
+    const buttons = [...row.querySelectorAll<HTMLButtonElement>('button:not([hidden])')]
+    expect(row.hidden).toBe(false)
+    expect(buttons.map(button => button.textContent)).toEqual(['重飞一次', '回看 -15s', '换任务'])
+    expect(buttons.every(button => button.type === 'button' && button.firstElementChild?.getAttribute('aria-hidden') === 'true')).toBe(true)
+    buttons.forEach(button => button.click())
+    for (const callback of [onRetry, onRewindLast, onReturnHome]) expect(callback).toHaveBeenCalledExactlyOnceWith()
+
+    buttons[1]!.focus()
+    setLocale('en')
+    bar.update(result)
+    expect([...row.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Retry', 'Replay -15s', 'Lobby'])
+    expect(row.closest('.ui-verdict')?.textContent).not.toMatch(/\p{Script=Han}/u)
+    expect(document.activeElement).toBe(buttons[1])
+  })
+
+  it.each([undefined, 0, 1])('飞行时间为 %s 时隐藏回看和空操作行', flightTimeS => {
+    const data = { phase: 'FAILED', recoveryMode: 'RTLS', paused: true, atStart: false, outcome: makeOutcome({ verdict: 'CRASH' }), stopReason: 'FAILED', flightTimeS } as const
+    const bar = createStatusBar({ onRewindLast() {} })
+    bar.update(data)
+    const row = bar.element.querySelector<HTMLElement>('.ui-verdict__actions')!
+    expect(row.hidden).toBe(true)
+    expect(row.querySelector('button:not([hidden])')).toBeNull()
+    bar.update({ ...data, flightTimeS: 1.01 })
+    expect(row.hidden).toBe(false)
+    expect(row.querySelector('button:not([hidden])')?.textContent).toBe('回看 -15s')
   })
 
   it('暂停状态显示徽标', () => {

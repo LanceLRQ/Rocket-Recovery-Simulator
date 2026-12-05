@@ -24,7 +24,10 @@ const frame: RocketAudioFrame = {
 }
 
 function mockParam() {
-  return { value: 0, setTargetAtTime: vi.fn(), setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() }
+  return {
+    value: 0, setTargetAtTime: vi.fn(), setValueAtTime: vi.fn(),
+    exponentialRampToValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(),
+  }
 }
 
 class MockNode {
@@ -37,6 +40,7 @@ class MockSource extends MockNode {
   loop = false
   playbackRate = mockParam()
   frequency = mockParam()
+  setPeriodicWave = vi.fn()
   start = vi.fn()
   stop = vi.fn()
   onended: (() => void) | null = null
@@ -63,6 +67,7 @@ class MockAudioContext {
   })
   createBufferSource = () => this.trackSource(this.sources)
   createOscillator = () => this.trackSource(this.oscillators)
+  createPeriodicWave = vi.fn(() => ({}))
   createGain = () => {
     const gain = mockParam()
     this.gains.push(gain)
@@ -106,6 +111,8 @@ it('没有 Web Audio 时所有方法可安全调用', () => {
   expect(() => {
     audio.unlock()
     audio.update(frame)
+    audio.triggerImpact('explosion')
+    audio.triggerSonicBoom()
     audio.setMuted(true)
     audio.setVolume(0.25)
     audio.silence()
@@ -197,4 +204,79 @@ it('静音、音量与暂停采用平滑增益，销毁停止音源并关闭上�
   expect(ctx!.sources.every(source => source.stop.mock.calls.length > 0)).toBe(true)
   expect(ctx!.nodes.every(node => node.disconnect.mock.calls.length > 0)).toBe(true)
   expect(MockAudioContext.instances).toHaveLength(1)
+})
+
+it.each([
+  ['explosion', 95, 22, 0.45, 1.4],
+  ['hard', 120, 38, 0.18, 0.42],
+  ['touchdown', 150, 52, 0.16, 0.22],
+  ['catch', 150, 52, 0.16, 0.22],
+] as const)('%s 用振荡器和缓存噪声合成撞击，到期释放节点', (kind, fromHz, toHz, sweepS, tailS) => {
+  vi.stubGlobal('AudioContext', MockAudioContext)
+  const audio = createRocketAudio()
+  audio.unlock()
+  const ctx = MockAudioContext.instances[0]!
+  const start = ctx.nodes.length
+  audio.triggerImpact(kind)
+  const [tone] = ctx.oscillators
+  const noise = ctx.sources.find(source => !source.loop)!
+  expect(tone!.frequency.setValueAtTime).toHaveBeenCalledWith(fromHz, 10)
+  expect(tone!.frequency.exponentialRampToValueAtTime).toHaveBeenCalledWith(toHz, 10 + sweepS)
+  expect(noise.buffer).toBeTruthy()
+  expect(noise.stop).toHaveBeenCalledExactlyOnceWith(10 + tailS)
+  noise.onended?.()
+  expect(ctx.nodes.slice(start).every(node => node.disconnect.mock.calls.length === 1)).toBe(true)
+  audio.silence(true)
+  expect(tone!.stop).toHaveBeenCalledOnce()
+  audio.dispose()
+})
+
+it('撞击绕过活动增益并按距离衰减，主音量、静音和任务重置依然生效', () => {
+  vi.stubGlobal('AudioContext', MockAudioContext)
+  const audio = createRocketAudio()
+  audio.setVolume(0.4)
+  audio.unlock()
+  const ctx = MockAudioContext.instances[0]!
+  const volume = ctx.gains.find(gain => gain.value === 0.4)!
+  const output = ctx.nodes.find(node => node.connect.mock.lastCall?.[0] === ctx.destination)!
+  audio.update({ ...frame, enginesFiring: 0 })
+  const start = ctx.nodes.length
+  const baseGains = ctx.gains.length
+  audio.triggerImpact('hard', 0)
+  audio.triggerImpact('hard', 140)
+  const envelopes = ctx.gains.slice(baseGains)
+  const peaks = envelopes.map(gain => gain.linearRampToValueAtTime.mock.calls[0]![0] as number)
+  expect(peaks.slice(2)).toEqual(peaks.slice(0, 2).map(peak => peak / 2))
+  const transientNodes = ctx.nodes.slice(start)
+  expect(transientNodes.filter(node => node.connect.mock.lastCall?.[0] === output)).toHaveLength(4)
+
+  audio.silence(false)
+  expect(transientNodes.every(node => node.disconnect.mock.calls.length === 0)).toBe(true)
+  audio.setMuted(true)
+  expect(volume.setTargetAtTime).toHaveBeenLastCalledWith(0, 10, expect.any(Number))
+  audio.setVolume(0.25)
+  audio.setMuted(false)
+  expect(volume.setTargetAtTime).toHaveBeenLastCalledWith(0.25, 10, expect.any(Number))
+  audio.silence(true)
+  expect(ctx.oscillators.every(source => source.stop.mock.lastCall?.length === 0)).toBe(true)
+  expect(transientNodes.every(node => node.disconnect.mock.calls.length === 1)).toBe(true)
+  audio.dispose()
+})
+
+it('音爆合成两次 N 波与空气爆裂声，销毁会取消尚未播放的第二段', () => {
+  vi.stubGlobal('AudioContext', MockAudioContext)
+  const audio = createRocketAudio()
+  audio.unlock()
+  const ctx = MockAudioContext.instances[0]!
+  const start = ctx.nodes.length
+  audio.triggerSonicBoom(140)
+  const noise = ctx.sources.filter(source => !source.loop)
+  expect(ctx.oscillators.map(source => source.start.mock.calls[0])).toEqual([[10], [10.11]])
+  expect(noise.map(source => source.start.mock.calls[0])).toEqual([[10], [10.11]])
+  expect(ctx.oscillators.every(source => source.setPeriodicWave.mock.calls.length === 1)).toBe(true)
+  audio.silence(false)
+  expect([...ctx.oscillators, ...noise].every(source => source.stop.mock.calls.length === 1)).toBe(true)
+  audio.dispose()
+  expect([...ctx.oscillators, ...noise].every(source => source.stop.mock.lastCall?.length === 0)).toBe(true)
+  expect(ctx.nodes.slice(start).every(node => node.disconnect.mock.calls.length === 1)).toBe(true)
 })

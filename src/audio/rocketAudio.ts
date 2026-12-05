@@ -7,10 +7,14 @@ export interface RocketAudioFrame extends AcousticFrameInput {
   vehicle: VehicleId
 }
 
+export type ImpactAudioKind = 'explosion' | 'hard' | 'touchdown' | 'catch'
+
 export interface RocketAudioController {
   unlock(): void
   update(frame: RocketAudioFrame): void
-  /** 暂停保留点火状态，重置任务时清空。 */
+  triggerImpact(kind: ImpactAudioKind, distanceM?: number): void
+  triggerSonicBoom(distanceM?: number): void
+  /** 暂停保留点火状态和瞬态尾音，重置时清空。 */
   silence(resetIgnition?: boolean): void
   setMuted(muted: boolean): void
   setVolume(volume: number): void
@@ -111,6 +115,34 @@ function createGraph(context: AudioContext, volume: number) {
 type AudioGraph = ReturnType<typeof createGraph>
 type Layer = AudioGraph['roar']
 
+interface ImpactSound {
+  tone: readonly [fromHz: number, toHz: number, durationS: number, gain: number]
+  noise: readonly [buffer: keyof AudioGraph['noise'], filter: BiquadFilterType, cutoffHz: number, durationS: number, gain: number]
+}
+
+const LANDING_SOUND: ImpactSound = {
+  tone: [150, 52, 0.16, 0.11],
+  noise: ['crackle', 'bandpass', 1450, 0.22, 0.19],
+}
+const IMPACT_SOUNDS: Record<ImpactAudioKind, ImpactSound> = {
+  explosion: { tone: [95, 22, 0.45, 0.36], noise: ['brown', 'lowpass', 440, 1.4, 0.62] },
+  hard: { tone: [120, 38, 0.18, 0.24], noise: ['pink', 'lowpass', 950, 0.42, 0.34] },
+  touchdown: LANDING_SOUND,
+  catch: LANDING_SOUND,
+}
+const BOOM_PULSE_S = 0.065
+const BOOM_SOUND: ImpactSound = {
+  tone: [1 / BOOM_PULSE_S, 1 / BOOM_PULSE_S, BOOM_PULSE_S, 0.39],
+  noise: ['white', 'bandpass', 1050, 0.055, 0.33],
+}
+// 一个周期近似 N 波：快速进入正压，线性滑到负压，随后回到零。
+const BOOM_HARMONICS = Float32Array.from({ length: 13 }, (_, n) => n === 0 ? 0 : 2 / (Math.PI * n))
+const BOOM_COSINES = new Float32Array(BOOM_HARMONICS.length)
+
+function distanceGain(distanceM: number): number {
+  return 1 / (1 + Math.max(0, distanceM) / 140)
+}
+
 function setLayer(layer: Layer, gain: number, frequency: number, rate: number, now: number): void {
   layer.gain.gain.setTargetAtTime(gain, now, LAYER_TIME_CONSTANT)
   layer.filter.frequency.setTargetAtTime(frequency, now, LAYER_TIME_CONSTANT)
@@ -137,6 +169,31 @@ export function createRocketAudio(): RocketAudioController {
     if (graph.context.state !== 'running') void graph.context.resume().catch(() => {})
   }
 
+  function scheduleTransient(
+    thump: OscillatorNode, burst: AudioBufferSourceNode, now: number,
+    toneDurationS: number, noiseDurationS: number, ...nodes: AudioNode[]
+  ): void {
+    const lastSource = toneDurationS >= noiseDurationS ? thump : burst
+    function release(): void {
+      lastSource.onended = null
+      thump.disconnect()
+      burst.disconnect()
+      for (const node of nodes) node.disconnect()
+      transients.delete(stop)
+    }
+    function stop(): void {
+      thump.stop()
+      burst.stop()
+      release()
+    }
+    transients.add(stop)
+    lastSource.onended = release
+    thump.start(now)
+    burst.start(now)
+    burst.stop(now + noiseDurationS)
+    thump.stop(now + toneDurationS)
+  }
+
   function ignition(audio: AudioGraph, frequency: number, gain: number, cutoff: number, rate: number, now: number): void {
     const { context, panner, noise } = audio
     const thump = context.createOscillator()
@@ -155,26 +212,56 @@ export function createRocketAudio(): RocketAudioController {
     envelope.gain.setTargetAtTime(0, now + 0.02, 0.085)
     thump.connect(envelope)
     burst.connect(filter).connect(envelope).connect(panner)
+    scheduleTransient(thump, burst, now, 0.4, 0.35, filter, envelope)
+  }
 
-    function release(): void {
-      thump.onended = null
-      thump.disconnect()
-      burst.disconnect()
-      filter.disconnect()
-      envelope.disconnect()
-      transients.delete(stop)
+  function playImpactSound(audio: AudioGraph, sound: ImpactSound, now: number, gain: number, pressureWave?: PeriodicWave): void {
+    const { context, output, noise } = audio
+    const [fromHz, toHz, toneDurationS, toneGain] = sound.tone
+    const [buffer, filterType, cutoffHz, noiseDurationS, noiseGain] = sound.noise
+    const thump = context.createOscillator()
+    thump.frequency.setValueAtTime(fromHz, now)
+    if (pressureWave) thump.setPeriodicWave(pressureWave)
+    else thump.frequency.exponentialRampToValueAtTime(toHz, now + toneDurationS)
+
+    const burst = context.createBufferSource()
+    burst.buffer = noise[buffer]
+    const filter = context.createBiquadFilter()
+    filter.type = filterType
+    filter.frequency.value = Math.min(cutoffHz, context.sampleRate * 0.45)
+    filter.Q.value = 0.8
+
+    function envelope(peak: number, durationS: number, releaseS = 0.004): GainNode {
+      const node = context.createGain()
+      node.gain.value = 0
+      node.gain.setValueAtTime(0, now)
+      node.gain.linearRampToValueAtTime(peak * gain, now + 0.004)
+      node.gain.setTargetAtTime(0, now + releaseS, (durationS - releaseS) / 6)
+      node.connect(output)
+      return node
     }
-    function stop(): void {
-      thump.stop()
-      burst.stop()
-      release()
-    }
-    transients.add(stop)
-    thump.onended = release
-    thump.start(now)
-    burst.start(now)
-    burst.stop(now + 0.35)
-    thump.stop(now + 0.4)
+
+    // 停机只淡出连续音效，撞击和音爆的包络直接进入主音量节点。
+    const toneEnvelope = envelope(toneGain, toneDurationS, pressureWave ? 0.05 : undefined)
+    const noiseEnvelope = envelope(noiseGain, noiseDurationS)
+    thump.connect(toneEnvelope)
+    burst.connect(filter).connect(noiseEnvelope)
+    scheduleTransient(thump, burst, now, toneDurationS, noiseDurationS, filter, toneEnvelope, noiseEnvelope)
+  }
+
+  function triggerImpact(kind: ImpactAudioKind, distanceM = 0): void {
+    if (!graph || graph.context.state !== 'running') return
+    playImpactSound(graph, IMPACT_SOUNDS[kind], graph.context.currentTime, distanceGain(distanceM))
+  }
+
+  function triggerSonicBoom(distanceM = 0): void {
+    if (!graph || graph.context.state !== 'running') return
+    const { context } = graph
+    const wave = context.createPeriodicWave(BOOM_COSINES, BOOM_HARMONICS)
+    const now = context.currentTime
+    const gain = distanceGain(distanceM)
+    playImpactSound(graph, BOOM_SOUND, now, gain, wave)
+    playImpactSound(graph, BOOM_SOUND, now + 0.11, gain, wave)
   }
 
   function update(frame: RocketAudioFrame): void {
@@ -213,7 +300,10 @@ export function createRocketAudio(): RocketAudioController {
   }
 
   function silence(resetIgnition = false): void {
-    if (resetIgnition) previousEngines = 0
+    if (resetIgnition) {
+      previousEngines = 0
+      for (const stop of transients) stop()
+    }
     if (graph && playing) graph.activity.gain.setTargetAtTime(0, graph.context.currentTime, FADE_TIME_CONSTANT)
     playing = false
   }
@@ -225,6 +315,8 @@ export function createRocketAudio(): RocketAudioController {
   return {
     unlock,
     update,
+    triggerImpact,
+    triggerSonicBoom,
     silence,
     setMuted(value) { muted = value; updateVolume() },
     setVolume(value) { volume = clamp(value, 0, 1); updateVolume() },

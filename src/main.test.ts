@@ -3,10 +3,12 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { Renderer } from '@/render'
 import type { RocketAudioController } from '@/audio'
 import { computeMonteCarloSummary, type MonteCarloProgress, type MonteCarloRunResult } from '@/sim/monteCarlo'
+import type { FlightOutcome } from '@/types'
 import { missionConfig } from '@/vehicle/missions'
 
 const preview = vi.hoisted(() => ({
   render: vi.fn<Renderer['render']>(),
+  triggerImpact: vi.fn<Renderer['triggerImpact']>(),
   setCameraMode: vi.fn(),
   applyViewInput: vi.fn(),
   resetView: vi.fn(),
@@ -31,6 +33,8 @@ const preview = vi.hoisted(() => ({
 const audio = vi.hoisted(() => ({
   unlock: vi.fn(),
   update: vi.fn<RocketAudioController['update']>(),
+  triggerImpact: vi.fn<RocketAudioController['triggerImpact']>(),
+  triggerSonicBoom: vi.fn<RocketAudioController['triggerSonicBoom']>(),
   silence: vi.fn(),
   setMuted: vi.fn(),
   setVolume: vi.fn(),
@@ -92,6 +96,12 @@ function renderFrame(elapsedMs = 0): Parameters<Renderer['render']> {
   nowMs += elapsedMs
   for (const draw of frames.splice(0)) draw(nowMs)
   return preview.render.mock.lastCall!
+}
+
+function advanceFrames(elapsedMs: number): Parameters<Renderer['render']> {
+  // 倒计时按实际播放帧推进，每帧最多读取 100 ms 墙钟。
+  for (; elapsedMs > 100; elapsedMs -= 100) renderFrame(100)
+  return renderFrame(elapsedMs)
 }
 
 const get = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
@@ -240,12 +250,12 @@ it('倒计时跟随超重分环点火，倒计时暂停、仿真暂停、切后�
   const play = get<HTMLButtonElement>('.ui-controlbar__play')
   play.click()
   renderFrame()
-  renderFrame(2100)
+  advanceFrames(2100)
   expect(audio.update).toHaveBeenLastCalledWith(expect.objectContaining({
     vehicle: 'SUPER_HEAVY', enginesFiring: 3, totalEngines: 33, listener,
     ambientPressurePa: expect.any(Number), dynamicPressurePa: expect.any(Number), timeScale: 1,
   }))
-  renderFrame(600)
+  advanceFrames(600)
   expect(audio.update.mock.lastCall![0].enginesFiring).toBe(13)
   play.click()
   audio.update.mockClear()
@@ -254,7 +264,7 @@ it('倒计时跟随超重分环点火，倒计时暂停、仿真暂停、切后�
   expect(audio.silence).toHaveBeenCalled()
   play.click()
   renderFrame()
-  renderFrame(600)
+  advanceFrames(600)
   expect(audio.update.mock.lastCall![0].enginesFiring).toBe(33)
 
   audio.silence.mockClear()
@@ -265,7 +275,7 @@ it('倒计时跟随超重分环点火，倒计时暂停、仿真暂停、切后�
   renderFrame(100)
   expect(audio.update).not.toHaveBeenCalled()
   hidden.mockReturnValue(false)
-  renderFrame(1700)
+  advanceFrames(1700)
   expect(audio.update).toHaveBeenCalled()
   play.click()
   audio.silence.mockClear()
@@ -276,6 +286,82 @@ it('倒计时跟随超重分环点火，倒计时暂停、仿真暂停、切后�
   audio.silence.mockClear()
   get<HTMLButtonElement>('.ui-top__return').click()
   expect(audio.silence).toHaveBeenCalledWith(true)
+})
+
+it('海上撞击反馈只触发一次，回看清空尾效，重飞立即开始倒计时', async () => {
+  history.replaceState(null, '', '#sim/F9_ASDS')
+  const simModule = await import('@/sim/simulation')
+  const sim = simModule.createSimulation(missionConfig('F9_ASDS'))
+  vi.spyOn(simModule, 'createSimulation').mockReturnValue(sim)
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  await start()
+  sim.stepBy(20)
+
+  const crash: FlightOutcome = {
+    verdict: 'CRASH', verticalSpeed: -20, horizontalSpeed: 4, targetMiss: 65,
+    tiltAngle: 0.4, propellantRemaining: 500,
+  }
+  const outcome = vi.spyOn(sim, 'outcome', 'get').mockReturnValue(crash)
+  renderFrame()
+  renderFrame(100)
+  expect(preview.triggerImpact).toHaveBeenCalledExactlyOnceWith('splash', 1)
+  expect(audio.triggerImpact).toHaveBeenCalledExactlyOnceWith('explosion', 120)
+
+  const [retry, replay] = document.querySelectorAll<HTMLButtonElement>('.ui-verdict__actions button')
+  replay!.click()
+  expect(preview.rewindTo.mock.lastCall![0]).toBeCloseTo(5)
+  expect(audio.silence).toHaveBeenCalledWith(true)
+  outcome.mockReturnValue(null)
+  renderFrame()
+  expect(get('.ui-verdict').style.display).toBe('none')
+
+  hidden.mockReturnValue(true)
+  outcome.mockReturnValue({ ...crash, verdict: 'HARD_LANDING' })
+  renderFrame()
+  expect(preview.triggerImpact).toHaveBeenLastCalledWith('hard', 0.55)
+  expect(audio.triggerImpact).toHaveBeenCalledTimes(1)
+  outcome.mockRestore()
+  retry!.click()
+  const [reset, , , countdown] = renderFrame()
+  expect(reset.t).toBe(0)
+  expect(countdown).toBe(5)
+  expect(document.activeElement).toBe(get('.ui-viewport'))
+})
+
+it('低空下降穿越音障只播放一次音爆，重跑后高速快进静音', async () => {
+  history.replaceState(null, '', '#sim/F9_RTLS')
+  const simModule = await import('@/sim/simulation')
+  const sim = simModule.createSimulation(missionConfig('F9_RTLS'))
+  vi.spyOn(simModule, 'createSimulation').mockReturnValue(sim)
+  const descent = { ...sim.derived, altitude: 6_000, verticalSpeed: -60, mach: 1.08 }
+  vi.spyOn(sim, 'derived', 'get').mockReturnValue(descent)
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  await start()
+
+  const play = get<HTMLButtonElement>('.ui-controlbar__play')
+  const skip = get<HTMLButtonElement>('.ui-countdown__skip')
+  play.click()
+  renderFrame()
+  skip.click()
+  renderFrame()
+  descent.mach = 0.98
+  renderFrame(100)
+  descent.mach = 1.06
+  renderFrame(100)
+  descent.mach = 0.98
+  renderFrame(100)
+  expect(audio.triggerSonicBoom).toHaveBeenCalledExactlyOnceWith(120)
+
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r' }))
+  sim.updateConfig({ timeScale: 4 })
+  play.click()
+  renderFrame()
+  skip.click()
+  descent.mach = 1.08
+  renderFrame()
+  descent.mach = 0.98
+  renderFrame(100)
+  expect(audio.triggerSonicBoom).toHaveBeenCalledTimes(1)
 })
 
 it('粗指针小屏用流畅画质启动，并可在首页和工程抽屉切换画质', async () => {
@@ -360,7 +446,7 @@ it('飞行中切换语言保留倒计时、飞行时间和已打开的决策日�
   const play = get<HTMLButtonElement>('.ui-controlbar__play')
   play.click()
   renderFrame()
-  const [, , , remaining] = renderFrame(2400)
+  const [, , , remaining] = advanceFrames(2400)
   expect(remaining).toBeCloseTo(2.6)
   const stage = get('.ui-countdown__stage')
   expect(stage.textContent).toBe('点火建压')
@@ -527,7 +613,7 @@ it('大厅发射后默认暂停，Space 启动，倒计时可冻结建压并继�
   expect(countdown.textContent).toContain('压紧臂锁定')
   const speeds = [...document.querySelectorAll<HTMLButtonElement>('.ui-button--scale')]
   speeds.find(button => button.textContent === '16×')!.click()
-  const [building, , buildingActuator] = renderFrame(2400)
+  const [building, , buildingActuator] = advanceFrames(2400 / 16)
   expect(building).toEqual(atPad)
   expect(buildingActuator.enginesFiring).toBe(9)
   expect(buildingActuator.throttleActual).toBeCloseTo(0.5, 9)
@@ -548,7 +634,7 @@ it('大厅发射后默认暂停，Space 启动，倒计时可冻结建压并继�
   expect(renderFrame(1000)[0]).toEqual(atPad)
   play.click()
   expect(renderFrame(1000)[3]).toBeCloseTo(2.6)
-  const [released, , releasedActuator, remaining] = renderFrame(2600)
+  const [released, , releasedActuator, remaining] = advanceFrames(2600 / 16)
   expect(clock.textContent).toBe('T-00:00')
   expect(remaining).toBe(0)
   expect(released).toEqual(atPad)
@@ -583,12 +669,12 @@ it('首页倒计时草稿用于启动和重跑，长倒计时按墙钟推进并�
   expect(renderFrame()[3]).toBeUndefined()
   get<HTMLButtonElement>('.ui-launch-prompt').click()
   expect(renderFrame()[3]).toBe(5400)
-  const [waiting, , actuator, remaining] = renderFrame(1500)
+  const [waiting, , actuator, remaining] = advanceFrames(1500)
   expect(waiting.t).toBe(0)
-  expect(remaining).toBe(5398.5)
+  expect(remaining).toBeCloseTo(5398.5, 8)
   expect(actuator).toMatchObject({ enginesFiring: 0, throttleActual: 0 })
   get<HTMLButtonElement>('.ui-controlbar__play').click()
-  expect(renderFrame(500)[3]).toBe(5398.5)
+  expect(renderFrame(500)[3]).toBe(remaining)
   get<HTMLButtonElement>('.ui-countdown__skip').click()
   renderFrame()
   expect(renderFrame(100)[0].t).toBeCloseTo(0.1)

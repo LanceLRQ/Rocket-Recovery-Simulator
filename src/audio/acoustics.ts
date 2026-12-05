@@ -1,7 +1,7 @@
 import { clamp, DEG, lerp, smoothstep } from '@/core/math'
-import type { AudioListenerPose } from '@/render'
+import type { AudioListenerPose } from '@/types'
 
-export type { AudioListenerPose } from '@/render'
+export type { AudioListenerPose } from '@/types'
 
 export interface AcousticFrameInput {
   listener: AudioListenerPose

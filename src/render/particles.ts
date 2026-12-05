@@ -1,5 +1,5 @@
 /**
- * 粒子：起飞水汽云、上升尾迹烟、着陆扬尘/水汽、RCS 冷气（docs/12 §4 S8）。
+ * 粒子：起飞水汽云、上升尾迹烟、着陆扬尘/水汽、RCS 冷气与撞击特效。
  *
  * 单池、单 draw call：一个实例化四边形 + 每实例属性（位置/尺寸、颜色/透明度、
  * 旋转/种子），顶点着色器里做朝向相机的公告板。活粒子在数组前部紧密排列
@@ -8,7 +8,7 @@
  * 两条约定（docs/12 §2）：
  *   - 伪随机走确定性 PRNG（mulberry32），`reset()` 时重新播种——同一次仿真每次
  *     重跑画面相同；
- *   - 时间吃仿真 dt：暂停时 dt = 0，粒子既不生成也不动；单步 +0.5 s 时整段积分。
+ *   - 粒子使用仿真步长，普通暂停时步长为 0，停机后的撞击尾效使用墙钟。
  */
 
 import * as THREE from 'three'
@@ -16,6 +16,36 @@ import type { Phase } from '@/types'
 import { tileableNoiseTexture } from './textures'
 
 export const MAX_PARTICLES = 4000
+export type ImpactBurstKind = 'explosion' | 'hard' | 'splash'
+
+const IMPACT_GLOW_DURATION_S = 1.1
+const IMPACT_GLOW_PEAK = 1.65
+
+const IMPACT_BURSTS = {
+  explosion: [
+    // 火球、烟柱、飞散余烬。
+    { count: 36, radius: 4, speed: [12, 30], rise: [7, 19], life: [0.45, 0.95], size: [3.5, 16],
+      color: [new THREE.Color(0xffd89b), new THREE.Color(0xff7820)], alpha: 0.85, buoyancy: 5, drag: 0.6 },
+    { count: 54, radius: 5, speed: [3, 11], rise: [5, 13], life: [1.8, 3.2], size: [4.5, 28],
+      color: [new THREE.Color(0.10, 0.10, 0.10), new THREE.Color(0.22, 0.21, 0.20)], alpha: 0.61, buoyancy: 3.2, drag: 0.45 },
+    { count: 28, radius: 3, speed: [15, 42], rise: [8, 26], life: [0.7, 1.5], size: [0.85, 0.2],
+      color: [new THREE.Color(0xff9b3d), new THREE.Color(0xff4e18)], alpha: 0.92, buoyancy: -9.8, drag: 0.2 },
+  ],
+  splash: [
+    // 抛物线水柱和贴近水面铺开的白雾。
+    { count: 42, radius: 5, speed: [2, 12], rise: [12, 22], life: [1.2, 2.4], size: [1.8, 7],
+      color: [new THREE.Color(0xffffff), new THREE.Color(0xbfdff8)], alpha: 0.68, buoyancy: -9.8, drag: 0.5 },
+    { count: 33, radius: 8, speed: [12, 25], rise: [0.3, 1.5], life: [1, 2.4], size: [2.5, 15],
+      color: [new THREE.Color(0xe8f7ff), new THREE.Color(0xb9d4e6)], alpha: 0.43, buoyancy: 0.15, drag: 0.75 },
+  ],
+  hard: [
+    // 低矮的尘汽环和少量火星。
+    { count: 33, radius: 4, speed: [8, 20], rise: [0.5, 3], life: [0.8, 1.8], size: [2.4, 10],
+      color: [new THREE.Color(0xc8ad90), new THREE.Color(0xe5ebee)], alpha: 0.53, buoyancy: 0.6, drag: 0.8 },
+    { count: 7, radius: 2.5, speed: [6, 16], rise: [4, 12], life: [0.8, 1.1], size: [0.65, 0.2],
+      color: [new THREE.Color(0xffd89b), new THREE.Color(0xff7820)], alpha: 0.8, buoyancy: -9.8, drag: 0.35 },
+  ],
+} as const
 
 /** 确定性 PRNG（mulberry32），输出 [0,1)。 */
 export function createRandom(seed: number): () => number {
@@ -32,7 +62,7 @@ export function createRandom(seed: number): () => number {
 /** 每帧喂给粒子系统的场景状态（全部是 Three 世界坐标）。 */
 export interface ParticleContext {
   phase: Phase
-  /** 仿真步长 (s)，暂停时为 0 */
+  /** 粒子步长 (s)，包含倒计时和停机后的短暂尾效。 */
   dt: number
   /** 箭底（触地平面）世界坐标 */
   rocketBase: THREE.Vector3
@@ -157,6 +187,12 @@ export class ParticleSystem {
   private readonly landingDust = new Uint8Array(MAX_PARTICLES)
   private readonly rcsRight = new THREE.Vector3()
   private readonly rcsUp = new THREE.Vector3()
+  private readonly lastRocketBase = new THREE.Vector3()
+  private readonly engineGlowColor = new THREE.Vector3(1.0, 0.55, 0.20)
+  private readonly impactGlowPos = new THREE.Vector3()
+  private impactGlowStrength = 0
+  private impactGlowTimer = 0
+  private impactTailRemainingS = 0
   private count = 0
 
   private random = createRandom(0x5eed)
@@ -186,7 +222,7 @@ export class ParticleSystem {
       uniforms: {
         uNoise: { value: this.noise },
         uGlowPosition: { value: new THREE.Vector3() },
-        uGlowColor: { value: new THREE.Vector3(1.0, 0.55, 0.20) },
+        uGlowColor: { value: this.engineGlowColor.clone() },
         uGlowStrength: { value: 0 },
         uAmbient: { value: 1 },
       },
@@ -208,8 +244,50 @@ export class ParticleSystem {
   }
 
   setGlowColor(r: number, g: number, b: number): void {
-    const color = this.material.uniforms.uGlowColor!.value as THREE.Vector3
-    color.set(r, g, b)
+    this.engineGlowColor.set(r, g, b)
+    if (this.impactGlowTimer === 0) this.material.uniforms.uGlowColor!.value.copy(this.engineGlowColor)
+  }
+
+  triggerImpactBurst(origin: THREE.Vector3, kind: ImpactBurstKind): void {
+    this.impactTailRemainingS = 3.5
+    if (kind === 'explosion') {
+      this.impactGlowPos.copy(origin)
+      this.impactGlowTimer = IMPACT_GLOW_DURATION_S
+      this.impactGlowStrength = IMPACT_GLOW_PEAK
+    }
+
+    const { lerp } = THREE.MathUtils
+    for (const burst of IMPACT_BURSTS[kind]) {
+      this.emit('impact', burst.count, 1, () => {
+        const angle = this.random() * Math.PI * 2
+        const x = Math.cos(angle), z = Math.sin(angle)
+        const radius = this.random() * burst.radius
+        const speed = lerp(burst.speed[0], burst.speed[1], this.random())
+        const tint = this.random()
+        const [light, dark] = burst.color
+        return {
+          x: origin.x + x * radius,
+          y: origin.y + this.random() * burst.radius * 0.5,
+          z: origin.z + z * radius,
+          vx: x * speed,
+          vy: lerp(burst.rise[0], burst.rise[1], this.random()),
+          vz: z * speed,
+          life: lerp(burst.life[0], burst.life[1], this.random()),
+          startSize: burst.size[0],
+          endSize: burst.size[1] * (0.85 + this.random() * 0.3),
+          r: lerp(light.r, dark.r, tint),
+          g: lerp(light.g, dark.g, tint),
+          b: lerp(light.b, dark.b, tint),
+          alpha: burst.alpha,
+          buoyancy: burst.buoyancy,
+          drag: burst.drag,
+        }
+      })
+    }
+  }
+
+  hasTransientEffects(): boolean {
+    return this.impactTailRemainingS > 0
   }
 
   /** 当前活粒子数（供单测与性能观测）。 */
@@ -222,12 +300,20 @@ export class ParticleSystem {
     this.random = createRandom(0x5eed)
     this.carry.clear()
     this.geometry.instanceCount = 0
+    this.impactTailRemainingS = this.impactGlowTimer = this.impactGlowStrength = 0
+    this.material.uniforms.uGlowColor!.value.copy(this.engineGlowColor)
+    this.material.uniforms.uGlowStrength!.value = 0
   }
 
-  update(context: ParticleContext): void {
+  update(context: ParticleContext, impactTailOnly = false): void {
     const dt = context.dt
     if (dt > 0) {
-      this.emitAll(context)
+      if (!impactTailOnly) this.emitAll(context)
+      if (this.impactTailRemainingS > 0) this.impactTailRemainingS = Math.max(0, this.impactTailRemainingS - dt)
+      if (this.impactGlowTimer > 0) {
+        this.impactGlowTimer = Math.max(0, this.impactGlowTimer - dt)
+        this.impactGlowStrength = IMPACT_GLOW_PEAK * (this.impactGlowTimer / IMPACT_GLOW_DURATION_S) ** 2
+      }
       if (context.phase === 'TOUCHDOWN' || context.phase === 'FAILED') {
         // 保留当前透明度与尺寸，将近地扬尘的剩余寿命压进接触缓冲窗口。
         for (let i = 0; i < this.count; i++) {
@@ -242,10 +328,18 @@ export class ParticleSystem {
       }
       this.integrate(dt)
     }
-    const glow = this.material.uniforms.uGlowPosition!.value as THREE.Vector3
-    if (dt > 0 || !glow.equals(context.rocketBase)) this.upload(context.rocketBase)
-    glow.copy(context.rocketBase)
-    this.material.uniforms.uGlowStrength!.value = context.enginesFiring > 0 ? 0.9 * context.throttle : 0
+    if (dt > 0 || !this.lastRocketBase.equals(context.rocketBase)) this.upload(context.rocketBase)
+    this.lastRocketBase.copy(context.rocketBase)
+    const { uGlowPosition, uGlowColor, uGlowStrength } = this.material.uniforms
+    if (this.impactGlowTimer > 0) {
+      uGlowPosition!.value.copy(this.impactGlowPos)
+      uGlowColor!.value.set(1, 0.48, 0.14)
+      uGlowStrength!.value = this.impactGlowStrength
+    } else {
+      uGlowPosition!.value.copy(context.rocketBase)
+      uGlowColor!.value.copy(this.engineGlowColor)
+      uGlowStrength!.value = context.enginesFiring > 0 ? 0.9 * context.throttle : 0
+    }
   }
 
   // ------------------------------------------------------------

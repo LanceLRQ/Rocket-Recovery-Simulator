@@ -58,6 +58,9 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) rocketAudio.silence()
 })
 let finalAudioFramePlayed = false
+let outcomeFeedbackTriggered = false
+let sonicBoomTriggered = false
+let prevMach = simulation.derived.mach
 const alarmClock = new AlarmClock()
 alarmClock.presetAlarmsForMission(missionOf(config))
 let initialFuel = { mProp: simulation.state.mProp, mRcs: simulation.state.mRcs }
@@ -97,6 +100,9 @@ function cancelBatch(): void {
 function resetPlayback(): void {
   rocketAudio.silence(true)
   finalAudioFramePlayed = false
+  outcomeFeedbackTriggered = false
+  sonicBoomTriggered = false
+  prevMach = simulation.derived.mach
   simulation.setPaused(true)
   countdown.reset()
   alarmClock.resetTriggered()
@@ -323,8 +329,11 @@ const ui = createUi(app, config, {
   onRewindTo(targetTimeS) {
     const result = simulation.rewindTo(targetTimeS)
     if (!result.rewound) return
-    rocketAudio.silence()
+    rocketAudio.silence(true)
     finalAudioFramePlayed = false
+    outcomeFeedbackTriggered = false
+    prevMach = simulation.derived.mach
+    if (result.t <= 0 || prevMach > 1) sonicBoomTriggered = false
     if (result.t <= 0) countdown.reset()
     else countdown.skip()
     alarmClock.resetTriggeredAfter(result.t)
@@ -575,13 +584,24 @@ function frame(nowMs: number): void {
     const pressure = atmosphereAt(derived.altitude, activeConfig.atmosphereDensityScale).pressure
     const { enginesFiring, throttleActual, rcsFiring } = renderedActuator
     const { dynamicPressure, mach } = derived
+    const newOutcome = outcomeFeedbackTriggered ? null : outcome
+    const audioAllowed = !document.hidden && !countdownPaused
+    let playSonicBoom = false
+    if (!paused && stopReason === null && countdownRemainingS === undefined) {
+      if (!sonicBoomTriggered && derived.verticalSpeed < -20 && derived.altitude < 12_000 && prevMach >= 1.05 && mach < 1) {
+        sonicBoomTriggered = true
+        playSonicBoom = audioAllowed && activeConfig.timeScale <= 2
+      }
+      prevMach = mach
+    }
+
     // 停机后的仿真快照会冻结，最后一帧活动交给音频淡出。
     const terminalActivity = !finalAudioFramePlayed && stopReason !== 'NUMERICAL'
       && (enginesFiring > 0 || rcsFiring || (dynamicPressure > 0 && mach > 0))
-    const audioPlaying = !document.hidden && !countdownPaused
+    const audioPlaying = audioAllowed
       && (countdown.status === 'running' || (!paused && (stopReason === null || terminalActivity)))
-    const listener = audioPlaying ? renderer.getAudioListenerPose() : null
-    if (listener) {
+    const listener = audioPlaying || (audioAllowed && newOutcome) || playSonicBoom ? renderer.getAudioListenerPose() : null
+    if (audioPlaying && listener) {
       rocketAudio.update({
         listener, vehicle: activeConfig.vehicle, ambientPressurePa: pressure, enginesFiring,
         totalEngines: vehicleSpec(activeConfig.vehicle).engineUsage.ascent, throttle: throttleActual,
@@ -590,6 +610,38 @@ function frame(nowMs: number): void {
       if (stopReason !== null) finalAudioFramePlayed = true
     } else {
       rocketAudio.silence()
+    }
+
+    if (newOutcome || playSonicBoom) {
+      const distanceM = listener ? Math.hypot(
+        listener.cameraPosition.x - listener.nozzlePosition.x,
+        listener.cameraPosition.y - listener.nozzlePosition.y,
+        listener.cameraPosition.z - listener.nozzlePosition.z,
+      ) : 120
+      if (newOutcome) {
+        outcomeFeedbackTriggered = true
+        switch (newOutcome.verdict) {
+          case 'CRASH':
+          case 'TIPPED_OVER':
+          case 'TOWER_STRIKE': {
+            const seaRecovery = activeConfig.recoveryMode === 'NET_CATCH'
+              || (activeConfig.recoveryMode === 'ASDS' && activeConfig.vehicle !== 'zhuque3')
+            renderer.triggerImpact(seaRecovery && newOutcome.targetMiss > 45 ? 'splash' : 'explosion', 1)
+            if (audioAllowed) rocketAudio.triggerImpact('explosion', distanceM)
+            break
+          }
+          case 'HARD_LANDING':
+          case 'HARD_CATCH':
+            renderer.triggerImpact('hard', 0.55)
+            if (audioAllowed) rocketAudio.triggerImpact('hard', distanceM)
+            break
+          case 'SUCCESS':
+          case 'CAUGHT':
+            if (audioAllowed) rocketAudio.triggerImpact(newOutcome.verdict === 'CAUGHT' ? 'catch' : 'touchdown', distanceM)
+            break
+        }
+      }
+      if (playSonicBoom) rocketAudio.triggerSonicBoom(distanceM)
     }
     const thrustN = computeThrust(state, displayedActuator, activeConfig, pressure).magnitude
     if (alarmToast && nowMs >= alarmToast.expiresMs) alarmToast = undefined

@@ -6,7 +6,7 @@
  */
 
 import * as THREE from 'three'
-import type { ActuatorState, CatchMechanismState, DerivedState, NetCatchMechanismState, RenderInterpolation, SimConfig, Vec3, VehicleState } from '@/types'
+import type { ActuatorState, AudioListenerPose, CatchMechanismState, DerivedState, NetCatchMechanismState, RenderInterpolation, SimConfig, Vec3, VehicleState } from '@/types'
 import { createSceneContext, setSunShadowForAltitude, type SceneOptions } from './scene'
 import type { RenderQuality } from './quality'
 import { vehicleSpec } from '@/vehicle/spec'
@@ -23,7 +23,7 @@ import { enuToThreeVector3 } from './adapters'
 import { RenderPose } from './interpolation'
 import { SkyAtmosphere } from './sky'
 import { CloudLayer, CLOUD_UNIFORMS } from './clouds'
-import { ParticleSystem, type ParticleContext } from './particles'
+import { ParticleSystem, type ImpactBurstKind, type ParticleContext } from './particles'
 import { TIMING, TOWER } from '@/core/constants'
 import { siteDatumEquals } from '@/core/sites'
 import { PostProcessingPipeline } from './postprocessing'
@@ -31,6 +31,8 @@ import { applyShadowFlags } from './shadowRig'
 import { FloatingOrigin } from './floatingOrigin'
 
 export type { CameraMode, ShowcaseStage } from './cameras'
+export type { AudioListenerPose } from '@/types'
+export type { ImpactBurstKind } from './particles'
 export { defaultRenderQuality, type RenderQuality } from './quality'
 export type { RenderSetup } from './renderSetup'
 
@@ -39,21 +41,11 @@ const PARTICLE_GLOW_COLORS: Record<PlumePropellant, readonly [number, number, nu
   METHANE: [0.36, 0.68, 1.0],
 }
 
-export interface AudioListenerPose {
-  readonly cameraMode: CameraMode
-  readonly cameraPosition: Readonly<Vec3>
-  readonly cameraRight: Readonly<Vec3>
-  readonly cameraVelocity: Readonly<Vec3>
-  readonly nozzlePosition: Readonly<Vec3>
-  readonly exhaustDirection: Readonly<Vec3>
-  readonly rocketVelocity: Readonly<Vec3>
-  readonly groundClearanceM: number
-}
-
 export interface Renderer {
   render(state: VehicleState, derived: DerivedState, actuator: ActuatorState, countdownRemainingS?: number, netCatchMechanism?: NetCatchMechanismState | null, wallDt?: number, previous?: RenderInterpolation | null): void
   /** 最近一帧的场景世界坐标。数据由渲染器复用，只在当前帧内读取。 */
   getAudioListenerPose(): AudioListenerPose | null
+  triggerImpact(kind: ImpactBurstKind, shakeIntensity?: number): void
   /** 兼容既有演示页。 */
   update: Renderer['render']
   setCameraMode(mode: CameraMode): void
@@ -427,8 +419,11 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     world.updateNetCatch(netCatchMechanism)
     clouds.update(state.t)
 
+    // 停机时用墙钟推进现有粒子，冻结的箭体状态不再连续发射粒子。
+    const impactTailOnly = countdownRemainingS === undefined && dt === 0 && wallDt > 0 && particles.hasTransientEffects()
     particleContext.phase = state.phase
-    particleContext.dt = countdownRemainingS === undefined ? dt : Math.min(effectsDt, TIMING.maxFrameTime)
+    particleContext.dt = countdownRemainingS !== undefined ? Math.min(effectsDt, TIMING.maxFrameTime)
+      : impactTailOnly ? Math.min(wallDt, TIMING.maxFrameTime) : dt
     particleContext.rocketBase.copy(rocket.getBasePosition())
     particleContext.rocketAxis.set(0, 1, 0).applyQuaternion(rocket.getBodyQuaternion())
     particleContext.enginesFiring = actuator.enginesFiring
@@ -447,7 +442,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
         nozzle.direction.set(1, 0, 0).applyQuaternion(mount.getWorldQuaternion(rcsWorldQuaternion))
       }
     }
-    particles.update(particleContext)
+    particles.update(particleContext, impactTailOnly)
 
     // 上限 0.1 s：切走标签页再切回来时两帧间隔可能是几秒，不限幅会让相机瞬移。
     const cameraDt = Math.min(TIMING.maxFrameTime, Math.max(0, wallDt))
@@ -535,6 +530,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     lastEffectsTimeS = null
     lastListenerCamera = null
     if (cameraRig.getMode() !== 'SHOWCASE') cameraRig.resetTracking()
+    else cameraRig.clearImpactShake()
   }
 
   function rewindTo(timeS: number): void {
@@ -734,6 +730,10 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     render,
     update: render,
     getAudioListenerPose: () => lastListenerCamera ? audioListener : null,
+    triggerImpact(kind, shakeIntensity = 0) {
+      particles.triggerImpactBurst(rocket.getBasePosition(), kind)
+      if (shakeIntensity > 0) cameraRig.triggerImpactShake(shakeIntensity)
+    },
     setCameraMode,
     applyViewInput(yawDeltaRad, pitchDeltaRad, zoomDelta) { cameraRig.applyViewInput(yawDeltaRad, pitchDeltaRad, zoomDelta) },
     resetView() { cameraRig.resetView() },

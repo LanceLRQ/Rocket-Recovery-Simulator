@@ -5,13 +5,10 @@
 
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import type { CameraMode } from '@/types'
 import { LAUNCH_PAD_CLUSTER_DIRECTION } from './world'
 
-/**
- * `TOWER`：星舰基地塔顶俯视机位（docs/13 §6.6），看夹臂合拢最直观；没有发射塔
- * 的场站（卡纳维拉尔角）退回 PAD 机位。
- */
-export type CameraMode = 'CHASE' | 'ONBOARD' | 'PAD' | 'ORBIT' | 'SPLIT' | 'TOWER' | 'ENTRY' | 'SHOWCASE'
+export type { CameraMode } from '@/types'
 
 export type ShowcaseStage = 'select' | 'prepare'
 
@@ -671,6 +668,7 @@ export class CameraRig {
   private shakeEnabled = true
   private shakeTimeS = 0
   private shakeStrength = 0
+  private impactShakeStrength = 0
 
   constructor(
     domElement: HTMLElement,
@@ -1037,6 +1035,7 @@ export class CameraRig {
     this.showcaseZoom = 1
     this.transitionDurationS = 0
     this.shakeStrength = 0
+    this.clearImpactShake()
   }
 
   /** 先保存当前展示镜头，再用 setMode 选择过渡目标。 */
@@ -1065,7 +1064,20 @@ export class CameraRig {
 
   setShakeEnabled(enabled: boolean): void {
     this.shakeEnabled = enabled
-    if (!enabled) this.shakeStrength = 0
+    if (!enabled) {
+      this.shakeStrength = 0
+      this.clearImpactShake()
+    }
+  }
+
+  triggerImpactShake(intensity: number): void {
+    if (this.shakeEnabled && !this.reducedMotion) {
+      this.impactShakeStrength = Math.max(this.impactShakeStrength, THREE.MathUtils.clamp(intensity, 0, 1))
+    }
+  }
+
+  clearImpactShake(): void {
+    this.impactShakeStrength = 0
   }
 
   /** 更换起点时从新目标初始化阻尼，避免相机扫过上一条弹道。 */
@@ -1076,6 +1088,7 @@ export class CameraRig {
     this.orbitTargetInitialized = false
     this.padSite = null
     this.shakeStrength = 0
+    this.clearImpactShake()
     this.showcaseReady = false
     this.showcaseChoreographyInitialized = false
     this.showcaseAzimuth = this.showcaseAzimuthTarget = this.showcaseDefaultAzimuth
@@ -1273,10 +1286,12 @@ export class CameraRig {
     this.showcaseReady = true
   }
 
-  private applyLaunchShake(camera: THREE.PerspectiveCamera, position: THREE.Vector3): void {
-    if (this.shakeStrength < 1e-4) return
-    const falloff = Math.max(0, 1 - camera.position.distanceTo(position) / 420)
-    const amplitude = 0.32 * this.shakeStrength * falloff * falloff
+  private applyShake(camera: THREE.PerspectiveCamera, position: THREE.Vector3, includeLaunch: boolean): void {
+    const launchStrength = includeLaunch ? this.shakeStrength : 0
+    if (launchStrength < 1e-4 && this.impactShakeStrength === 0) return
+    const distance = camera.position.distanceTo(position)
+    const falloff = Math.max(0, 1 - distance / 420)
+    const amplitude = 0.32 * launchStrength * falloff * falloff + 1.6 * this.impactShakeStrength / (1 + distance / 260)
     const phase = this.shakeTimeS * 2 * Math.PI
     camera.position.x += amplitude * Math.sin(phase * 3.1)
     camera.position.y += amplitude * 0.7 * Math.sin(phase * 4.3)
@@ -1289,6 +1304,10 @@ export class CameraRig {
     const framingCenter = target.framingCenter ?? target.position
     const launchThrust = this.shakeEnabled && !this.reducedMotion ? target.launchThrust ?? 0 : 0
     this.shakeStrength = expDamp(this.shakeStrength, THREE.MathUtils.clamp((launchThrust - 0.45) / 0.55, 0, 1), dt, 0.12)
+    if (this.impactShakeStrength > 0) {
+      this.impactShakeStrength *= Math.exp(-dt / 0.22)
+      if (this.impactShakeStrength < 1e-4) this.clearImpactShake()
+    }
     this.shakeTimeS += dt
 
     // CHASE：位置刚性挂在箭体上（不阻尼世界坐标，避免追高速目标出现稳态滞后
@@ -1320,7 +1339,7 @@ export class CameraRig {
     this.scratchSide.copy(target.velocity).multiplyScalar(0.06).clampLength(0, Math.min(18, 0.12 * chaseDistance))
     expDampVec3(this.chaseLookAhead, this.scratchSide, dt, CHASE_LOOK_AHEAD_TAU)
     this.chaseCamera.lookAt(this.scratchForward.copy(framingCenter).add(this.chaseLookAhead))
-    this.applyLaunchShake(this.chaseCamera, target.position)
+    this.applyShake(this.chaseCamera, target.position, true)
     updateNear(this.chaseCamera, chaseDistance)
 
     // ENTRY：沿当地水平速度侧后方观察，up 随地球曲面转动。
@@ -1345,6 +1364,7 @@ export class CameraRig {
       .addScaledVector(entryUp, this.entryOffset.y)
     this.keepAboveSurface(this.entryCamera.position)
     this.entryCamera.lookAt(target.position)
+    this.applyShake(this.entryCamera, target.position, false)
     updateNear(this.entryCamera, this.entryOffset.length())
 
     // ONBOARD：箭顶外侧回望箭尾（见 rocket.ts getOnboardCameraOffset/Aim 注释），
@@ -1381,10 +1401,12 @@ export class CameraRig {
     this.padCamera.position.copy(this.padSite === 'launchPad' ? this.padPositionLaunch : this.padPositionTarget)
     this.keepAboveSurface(this.padCamera.position)
     this.padCamera.lookAt(framingCenter)
-    if (this.mode !== 'TOWER') this.applyLaunchShake(this.padCamera, target.position)
+    this.applyShake(this.padCamera, target.position, this.mode !== 'TOWER')
     if (this.towerPosition) {
+      this.towerCamera.position.copy(this.towerPosition)
       this.keepAboveSurface(this.towerCamera.position)
       this.towerCamera.lookAt(this.towerAim ?? target.position)
+      this.applyShake(this.towerCamera, target.position, false)
     }
 
     // ORBIT：target 阻尼跟随箭体位置（不能硬设，否则高速飞行时画面会抖），

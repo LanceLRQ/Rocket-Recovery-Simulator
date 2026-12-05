@@ -9,9 +9,9 @@
   --scrollbar-thumb: #435268;
   --scrollbar-thumb-hover: #586c89;
   --scrollbar-track: #111822;
-  --font-display: "Chakra Petch", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "Space Mono", "JetBrains Mono", "Noto Sans SC", monospace;
-  --font-body: "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "Chakra Petch", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-body: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 @supports not selector(::-webkit-scrollbar) {
@@ -636,6 +636,31 @@ body {
 .ui-verdict__detail span { white-space: nowrap; }
 .ui-verdict__detail strong { color: var(--ink); }
 
+.ui-verdict__actions {
+  flex: 0 1 100%;
+  min-inline-size: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 6px;
+  pointer-events: auto;
+}
+
+.ui-root .ui-verdict__actions .ui-button {
+  min-block-size: 28px;
+  min-inline-size: 28px;
+  padding-inline: 9px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.ui-verdict__actions[hidden],
+.ui-root .ui-verdict__actions .ui-button[hidden] { display: none; }
+
+@media (pointer: coarse) {
+  .ui-root .ui-verdict__actions .ui-button { min-block-size: 44px; min-inline-size: 44px; }
+}
+
 /* ============================================================
    左浮层（C：制导四项 + 剖面 sparkline）
    ============================================================ */
@@ -1040,6 +1065,9 @@ body {
 
 @media (max-width: 640px), (max-height: 460px) and (orientation: landscape) {
   .ui-topbar { --topbar-target: 38px; }
+  .ui-verdict { gap: 4px 12px; padding: 6px 10px; }
+  .ui-verdict__detail { gap: 2px 10px; font-size: 11px; }
+  .ui-verdict__detail span { white-space: normal; }
   .ui-topbar :is(.ui-top__tools-options, .ui-top__hud-options) {
     max-height: calc(100dvh - 54px - var(--safe-top) - var(--safe-bottom));
     overflow-y: auto;

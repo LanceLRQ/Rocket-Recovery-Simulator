@@ -27,6 +27,62 @@ function positions(system: ParticleSystem): number[] {
 }
 
 describe('ParticleSystem', () => {
+  it.each([['explosion', 118], ['splash', 75], ['hard', 40]] as const)('%s 撞击在原有实例池中产生可复现的粒子', (kind, count) => {
+    const system = new ParticleSystem()
+    const object = system.object
+    const { geometry, material } = object
+    const origin = new THREE.Vector3(52, 5, -30)
+    const context = liftoffContext({ phase: 'FAILED', enginesFiring: 0 })
+    system.triggerImpactBurst(origin, kind)
+    expect(system.hasTransientEffects()).toBe(true)
+    system.update(context)
+    expect(system.liveCount).toBe(count)
+    expect(geometry.instanceCount).toBe(count)
+    expect(object.geometry).toBe(geometry)
+    expect(object.material).toBe(material)
+    const first = positions(system)
+    expect(first[0]).toBeCloseTo(origin.x, -1)
+    system.update(context)
+    expect(positions(system)).not.toEqual(first)
+    system.reset()
+    expect(system.hasTransientEffects()).toBe(false)
+    expect(geometry.instanceCount).toBe(0)
+    system.triggerImpactBurst(origin, kind)
+    system.update(context)
+    expect(positions(system)).toEqual(first)
+    system.dispose()
+  })
+
+  it('爆炸补光随时间回落到尾焰参数，瞬态尾效在 3.5 秒后结束', () => {
+    const system = new ParticleSystem()
+    system.setGlowColor(0.36, 0.68, 1)
+    const { uniforms } = system.object.material as THREE.ShaderMaterial
+    const origin = new THREE.Vector3(15, 8, 3)
+    const context = liftoffContext({ phase: 'FAILED', dt: 0.25, enginesFiring: 0 })
+    system.triggerImpactBurst(origin, 'explosion')
+    system.update(context)
+    const strength = uniforms.uGlowStrength!.value
+    expect(strength).toBeGreaterThan(0)
+    expect(uniforms.uGlowPosition!.value.equals(origin)).toBe(true)
+    expect(uniforms.uGlowColor!.value.toArray()).toEqual([1, 0.48, 0.14])
+    system.update(context)
+    expect(uniforms.uGlowStrength!.value).toBeLessThan(strength)
+    for (let frame = 2; frame < 13; frame++) system.update(context)
+    expect(system.hasTransientEffects()).toBe(true)
+    expect(uniforms.uGlowStrength!.value).toBe(0)
+    expect(uniforms.uGlowColor!.value.toArray()).toEqual([0.36, 0.68, 1])
+    system.update(context)
+    expect(system.hasTransientEffects()).toBe(false)
+    expect(system.liveCount).toBe(0)
+    system.triggerImpactBurst(origin, 'explosion')
+    system.update(context)
+    system.reset()
+    expect(system.hasTransientEffects()).toBe(false)
+    expect(uniforms.uGlowStrength!.value).toBe(0)
+    expect(uniforms.uGlowColor!.value.toArray()).toEqual([0.36, 0.68, 1])
+    system.dispose()
+  })
+
   it('粒子补光默认是暖色，可更新为甲烷尾焰蓝光', () => {
     const system = new ParticleSystem()
     const { uniforms } = system.object.material as THREE.ShaderMaterial

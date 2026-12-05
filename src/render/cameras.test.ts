@@ -66,6 +66,47 @@ it('飞行、轨道和分屏机位的默认远裁剪面为 25,000 km', () => {
   rig.dispose()
 })
 
+describe('撞击镜头震动', () => {
+  it.each(['CHASE', 'PAD', 'TOWER', 'ENTRY'] as const)('%s 机位响应撞击并回到原位', mode => {
+    const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3())
+    rig.setTowerCameraPosition(new THREE.Vector3(50, 30, 60))
+    rig.setMode(mode)
+    const target = makeCameraTarget({ position: new THREE.Vector3(0, 50, 0) })
+    const camera = rig.getActiveCameras()[0]!.camera
+    rig.update(1 / 60, target)
+    const rest = camera.position.clone()
+    rig.triggerImpactShake(0.8)
+    rig.update(1 / 60, target)
+    expect(camera.position.distanceTo(rest)).toBeGreaterThan(0.05)
+    for (let i = 0; i < 180; i++) rig.update(1 / 60, target)
+    expect(camera.position.distanceTo(rest)).toBeLessThan(1e-8)
+    rig.dispose()
+  })
+
+  it.each(['disable', 'reduce', 'reset'] as const)('%s 会清掉尚未衰减的撞击震动', setting => {
+    const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3())
+    const target = makeCameraTarget()
+    const camera = rig.getActiveCameras()[0]!.camera
+    rig.update(1 / 60, target)
+    const rest = camera.position.clone()
+    rig.triggerImpactShake(1)
+    if (setting === 'disable') {
+      rig.setShakeEnabled(false)
+      rig.triggerImpactShake(1)
+      rig.setShakeEnabled(true)
+    } else if (setting === 'reduce') {
+      rig.setReducedMotion(true)
+      rig.triggerImpactShake(1)
+      rig.setReducedMotion(false)
+    } else {
+      rig.resetTracking()
+    }
+    rig.update(1 / 60, target)
+    expect(camera.position.distanceTo(rest)).toBeLessThan(1e-8)
+    rig.dispose()
+  })
+})
+
 describe('触屏相机手势', () => {
   function touchRig(mode: 'CHASE' | 'ORBIT' | 'ONBOARD' | 'SHOWCASE') {
     const dom = document.createElement('canvas')
