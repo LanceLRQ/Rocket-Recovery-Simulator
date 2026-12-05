@@ -20,10 +20,11 @@ function snapshot() {
 
 describe('mergeTimeline', () => {
   it.each([
-    ['F9_RTLS', '起飞 主机关机 返场点火 再入点火 气动下降 着陆点火 触地', 'LIFTOFF|MECO|BOOSTBACK|ENTRY|AERO|LANDING|TOUCHDOWN'],
-    ['ZQ3_DOWNRANGE', '起飞 主机关机 再入点火 气动下降 着陆点火 触地', 'LIFTOFF|MECO|ENTRY|AERO|LANDING|TOUCHDOWN'],
-    ['CZ10B_NET_CATCH', '起飞 主机关机 再入点火 气动下降 回收点火 网系捕获', 'LIFTOFF|MECO|ENTRY|AERO|Recovery Burn|Net Catch'],
-    ['SH_CATCH', '起飞 主机关机 热分离 返场点火 气动下降 着陆点火 塔臂捕获', 'LIFTOFF|MECO|STAGING|BOOSTBACK|AERO|LANDING|CATCH'],
+    ['F9_RTLS', '起飞 主机关机 返场点火 自由滑行 再入点火 气动下降 着陆点火 触地', 'LIFTOFF|MECO|BOOSTBACK|COAST|ENTRY|AERO|LANDING|TOUCHDOWN'],
+    ['F9_ASDS', '起飞 主机关机 自由滑行 再入点火 气动下降 着陆点火 触地', 'LIFTOFF|MECO|COAST|ENTRY|AERO|LANDING|TOUCHDOWN'],
+    ['ZQ3_DOWNRANGE', '起飞 主机关机 自由滑行 再入点火 气动下降 着陆点火 触地', 'LIFTOFF|MECO|COAST|ENTRY|AERO|LANDING|TOUCHDOWN'],
+    ['CZ10B_NET_CATCH', '起飞 主机关机 自由滑行 再入点火 气动下降 回收点火 网系捕获', 'LIFTOFF|MECO|COAST|ENTRY|AERO|Recovery Burn|Net Catch'],
+    ['SH_CATCH', '起飞 主机关机 热分离 返场点火 自由滑行 气动下降 着陆点火 塔臂捕获', 'LIFTOFF|MECO|STAGING|BOOSTBACK|COAST|AERO|LANDING|CATCH'],
     ['SHIP_CATCH', '高超再入 腹部下落 翻转点火 着陆点火 塔臂捕获', 'ENTRY|BELLY|FLIP|LANDING|CATCH'],
   ] as const)('%s 所有弧形节点均有中英文标签', (mission, zh, en) => {
     onTestFinished(resetLocaleForTests)
@@ -37,11 +38,11 @@ describe('mergeTimeline', () => {
   it('朱雀双场坪使用各自的标称时序，只有酒泉返场包含返场点火', () => {
     onTestFinished(resetLocaleForTests)
     const downrange = mergeTimeline([], 'ASDS', 'zhuque3')
-    expect(downrange.map(node => node.t)).toEqual([0, 130.41, 352.79, 389.8, 502.62, 539.85])
+    expect(downrange.map(node => node.t)).toEqual([0, 130.41, 153.76, 352.79, 389.8, 502.62, 539.85])
     expect(downrange.some(node => node.phase === 'BOOSTBACK')).toBe(false)
     expect(downrange.at(-1)).toMatchObject({ phase: 'TOUCHDOWN', label: '触地', actual: false })
     const events: FlightEvent[] = [{ t: 160, phase: 'BOOSTBACK', label: 'Boostback', snapshot: snapshot() }]
-    expect(mergeTimeline([], 'RTLS', 'zhuque3').map(node => node.t)).toEqual([0, 126.6, 149.9, 410.16, 422.8, 476.26, 509.51])
+    expect(mergeTimeline([], 'RTLS', 'zhuque3').map(node => node.t)).toEqual([0, 126.6, 149.9, 193.2, 410.16, 422.8, 476.26, 509.51])
     setLocale('en')
     const rtls = mergeTimeline(events, 'RTLS', 'zhuque3')
     expect(rtls.find(node => node.phase === 'BOOSTBACK')).toMatchObject({ t: 160, label: 'BOOSTBACK', actual: true })

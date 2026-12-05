@@ -46,7 +46,7 @@ it('飞船 EI 时钟展示标称五阶段与捕获节点，切换任务会重建
   panel.update(1087, [{ t: 1087, phase: 'CATCH', label: 'caught', snapshot: snapshot() }], 'TOWER_CATCH', 'STARSHIP')
   expect(catchDot.classList.contains('ui-arc__dot--actual')).toBe(true)
   panel.update(0, [], 'TOWER_CATCH', 'SUPER_HEAVY')
-  expect(panel.element.querySelectorAll('.ui-arc__dot').length).toBe(7)
+  expect(panel.element.querySelectorAll('.ui-arc__dot').length).toBe(8)
   expect(panel.element.querySelector('.ui-arc__clock-time')!.textContent).toBe('T+00:00:00')
   panel.update(3661, [], 'TOWER_CATCH', 'STARSHIP')
   expect(panel.element.querySelector('.ui-arc__clock-time')!.textContent).toBe('EI+61:01')

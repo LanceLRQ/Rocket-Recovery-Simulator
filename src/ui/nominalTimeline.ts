@@ -25,8 +25,8 @@ import { bi, NET_CATCH_LABEL, NET_CATCH_VERDICT_LABELS, NET_RECOVERY_BURN_LABEL,
 import { missionOf } from '@/vehicle/missions'
 
 /**
- * RTLS 弧上展示的节点，按标称发生顺序排列（不含 FLIP / LEG_DEPLOY / COAST，
- * 这些是状态机内部的中间相位，不是直播叠层会标注的里程碑）。
+ * RTLS 弧上展示的节点，按标称发生顺序排列（不含 FLIP / LEG_DEPLOY 等极短过渡相位）。
+ * 返场点火关机后紧跟数分钟无动力弹道滑行，因此保留 COAST 节点标示关机入滑时刻。
  *
  * 不含 SEPARATION：实测该阶段只持续一个物理步长（5ms，见下方"SEPARATION
  * 验证"），与 FLIP 几乎同一时刻发生，在分钟级的弧上画一个独立节点毫无意义，
@@ -36,6 +36,7 @@ export const RTLS_ARC_PHASES = [
   'LIFTOFF',
   'MECO',
   'BOOSTBACK',
+  'COAST',
   'ENTRY_BURN',
   'AERO_DESCENT',
   'LANDING_BURN',
@@ -51,6 +52,7 @@ export const RTLS_ARC_PHASES = [
 export const ASDS_ARC_PHASES = [
   'LIFTOFF',
   'MECO',
+  'COAST',
   'ENTRY_BURN',
   'AERO_DESCENT',
   'LANDING_BURN',
@@ -59,13 +61,14 @@ export const ASDS_ARC_PHASES = [
 
 /**
  * 超重塔臂捕获弧上展示的节点（docs/13 §4.3）。热分离是超重的标志性事件，单列；不打
- * 再入点火，没有 ENTRY_BURN；终局是 CATCH 而不是 TOUCHDOWN。
+ * 再入点火，没有 ENTRY_BURN；返场关机后保留 COAST 滑行节点；终局是 CATCH 而不是 TOUCHDOWN。
  */
 export const CATCH_ARC_PHASES = [
   'LIFTOFF',
   'MECO',
   'HOT_STAGING',
   'BOOSTBACK',
+  'COAST',
   'AERO_DESCENT',
   'LANDING_BURN',
   'CATCH',
@@ -74,7 +77,7 @@ export const CATCH_ARC_PHASES = [
 export const SHIP_ARC_PHASES = MISSION_PHASES.SHIP_CATCH
 
 const NET_ARC_PHASES = [
-  'LIFTOFF', 'MECO', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH',
+  'LIFTOFF', 'MECO', 'COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH',
 ] as const satisfies readonly Phase[]
 
 export type ArcPhase =
@@ -99,6 +102,7 @@ const ARC_LABELS: Record<ArcPhase, string> = {
   LIFTOFF: 'LIFTOFF',
   MECO: 'MECO',
   BOOSTBACK: 'BOOSTBACK',
+  COAST: 'COAST',
   ENTRY_BURN: 'ENTRY',
   AERO_DESCENT: 'AERO',
   LANDING_BURN: 'LANDING',
@@ -114,6 +118,7 @@ const ZH_ARC_LABELS: Record<ArcPhase, string> = {
   LIFTOFF: '起飞',
   MECO: '主机关机',
   BOOSTBACK: '返场点火',
+  COAST: '自由滑行',
   ENTRY_BURN: '再入点火',
   AERO_DESCENT: '气动下降',
   LANDING_BURN: '着陆点火',
