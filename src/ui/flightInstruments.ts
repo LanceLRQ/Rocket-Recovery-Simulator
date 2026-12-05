@@ -83,6 +83,7 @@ export function createFlightInstruments() {
   ): void {
     const spec = vehicleSpec(vehicle)
     if (layoutFor !== vehicle) {
+      element.dataset.propellant = spec.propellant.toLowerCase()
       layout.replaceChildren()
       dots.length = 0
       for (const { radius, count: ringCount, angleOffset = 0 } of spec.engineLayout) {
@@ -95,6 +96,8 @@ export function createFlightInstruments() {
           dot.setAttribute('cx', String(50 + 30 * radius * Math.cos(angle)))
           dot.setAttribute('cy', String(50 + 30 * radius * Math.sin(angle)))
           dot.setAttribute('r', vehicle === 'SUPER_HEAVY' ? '2.4' : radius === 0 ? '8' : '5.5')
+          const igniteDelay = dots.length === 0 ? 0 : 25 + Math.round(125 * i / Math.max(1, ringCount - 1))
+          dot.style.setProperty('--ignite-delay', `${igniteDelay}ms`)
           layout.append(dot)
           dots.push(dot)
         }

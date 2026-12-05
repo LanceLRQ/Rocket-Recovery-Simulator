@@ -86,10 +86,12 @@
   filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.85)) drop-shadow(0 0 6px rgb(0 0 0 / 0.45));
 }
 
-.ui-corner-hud__instruments :is(.ui-broadcast-engine__bezel, .ui-broadcast-attitude__bezel, .ui-broadcast-engine__throttle, .ui-broadcast-attitude__wire, .ui-broadcast-attitude__ticks) {
+.ui-corner-hud__instruments :is(.ui-broadcast-engine__bezel, .ui-broadcast-attitude__bezel, .ui-broadcast-attitude__wire, .ui-broadcast-attitude__ticks) {
   fill: none;
   stroke: #ffffff;
 }
+
+.ui-corner-hud__instruments .ui-broadcast-engine__throttle { stroke: var(--engine-accent, var(--brand)); }
 
 .ui-corner-hud__instruments .ui-broadcast-engine__dot:not(.ui-broadcast-engine__dot--lit) {
   fill: none;
@@ -97,11 +99,13 @@
 }
 
 .ui-corner-hud__instruments .ui-broadcast-engine__dot--lit {
-  fill: #ffffff;
+  fill: var(--engine-accent, var(--brand));
   stroke: #ffffff;
 }
 
-.ui-corner-hud__instruments :is(.ui-broadcast-attitude__body, .ui-broadcast-attitude__plume, .ui-broadcast-attitude__yaw) {
+.ui-corner-hud__instruments .ui-broadcast-attitude__plume { fill: var(--engine-accent, var(--brand)); }
+
+.ui-corner-hud__instruments :is(.ui-broadcast-attitude__body, .ui-broadcast-attitude__yaw) {
   fill: #ffffff;
 }
 

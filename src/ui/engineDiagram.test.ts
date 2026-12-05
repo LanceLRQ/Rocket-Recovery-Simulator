@@ -64,6 +64,7 @@ it('长征十号乙点阵标出三种型号及每一组实际点火喷口', () =
       .toEqual(expected)
   }
   expect(panel.element.textContent).toContain('7 → 2N → 1N+2P → 1N')
+  expect(panel.element.dataset.propellant).toBe('kerosene')
   expect(readEngineRowValue(panel.element, '1 · YF-100N 中心')).toBe('0%')
   expect(readEngineRowValue(panel.element, '4 · YF-100L 外圈')).toBe('0%')
   toggleLocale()
@@ -91,6 +92,25 @@ function readEngineRowFillWidth(root: HTMLElement, label: string): string | unde
 }
 
 describe('发动机工作示意图', () => {
+  it('由载具规格切换推进剂配色，同一车型变更推进剂时复用喷口', () => {
+    const panel = createEngineDiagramPanel()
+    const actuator = makeActuatorState()
+    expect(panel.element.dataset.propellant).toBe('kerosene')
+
+    panel.update(actuator, STARSHIP_SPEC)
+    expect(panel.element.dataset.propellant).toBe('methane')
+    const light = panel.element.querySelector('.ui-engine-light')
+
+    panel.update(actuator, { ...STARSHIP_SPEC, propellant: 'KEROSENE' })
+    expect(panel.element.dataset.propellant).toBe('kerosene')
+    expect(panel.element.querySelector('.ui-engine-light')).toBe(light)
+  })
+
+  it('点火灯不使用裁切伪元素绘制十字', () => {
+    const css = readFileSync('src/ui/engineDiagram.css', 'utf8')
+    expect(css).not.toMatch(/\.ui-engine-light[^{}]*::(?:before|after)\s*\{[^}]*\bclip-path\s*:/)
+  })
+
   it('发动机型号和点火喷口由载具规格提供', () => {
     const panel = createEngineDiagramPanel()
     panel.update(makeActuatorState({ enginesFiring: 3 }), {
@@ -313,10 +333,18 @@ describe('发动机工作示意图', () => {
     const panel = createEngineDiagramPanel()
     const actuator = makeActuatorState()
     panel.update(actuator, FALCON9_SPEC)
+    const lights = panel.element.querySelectorAll<HTMLElement>('.ui-engine-light')
+    const delays = Array.from(lights, light => light.style.getPropertyValue('--ignite-delay'))
+    expect(delays[0]).toBe('0ms')
+    expect(delays[1]).toBe('25ms')
+    expect(delays.at(-1)).toBe('150ms')
+    expect(new Set(delays).size).toBe(lights.length)
     const firstCount = panel.element.querySelectorAll('*').length
     panel.update(actuator, FALCON9_SPEC)
     const secondCount = panel.element.querySelectorAll('*').length
     expect(secondCount).toBe(firstCount)
+    const updatedLights = panel.element.querySelectorAll('.ui-engine-light')
+    lights.forEach((light, index) => expect(updatedLights[index]).toBe(light))
     // innerHTML 幂等，进一步确认没有重建导致的属性顺序抖动。
     const html = panel.element.innerHTML
     panel.update(actuator, FALCON9_SPEC)

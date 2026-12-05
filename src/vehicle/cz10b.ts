@@ -23,6 +23,7 @@ const GIMBALLED_NOZZLES = ENGINE_NOZZLES.flatMap((nozzle, index) => nozzle.gimba
 
 export const CZ10B_SPEC: VehicleSpec = {
   id: 'CZ10B',
+  propellant: 'KEROSENE',
   defaultVariant: MAIDEN_VARIANT,
   variants: [{
     id: MAIDEN_VARIANT, label: ['首飞构型 (63.6 m)', 'Maiden Config (63.6 m)'],

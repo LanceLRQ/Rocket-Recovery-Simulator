@@ -1,3 +1,18 @@
+.ui-enginediagram[data-propellant='methane'] {
+  --engine-accent: #38a0ff;
+  --engine-border: #e0f2fe;
+  --engine-glow: rgba(56, 160, 255, 0.55);
+  --engine-throttle-gradient: linear-gradient(90deg, #38a0ff, #7dd3fc);
+}
+
+.ui-enginediagram[data-propellant='kerosene'] {
+  --engine-accent: #f5b82e;
+  --engine-border: #fef3c7;
+  --engine-glow: rgba(245, 184, 46, 0.55);
+  --engine-throttle-gradient: linear-gradient(90deg, #e5a014, #fcd34d);
+  --engine-code-ink: #1c1204;
+}
+
 .ui-engine-matrix {
   position: relative;
   flex: none;
@@ -29,27 +44,31 @@
   width: 18px;
   background: rgba(255, 255, 255, 0.16);
   border-color: rgba(255, 255, 255, 0.2);
+  transition: background-color 120ms ease-out, border-color 120ms ease-out, box-shadow 120ms ease-out, opacity 120ms ease-out;
 }
 .ui-engine-light--center { width: 26px; }
 .ui-engine-light--small { width: 9px; }
 .ui-engine-light--small.ui-engine-light--gimballed { width: 10px; }
 
 .ui-engine-light--on {
-  background: var(--brand);
-  border-color: #e0f2fe;
+  background-color: var(--engine-accent);
+  border-color: var(--engine-border);
+  box-shadow: 0 0 6px var(--engine-glow);
   opacity: calc(0.42 + 0.58 * var(--engine-throttle, 0));
+  transition-duration: 220ms;
+  transition-delay: var(--ignite-delay, 0ms);
+  animation: ui-engine-ignite 480ms ease-out var(--ignite-delay, 0ms);
 }
 
-.ui-engine-light--gimballed.ui-engine-light--on:not([data-engine-code])::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 7px;
-  height: 7px;
-  transform: translate(calc(-50% + var(--tvc-yaw, 0px)), calc(-50% + var(--tvc-pitch, 0px)));
-  background: var(--bg);
-  clip-path: polygon(43% 0, 57% 0, 57% 43%, 100% 43%, 100% 57%, 57% 57%, 57% 100%, 43% 100%, 43% 57%, 0 57%, 0 43%, 43% 43%);
+@keyframes ui-engine-ignite {
+  35% { filter: drop-shadow(0 0 4px var(--engine-glow)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-engine-light--on {
+    transition-delay: 0ms;
+    animation: none;
+  }
 }
 
 .ui-engine-light[data-engine-code] {
@@ -70,10 +89,10 @@
 }
 
 .ui-engine-light[data-engine-code].ui-engine-light--on {
-  background: var(--brand);
-  border-color: #e0f2fe;
-  outline-color: #e0f2fe;
-  color: #071521;
+  background-color: var(--engine-accent);
+  border-color: var(--engine-border);
+  outline-color: var(--engine-border);
+  color: var(--engine-code-ink, #071521);
   opacity: 1;
 }
 
@@ -195,8 +214,9 @@
 .ui-enginediagram__fuel-fill {
   height: 100%;
   border-radius: 99px;
-  background: linear-gradient(90deg, var(--brand), #7dd3fc);
 }
+
+.ui-enginediagram__bar-fill { background: var(--engine-throttle-gradient); }
 
 .ui-enginediagram__bar-value {
   flex: 0 0 auto;
@@ -271,7 +291,10 @@
   background: linear-gradient(90deg, var(--hot), #fbbf24);
 }
 
-.ui-enginediagram__fuel-fill { transition: width 180ms ease-out; }
+.ui-enginediagram__fuel-fill {
+  background: linear-gradient(90deg, var(--brand), #7dd3fc);
+  transition: width 180ms ease-out;
+}
 .ui-enginediagram__fuel[data-low] .ui-enginediagram__fuel-percent { color: var(--alert); }
 
 /* ---- RCS 姿控：状态 + 三轴力矩双向条 ---- */

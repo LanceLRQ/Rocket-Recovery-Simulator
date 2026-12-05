@@ -8,6 +8,16 @@ const attitude = { pitch: Math.PI / 2, yaw: 0, roll: 0 }
 const enginesOff = { enginesFiring: 0, throttleActual: 0, gimbalPitch: 0, gimbalYaw: 0 }
 
 describe('广播发动机仪表', () => {
+  it('切换五款载具时更新推进剂配色', () => {
+    const instruments = createFlightInstruments()
+    for (const [vehicle, propellant] of [
+      ['FALCON9', 'kerosene'], ['SUPER_HEAVY', 'methane'], ['CZ10B', 'kerosene'], ['STARSHIP', 'methane'], ['zhuque3', 'methane'],
+    ] as const) {
+      instruments.update(vehicle, attitude, enginesOff)
+      expect(instruments.element.dataset.propellant).toBe(propellant)
+    }
+  })
+
   it.each([['FALCON9', 9, 9], ['SUPER_HEAVY', 33, 33], ['STARSHIP', 6, 3]] as const)(
     '%s 显示 %i 个喷口，按仿真上限点亮 %i 台', (vehicle, count, active) => {
       const instruments = createFlightInstruments()
@@ -26,7 +36,9 @@ describe('广播发动机仪表', () => {
   it('猎鹰 9 号三机点火只点亮中心机和两台对称外机，节流弧跟随实际节流量', () => {
     const instruments = createFlightInstruments()
     instruments.update('FALCON9', attitude, { ...enginesOff, enginesFiring: 3, throttleActual: 0.4 })
-    const dots = [...instruments.element.querySelectorAll('.ui-broadcast-engine__dot')]
+    const dots = [...instruments.element.querySelectorAll<SVGCircleElement>('.ui-broadcast-engine__dot')]
+    expect(dots[0].style.getPropertyValue('--ignite-delay')).toBe('0ms')
+    expect(dots[1].style.getPropertyValue('--ignite-delay')).toBe('25ms')
     const lit = dots.flatMap((dot, index) => dot.classList.contains('ui-broadcast-engine__dot--lit') ? [index] : [])
     expect(lit).toEqual([0, 1, 5])
     expect(instruments.element.querySelector('.ui-broadcast-engine__throttle')?.getAttribute('stroke-dashoffset')).toBe('60')

@@ -9,6 +9,7 @@ const SHIP_NOZZLES = [0, 1, 2, 3, 4, 5]
 
 export const STARSHIP_SPEC: VehicleSpec = {
   id: 'STARSHIP',
+  propellant: 'METHANE',
   totalLength: 52,
   length: 52,
   diameter: 9,

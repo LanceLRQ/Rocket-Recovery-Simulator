@@ -16,6 +16,7 @@ const MERLIN_THREE_ENGINE_GROUP = [0, 1, 5] // 中心机与一对对称外圈机
 
 export const FALCON9_SPEC: VehicleSpec = {
   id: 'FALCON9',
+  propellant: 'KEROSENE',
   /** 全长（含整流罩）(m) [官方]。减去一级长度即上面级堆叠段的跨度 */
   totalLength: 70,
   /** 一级长度 (m) [估算] */

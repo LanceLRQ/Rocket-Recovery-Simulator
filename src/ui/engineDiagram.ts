@@ -201,6 +201,7 @@ export function createEngineDiagramPanel() {
   let engineBars: BarRefs[] = []
   let layoutFor: VehicleSpec['id'] | undefined
   function rebuildLayout(spec: VehicleSpec): void {
+    element.dataset.propellant = spec.propellant.toLowerCase()
     matrix.replaceChildren()
     matrix.dataset.vehicle = spec.id
     list.replaceChildren()
@@ -225,6 +226,8 @@ export function createEngineDiagramPanel() {
         light.classList.toggle('ui-engine-light--gimballed', movable)
         light.style.left = `${50 + radius * Math.cos(angle)}%`
         light.style.top = `${50 + radius * Math.sin(angle)}%`
+        const igniteDelay = index === 0 ? 0 : 25 + Math.round(125 * i / Math.max(1, ring.count - 1))
+        light.style.setProperty('--ignite-delay', `${igniteDelay}ms`)
         matrix.append(light)
         engineLights.push(light)
         const label = nozzle ? `${index + 1} · ${nozzle.model}` : `M${index + 1}`
@@ -259,6 +262,8 @@ export function createEngineDiagramPanel() {
 
   function update(actuator: ActuatorState, spec: VehicleSpec, readings?: EngineReadings): void {
     if (layoutFor !== spec.id) rebuildLayout(spec)
+    const propellant = spec.propellant.toLowerCase()
+    if (element.dataset.propellant !== propellant) element.dataset.propellant = propellant
     const firingNozzles = spec.firingNozzles(Math.min(actuator.enginesFiring, spec.engine.count))
     const firing = firingNozzles.length
     const displayed = engineLights.length

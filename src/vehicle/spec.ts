@@ -149,8 +149,11 @@ export interface VehicleVariantMeta {
   readonly fairingLength?: number
 }
 
+export type PropellantType = 'KEROSENE' | 'METHANE'
+
 export interface VehicleSpec {
   id: VehicleId
+  readonly propellant: PropellantType
   defaultVariant?: string
   variants?: readonly VehicleVariantMeta[]
   /** 全长（含上面级）(m)。减去本箭体长度即上面级堆叠段的跨度 */

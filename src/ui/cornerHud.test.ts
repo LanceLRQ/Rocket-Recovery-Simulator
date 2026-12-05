@@ -37,17 +37,18 @@ it('显示四项实时读数、俯仰和任务时钟，切换英文后所有标�
 })
 
 it.each([
-  ['F9_RTLS', 9, 3],
-  ['CZ10B_NET_CATCH', 7, 3],
-  ['SH_CATCH', 33, 3],
-  ['SHIP_CATCH', 6, 3],
-  ['ZQ3_RTLS', 9, 3],
-] as const)('%s 显示 %i 个喷口并点亮 %i 台，停机后熄灭', (mission, count, firing) => {
+  ['F9_RTLS', 9, 3, 'kerosene'],
+  ['CZ10B_NET_CATCH', 7, 3, 'kerosene'],
+  ['SH_CATCH', 33, 3, 'methane'],
+  ['SHIP_CATCH', 6, 3, 'methane'],
+  ['ZQ3_RTLS', 9, 3, 'methane'],
+] as const)('%s 显示 %i 个喷口并点亮 %i 台，停机后熄灭', (mission, count, firing, propellant) => {
   const hud = createCornerHud()
   const config = missionConfig(mission)
   const engine = hud.element.querySelector('.ui-broadcast-engine')!
   const plume = hud.element.querySelector('.ui-broadcast-attitude__plume')!
   hud.update({ ...frame, config })
+  expect(hud.element.querySelector('.ui-corner-hud__instruments')?.getAttribute('data-propellant')).toBe(propellant)
   expect(engine.querySelectorAll('.ui-broadcast-engine__dot')).toHaveLength(count)
   expect(engine.querySelectorAll('.ui-broadcast-engine__dot--lit')).toHaveLength(firing)
   expect(engine.querySelector('.ui-broadcast-engine__throttle')?.getAttribute('stroke-dashoffset')).toBe('60')

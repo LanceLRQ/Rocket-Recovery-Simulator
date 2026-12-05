@@ -14,6 +14,7 @@ const RAPTOR_NOZZLES = Array.from({ length: 33 }, (_, i) => i)
 
 export const SUPER_HEAVY_SPEC: VehicleSpec = {
   id: 'SUPER_HEAVY',
+  propellant: 'METHANE',
   /** 全长（含飞船）(m) [估算]，V3 */
   totalLength: 124.4,
   /** 助推器长度 (m) [估算] */
