@@ -289,6 +289,7 @@ const ui = createUi(app, config, {
   onNightModeChange(night: boolean) { renderer?.setNightMode(night) },
   onRenderQualityChange(quality: RenderQuality) { renderer?.setQuality(quality) },
   onCameraShakeChange(enabled) { renderer?.setCameraShakeEnabled(enabled) },
+  onSootEnabledChange(enabled) { renderer?.setSootEnabled(enabled) },
   onAudioMutedChange: rocketAudio.setMuted,
   onAudioVolumeChange: rocketAudio.setVolume,
   onTrajectoryVisibleChange(visible) {

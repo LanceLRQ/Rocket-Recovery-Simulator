@@ -27,6 +27,7 @@ const ATTACHED_PHASES = new Set<Phase>(['PRELAUNCH', 'LIFTOFF', 'PITCH_KICK', 'G
 const SOOT_RATES: Partial<Record<Phase, number>> = {
   ENTRY_BURN: 0.062, AERO_DESCENT: 0.024, LANDING_BURN: 0.018,
 }
+const SOOT_EASTER_EGG_FLOOR = 0.55
 
 export class CZ10BModel implements VehicleModel {
   readonly object = new THREE.Group()
@@ -59,6 +60,8 @@ export class CZ10BModel implements VehicleModel {
   private readonly pitchAxis = new THREE.Vector3(1, 0, 0)
   private separationTime: number | null = null
   private sawAttachedStage = false
+  private sootLevel = 0
+  private sootEnabled = false
 
   constructor(variantId = spec.defaultVariant) {
     const variant = VARIANTS.find(item => item.id === variantId) ?? MAIDEN
@@ -302,7 +305,8 @@ export class CZ10BModel implements VehicleModel {
     const sootRate = SOOT_RATES[state.phase] ?? 0
     const exposure = state.phase === 'AERO_DESCENT' ? THREE.MathUtils.smoothstep(derived.dynamicPressure, 200, 4_000)
       : actuator.enginesFiring > 0 ? actuator.throttleActual : 0
-    this.livery.soot.value = Math.min(1, this.livery.soot.value + sootRate * exposure * dt)
+    this.sootLevel = Math.min(1, this.sootLevel + sootRate * exposure * dt)
+    this.livery.soot.value = this.sootEnabled ? Math.max(this.sootLevel, SOOT_EASTER_EGG_FLOOR) : 0
 
     if (ATTACHED_PHASES.has(state.phase) || (state.phase === 'FAILED' && this.separationTime === null)) {
       this.separationTime = null
@@ -332,12 +336,18 @@ export class CZ10BModel implements VehicleModel {
     this.upperStage.position.set(0, STAGE_JOINT, 0).applyQuaternion(this.booster.quaternion).add(this.booster.position)
   }
 
+  setSootEnabled(enabled: boolean): void {
+    this.sootEnabled = enabled
+    this.livery.soot.value = enabled ? Math.max(this.sootLevel, SOOT_EASTER_EGG_FLOOR) : 0
+  }
+
   reset(): void {
     this.separationTime = null
     this.sawAttachedStage = false
     this.upperStage.visible = true
     this.attachUpperStage()
-    this.livery.soot.value = 0
+    this.sootLevel = 0
+    this.livery.soot.value = this.sootEnabled ? SOOT_EASTER_EGG_FLOOR : 0
     for (const pivot of this.gimbals) pivot.rotation.set(0, 0, 0)
     for (const { hinge, deflection } of this.fins) {
       hinge.rotation.z = 0

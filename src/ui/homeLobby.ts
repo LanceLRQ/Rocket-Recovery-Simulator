@@ -36,6 +36,7 @@ export interface ViewPreferences {
   night: boolean
   quality: RenderQuality
   shake: boolean
+  soot?: boolean
   muted: boolean
   volume: number
 }

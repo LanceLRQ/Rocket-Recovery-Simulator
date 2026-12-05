@@ -64,6 +64,7 @@ export interface Renderer {
   setReducedMotion(reduced: boolean): void
   transitionFromShowcaseTo(mode: CameraMode): void
   setCameraShakeEnabled(enabled: boolean): void
+  setSootEnabled(enabled: boolean): void
   setQuality(quality: RenderQuality): void
   resize(): void
   dispose(): void
@@ -178,6 +179,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
 
   // 记录当前布景的配置，applyConfig 据此判断是否需要重建。
   let nightMode = false
+  let sootEnabled = false
   let appliedConfig = config
 
   sceneContext.scene.add(sky.object)
@@ -583,6 +585,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
       old.plume = plume
       root.remove(rocket.object)
       rocket = next.rocket
+      rocket.setSootEnabled?.(sootEnabled)
       plume = next.plume
       particles.setGlowColor(...PARTICLE_GLOW_COLORS[rocket.plumeProfile.propellant])
       root.add(rocket.object)
@@ -739,6 +742,10 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     setShowcaseParallax(nx, ny) { cameraRig.setShowcaseParallax(nx, ny) },
     setReducedMotion(reduced) { cameraRig.setReducedMotion(reduced) },
     setCameraShakeEnabled(enabled) { cameraRig.setShakeEnabled(enabled) },
+    setSootEnabled(enabled) {
+      sootEnabled = enabled
+      rocket.setSootEnabled?.(enabled)
+    },
     setQuality(quality) {
       sceneContext.setQuality(quality)
       postprocessing.setQuality(quality)

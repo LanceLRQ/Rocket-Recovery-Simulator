@@ -32,6 +32,8 @@ export interface VehicleModel {
   update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, dt: number, netCatchMechanism?: NetCatchMechanismState | null): void
   /** 重跑仿真时恢复初始装配状态 */
   reset(): void
+  /** 可选：切换再入熏黑涂装（默认关闭，保持出厂洁净涂装）。 */
+  setSootEnabled?(enabled: boolean): void
   dispose(): void
   getEngineExhaustMounts(): THREE.Object3D[]
   /** 4 组 RCS 挂点，局部 +X 径向朝外 */

@@ -20,6 +20,7 @@ export function createViewSettings(vehicle: VehicleId, callbacks: {
   onRenderQualityChange?(quality: RenderQuality): void
   onNightModeChange(night: boolean): void
   onCameraShakeChange?(enabled: boolean): void
+  onSootEnabledChange?(enabled: boolean): void
   onAudioMutedChange?(muted: boolean): void
   onAudioVolumeChange?(volume: number): void
 }) {
@@ -74,6 +75,11 @@ export function createViewSettings(vehicle: VehicleId, callbacks: {
   shake.addEventListener('change', () => callbacks.onCameraShakeChange?.(shake.checked))
   field(['镜头微震', 'Camera Shake'], shake)
 
+  const soot = document.createElement('input')
+  soot.type = 'checkbox'
+  soot.addEventListener('change', () => callbacks.onSootEnabledChange?.(soot.checked))
+  field(['熏黑涂装（彩蛋）', 'Sooty Livery (Easter Egg)'], soot)
+
   const audio = document.createElement('input')
   audio.id = `engine-audio-${settingsId}`
   audio.type = 'checkbox'
@@ -112,6 +118,7 @@ export function createViewSettings(vehicle: VehicleId, callbacks: {
       quality.value = preferences.quality
       night.checked = preferences.night
       shake.checked = preferences.shake
+      soot.checked = !!preferences.soot
       audio.checked = !preferences.muted
       volume.value = String(Math.round(preferences.volume * 100))
       const percent = `${volume.value}%`

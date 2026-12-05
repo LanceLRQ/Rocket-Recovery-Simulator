@@ -158,6 +158,7 @@ const ENGINE_ANGLES = Array.from({ length: 8 }, (_, i) => (i / 8) * Math.PI * 2)
 
 /** 复用过的箭体出厂即带一层旧烟炱。 */
 const SOOT_INITIAL = 0.12
+const SOOT_EASTER_EGG_FLOOR = 0.58
 const SOOT_MAX = 0.88
 /** 各阶段发动机点火时每秒新增的积碳量：再入燃烧箭体逆着自己的尾焰下冲，最脏。 */
 const SOOT_RATE_PER_SECOND: Partial<Record<Phase, number>> = {
@@ -281,7 +282,7 @@ function buildMaterials() {
   const hullMap = falcon9HullMap(hullTex.map, BODY_RADIUS, STAGE1_BODY_LENGTH, OCTAWEB_SKIRT_HEIGHT)
   const fairingMap = falcon9FairingMap(fairingTex.map)
   const sootUniforms = {
-    uSoot: { value: SOOT_INITIAL }, uHeat: { value: 0 }, uSootNoise: { value: sootNoise }, uLegShadow: { value: legShadow },
+    uSoot: { value: 0 }, uHeat: { value: 0 }, uSootNoise: { value: sootNoise }, uLegShadow: { value: legShadow },
   }
   const whiteClearcoat = { clearcoat: 0.16, clearcoatRoughness: 0.52, normalScale: new THREE.Vector2(0.29, 0.29) }
 
@@ -436,6 +437,7 @@ export class RocketModel implements VehicleModel {
   private stage2SeparationTime = 0
   private legDeployRatioSmoothed = 0
   private soot = SOOT_INITIAL
+  private sootEnabled = false
 
   /** getBodyPosition() 每帧被相机消费，热路径不 new，复用这个暂存向量。 */
   private readonly bodyPositionScratch = new THREE.Vector3()
@@ -793,6 +795,11 @@ export class RocketModel implements VehicleModel {
     return this.soot
   }
 
+  setSootEnabled(enabled: boolean): void {
+    this.sootEnabled = enabled
+    this.sootUniforms.uSoot.value = enabled ? Math.max(this.soot, SOOT_EASTER_EGG_FLOOR) : 0
+  }
+
   /**
    * 一级几何中心的世界坐标（供相机跟随使用）。60 fps 热路径，复用
    * `bodyPositionScratch`，不每帧 new。
@@ -849,7 +856,7 @@ export class RocketModel implements VehicleModel {
     if (rate !== undefined && actuator.enginesFiring > 0 && actuator.throttleActual > 0) {
       this.soot = Math.min(SOOT_MAX, this.soot + rate * dt)
     }
-    this.sootUniforms.uSoot.value = this.soot
+    this.sootUniforms.uSoot.value = this.sootEnabled ? Math.max(this.soot, SOOT_EASTER_EGG_FLOOR) : 0
     this.sootUniforms.uHeat.value = heatingLevel(state.phase, derived.dynamicPressure, derived.groundSpeed)
 
     this.updateStage2Separation(state.phase, state.t, derived)
@@ -945,7 +952,7 @@ export class RocketModel implements VehicleModel {
     this.stage2Separated = false
     this.legDeployRatioSmoothed = 0
     this.soot = SOOT_INITIAL
-    this.sootUniforms.uSoot.value = SOOT_INITIAL
+    this.sootUniforms.uSoot.value = this.sootEnabled ? SOOT_EASTER_EGG_FLOOR : 0
     this.sootUniforms.uHeat.value = 0
     for (const fin of this.gridfins) {
       fin.deployRatio = 0

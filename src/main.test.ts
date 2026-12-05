@@ -24,6 +24,7 @@ const preview = vi.hoisted(() => ({
   setNightMode: vi.fn(),
   setQuality: vi.fn(),
   setCameraShakeEnabled: vi.fn(),
+  setSootEnabled: vi.fn(),
   setTrajectoryVisible: vi.fn(),
   getAudioListenerPose: vi.fn<Renderer['getAudioListenerPose']>(),
 }))

@@ -657,6 +657,12 @@ it('长征十号乙动态记录烟熏并随仿真快照锁爪，重跑重新堆�
   const hull = model.object.getObjectByName('cz10b-core') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>
   const shader = { ...THREE.ShaderLib.standard, uniforms: {} as Record<string, THREE.IUniform> }
   hull.material.onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
+  expect(shader.uniforms.uCZ10BSoot!.value).toBe(0)
+  model.setSootEnabled(true)
+  expect(shader.uniforms.uCZ10BSoot!.value).toBeGreaterThan(0)
+  model.setSootEnabled(false)
+  expect(shader.uniforms.uCZ10BSoot!.value).toBe(0)
+  model.setSootEnabled(true)
   expect(shader.uniforms.uCZ10BSoot!.value).toBeGreaterThan(0)
   const locked: NetCatchMechanismState = {
     stage: 'DAMPING', cinchRatio: 1, netCenterOffset: { x: 0, y: 0 }, netHeight: 50,
@@ -669,6 +675,8 @@ it('长征十号乙动态记录烟熏并随仿真快照锁爪，重跑重新堆�
   const contacts = model.object.getObjectsByProperty('name', 'cz10b-hook-contact')
   expect(contacts.every(contact => Math.abs(contact.getWorldPosition(new THREE.Vector3()).y - 29.2) < 1e-10)).toBe(true)
   model.reset()
+  expect(shader.uniforms.uCZ10BSoot!.value).toBeGreaterThan(0)
+  model.setSootEnabled(false)
   expect(shader.uniforms.uCZ10BSoot!.value).toBe(0)
   expect(upper.position.y).toBeCloseTo(39)
   expect(jaws.every(jaw => jaw.rotation.z === 0)).toBe(true)

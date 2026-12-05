@@ -554,4 +554,24 @@ describe('RocketModel 积碳与再入加热', () => {
     for (let i = 1; i < levels.length; i++) expect(levels[i]!).toBeGreaterThanOrEqual(levels[i - 1]!)
     expect(levels[levels.length - 1]).toBe(1)
   })
+
+  it('默认保持洁净涂装不熏黑，开启熏黑彩蛋后才把积碳输出到材质', () => {
+    const rocket = new RocketModel()
+    const hull = rocket.object.getObjectByName('stage1-body') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>
+    const shader = { ...THREE.ShaderLib.physical, uniforms: {} as Record<string, THREE.IUniform> }
+    hull.material.onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
+    expect(shader.uniforms.uSoot!.value).toBe(0)
+    rocket.update(
+      makeVehicleState({ phase: 'ENTRY_BURN', t: 390 }),
+      makeDerivedState(),
+      makeActuatorState({ enginesFiring: 3, throttleActual: 0.8 }),
+      10,
+    )
+    expect(shader.uniforms.uSoot!.value).toBe(0)
+    rocket.setSootEnabled(true)
+    expect(shader.uniforms.uSoot!.value).toBeGreaterThan(0.2)
+    rocket.setSootEnabled(false)
+    expect(shader.uniforms.uSoot!.value).toBe(0)
+    rocket.dispose()
+  })
 })

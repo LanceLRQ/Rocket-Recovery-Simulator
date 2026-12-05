@@ -111,6 +111,7 @@ export interface UiCallbacks {
   onNightModeChange(night: boolean): void
   onRenderQualityChange?(quality: RenderQuality): void
   onCameraShakeChange?(enabled: boolean): void
+  onSootEnabledChange?(enabled: boolean): void
   onAudioMutedChange?(muted: boolean): void
   onAudioVolumeChange?(volume: number): void
   onTrajectoryVisibleChange?(visible: boolean): void
@@ -743,7 +744,7 @@ export function createUi(
   })
   root.appendChild(decisionLogModal.element)
 
-  let preferences: ViewPreferences = { night: false, quality: initialRenderQuality, shake: true, muted: false, volume: 0.75 }
+  let preferences: ViewPreferences = { night: false, quality: initialRenderQuality, shake: true, soot: false, muted: false, volume: 0.75 }
   function setPreferences(patch: Partial<ViewPreferences>): void {
     preferences = { ...preferences, ...patch }
     drawerPanel.setPreferences(preferences)
@@ -768,6 +769,11 @@ export function createUi(
     callbacks.onCameraShakeChange?.(enabled)
   }
 
+  function onSootEnabledChange(enabled: boolean): void {
+    setPreferences({ soot: enabled })
+    callbacks.onSootEnabledChange?.(enabled)
+  }
+
   function onAudioMutedChange(muted: boolean): void {
     setPreferences({ muted })
     callbacks.onAudioMutedChange?.(muted)
@@ -784,6 +790,7 @@ export function createUi(
     onNightModeChange,
     onRenderQualityChange,
     onCameraShakeChange,
+    onSootEnabledChange,
     onAudioMutedChange,
     onAudioVolumeChange,
     monteCarlo: callbacks.monteCarlo && {
