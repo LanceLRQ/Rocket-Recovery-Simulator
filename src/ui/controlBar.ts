@@ -39,7 +39,6 @@ export interface ControlBarStatus {
 export interface ControlBarPanel {
   element: HTMLElement
   update(status: ControlBarStatus): void
-  setHudOpen(open: boolean): void
 }
 
 function button(className: string, text: string | BilingualText): HTMLButtonElement {
@@ -49,7 +48,7 @@ function button(className: string, text: string | BilingualText): HTMLButtonElem
 }
 
 function createGroupToggle(
-  group: 'playback' | 'scales',
+  group: 'scales',
   label: BilingualText,
   onToggle: () => void,
 ): { button: HTMLButtonElement; setOpen(open: boolean): void } {
@@ -74,7 +73,6 @@ function createGroupToggle(
 
 export function createControlBar(
   callbacks: Pick<UiCallbacks, 'onTogglePause' | 'onTimeScaleChange'>,
-  onToggleHud?: () => void,
 ): ControlBarPanel {
   const element = el('div', 'ui-controlbar')
   const playback = el('div', 'ui-controlbar__playback')
@@ -94,9 +92,7 @@ export function createControlBar(
   attachTooltip(playButton, () => bi(...playTooltipCopy), { shortcut: 'Space', placement: 'top' })
   playButton.addEventListener('click', () => callbacks.onTogglePause())
 
-  const playbackToggle = createGroupToggle('playback', ['展开或收起飞行控制', 'Open or close flight controls'], () => onToggleHud?.())
-  playbackToggle.button.setAttribute('aria-controls', 'ui-flight-controls')
-  playback.append(playButton, playbackToggle.button)
+  playback.append(playButton)
 
   const scaleGroup = el('div', 'ui-controlbar__scales')
   scaleGroup.setAttribute('role', 'group')
@@ -175,5 +171,5 @@ export function createControlBar(
     }
   }
 
-  return { element, update, setHudOpen: playbackToggle.setOpen }
+  return { element, update }
 }

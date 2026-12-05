@@ -293,9 +293,9 @@ it('大厅与模拟器即时切换语言，保留整备输入、打开的指南�
   expect(play.textContent).toBe('Resume')
   expect(find('.ui-controlbar__scale-label svg')).not.toBeNull()
   expect(find('.ui-camerabar').getAttribute('aria-label')).toBe('Camera')
-  expect([...container.querySelectorAll('.ui-camerabar__button')].map(node => node.textContent)).toEqual(['1 Chase', '2 Onboard'])
+  expect([...container.querySelectorAll('.ui-camerabar__button')].map(node => node.textContent)).toEqual(['Chase(1)', 'Onboard(2)'])
   expect([...container.querySelectorAll('.ui-controlhud__cameras button')].map(node => node.textContent)).toEqual([
-    '1 Chase', '2 Onboard', '3 Pad', '4 Orbit', '5 Split', '6 Tower', '7 Entry',
+    'Chase(1)', 'Onboard(2)', 'Pad(3)', 'Orbit(4)', 'Split(5)', 'Tower(6)', 'Entry(7)',
   ])
   expect(find('.ui-drawer [role="tab"]').textContent).toBe('Propulsion')
   expect(find('.ui-enginediagram').textContent).toContain('Total Thrust')
@@ -316,8 +316,8 @@ it('大厅与模拟器即时切换语言，保留整备输入、打开的指南�
   expect(play.textContent).toBe('继续')
   expect(find('.ui-controlbar__scale-label svg')).not.toBeNull()
   expect(find('.ui-camerabar').getAttribute('aria-label')).toBe('机位')
-  expect(find('.ui-controlhud__cameras [aria-pressed="true"]').textContent).toBe('4 环绕')
-  expect([...container.querySelectorAll('.ui-camerabar__button')].map(node => node.textContent)).toEqual(['1 跟随', '2 箭载'])
+  expect(find('.ui-controlhud__cameras [aria-pressed="true"]').textContent).toBe('环绕(4)')
+  expect([...container.querySelectorAll('.ui-camerabar__button')].map(node => node.textContent)).toEqual(['跟随(1)', '箭载(2)'])
   expect(find('.ui-drawer [role="tab"]').textContent).toBe('动力燃料')
   expect(callbacks.onCameraChange).not.toHaveBeenCalled()
   expect(callbacks.onTogglePause).not.toHaveBeenCalled()
@@ -651,7 +651,7 @@ describe('HUD 显隐与快捷键', () => {
     press('c')
     expect(callbacks.onCameraChange).toHaveBeenCalledExactlyOnceWith('ORBIT')
     expect(root.querySelector<HTMLSelectElement>('.ui-paramEditor__cameraSelect')?.value).toBe('ORBIT')
-    expect(root.querySelector('.ui-controlhud__cameras [aria-pressed="true"]')?.textContent).toBe('4 环绕')
+    expect(root.querySelector('.ui-controlhud__cameras [aria-pressed="true"]')?.textContent).toBe('环绕(4)')
   })
 })
 
@@ -709,7 +709,7 @@ describe('createUi', () => {
     ui.dispose()
   })
 
-  it('两个底栏箭头切换同一 HUD，倍速可独立展开，HUD 图层可单独显隐', () => {
+  it('底栏保留单一飞行控制开关，倍速可独立展开，HUD 图层可单独显隐', () => {
     const container = document.body.appendChild(document.createElement('div'))
     const ui = createUi(container, defaultSimConfig(), makeCallbacks())
     onTestFinished(() => { ui.dispose(); container.remove() })
@@ -718,15 +718,15 @@ describe('createUi', () => {
     const toggle = (name: string) => container.querySelector<HTMLButtonElement>(`[data-group-toggle="${name}"]`)!
     const expanded = (name: string) => toggle(name).getAttribute('aria-expanded')
     expect(panel.hidden).toBe(true)
+    expect(container.querySelector('[data-group-toggle="playback"]')).toBeNull()
 
     toggle('scales').click()
     expect(expanded('scales')).toBe('true')
     toggle('camera').click()
     expect(panel.hidden).toBe(false)
     expect(expanded('camera')).toBe('true')
-    expect(expanded('playback')).toBe('true')
     expect(expanded('scales')).toBe('true')
-    toggle('playback').click()
+    toggle('camera').click()
     expect(panel.hidden).toBe(true)
     expect(expanded('camera')).toBe('false')
 
@@ -738,7 +738,7 @@ describe('createUi', () => {
     const visible = container.querySelector<HTMLInputElement>('input[name="controlHud"]')!
     visible.click()
     expect(layer.hidden).toBe(true)
-    toggle('playback').click()
+    toggle('camera').click()
     expect(visible.checked).toBe(true)
     expect(panel.hidden).toBe(false)
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h' }))

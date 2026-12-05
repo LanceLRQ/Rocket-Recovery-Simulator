@@ -105,7 +105,7 @@ it('HUD 回退保留机位和倍速并立即暂停，回到零秒后重新进入
   await start()
   renderFrame()
   const play = get<HTMLButtonElement>('.ui-controlbar__play')
-  get<HTMLButtonElement>('[data-group-toggle="playback"]').click()
+  get<HTMLButtonElement>('[data-group-toggle="camera"]').click()
   get<HTMLButtonElement>('.ui-controlhud [aria-keyshortcuts="ArrowRight"]').click()
   expect(renderFrame()[0].t).toBeCloseTo(0.5)
   get<HTMLButtonElement>('.ui-controlhud [data-mode="ORBIT"]').click()
@@ -709,7 +709,7 @@ it('大厅按 C 不切机位，进入倒计时后 C 与 Shift+C 在纯净画面�
   expect(renderFrame()[3]).toBe(5)
   press('c')
   expect(preview.setCameraMode).toHaveBeenLastCalledWith('ONBOARD')
-  expect(get('.ui-camerabar [aria-pressed="true"]').textContent).toBe('2 箭载')
+  expect(get('.ui-camerabar [aria-pressed="true"]').textContent).toBe('箭载(2)')
 
   press('h')
   expect(get('.ui-root').dataset.cleanHud).toBe('true')

@@ -5,7 +5,7 @@
 import type { CameraMode } from '@/render'
 import { bi, type BilingualText } from '@/i18n'
 import type { RecoveryMode } from '@/types'
-import { ChevronLeft, ChevronRight, createIcon } from './icons'
+import { createIcon, SlidersHorizontal } from './icons'
 import { bindLocale, el } from './localizedDom'
 import { attachTooltip } from './tooltip'
 import './cameraBar.css'
@@ -45,7 +45,7 @@ export function createCameraBar(
   const buttons = new Map<CameraMode, HTMLButtonElement>()
 
   for (const { mode, label, hint } of CAMERA_BUTTONS.slice(0, 2)) {
-    const button = el('button', 'ui-button ui-camerabar__button', [`${hint} ${label[0]}`, `${hint} ${label[1]}`])
+    const button = el('button', 'ui-button ui-camerabar__button', [`${label[0]}(${hint})`, `${label[1]}(${hint})`])
     button.type = 'button'
     button.setAttribute('aria-keyshortcuts', hint)
     button.dataset.mode = mode
@@ -57,14 +57,12 @@ export function createCameraBar(
   }
 
   const toggle = el('button', 'ui-button ui-button--icon-only ui-deck-toggle')
-  const openIcon = createIcon(ChevronRight, { size: 14 })
-  const closedIcon = createIcon(ChevronLeft, { size: 14 })
-  toggle.append(closedIcon)
+  toggle.append(createIcon(SlidersHorizontal, { size: 14 }))
   toggle.type = 'button'
   toggle.dataset.groupToggle = 'camera'
   toggle.setAttribute('aria-expanded', 'false')
   toggle.setAttribute('aria-controls', 'ui-flight-controls')
-  const toggleLabel: BilingualText = ['展开或收起全部机位', 'Open or close all cameras']
+  const toggleLabel: BilingualText = ['飞行控制（回退 / 单步 / 全部机位）', 'Flight Controls (Rewind / Step / All Cameras)']
   bindLocale(toggle, toggleLabel, 'aria-label')
   let activeCamera: CameraMode = 'CHASE'
   let recoveryMode: RecoveryMode = 'RTLS'
@@ -72,15 +70,13 @@ export function createCameraBar(
     const camera = CAMERA_BUTTONS.find(({ mode }) => mode === activeCamera)
     if (!camera || buttons.has(activeCamera)) return bi(...toggleLabel)
     const label = activeCamera === 'TOWER' && recoveryMode === 'NET_CATCH' ? NET_PLATFORM_CAMERA_LABEL : camera.label
-    return bi(`当前机位：${camera.hint} ${label[0]}`, `Current camera: ${camera.hint} ${label[1]}`)
+    return bi(`当前机位：${label[0]}(${camera.hint}) · 打开飞行控制`, `Current camera: ${label[1]}(${camera.hint}) · Open flight controls`)
   }, { placement: 'top' })
   toggle.addEventListener('click', () => onToggleExpand?.())
   element.appendChild(toggle)
 
   function setHudOpen(open: boolean): void {
     toggle.setAttribute('aria-expanded', String(open))
-    const icon = open ? openIcon : closedIcon
-    if (toggle.firstElementChild !== icon) toggle.replaceChildren(icon)
   }
 
   function setMode(mode: CameraMode): void {

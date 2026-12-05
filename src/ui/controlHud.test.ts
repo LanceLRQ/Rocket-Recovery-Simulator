@@ -71,7 +71,7 @@ describe('飞行控制 HUD', () => {
       .toEqual(['CHASE', 'ONBOARD', 'PAD', 'ORBIT', 'SPLIT', 'TOWER', 'ENTRY'])
     hud.setCameraMode('TOWER')
     hud.setRecoveryMode('NET_CATCH')
-    expect(buttons[5]!.textContent).toBe('6 回收平台')
+    expect(buttons[5]!.textContent).toBe('回收平台(6)')
     expect(buttons.filter(button => button.getAttribute('aria-pressed') === 'true')).toEqual([buttons[5]])
     const step = hud.element.querySelector<HTMLButtonElement>('[aria-keyshortcuts="ArrowRight"]')!
     step.click()
@@ -84,7 +84,7 @@ describe('飞行控制 HUD', () => {
     setLocale('en')
     hud.refreshLocale()
     expect(hud.element.textContent).toContain('EI+02:00')
-    expect(buttons[5]!.textContent).toBe('6 Recovery Platform')
+    expect(buttons[5]!.textContent).toBe('Recovery Platform(6)')
     hud.element.querySelector<HTMLButtonElement>('.ui-controlhud__close')!.click()
     expect(hud.open).toBe(false)
   })

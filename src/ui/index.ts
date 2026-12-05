@@ -435,7 +435,7 @@ export function createUi(
     controlHud.setOpen(!controlHud.open)
   }
 
-  const controlBar = createControlBar(callbacks, toggleControlHud)
+  const controlBar = createControlBar(callbacks)
   const cameraBar = createCameraBar(selectCameraMode, toggleControlHud)
   const controlHud = createControlHud({
     onStep: callbacks.onStep,
@@ -443,7 +443,6 @@ export function createUi(
     onRewindTo: callbacks.onRewindTo,
     onCameraChange: selectCameraMode,
   }, open => {
-    controlBar.setHudOpen(open)
     cameraBar.setHudOpen(open)
   })
   root.append(controlHud.element)

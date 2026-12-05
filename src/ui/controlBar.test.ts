@@ -17,10 +17,10 @@ function status(overrides: Partial<ControlBarStatus> = {}): ControlBarStatus {
   return { paused: true, atStart: true, stopped: false, timeScale: 1, ...overrides }
 }
 
-function mount(callbacks = makeCallbacks(), toggleHud = vi.fn()) {
-  const panel = createControlBar(callbacks, toggleHud)
+function mount(callbacks = makeCallbacks()) {
+  const panel = createControlBar(callbacks)
   const play = panel.element.querySelector<HTMLButtonElement>('.ui-controlbar__play')!
-  return { panel, play, toggleHud }
+  return { panel, play }
 }
 
 describe('控制栏 · 主按钮三态', () => {
@@ -68,16 +68,11 @@ describe('控制栏 · 主按钮三态', () => {
 })
 
 describe('控制栏 · 精简操作和倍速', () => {
-  it('播控区只保留主按钮和 HUD 箭头', () => {
-    const { panel, toggleHud } = mount()
+  it('播控区只保留主按钮，不重复提供 HUD 开关', () => {
+    const { panel } = mount()
     const group = panel.element.querySelector('[data-deck-group="playback"]')!
-    expect(group.querySelectorAll('button')).toHaveLength(2)
-    const button = group.querySelector<HTMLButtonElement>('[data-group-toggle="playback"]')!
-    expect(button.getAttribute('aria-controls')).toBe('ui-flight-controls')
-    button.click()
-    expect(toggleHud).toHaveBeenCalledOnce()
-    panel.setHudOpen(true)
-    expect(button.getAttribute('aria-expanded')).toBe('true')
+    expect(group.querySelectorAll('button')).toHaveLength(1)
+    expect(group.querySelector('[data-group-toggle="playback"]')).toBeNull()
   })
 
   it('其余倍速收起时不可聚焦，当前扩展档始终显示', () => {

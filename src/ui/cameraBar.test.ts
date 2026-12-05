@@ -5,12 +5,13 @@ import { createCameraBar } from './cameraBar'
 import { refreshLocalized } from './localizedDom'
 
 describe('createCameraBar', () => {
-  it('显示两个常用机位，箭头打开飞行控制面板', () => {
+  it('显示两个常用机位，控制图标打开飞行控制面板', () => {
     const onSelect = vi.fn()
     const onToggle = vi.fn()
     const bar = createCameraBar(onSelect, onToggle)
     const buttons = [...bar.element.querySelectorAll<HTMLButtonElement>('button[data-mode]')]
     expect(buttons.map(button => button.dataset.mode)).toEqual(['CHASE', 'ONBOARD'])
+    expect(buttons.map(button => button.textContent)).toEqual(['跟随(1)', '箭载(2)'])
     buttons[1]!.click()
     expect(onSelect).toHaveBeenCalledExactlyOnceWith('ONBOARD')
     bar.setMode('ONBOARD')
@@ -24,7 +25,7 @@ describe('createCameraBar', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
   })
 
-  it('扩展机位由箭头高亮并提示当前机位，网捕和语言切换同步更新', ({ onTestFinished }) => {
+  it('扩展机位由控制按钮高亮并提示当前机位，网捕和语言切换同步更新', ({ onTestFinished }) => {
     const onSelect = vi.fn()
     const bar = createCameraBar(onSelect)
     const toggle = bar.element.querySelector<HTMLButtonElement>('[data-group-toggle="camera"]')!
@@ -35,14 +36,14 @@ describe('createCameraBar', () => {
     expect(toggle.dataset.active).toBe('true')
     expect(bar.element.querySelector('[aria-pressed="true"]')).toBeNull()
     toggle.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
-    expect(document.querySelector('.ui-tooltip')?.textContent).toContain('6 回收平台')
+    expect(document.querySelector('.ui-tooltip')?.textContent).toContain('回收平台(6)')
     setLocale('en')
     refreshLocalized(bar.element)
-    expect(document.querySelector('.ui-tooltip')?.textContent).toContain('6 Recovery Platform')
+    expect(document.querySelector('.ui-tooltip')?.textContent).toContain('Recovery Platform(6)')
     toggle.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
     bar.setMode('CHASE')
     expect(toggle.dataset.active).toBe('false')
-    expect(bar.element.querySelector('[aria-pressed="true"]')?.textContent).toBe('1 Chase')
+    expect(bar.element.querySelector('[aria-pressed="true"]')?.textContent).toBe('Chase(1)')
     expect(onSelect).not.toHaveBeenCalled()
   })
 })

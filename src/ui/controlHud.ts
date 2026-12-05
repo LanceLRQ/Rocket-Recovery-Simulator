@@ -181,7 +181,7 @@ export function createControlHud(
     for (const { mode, label, hint, button } of cameraButtons) {
       const platform = mode === 'TOWER' && recoveryMode === 'NET_CATCH'
       const name = platform ? NET_PLATFORM_CAMERA_LABEL : label
-      bindLocale(button, [`${hint} ${name[0]}`, `${hint} ${name[1]}`])
+      bindLocale(button, [`${name[0]}(${hint})`, `${name[1]}(${hint})`])
       attachTooltip(button, platform ? NET_PLATFORM_CAMERA_HINT
         : [`切换至${name[0]}机位`, `Switch to ${name[1]} camera`], { shortcut: hint })
     }
