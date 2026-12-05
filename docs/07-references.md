@@ -3,8 +3,7 @@
 > 调试过程中查到的公开资料索引。**不是文献综述**——只收录与本项目某个具体判断
 > 直接相关的条目，并写明它印证了什么、没能回答什么。
 >
-> 原文存放在 [`docs/references/`](./references/)。⚠️ **入库前先核许可证**——
-> 不可再分发的原文不进 git（只留链接与摘录），逐篇清单见 [§6](#6-再分发说明)。
+> 为控制仓库体积并保持开源协议边界清晰，**所有第三方论文 PDF 原文与中文全文译稿均不随 Git 仓库分发**（`docs/references/` 与 `docs/references-zh/` 已列入 `.gitignore`），本文档仅保留公开链接、DOI 与关键论点摘录，详见 [§6](#6-再分发说明)。
 
 ---
 
@@ -87,10 +86,9 @@ DOI [10.2514/1.A34429](https://doi.org/10.2514/1.A34429)
 
 想要落点散布（footprint / dispersion）的量化数字，这篇的可能性最大；检索摘要里没有。
 
-### Chen, Zhang & Li · *Trajectory Dispersion Control for Precision Landing Guidance of Reusable Rockets* **[仅摘要]** · 📄 **本地有存**
+### Chen, Zhang & Li · *Trajectory Dispersion Control for Precision Landing Guidance of Reusable Rockets* **[仅摘要]**
 
-arXiv:[2504.11894](https://arxiv.org/abs/2504.11894)（2025-04-16）· **CC BY 4.0**
-本地副本：[`references/arXiv-2504.11894-trajectory-dispersion-control.pdf`](./references/arXiv-2504.11894-trajectory-dispersion-control.pdf)
+arXiv:[2504.11894](https://arxiv.org/abs/2504.11894)（2025-04-16）· **CC BY 4.0**（原文 PDF 不随仓库分发，请通过上方链接获取）
 
 期刊版似为 *JGCD* 的 *Explicit Trajectory Dispersion Control for Precision Landing
 Guidance of Reusable Rockets*，DOI [10.2514/1.G009289](https://doi.org/10.2514/1.G009289)
@@ -199,11 +197,10 @@ Furkan Yavuz、Omer Burak Iskender、Burak Yaglioglu。已录用于 IEEE RAST 20
 > other uses require IEEE permission"。放进私有仓库本不违规，但**一旦进了 git 历史，
 > 日后要开源就得重写历史**——已列入 `.gitignore`，正文摘录留在上面就够用了。见 §6。
 
-### Zupp · *NASA SP-2013-605 · Apollo Program — Lunar Module Touchdown Dynamics* **[已读原文]** · 📄 **本地有存**
+### Zupp · *NASA SP-2013-605 · Apollo Program — Lunar Module Touchdown Dynamics* **[已读原文]**
 
 NASA/SP-2013-605，George A. Zupp（NASA JSC 结构工程部），2013 年 1 月。
-<https://www.lpi.usra.edu/lunar/documents/SP-2013-605.pdf>
-本地副本：[`references/NASA-SP-2013-605-apollo-program-analysis.pdf`](./references/NASA-SP-2013-605-apollo-program-analysis.pdf)
+<https://www.lpi.usra.edu/lunar/documents/SP-2013-605.pdf>（原文 PDF 不随仓库分发，请通过上方链接获取）
 
 **直接引用**（正文原句）：
 
@@ -234,10 +231,9 @@ NASA/SP-2013-605，George A. Zupp（NASA JSC 结构工程部），2013 年 1 月
 > 它在某些非平面触地构型下**仍可能偏乐观**。已登记为该判据的已知局限，见
 > [06 文档 E48](./06-open-issues.md)。
 
-### Tariq, Wasim & Sohail · *Design of a Gain-Scheduled LQR Controller for Landing of a Reusable Launch Vehicle* **[已读原文]** · 📄 **本地有存**
+### Tariq, Wasim & Sohail · *Design of a Gain-Scheduled LQR Controller for Landing of a Reusable Launch Vehicle* **[已读原文]**
 
-*Processes* 2026, 14(15), 2458，DOI [10.3390/pr14152458](https://doi.org/10.3390/pr14152458) · **CC BY 4.0**
-本地副本：[`references/MDPI-processes-14-02458-rlv-gain-scheduled-lqr.pdf`](./references/MDPI-processes-14-02458-rlv-gain-scheduled-lqr.pdf)
+*Processes* 2026, 14(15), 2458，DOI [10.3390/pr14152458](https://doi.org/10.3390/pr14152458) · **CC BY 4.0**（原文 PDF 不随仓库分发，请通过 DOI 链接获取）
 作者：Ikrama Tariq、Muhammad Wasim、Muhammad Umer Sohail（Institute of Space Technology, Islamabad）
 
 对象就是**猎鹰 9 号构型的一级着陆燃烧**（"The Falcon-9-inspired descent trajectory is
@@ -261,10 +257,9 @@ used as a reference point for the landing"），6-DOF 非线性模型 + TVC，�
 > 静态倾覆角。两者不是同一个量，不能直接互换；它印证的是"5° 这个量级不对"，
 > 而不是"本项目该把阈值改成 20°"。
 
-### Kim 等 · *Prediction and Validation of Landing Stability of a Lunar Lander by a Classification Map* **[已读原文]** · 📄 **本地有存**
+### Kim 等 · *Prediction and Validation of Landing Stability of a Lunar Lander by a Classification Map* **[已读原文]**
 
-*Aerospace* 2021, 8(12), 380，DOI [10.3390/aerospace8120380](https://doi.org/10.3390/aerospace8120380) · **CC BY 4.0**
-本地副本：[`references/MDPI-aerospace-08-00380-lander-stability-classification.pdf`](./references/MDPI-aerospace-08-00380-lander-stability-classification.pdf)
+*Aerospace* 2021, 8(12), 380，DOI [10.3390/aerospace8120380](https://doi.org/10.3390/aerospace8120380) · **CC BY 4.0**（原文 PDF 不随仓库分发，请通过 DOI 链接获取）
 作者：Kim Y.-B.、Jeong H.-J.、Park S.-M.、Lim J. H.、Lee H.-H.
 
 着陆结局分 safe（稳定）/ sliding（滑移）/ tip-over（静不稳定）三类，按坡度、摩擦系数、
@@ -334,33 +329,19 @@ used as a reference point for the landing"），6-DOF 非线性模型 + TVC，�
 
 ## 6. 再分发说明
 
-**只有许可证允许再分发的原文进 git。** 逐篇：
+**本仓库以 GNU GPL-3.0 开源，不再随 Git 仓库分发任何第三方参考文献原文 PDF 或全文译稿**（`docs/references/` 与 `docs/references-zh/` 已统一列入 `.gitignore`，历史上曾入库的 PDF 大文件也已从 Git 历史中剥离）。原因如下：
 
-| 文件 | 出处 | 许可证 | 入库 |
+1. **协议边界清晰**：第三方论文分属 CC BY 4.0、美国政府公有领域或仅限个人使用的 IEEE/arXiv 许可，不入库可避免与主代码 GPL-3.0 协议混杂及署名遗漏风险；
+2. **控制仓库体积**：4 篇 PDF 合计约 31 MB，剥离后整个 Git 仓库体积仅约 4 MB，便于克隆与二次开发。
+
+各篇参考文献的原始许可证与获取途径汇总如下（如需本地阅读，请直接通过原文链接或 DOI 自行下载至本地 `docs/references/` 目录）：
+
+| 文献 | 出处 | 原文许可证 | 仓库策略 |
 |---|---|---|---|
-| `arXiv-2504.11894-…-dispersion-control.pdf` | arXiv:2504.11894，Chen / Zhang / Li | **CC BY 4.0** | ✅ |
-| `MDPI-aerospace-08-00380-…-stability-…pdf` | *Aerospace* 8(12):380，Kim 等 | **CC BY 4.0** | ✅ |
-| `MDPI-processes-14-02458-…-lqr.pdf` | *Processes* 14(15):2458，Tariq 等 | **CC BY 4.0** | ✅ |
-| `NASA-SP-2013-605-…-apollo-…pdf` | NASA/SP-2013-605，Zupp | **美国政府作品，公有领域** | ✅ |
-| `arXiv-2604.23013-…-gnc-framework.pdf` | arXiv:2604.23013，Aklan 等 | arXiv 非独占 + © 2026 IEEE，**仅个人使用** | 🚫 `.gitignore` |
+| Chen / Zhang / Li (2025) | arXiv:2504.11894 | CC BY 4.0 | 仅留链接与摘要 |
+| Kim 等 (2021) | *Aerospace* 8(12):380 | CC BY 4.0 | 仅留链接与摘录 |
+| Tariq 等 (2026) | *Processes* 14(15):2458 | CC BY 4.0 | 仅留链接与摘录 |
+| Zupp (2013) | NASA/SP-2013-605 | 美国政府作品（公有领域） | 仅留链接与摘录 |
+| Aklan 等 (2026) | arXiv:2604.23013 | arXiv 非独占 + © 2026 IEEE（仅个人使用） | 禁止再分发，仅留链接与摘录 |
 
-**为什么最后一篇不入库**：本仓库目前是私有的（已核 `isPrivate: true`），放进去本不
-违规——IEEE 那句 "Personal use permitted" 覆盖这种用法。不入库是因为**不可逆**：
-一旦进了 git 历史，日后要开源就得 `git filter-repo` 重写历史 + 强推，所有克隆作废；
-而 `.gitignore` 是零成本的。它只有 2.2 MB，省不了空间，却是唯一会造成这个后果的
-文件，而正文该引的已逐句摘录在 §4。**"能放"和"该放"是两回事，判断依据是可逆性。**
-
-体积不是约束：GitHub 单文件 50 MiB 警告 / 100 MiB 阻断、仓库推荐 < 1 GB，私有仓库
-不另设更严限制。入库 4 篇后仓库约 29 MB，占推荐上限 3%，**不需要 Git LFS**——
-LFS 反而要求 clone 端装客户端、CI 额外配置，为 29 MB 付这个代价不划算。
-PDF 是已压缩二进制、git 做不了 delta，但归档件写一次不再改，是一次性开销。
-
-付费墙文章与机构库的作者接受稿同样不入库——前者无权分发，后者的绿色开放获取授权
-通常只覆盖作者机构自己托管。
-
-> ⚠️ **"在 arXiv 上"不等于"可以再分发"。** arXiv 默认的
-> [非独占许可](http://arxiv.org/licenses/nonexclusive-distrib/1.0/)只授权 arXiv 自己
-> 分发，作者保留其余权利；被期刊/会议录用后往往还叠加出版方的版权声明。
-> arXiv:2604.23013 就是这种情况（附 "© 2026 IEEE. Personal use permitted; other uses
-> require IEEE permission"）——**入库前逐篇核 abs 页底部的许可证，别看域名**。
-> 反过来，MDPI 与 NASA STI 的东西默认是可以留的，不必一刀切地拒绝入库。
+付费墙文章与机构库的作者接受稿同样仅保留链接，不随仓库分发。

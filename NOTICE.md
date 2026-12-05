@@ -12,14 +12,14 @@ The source code of this project is released under the [GNU General Public Licens
 ### 中文
 
 - **AI 辅助与生成**：本模拟项目全程由 AI 辅助与生成（参与制作的模型包括：Claude Opus 5.0、Claude Opus 5.5、GPT 6.2 Astra、GPT 6.2 Sol、Gemini 4 Neon）。全部动力学方程、推力与比冲曲线、气动升阻表、制导控制律、大气与重力模型及地理高程，均基于公开文献与公开报道进行了工程简化与数值近似。
-- **严禁用于真实工程与商业航天用途**：**模拟数据绝不代表真实航天飞行环境、实际发射场测控遥测、真实火箭内部设计参数或任何商业或涉密数据。严禁将本项目中的仿真算法、模型参数或模拟输出用于任何真实航天工程设计、商业工程/航天应用、安全评估或决策。**
-- **开源协议与非商业科普定位**：本项目源代码依据 GNU GPL-3.0 开源（要求衍生作品同样以 GPL-3.0 开源）；项目本身仅供航天科普、制导与控制（GNC）算法演示及非商业技术交流。软件按“现状（AS IS）”提供，不附带任何明示或默示担保；详见 [LICENSE](./LICENSE) 第 15–17 条。
+- **工程安全免责声明**：**模拟数据绝不代表真实航天飞行环境、实际发射场测控遥测、真实火箭内部设计参数或任何商业或涉密数据。本项目不保证仿真精度与工程适用性，不适用于任何真实航天工程设计、安全评估或决策，任何因使用本项目算法、参数或输出所产生的风险与后果均由使用者自行承担。**
+- **开源协议与无担保条款**：本项目源代码依据 GNU GPL-3.0 开源（要求衍生作品同样以 GPL-3.0 开源），项目定位为航天科普、制导与控制（GNC）算法演示与技术交流。软件按“现状（AS IS）”提供，不附带任何明示或默示担保；详见 [LICENSE](./LICENSE) 第 15–17 条。
 
 ### English
 
 - **AI-Assisted Generation**: This simulator was built with AI assistance and generation throughout (models used include Claude Opus 5.0, Claude Opus 5.5, GPT 6.2 Astra, GPT 6.2 Sol, and Gemini 4 Neon). All equations of motion, thrust and specific impulse curves, aerodynamic lift and drag tables, guidance and control laws, atmosphere and gravity models, and terrain elevations use engineering simplifications and numerical approximations based on public literature and reporting.
-- **No Real-World or Commercial Aerospace Engineering Use**: **Simulation data do not represent real spaceflight environments, actual launch-site tracking and telemetry, internal rocket design parameters, or any commercial or classified data. Use of any simulation algorithms, model parameters, or outputs from this project for real aerospace engineering design, commercial aerospace/engineering applications, safety assessment, or decisions is strictly prohibited.**
-- **Open-Source License & Educational Purpose**: The source code is licensed under GNU GPL-3.0 (requiring derivative works to remain open source under GPL-3.0). The project is intended solely for spaceflight education, guidance, navigation & control (GNC) algorithm demonstrations, and non-commercial technical discussion. The software is provided "AS IS", without warranty of any kind; see Sections 15–17 of [LICENSE](./LICENSE).
+- **Engineering Safety Disclaimer**: **Simulation data do not represent real spaceflight environments, actual launch-site tracking and telemetry, internal rocket design parameters, or any commercial or classified data. This project makes no guarantee of accuracy or engineering suitability and is not suitable for real aerospace engineering design, safety assessment, or operational decisions. Any risk or consequence arising from using the algorithms, parameters, or outputs of this project rests solely with the user.**
+- **Open-Source License & No Warranty**: The source code is licensed under GNU GPL-3.0 (requiring derivative works to remain open source under GPL-3.0). The project is intended for spaceflight education, guidance, navigation & control (GNC) algorithm demonstrations, and technical discussion. The software is provided "AS IS", without warranty of any kind; see Sections 15–17 of [LICENSE](./LICENSE).
 
 ---
 
@@ -45,9 +45,9 @@ All rocket exterior designs, liveries, site and recovery platform markings, vehi
 
 ## 三、主要公开参考资料 / Public References
 
-火箭、场站与回收平台的 3D 模型和涂装贴图，均依据公开可见特征由代码程序化重构。仓库不分发这些视觉参考的第三方图片原文件。地球远景使用另行致谢的 NASA Blue Marble 底图及水域遮罩。
+火箭、场站与回收平台的 3D 模型和涂装贴图，均依据公开可见特征由代码程序化重构。仓库不分发这些视觉参考的第三方图片原文件。地球远景使用 NASA Blue Marble 底图（美国政府公有领域）及 `three-globe` 水域遮罩（MIT License），详见下文第四节。
 
-The 3D models and livery textures for the vehicles, sites, and recovery platforms are reconstructed entirely in code from publicly visible features. The repository does not distribute the original third-party reference images for those models. The distant Earth view uses NASA Blue Marble imagery, credited separately below, and a water mask.
+The 3D models and livery textures for the vehicles, sites, and recovery platforms are reconstructed entirely in code from publicly visible features. The repository does not distribute the original third-party reference images for those models. The distant Earth view uses NASA Blue Marble imagery (U.S. Government Public Domain) and the `three-globe` water mask (MIT License); see Section 4 below.
 
 - **通用与算法 / General & GNC**
   - Blackmore, L. (2016). *Autonomous Precision Landing of Space Rockets*. The Bridge, National Academy of Engineering. https://www.nae.edu/164207/Autonomous-Precision-Landing-of-Space-Rockets
@@ -79,3 +79,20 @@ The 3D models and livery textures for the vehicles, sites, and recovery platform
   - [微博 @卡尔达瓦里希 · 长征十号系列资料与实拍 / Weibo @卡尔达瓦里希 · Long March 10 Family References and Footage](https://weibo.com/u/5658451754)
   - [微博 @云上天镜SpaceLens · 长征十号乙构型参数与科普 / Weibo @云上天镜SpaceLens · Long March 10B Configuration and Explainers](https://weibo.com/u/7604660608)
   - [央视新闻《中国造物记》、人民画报等公开新闻与影像 / CCTV News (China’s Creations), China Pictorial, and Other Public Coverage and Imagery](https://news.cctv.com/)
+
+---
+
+## 四、第三方开源组件、字体与贴图许可 / Third-Party Open-Source Components, Fonts & Textures
+
+以下第三方运行时组件、字体及贴图资源按各自原始协议分发，其版权归各自权利人所有：
+
+The following third-party runtime libraries, fonts, and texture assets are distributed under their respective original licenses and remain the copyright of their respective owners:
+
+| 组件 / 资源 | 来源 / Source | 许可证 / License |
+|---|---|---|
+| `three` | https://github.com/mrdoob/three.js | MIT License |
+| `lucide` | https://github.com/lucide-icons/lucide | ISC License |
+| `@fontsource/barlow-semi-condensed` (Barlow Semi Condensed) | https://github.com/fontsource/font-files | SIL Open Font License 1.1 (OFL-1.1) |
+| `@fontsource/jetbrains-mono` (JetBrains Mono) | https://github.com/fontsource/font-files | SIL Open Font License 1.1 (OFL-1.1) |
+| `public/textures/earth-bluemarble.jpg` | NASA Earth Observatory · Blue Marble Next Generation (`world.topo.bathy.200407`) — https://visibleearth.nasa.gov/collection/1484/blue-marble | U.S. Government Public Domain |
+| `public/textures/earth-water.jpg` | Derived from `three-globe` (`example/img/earth-water.png`, Copyright (c) Vasco Asturiano) — https://github.com/vasturiano/three-globe | MIT License |

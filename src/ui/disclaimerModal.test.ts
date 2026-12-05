@@ -120,7 +120,7 @@ it('打开时可实时切换中英文 AI 仿真条款、五个模型名称和确
   const models = ['Claude Opus 5.0', 'Claude Opus 5.5', 'GPT 6.2 Astra', 'GPT 6.2 Sol', 'Gemini 4 Neon']
   for (const text of [...models, '全程由 AI 辅助与生成', '动力学方程', '推力与比冲曲线', '气动升阻表', '制导控制律',
     '大气与重力模型', '地理高程', '实际发射场测控遥测', '真实火箭内部设计参数', '商业或涉密数据',
-    '严禁', '真实航天工程设计、安全评估或决策', '非商业技术交流', '我已知晓并进入']) {
+    '不适用于任何真实航天工程设计、安全评估或决策', '现状（AS IS）', '我已知晓并进入']) {
     expect(dialog.textContent).toContain(text)
   }
   const language = dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!
@@ -132,7 +132,7 @@ it('打开时可实时切换中英文 AI 仿真条款、五个模型名称和确
   for (const text of [...models, 'AI assistance and generation throughout', 'equations of motion', 'specific impulse curves',
     'lift and drag tables', 'guidance and control laws', 'atmosphere and gravity models', 'terrain elevations',
     'launch-site tracking and telemetry', 'internal rocket design parameters', 'commercial or classified data',
-    'engineering design, safety assessment, or decisions', 'non-commercial technical discussion', 'I Understand — Enter']) {
+    'engineering design, safety assessment, or operational decisions', 'provided "AS IS" under GNU GPL-3.0', 'I Understand — Enter']) {
     expect(dialog.textContent).toContain(text)
   }
   language.click()

@@ -104,8 +104,8 @@ export function createDisclaimerModal() {
   noticeTitle.append(warning, el('span', undefined, ['AI 生成与仿真免责声明', 'AI Generation and Simulation Disclaimer']))
   const limits = el('p', 'ui-disclaimer-modal__limits')
   limits.append(el('strong', undefined, [
-    '模拟数据绝不代表真实航天飞行环境、实际发射场测控遥测、真实火箭内部设计参数或任何商业或涉密数据。严禁将本项目输出用于任何真实航天工程设计、安全评估或决策。',
-    'Simulation data do not represent real spaceflight environments, actual launch-site tracking and telemetry, internal rocket design parameters, or any commercial or classified data. Use of any output for real aerospace engineering design, safety assessment, or decisions is strictly prohibited.',
+    '模拟数据绝不代表真实航天飞行环境、实际发射场测控遥测、真实火箭内部设计参数或任何商业或涉密数据。本项目不保证仿真精度与工程适用性，不适用于任何真实航天工程设计、安全评估或决策，使用风险由使用者自行承担。',
+    'Simulation data do not represent real spaceflight environments, actual launch-site tracking and telemetry, internal rocket design parameters, or any commercial or classified data. This project makes no guarantee of accuracy or engineering suitability and is not suitable for real aerospace engineering design, safety assessment, or operational decisions; use is at your own risk.',
   ]))
   disclaimer.append(
     noticeTitle,
@@ -115,8 +115,8 @@ export function createDisclaimerModal() {
     ]),
     limits,
     el('p', undefined, [
-      '本项目仅供航天科普、算法演示与非商业技术交流。',
-      'This project is solely for spaceflight education, algorithm demonstrations, and non-commercial technical discussion.',
+      '本项目定位为航天科普、算法演示与技术交流；源代码按 GNU GPL-3.0 协议以“现状（AS IS）”提供，不附带任何担保。',
+      'This project is intended for spaceflight education, algorithm demonstrations, and technical discussion; the source code is provided "AS IS" under GNU GPL-3.0 without warranty of any kind.',
     ]),
   )
 

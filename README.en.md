@@ -16,7 +16,7 @@ A browser-based **6-DOF physics simulation and 3D visualization system for reusa
 **It is about closed-loop guidance, not scripted animation.** Every trajectory is integrated in real time with 6-DOF variable-mass rigid-body dynamics, multi-phase closed-loop guidance and attitude control, actuator rate/saturation limits, and a live decision log that exposes *why* the guidance computer commands every maneuver at every cycle—zero scripts, zero keyframes.
 
 > [!WARNING]
-> **AI Generation & Simulation Disclaimer**: This simulator was built with AI assistance and generation throughout. All equations of motion, propulsion and aerodynamic models, guidance/control laws, and terrain elevations use engineering simplifications and numerical approximations based on public literature and reporting. **Simulation data do not represent real spaceflight environments, actual tracking/telemetry, or internal rocket design parameters. Use of any simulation algorithms, model parameters, or outputs from this project for real aerospace engineering design, commercial aerospace/engineering applications, safety assessment, or decisions is strictly prohibited. This project is solely for spaceflight education, algorithm demonstrations, and non-commercial technical discussion.** See [NOTICE.md](./NOTICE.md) for the full disclaimer and third-party trademark/livery IP notice.
+> **AI Generation & Simulation Disclaimer**: This simulator was built with AI assistance and generation throughout. All equations of motion, propulsion and aerodynamic models, guidance/control laws, and terrain elevations use engineering simplifications and numerical approximations based on public literature and reporting. **Simulation data do not represent real spaceflight environments, actual tracking/telemetry, or internal rocket design parameters. This project makes no guarantee of accuracy or engineering suitability and is not suitable for real aerospace engineering design, safety assessment, or operational decisions; it is provided "AS IS" at the user's own risk.** See [NOTICE.md](./NOTICE.md) for the full disclaimer, third-party trademark/livery IP notice, and third-party component licenses.
 
 ---
 
@@ -126,13 +126,11 @@ src/
 
 ## A Few Personal Notes
 
-This project started on the day Zhuque-3 achieved its successful booster recovery (August 19, 2026). On a whim, I asked Claude to look up public references on Falcon 9 and build a browser-based recovery simulator.
+This project began on August 19, 2026, the day Zhuque-3 achieved its first successful booster recovery. On a whim, I asked Claude to look up public references on Falcon 9 and build a recovery simulator anyone could open straight in a browser.
 
-The entire project was explored and developed autonomously by AI, consulting public technical documents and papers to construct the simulation. I hope it helps share spaceflight knowledge and lets more people appreciate the beauty of engineering and science.
+Most of the research and coding has been driven autonomously by AI. I hope this little tool shares some spaceflight knowledge and lets more people experience the beauty of engineering and science firsthand. It certainly still has rough edges—if you spot an issue, feel free to open one or send a PR to help improve it.
 
-I cannot guarantee that everything it built is completely accurate, so if you spot anything that falls short, feel free not only to open an issue, but also to submit a PR to improve it directly.
-
-Finally, whether it is China or the United States, a private company or a national agency, successfully recovering an orbital rocket is a remarkable achievement in its own right. Every technology has its pioneers and those who follow, and in the end, what is achieved belongs to all of humanity. I hope everyone can view it objectively and keep discussions constructive—free of emotional attacks, sarcasm, or putting one side down to praise another.
+Whether it is China or the United States, a commercial startup or a national agency, successfully recovering an orbital rocket is a remarkable achievement in its own right. Every technology has its pioneers and those who follow, yet the progress ultimately belongs to all of humanity. Objective discussion is always welcome—please leave sarcasm and fanboy tribalism at the door.
 
 ## Contributing
 
@@ -153,6 +151,6 @@ Contributions, issues, and technical discussions are welcome! Whether you want t
 
 - **License**: The source code of this project is licensed under the [GNU General Public License v3.0 (GPL-3.0)](./LICENSE); derivative works must also be released under GPL-3.0.
 - **AI Assistance Disclosure**: This project was designed and built with AI assistance throughout (including Claude Opus 5.0, Claude Opus 5.5, GPT 6.2 Astra, GPT 6.2 Sol, and Gemini 4 Neon).
-- **Disclaimer & Prohibition on Commercial/Engineering Use of Algorithms**: Provided solely for spaceflight education, algorithm demonstrations, and non-commercial technical discussion. **Use of any simulation algorithms, model parameters, or outputs from this project for commercial aerospace/engineering applications, real aerospace engineering design, safety assessment, or decisions is strictly prohibited.**
+- **Engineering Safety Disclaimer**: Intended for spaceflight education, algorithm demonstrations, and technical discussion. **All models are simplified approximations with no guarantee of accuracy or engineering suitability, and are not suitable for real aerospace engineering design, safety assessment, or operational decisions; the software is provided "AS IS" without warranty of any kind.**
 - **Trademarks & Liveries** belong to their respective owners. These include SpaceX and its vehicles, LandSpace and Zhuque-3, CASC, CALT, CHINAROCKET, Long March 10B, Linghangzhe, and Hainan Commercial Space Launch Site. The project has no official affiliation, authorization, sponsorship, or endorsement from those organizations. See [NOTICE.md](./NOTICE.md).
 - **Public Sources & Imagery** include LandSpace, Xinhua, People’s Daily, CCTV News, China Pictorial, Wikipedia, HuijiWiki’s Satellite Wiki, and the Weibo contributors @空天逐梦, @卡尔达瓦里希, and @云上天镜SpaceLens. See [NOTICE.md](./NOTICE.md) for source links.

@@ -33,21 +33,9 @@ Thumbs.db
 coverage/
 *.local
 
-# 不可再分发的参考文献原文
-#
-# docs/references/ 下的原文按许可证分两类：CC BY 与美国政府公有领域的直接入库，
-# 而下面这篇是 arXiv 非独占许可叠加 "© 2026 IEEE. Personal use permitted; other
-# uses require IEEE permission"——只允许个人使用。
-#
-# 本仓库当前是私有的，放进去本不违规；不入库是因为**不可逆**：一旦进了 git 历史，
-# 日后要开源就得 git filter-repo 重写历史 + 强推，所有克隆作废。而它只有 2.2 MB，
-# 省不了空间，却是唯一会造成这个后果的文件。正文该引的已逐句摘录在 docs/07 §4，
-# PDF 留在本地自查即可。
-#
-# ⚠️ 再往 docs/references/ 加原文前，先核 abs 页底部的许可证（docs/07 §6 有清单）。
-docs/references/arXiv-2604.23013-lander-propulsion-gnc-framework.pdf
-# 它的全文中文翻译是演绎作品，许可证限制同原文，同样不入库。
-docs/references-zh/arXiv-2604.23013-lander-propulsion-gnc-framework.md
+# 第三方参考文献原文与全文译稿（不随开源仓库分发，仅保留本地查阅；索引与链接见 docs/07-references.md）
+docs/references/
+docs/references-zh/
 
 # CodeGraph 本地索引（每台机器各自生成）
 .codegraph/
@@ -56,6 +44,7 @@ docs/references-zh/arXiv-2604.23013-lander-propulsion-gnc-framework.md
 .agents/
 skills-lock.json
 
-# 设计原型草稿
+# 设计原型草稿（保留本地，不随仓库分发）
+docs/ui-demo/
 design-demos/
 design-demo/
