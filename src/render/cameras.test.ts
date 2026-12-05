@@ -933,7 +933,7 @@ describe('SHOWCASE 展示与起飞转场', () => {
     return () => values[index++ % values.length]!
   }
 
-  it('将箭体向左构图，自动环绕与上下扫掠在不同帧率下路径一致', () => {
+  it('宽屏箭体水平居中，自动环绕与上下扫掠在不同帧率下路径一致', () => {
     function run(hz: number): THREE.Vector3 {
       const rng = makeSeededRandom([0.1, 0.5, 0.5, 0.2, 0.4, 0.2, 0.5, 0.5, 0.2])
       const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3(), () => 0, rng)
@@ -942,7 +942,7 @@ describe('SHOWCASE 展示与起飞转场', () => {
       rig.update(0, target)
       const camera = rig.getActiveCameras()[0]!.camera
       camera.updateMatrixWorld(true)
-      expect(target.position.clone().project(camera).x).toBeLessThan(-0.15)
+      expect(target.position.clone().project(camera).x).toBeCloseTo(0, 8)
       expect(camera.position.y).toBeGreaterThanOrEqual(1.5)
       const initialY = camera.position.y
       // 起始在高位俯拍，推进一段时间后应向低位平滑扫掠
@@ -955,6 +955,31 @@ describe('SHOWCASE 展示与起飞转场', () => {
     }
 
     expect(run(30).distanceTo(run(144))).toBeLessThan(0.01)
+  })
+
+  it('整备镜头平滑拉远并回到灯箱构图', () => {
+    const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3())
+    rig.resize(1280, 720)
+    rig.setReducedMotion(true)
+    rig.setMode('SHOWCASE')
+    rig.update(0, target)
+    const camera = rig.getActiveCameras()[0]!.camera
+    const start = camera.position.distanceTo(target.position)
+    rig.setShowcaseStage('prepare')
+    rig.update(0, target)
+    expect(camera.position.distanceTo(target.position)).toBeCloseTo(start)
+    rig.update(1 / 60, target)
+    const first = camera.position.distanceTo(target.position)
+    expect(first).toBeGreaterThan(start)
+    expect(first).toBeLessThan(start * 1.12)
+    rig.update(3, target)
+    expect(camera.position.distanceTo(target.position) / start).toBeCloseTo(1.12, 3)
+    rig.setShowcaseStage('select')
+    rig.update(1 / 60, target)
+    expect(camera.position.distanceTo(target.position)).toBeGreaterThan(start)
+    rig.update(3, target)
+    expect(camera.position.distanceTo(target.position)).toBeCloseTo(start, 2)
+    rig.dispose()
   })
 
   it('鼠标移动视差不影响展示镜头，拖拽仍可绕箭体观察', () => {
@@ -998,7 +1023,7 @@ describe('SHOWCASE 展示与起飞转场', () => {
     rig.dispose()
   })
 
-  it('窄屏箭体构图在整备面板上方', () => {
+  it('窄屏箭体构图在灯箱上方', () => {
     const rng = makeSeededRandom([0.1, 0.5, 0.5, 0.2, 0.4, 0.2, 0.5, 0.5, 0.2])
     const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3(), undefined, rng)
     rig.resize(390, 844)
@@ -1006,8 +1031,8 @@ describe('SHOWCASE 展示与起飞转场', () => {
     rig.update(0, target)
     const camera = rig.getActiveCameras()[0]!.camera
     camera.updateMatrixWorld(true)
-    expect(target.position.clone().project(camera).y).toBeGreaterThan(0.3)
-    expect(new THREE.Vector3(0, 0, 0).project(camera).y).toBeGreaterThan(0.06)
+    expect(target.position.clone().project(camera).y).toBeGreaterThan(0.22)
+    expect(new THREE.Vector3(0, 0, 0).project(camera).y).toBeGreaterThan(-0.48)
     rig.dispose()
   })
 

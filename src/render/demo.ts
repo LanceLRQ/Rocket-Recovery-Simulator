@@ -15,7 +15,7 @@
 import type { ActuatorState, DerivedState, EngineCount, Phase, SimConfig, VehicleState } from '@/types'
 import { PHASES } from '@/types'
 import { defaultSimConfig } from '@/vehicle/falcon9'
-import { createRenderer } from './index'
+import { createRendererAsync } from './index'
 import type { CameraMode, RenderSetup } from './index'
 import { fakeAirDensity, sampleCurve, type Keyframe } from './demoCurves'
 import { starshipDemo, superHeavyDemo, type DemoSample, type DemoScenario } from './demoStarship'
@@ -301,7 +301,7 @@ const scenario: { demo: DemoScenario; setup?: RenderSetup } =
       ? { demo: starshipDemo, setup: { vehicle: 'STARSHIP', site: 'STARBASE' } }
       : { demo: falconDemo }
 
-const renderer = createRenderer(viewport, config, { setup: scenario.setup })
+const renderer = await createRendererAsync(viewport, config, { setup: scenario.setup })
 if (params.get('night') === '1') renderer.setNightMode(true)
 
 const modes: CameraMode[] = scenario.setup

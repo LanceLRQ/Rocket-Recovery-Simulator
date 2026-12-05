@@ -4,12 +4,76 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ROCKET RECOVERY SIMULATOR · 火箭回收三维仿真系统</title>
+    <script>
+      try {
+        if (localStorage.getItem('landing-sim-locale') === 'en') {
+          document.documentElement.lang = 'en'
+          document.title = 'Rocket Recovery Simulator'
+        }
+      } catch {}
+    </script>
+    <style>
+      #boot-loader {
+        position: fixed;
+        inset: 0;
+        z-index: 10000;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 20px;
+        padding: 24px;
+        color: #f4f6fa;
+        background: radial-gradient(ellipse at 50% 44%, #172232, #070b12 68%);
+        font-family: system-ui, sans-serif;
+        text-align: center;
+        transition: opacity 320ms ease;
+      }
+      #boot-loader.boot-loader--ready { opacity: 0; pointer-events: none; }
+      .boot-loader__title { font-size: clamp(20px, 3.4vw, 40px); font-weight: 750; letter-spacing: 0.08em; }
+      .boot-loader__pulse { width: min(260px, 62vw); height: 3px; overflow: hidden; background: #344152; }
+      .boot-loader__pulse::before {
+        display: block;
+        width: 40%;
+        height: 100%;
+        background: linear-gradient(90deg, transparent, #ff8a42);
+        content: '';
+        animation: boot-pulse 1.45s ease-in-out infinite;
+      }
+      .boot-loader__status { color: #bac8d8; font-size: 12px; letter-spacing: 0.08em; }
+      #boot-loader [data-phase], html:lang(en) #boot-loader [lang="zh-CN"],
+      html:lang(zh) #boot-loader [lang="en"] { display: none; }
+      #boot-loader[data-stage="engine"] [data-phase="engine"],
+      #boot-loader[data-stage="models"] [data-phase="models"],
+      #boot-loader[data-stage="shaders"] [data-phase="shaders"],
+      #boot-loader[data-stage="failed"] [data-phase="failed"] { display: block; }
+      #boot-loader[data-stage="failed"] .boot-loader__pulse { visibility: hidden; }
+      @keyframes boot-pulse { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+      @media (prefers-reduced-motion: reduce) {
+        #boot-loader { transition: none; }
+        .boot-loader__pulse::before { animation: none; }
+      }
+    </style>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Space+Mono:wght@400;700&amp;display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Space+Mono:wght@400;700&amp;display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   </head>
   <body>
     <div id="app"></div>
-    <script type="module" src="/src/main.ts"></script>
+    <div id="boot-loader" data-stage="engine">
+      <div class="boot-loader__title">ROCKET RECOVERY SIMULATOR</div>
+      <div class="boot-loader__pulse" aria-hidden="true"></div>
+      <div class="boot-loader__status" role="status" aria-atomic="true">
+        <div data-phase="engine"><span lang="zh-CN">初始化 3D 引擎…</span><span lang="en">Initializing 3D engine…</span></div>
+        <div data-phase="models"><span lang="zh-CN">加载载具与发射场模型…</span><span lang="en">Loading vehicle and launch site…</span></div>
+        <div data-phase="shaders"><span lang="zh-CN">编译着色器并就绪首帧…</span><span lang="en">Compiling shaders and preparing the first frame…</span></div>
+        <div data-phase="failed"><span lang="zh-CN">3D 场景加载失败，请刷新页面重试。</span><span lang="en">The 3D scene failed to load. Refresh to try again.</span></div>
+      </div>
+    </div>
+    <script type="module">
+      import('/src/main.ts').catch(error => {
+        document.querySelector('#boot-loader').dataset.stage = 'failed'
+        console.error(error)
+      })
+    </script>
   </body>
 </html>

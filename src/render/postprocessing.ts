@@ -272,6 +272,22 @@ export class PostProcessingPipeline {
     this.renderer.setScissorTest(false)
   }
 
+  compileSceneAsync(staging: THREE.Scene, camera: THREE.Camera, lighting: THREE.Scene): Promise<THREE.Object3D> {
+    const renderer = this.renderer
+    const previous = renderer.getRenderTarget()
+    const target = this.slots[0]?.scenePass.target
+    const compileTarget = target ?? new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType })
+    try {
+      // Select the same linear HDR shader variants as renderViewport.
+      renderer.setRenderTarget(compileTarget)
+      return renderer.compileAsync(staging, camera, lighting)
+    } finally {
+      // compileAsync starts compilation synchronously. Restore before the live scene can draw.
+      renderer.setRenderTarget(previous)
+      if (!target) compileTarget.dispose()
+    }
+  }
+
   setQuality(quality: RenderQuality): void {
     if (quality === this.quality) return
     this.releaseSlotsFrom(0)

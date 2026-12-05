@@ -1,6 +1,6 @@
 import { SITES } from '@/core/constants'
 import { DEG } from '@/core/math'
-import { HAINAN_LC2, JIUQUAN_LC96B, LINGHANGZHE_SOLVED } from '@/core/sites'
+import { HAINAN_LC2, JIUQUAN_LC96B, LINGHANGZHE_SOLVED, targetSiteFor } from '@/core/sites'
 import { bi, NET_CATCH_MISSION_LABEL, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
 import type { CameraMode } from '@/render'
 import { defaultCountdownDurationS, formatCountdownClock, parseCountdownInput } from '@/sim/launchCountdown'
@@ -331,7 +331,7 @@ export function missionLobbyModel(config: SimConfig) {
   const mission = missionOf(config)
   const profile = module.profiles.find(profile => profile.id === mission)!
   return {
-    vehicle: config.vehicle, mission,
+    vehicle: config.vehicle, mission, targetSite: targetSiteFor(config),
     get recoveryHelp() { return parameterHelp('recoveryMode', config.vehicle) },
     get groups() {
       return module.parameterGroups.map((group, index) => ({

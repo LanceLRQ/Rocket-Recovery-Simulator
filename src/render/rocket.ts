@@ -27,6 +27,7 @@ import {
 } from './rocketGeometry'
 import { beamGeometry, mergeAll } from './structureGeometry'
 import { firingEngineIndices, perEngineIntensity } from './plume'
+import { NOZZLE_GROUND_GAP } from './padClearance'
 import type { PlumeProfile, VehicleModel } from './vehicleModel'
 import {
   carbonWeaveTextures,
@@ -70,7 +71,7 @@ const NOZZLE_EXIT_RADIUS = 0.4
 // 导出供 world.ts 的发射台支座使用：支座顶面必须恰好托住箭体收起态最低几何
 // （喷管出口），这个高度只能从这里算，不能在 world.ts 里另猜一个数
 // （见 launchComplex.ts buildLaunchMount 的推导注释）。
-export const NOZZLE_GROUND_GAP = 1.0
+export { NOZZLE_GROUND_GAP }
 const GROUND_CLEARANCE = NOZZLE_HEIGHT + NOZZLE_GROUND_GAP // = 2.1
 
 /** 级间段长度：Block 5 的黑色碳纤维级间段，栅格翼与 RCS 都装在它上面。 */

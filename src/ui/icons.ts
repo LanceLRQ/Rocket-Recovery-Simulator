@@ -20,6 +20,7 @@ export {
   Info,
   Languages,
   Layers,
+  Loader2,
   Maximize2,
   Moon,
   PanelRight,

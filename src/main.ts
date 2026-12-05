@@ -1,7 +1,8 @@
 /** 装配层管理任务草稿、视图与飞行播放，并把仿真快照交给 UI 和渲染器。 */
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
-import { readViewLocation, viewHash, type AppView } from '@/app/viewState'
+import { pickRandomHomeMission, readViewLocation, rememberHomeMission, viewHash, type AppView } from '@/app/viewState'
 import type { BilingualText } from '@/i18n'
+import { siteDatumEquals } from '@/core/sites'
 import { createSimulation } from '@/sim/simulation'
 import { AlarmClock } from '@/sim/alarmClock'
 import { LaunchCountdown } from '@/sim/launchCountdown'
@@ -18,7 +19,9 @@ import {
 import { triggerDownload } from '@/ui/download'
 import { atmosphereAt } from '@/physics/atmosphere'
 import { computeThrust } from '@/physics/rigidbody'
-import { createRenderer, type CameraMode, type Renderer, type RenderQuality } from '@/render'
+import type { CameraMode, Renderer, RenderLoadStage, RenderQuality } from '@/render'
+import { yieldToNextFrame } from '@/render/nextFrame'
+import { prefetchVehicleModels } from '@/render/vehicleLoader'
 import { createUi } from '@/ui'
 import { STEP_SECONDS } from '@/ui/controlBar'
 import type { LobbySolver } from '@/ui/homeLobby'
@@ -30,9 +33,12 @@ const app = document.querySelector<HTMLDivElement>('#app')
 if (!app) throw new Error('缺少挂载点 #app')
 
 const initialLocation = readViewLocation(location.hash)
+let homeStorage: Storage | undefined
+try { homeStorage = window.sessionStorage } catch { /* Storage can be disabled. */ }
+const initialMission = initialLocation.mission ?? pickRandomHomeMission(homeStorage)
 let view: AppView = 'HOME'
-let config = missionConfig(initialLocation.mission)
-const drafts = new Map<MissionId, SimConfig>([[initialLocation.mission, config]])
+let config = missionConfig(initialMission)
+const drafts = new Map<MissionId, SimConfig>([[initialMission, config]])
 const simulation = createSimulation(config)
 simulation.setPaused(true)
 const alarmClock = new AlarmClock()
@@ -44,6 +50,8 @@ const workerClient = new WorkerClient()
 let solveRequestId: number | undefined
 let batchRequestId: number | undefined
 let renderer: Renderer
+let switchToken = 0
+let sceneSwitch: AbortController | undefined
 let lastFrameMs: number | null = null
 let lastPredictedPath: readonly Vec3[] | undefined
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
@@ -87,7 +95,6 @@ function resetRun(next: SimConfig): void {
   const mission = missionOf(config)
   if (mission !== previousMission) alarmClock.presetAlarmsForMission(mission)
   resetPlayback()
-  renderer.applyConfig(config)
   ui.applyConfig(config, missionLobbyModel(config))
 }
 
@@ -96,13 +103,67 @@ function updateDraft(next: SimConfig): void {
   drafts.set(missionOf(config), config)
 }
 
-function enterHome(mission: MissionId): void {
+function prefetchNeighbors(): void {
+  const vehicles = Object.keys(MISSION_MODULES) as SimConfig['vehicle'][]
+  const activeIndex = vehicles.indexOf(config.vehicle)
+  prefetchVehicleModels([-1, 1, -2, 2].map(offset => vehicles[(activeIndex + offset + vehicles.length) % vehicles.length]!))
+}
+
+function cancelSceneSwitch(): void {
+  switchToken++
+  sceneSwitch?.abort()
+  sceneSwitch = undefined
+  ui.setLobbyLoading(false)
+}
+
+async function switchScene(next: SimConfig, apply: () => void): Promise<void> {
+  sceneSwitch?.abort()
+  const token = ++switchToken
+  const controller = new AbortController()
+  sceneSwitch = controller
+  ui.setLobbyLoading(true, missionOf(next))
+  try {
+    await renderer.applyConfigAsync(next, { signal: controller.signal })
+  } catch (error) {
+    if (token !== switchToken) return
+    console.error(error)
+    sceneSwitch = undefined
+    ui.setLobbyLoading(false, undefined, ['载具加载失败，请重试。', 'Vehicle load failed. Try again.'])
+    writeHash(true)
+    return
+  }
+  if (token !== switchToken) return
+  apply()
+  sceneSwitch = undefined
+  ui.setLobbyLoading(false)
+  prefetchNeighbors()
+}
+
+function updateLobbyDraft(next: SimConfig): void {
+  if (siteDatumEquals(next.droneShipSite, config.droneShipSite)) {
+    renderer.applyConfig(next)
+    updateDraft(next)
+  } else {
+    void switchScene(next, () => updateDraft(next))
+  }
+}
+
+function enterHome(mission: MissionId, onEnter?: () => void): void {
   cancelPlacement()
   cancelBatch()
-  view = 'HOME'
-  updateDraft(drafts.get(mission) ?? missionConfig(mission))
-  renderer.setCameraMode('SHOWCASE')
-  ui.setView(view)
+  const next = drafts.get(mission) ?? missionConfig(mission)
+  const apply = () => {
+    view = 'HOME'
+    updateDraft(next)
+    renderer.setCameraMode('SHOWCASE')
+    ui.setView(view)
+    rememberHomeMission(homeStorage, mission)
+    onEnter?.()
+  }
+  if (mission === missionOf(config) && siteDatumEquals(next.droneShipSite, config.droneShipSite)) {
+    cancelSceneSwitch()
+    apply()
+  } else void switchScene(next, apply)
 }
 
 function enterSimulation(launch: boolean, cinematic: boolean): void {
@@ -127,7 +188,7 @@ function placementDistance(m: number): string {
 }
 
 async function runPlacement<T extends LobbySolver>(action: T, apply: (result: WorkerResult<T>) => void): Promise<void> {
-  if (view !== 'HOME' || solveRequestId !== undefined) return
+  if (view !== 'HOME' || sceneSwitch || solveRequestId !== undefined) return
   ui.setSolveStatus({ busy: true, message: ['解算中…', 'Solving…'] })
   const job = workerClient.request(action, config, (iteration, residual) => {
     const distance = placementDistance(residual)
@@ -151,12 +212,20 @@ function solvePlacement(action: LobbySolver): void {
     if (!(config.vehicle === 'FALCON9' && config.recoveryMode === 'ASDS')
       && !(config.vehicle === 'CZ10B' && config.recoveryMode === 'NET_CATCH')) return
     void runPlacement(action, result => {
-      updateDraft({ ...config, droneShipSite: result.site })
+      const next = { ...config, droneShipSite: result.site }
       const coordinates = `${result.site.latitude.toFixed(3)}°, ${result.site.longitude.toFixed(3)}°`
       const [zh, en] = result.converged ? ['已收敛', 'Converged'] : result.stalled
         ? ['已达残差地板', 'Residual floor reached'] : ['未收敛，已应用最优位置', 'Best location applied without convergence']
       const distance = placementDistance(result.residual)
-      ui.setSolveStatus({ busy: false, message: [`${coordinates} · ${zh} ${distance}`, `${coordinates} · ${en} ${distance}`] })
+      const apply = () => {
+        updateDraft(next)
+        ui.setSolveStatus({ busy: false, message: [`${coordinates} · ${zh} ${distance}`, `${coordinates} · ${en} ${distance}`] })
+      }
+      if (siteDatumEquals(next.droneShipSite, config.droneShipSite)) apply()
+      else {
+        ui.setSolveStatus(null)
+        void switchScene(next, apply)
+      }
     })
   } else {
     void runPlacement(action, result => {
@@ -174,9 +243,9 @@ function solvePlacement(action: LobbySolver): void {
 }
 
 const ui = createUi(app, config, {
-  onNightModeChange(night: boolean) { renderer.setNightMode(night) },
-  onRenderQualityChange(quality: RenderQuality) { renderer.setQuality(quality) },
-  onCameraShakeChange(enabled) { renderer.setCameraShakeEnabled(enabled) },
+  onNightModeChange(night: boolean) { renderer?.setNightMode(night) },
+  onRenderQualityChange(quality: RenderQuality) { renderer?.setQuality(quality) },
+  onCameraShakeChange(enabled) { renderer?.setCameraShakeEnabled(enabled) },
   onTimeScaleChange(timeScale) {
     if (view === 'SIMULATION') simulation.updateConfig({ timeScale })
   },
@@ -190,8 +259,7 @@ const ui = createUi(app, config, {
     restore() { alarmClock.presetAlarmsForMission(missionOf(config)) },
   },
   onReturnHome() {
-    enterHome(missionOf(config))
-    writeHash()
+    enterHome(missionOf(config), writeHash)
   },
   onSkipCountdown() {
     if (countdown.status !== 'running') return
@@ -267,9 +335,17 @@ const ui = createUi(app, config, {
       workerClient.cancel(requestId)
     },
     load(baseConfig, run) {
-      resetRun(monteCarloRunConfig(baseConfig, run))
-      enterSimulation(true, false)
-      writeHash()
+      const next = monteCarloRunConfig(baseConfig, run)
+      const apply = () => {
+        resetRun(next)
+        enterSimulation(true, false)
+        writeHash()
+      }
+      if (missionOf(next) === missionOf(config) && siteDatumEquals(config.droneShipSite, next.droneShipSite)) {
+        if (sceneSwitch) cancelSceneSwitch()
+        renderer.applyConfig(next)
+        apply()
+      } else void switchScene(next, apply)
     },
     export(format, result) {
       const { baseConfig, seed } = result.meta
@@ -283,26 +359,39 @@ const ui = createUi(app, config, {
   model: missionLobbyModel(config),
   callbacks: {
     onMissionChange(mission) {
-      if (mission === missionOf(config)) return
+      if (!renderer || view !== 'HOME') return
       cancelPlacement()
-      updateDraft(drafts.get(mission) ?? missionConfig(mission))
-      writeHash()
+      if (mission === missionOf(config)) {
+        if (sceneSwitch) cancelSceneSwitch()
+        return
+      }
+      const next = drafts.get(mission) ?? missionConfig(mission)
+      void switchScene(next, () => {
+        updateDraft(next)
+        rememberHomeMission(homeStorage, mission)
+        writeHash()
+      })
     },
+    onShowcaseStageChange(stage) { renderer?.setShowcaseStage(stage) },
     onConfigChange(patch) {
+      if (sceneSwitch) return
       cancelPlacement()
       ui.setSolveStatus(null)
-      updateDraft({ ...config, ...patch })
+      updateLobbyDraft({ ...config, ...patch })
     },
     onRestoreDefaults() {
+      if (sceneSwitch) return
       cancelPlacement()
       ui.setSolveStatus(null)
-      updateDraft(missionConfig(missionOf(config)))
+      updateLobbyDraft(missionConfig(missionOf(config)))
     },
     onLaunch() {
+      if (!renderer || sceneSwitch) return
       enterSimulation(true, true)
       writeHash()
     },
     onMonteCarlo() {
+      if (!renderer || sceneSwitch) return
       enterSimulation(false, true)
       writeHash()
       ui.openMonteCarlo()
@@ -311,30 +400,66 @@ const ui = createUi(app, config, {
   },
 })
 
-renderer = createRenderer(ui.viewportElement, config)
-renderer.setCameraMode('SHOWCASE')
-renderer.setReducedMotion(reducedMotion?.matches ?? false)
-if (initialLocation.view === 'SIMULATION') enterSimulation(false, false)
-writeHash(true)
-ui.showFirstVisitDisclaimer()
+const bootLoader = document.querySelector<HTMLElement>('#boot-loader')
+ui.setLobbyLoading(true, initialMission)
+if (bootLoader) app.setAttribute('inert', '')
+if (initialLocation.view === 'HOME') {
+  writeHash(true)
+  if (initialLocation.explicitMission) rememberHomeMission(homeStorage, initialMission)
+}
 
-window.addEventListener('hashchange', () => {
-  const route = readViewLocation(location.hash)
-  if (route.view === view && route.mission === missionOf(config)) {
-    writeHash(true)
+async function boot(): Promise<void> {
+  const onProgress = (stage: RenderLoadStage) => { if (bootLoader) bootLoader.dataset.stage = stage }
+  try {
+    await yieldToNextFrame()
+    const { createRendererAsync } = await import('@/render')
+    renderer = await createRendererAsync(ui.viewportElement, config, { onProgress })
+  } catch (error) {
+    console.error(error)
+    if (bootLoader) bootLoader.dataset.stage = 'failed'
     return
   }
-  if (route.view === 'HOME') {
-    enterHome(route.mission)
-  } else {
-    cancelBatch()
-    resetRun(drafts.get(route.mission) ?? missionConfig(route.mission))
-    enterSimulation(false, false)
-  }
+
+  renderer.setCameraMode('SHOWCASE')
+  renderer.setReducedMotion(reducedMotion?.matches ?? false)
+  if (initialLocation.view === 'SIMULATION') enterSimulation(false, false)
   writeHash(true)
-})
-window.addEventListener('resize', () => renderer.resize())
-reducedMotion?.addEventListener('change', event => renderer.setReducedMotion(event.matches))
+  frame(performance.now())
+  lastFrameMs = null
+  ui.setLobbyLoading(false)
+  if (bootLoader) {
+    bootLoader.classList.add('boot-loader--ready')
+    bootLoader.addEventListener('transitionend', () => bootLoader.remove(), { once: true })
+    setTimeout(() => bootLoader.remove(), 400)
+    app!.removeAttribute('inert')
+  }
+  prefetchNeighbors()
+  ui.showFirstVisitDisclaimer()
+
+  window.addEventListener('hashchange', () => {
+    const route = readViewLocation(location.hash)
+    const mission = route.mission ?? missionOf(config)
+    if (route.view === view && mission === missionOf(config)) {
+      if (sceneSwitch) cancelSceneSwitch()
+      writeHash(true)
+      return
+    }
+    cancelPlacement()
+    if (route.view === 'HOME') {
+      enterHome(mission, () => writeHash(true))
+    } else {
+      cancelBatch()
+      const next = drafts.get(mission) ?? missionConfig(mission)
+      void switchScene(next, () => {
+        resetRun(next)
+        enterSimulation(false, false)
+        writeHash(true)
+      })
+    }
+  })
+  window.addEventListener('resize', () => renderer.resize())
+  reducedMotion?.addEventListener('change', event => renderer.setReducedMotion(event.matches))
+}
 
 const FPS_WINDOW_MS = 500
 const frameTimes: number[] = []
@@ -401,4 +526,4 @@ function frame(nowMs: number): void {
   requestAnimationFrame(frame)
 }
 
-requestAnimationFrame(frame)
+void boot()

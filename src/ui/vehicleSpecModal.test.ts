@@ -32,11 +32,13 @@ function mount(mission: MissionId = 'CZ10B_NET_CATCH') {
   const tabs = () => [...dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
   const panel = () => dialog.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])')!
   const press = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
-  return { container, dialog, trigger, tabs, panel, press, ui, callbacks }
+  const prepare = () => container.querySelector<HTMLButtonElement>('.lobby-select')!.click()
+  return { prepare, container, dialog, trigger, tabs, panel, press, ui, callbacks }
 }
 
 it('按卡片顺序展示五份规格、模型尺寸和逐车公开出处', () => {
-  const { dialog, trigger, tabs, panel } = mount()
+  const { prepare, dialog, trigger, tabs, panel } = mount()
+  prepare()
   trigger('.lobby-setup__tools').click()
   expect(dialog.open).toBe(true)
   expect(dialog.getAttribute('aria-modal')).toBe('true')
@@ -92,8 +94,9 @@ it('按卡片顺序展示五份规格、模型尺寸和逐车公开出处', () =
 })
 
 it('朱雀三号遥二按任务卡显示三条时序、15 个事件与官方参数', () => {
-  const { dialog, trigger, panel } = mount('ZQ3_DOWNRANGE')
-  trigger('.home-lobby').click()
+  const { prepare, dialog, trigger, panel } = mount('ZQ3_DOWNRANGE')
+  prepare()
+  trigger('.lobby-setup__tools').click()
   const timeline = panel().querySelectorAll('section')[3]!
   expect([...timeline.querySelectorAll('h4')].map(heading => heading.firstChild!.textContent)).toEqual([
     '发射与上升分离', '二级入轨与离轨（任务参考）', '一子级回收',
@@ -125,8 +128,9 @@ it('朱雀三号遥二按任务卡显示三条时序、15 个事件与官方参�
 })
 
 it('长征十号乙分别列出公开点火编组和仿真点火参数', () => {
-  const { trigger, panel } = mount()
-  trigger('.home-lobby').click()
+  const { prepare, trigger, panel } = mount()
+  prepare()
+  trigger('.lobby-setup__tools').click()
   const copy = panel().textContent
   for (const text of ['3 × YF-100N', '2 × YF-100P', '2 × YF-100L',
     '起飞 7 台 → 再入点火外圈 2 台 YF-100N → 着陆前期中心 1 台 YF-100N + 外圈 2 台 YF-100P → 末端捕获中心 1 台 YF-100N',
@@ -134,8 +138,9 @@ it('长征十号乙分别列出公开点火编组和仿真点火参数', () => {
 })
 
 it('打开时选中当前任务载具，切换标签与语言保持焦点和对话框状态', () => {
-  const { dialog, trigger, tabs, panel, press } = mount('F9_ASDS')
-  trigger('.home-lobby').click()
+  const { prepare, dialog, trigger, tabs, panel, press } = mount('F9_ASDS')
+  prepare()
+  trigger('.lobby-setup__tools').click()
   expect(tabs()[2].getAttribute('aria-selected')).toBe('true')
   tabs()[2].focus()
   press('ArrowRight')
@@ -167,15 +172,17 @@ it('打开时选中当前任务载具，切换标签与语言保持焦点和对�
 })
 
 it('大厅和飞行入口跟随任务，Escape 返回焦点，切换视图关闭说明书', () => {
-  const { container, dialog, trigger, tabs, press, ui, callbacks } = mount()
+  const { prepare, container, dialog, trigger, tabs, press, ui, callbacks } = mount()
   container.querySelector<HTMLButtonElement>('[data-vehicle="zhuque3"]')!.click()
-  const lobby = trigger('.home-lobby')
+  prepare()
+  const lobby = trigger('.lobby-setup__tools')
   lobby.click()
   expect(tabs()[1].getAttribute('aria-selected')).toBe('true')
   tabs()[4].click()
   press('Escape')
   expect(dialog.open).toBe(false)
   expect(document.activeElement).toBe(lobby)
+  expect(container.querySelector<HTMLElement>('.home-lobby')!.dataset.stage).toBe('prepare')
   ui.setView('SIMULATION')
   const sim = trigger('.ui-top')
   sim.click()

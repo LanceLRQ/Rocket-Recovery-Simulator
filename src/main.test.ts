@@ -14,6 +14,8 @@ const preview = vi.hoisted(() => ({
   setImpactError: vi.fn(),
   setCatchMechanism: vi.fn(),
   applyConfig: vi.fn(),
+  applyConfigAsync: vi.fn<Renderer['applyConfigAsync']>(),
+  setShowcaseStage: vi.fn(),
   setShowcaseParallax: vi.fn(),
   setReducedMotion: vi.fn(),
   setNightMode: vi.fn(),
@@ -22,7 +24,9 @@ const preview = vi.hoisted(() => ({
 }))
 const worker = vi.hoisted(() => ({ request: vi.fn(), cancel: vi.fn() }))
 const DISCLAIMER_ACK_KEY = 'landing-sim-disclaimer-ack-v1'
-vi.mock('@/render', () => ({ createRenderer: () => preview }))
+const createRendererAsync = vi.hoisted(() => vi.fn())
+vi.mock('@/render', () => ({ createRendererAsync }))
+vi.mock('@/render/vehicleLoader', () => ({ prefetchVehicleModels: vi.fn() }))
 vi.mock('@/sim/workerClient', () => ({ WorkerClient: class {
   request = worker.request
   cancel = worker.cancel
@@ -36,6 +40,9 @@ let nowMs: number
 beforeEach(() => {
   vi.resetModules()
   vi.clearAllMocks()
+  createRendererAsync.mockReset().mockResolvedValue(preview)
+  preview.applyConfigAsync.mockReset().mockResolvedValue({ applied: true })
+  sessionStorage.clear()
   listeners = []
   documentListeners = []
   const addListener = window.addEventListener.bind(window)
@@ -74,9 +81,28 @@ function renderFrame(elapsedMs = 0): Parameters<Renderer['render']> {
 const get = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!
 const selectedSpeed = () => get('[data-speed][aria-pressed="true"]')?.textContent
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+async function start(): Promise<void> {
+  await import('./main')
+  renderFrame()
+  await vi.waitFor(() => expect(preview.render).toHaveBeenCalled(), { interval: 5 })
+}
+
+function prepare(): void {
+  get<HTMLButtonElement>('.lobby-select').click()
+  expect(get('.home-lobby').dataset.stage).toBe('prepare')
+}
+
+const focusedVehicle = () => get('.lobby-card[data-offset="0"] [data-vehicle]').dataset.vehicle
+
 it('HUD 回退保留机位和倍速并立即暂停，回到零秒后重新进入待发倒计时', async () => {
   history.replaceState(null, '', '#sim/F9_RTLS')
-  await import('./main')
+  await start()
   renderFrame()
   const play = get<HTMLButtonElement>('.ui-controlbar__play')
   get<HTMLButtonElement>('[data-group-toggle="playback"]').click()
@@ -113,14 +139,14 @@ it('HUD 回退保留机位和倍速并立即暂停，回到零秒后重新进入
 it.each([['/', 'HOME'], ['#sim/F9_RTLS', 'SIMULATION']])('首访 %s 在初始视图 %s 就绪后自动显示声明', async (url, view) => {
   localStorage.removeItem(DISCLAIMER_ACK_KEY)
   history.replaceState(null, '', url)
-  await import('./main')
+  await start()
   expect(get('.ui-root').dataset.view).toBe(view)
   expect(get<HTMLDialogElement>('.ui-disclaimer-modal').open).toBe(true)
 })
 
 it('飞行中切换语言保留倒计时、飞行时间和已打开的决策日志', async () => {
   history.replaceState(null, '', '#sim/F9_RTLS')
-  await import('./main')
+  await start()
   const { resetLocaleForTests } = await import('@/i18n')
   onTestFinished(resetLocaleForTests)
   renderFrame()
@@ -159,21 +185,105 @@ it('飞行中切换语言保留倒计时、飞行时间和已打开的决策日�
   expect(preview.setCameraMode).toHaveBeenCalledTimes(cameraChanges)
 })
 
-it.each(['/', '#home/INVALID', '#sim/INVALID'])('%s 缺少有效任务时选择长征十号乙网系回收', async (url) => {
+it.each(['/', '#home', '#home/INVALID'])('%s 随机进入首页并避开上次展示的火箭', async url => {
   history.replaceState(null, '', url)
-  await import('./main')
+  sessionStorage.setItem('rrs:lastHomeMission', 'CZ10B_NET_CATCH')
+  vi.spyOn(Math, 'random').mockReturnValue(0)
+  await start()
+  expect(get('.ui-root').dataset.view).toBe('HOME')
+  expect(focusedVehicle()).toBe('zhuque3')
+  expect(location.hash).toBe('#home')
+})
+
+it('无效仿真任务回到长征十号乙网系回收', async () => {
+  history.replaceState(null, '', '#sim/INVALID')
+  await start()
+  expect(get('.ui-root').dataset.view).toBe('SIMULATION')
   expect(get('.ui-top__mission').textContent).toBe('LONG MARCH 10B · 海上网系回收')
-  if (url.startsWith('#sim/')) {
-    expect(get('.ui-root').dataset.view).toBe('SIMULATION')
-  } else {
-    expect(get('.ui-root').dataset.view).toBe('HOME')
-    expect(get('.lobby-vehicle[aria-pressed="true"]').dataset.vehicle).toBe('CZ10B')
-  }
+  expect(location.hash).toBe('#sim/CZ10B_NET_CATCH')
+})
+
+it('先挂载禁用的开场 UI，完成首帧后再关闭遮罩并显示首访声明', async () => {
+  history.replaceState(null, '', '#home/F9_RTLS')
+  localStorage.removeItem(DISCLAIMER_ACK_KEY)
+  document.body.insertAdjacentHTML('beforeend', '<div id="boot-loader"></div>')
+  const renderer = deferred<typeof preview>()
+  createRendererAsync.mockImplementationOnce((_container, _config, { onProgress }) => {
+    onProgress('models')
+    return renderer.promise
+  })
+  await import('./main')
+  const select = get<HTMLButtonElement>('.lobby-select')
+  const loader = get('#boot-loader')
+  expect(select.disabled).toBe(true)
+  expect(get('#app').hasAttribute('inert')).toBe(true)
+  select.click()
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F1' }))
+  expect(get('.home-lobby').dataset.stage).toBe('select')
+  expect(focusedVehicle()).toBe('FALCON9')
+  expect(get<HTMLDialogElement>('.ui-help-modal').open).toBe(false)
+  expect(get<HTMLDialogElement>('.ui-disclaimer-modal').open).toBe(false)
+  expect(createRendererAsync).not.toHaveBeenCalled()
+  renderFrame()
+  await vi.waitFor(() => expect(loader.dataset.stage).toBe('models'), { interval: 5 })
+  expect(preview.render).not.toHaveBeenCalled()
+  renderer.resolve(preview)
+  await vi.waitFor(() => expect(select.disabled).toBe(false), { interval: 5 })
+  expect(preview.render).toHaveBeenCalledOnce()
+  expect(get<HTMLDialogElement>('.ui-disclaimer-modal').open).toBe(true)
+  expect(loader.classList.contains('boot-loader--ready')).toBe(true)
+  loader.dispatchEvent(new Event('transitionend'))
+  expect(get('#boot-loader')).toBeNull()
+})
+
+it('连续切箭期间继续绘制旧飞行状态，仅最后一次切换更新仿真', async () => {
+  history.replaceState(null, '', '#home/F9_RTLS')
+  await start()
+  const [oldState] = renderFrame()
+  const intermediate = deferred<{ applied: boolean }>()
+  const final = deferred<{ applied: boolean }>()
+  preview.applyConfigAsync.mockReturnValueOnce(intermediate.promise).mockReturnValueOnce(final.promise)
+  const select = get<HTMLButtonElement>('.lobby-select')
+  get<HTMLButtonElement>('[data-vehicle="SUPER_HEAVY"]').click()
+  const signal = preview.applyConfigAsync.mock.lastCall![1]!.signal!
+  expect(focusedVehicle()).toBe('SUPER_HEAVY')
+  expect(select.disabled).toBe(true)
+  expect(select.getAttribute('aria-busy')).toBe('true')
+  select.click()
+  expect(get('.home-lobby').dataset.stage).toBe('select')
+  expect(renderFrame(16)[0]).toBe(oldState)
+  expect(preview.resetTrajectory).not.toHaveBeenCalled()
+
+  get<HTMLButtonElement>('[data-vehicle="STARSHIP"]').click()
+  expect(signal.aborted).toBe(true)
+  expect(focusedVehicle()).toBe('STARSHIP')
+  expect(renderFrame(16)[0]).toBe(oldState)
+  final.resolve({ applied: true })
+  await vi.waitFor(() => expect(select.disabled).toBe(false), { interval: 5 })
+  expect(renderFrame(16)[0].phase).toBe('HYPERSONIC_ENTRY')
+  intermediate.resolve({ applied: false })
+  await intermediate.promise
+  expect(preview.resetTrajectory).toHaveBeenCalledOnce()
+  expect(get('.lobby-setup__title').textContent).toBe('星舰上面级')
+  expect(location.hash).toBe('#home')
+})
+
+it('切箭失败恢复已挂载的火箭和可用操作', async () => {
+  history.replaceState(null, '', '#home/F9_RTLS')
+  await start()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  preview.applyConfigAsync.mockRejectedValueOnce(new Error('Load failed'))
+  get<HTMLButtonElement>('[data-vehicle="STARSHIP"]').click()
+  await vi.waitFor(() => expect(get<HTMLButtonElement>('.lobby-select').disabled).toBe(false), { interval: 5 })
+  expect(focusedVehicle()).toBe('FALCON9')
+  expect(get('.lobby-notice').textContent).toContain('载具加载失败')
+  expect(preview.resetTrajectory).not.toHaveBeenCalled()
 })
 
 it('猎鹰 9 号大厅待机，启动自动建压；地面倒计时按墙钟，节点闹钟仍让 16× 降回 1×', async () => {
   history.replaceState(null, '', '#home/F9_RTLS')
-  await import('./main')
+  await start()
   expect(get('.ui-root').dataset.view).toBe('HOME')
   const [atPad, , , , , initialDt] = renderFrame()
   expect(initialDt).toBe(0)
@@ -187,6 +297,8 @@ it('猎鹰 9 号大厅待机，启动自动建压；地面倒计时按墙钟，�
   viewport.dispatchEvent(new PointerEvent('pointerleave'))
   expect(preview.setShowcaseParallax).not.toHaveBeenCalled()
 
+  prepare()
+  expect(preview.setShowcaseStage).toHaveBeenLastCalledWith('prepare')
   get<HTMLButtonElement>('.lobby-launch').click()
   expect(get('.ui-root').dataset.view).toBe('SIMULATION')
   expect(location.hash).toBe('#sim/F9_RTLS')
@@ -236,7 +348,9 @@ it('猎鹰 9 号大厅待机，启动自动建压；地面倒计时按墙钟，�
 })
 
 it('首页倒计时草稿用于启动和重跑，长倒计时按墙钟推进并支持跳过', async () => {
-  await import('./main')
+  history.replaceState(null, '', '#home/F9_RTLS')
+  await start()
+  prepare()
   const duration = get<HTMLInputElement>('[data-param="countdownDurationS"] input')
   expect(duration?.value).toBe('00:00:05')
   duration.value = '01:30:00'
@@ -257,7 +371,9 @@ it('首页倒计时草稿用于启动和重跑，长倒计时按墙钟推进并�
 })
 
 it('首页设为零时启动直接进入飞行', async () => {
-  await import('./main')
+  history.replaceState(null, '', '#home/F9_RTLS')
+  await start()
+  prepare()
   const duration = get<HTMLInputElement>('[data-param="countdownDurationS"] input')
   expect(duration).not.toBeNull()
   duration.value = '0'
@@ -269,7 +385,7 @@ it('首页设为零时启动直接进入飞行', async () => {
 
 it('自定义闹钟触发后可重跑，切换任务时装入对应预设', async () => {
   history.replaceState(null, '', '#sim/F9_RTLS')
-  await import('./main')
+  await start()
   renderFrame()
   const tabs = document.querySelectorAll<HTMLButtonElement>('.ui-drawer [role="tab"]')
   tabs[tabs.length - 1].click()
@@ -295,6 +411,7 @@ it('自定义闹钟触发后可重跑，切换任务时装入对应预设', asyn
 
   history.replaceState(null, '', '#sim/SHIP_CATCH')
   window.dispatchEvent(new HashChangeEvent('hashchange'))
+  await vi.waitFor(() => expect(get('.ui-top__mission').textContent).toContain('STARSHIP'), { interval: 5 })
   renderFrame()
   expect(get('.ui-alarm').textContent).toContain('着陆翻转')
   expect(get('.ui-alarm').textContent).not.toContain('自定义节点')
@@ -308,8 +425,11 @@ it('自定义闹钟触发后可重跑，切换任务时装入对应预设', asyn
 })
 
 it('星舰自动执行 3 秒再入接入倒计时，跳过与返回都能结束倒计时', async () => {
-  await import('./main')
+  history.replaceState(null, '', '#home/F9_RTLS')
+  await start()
   get<HTMLButtonElement>('[data-vehicle="STARSHIP"]').click()
+  await vi.waitFor(() => expect(get<HTMLButtonElement>('.lobby-select').disabled).toBe(false), { interval: 5 })
+  prepare()
   const altitude = get<HTMLInputElement>('[data-param="entryAltitude"] input')
   altitude.value = '123'
   altitude.dispatchEvent(new Event('change'))
@@ -339,9 +459,12 @@ it('星舰自动执行 3 秒再入接入倒计时，跳过与返回都能结束�
   get<HTMLButtonElement>('.ui-param-summary button').click()
   get<HTMLButtonElement>('.ui-top__return').click()
   expect(get('.ui-root').dataset.view).toBe('HOME')
-  expect(location.hash).toBe('#home/SHIP_CATCH')
+  expect(location.hash).toBe('#home')
+  expect(get('.home-lobby').dataset.stage).toBe('select')
+  expect(focusedVehicle()).toBe('STARSHIP')
   expect(preview.setCameraMode).toHaveBeenLastCalledWith('SHOWCASE')
   expect(renderFrame(3000)[3]).toBeUndefined()
+  prepare()
   expect(altitude.value).toBe('123')
 
   get<HTMLButtonElement>('.lobby-launch').click()
@@ -353,7 +476,9 @@ it('星舰自动执行 3 秒再入接入倒计时，跳过与返回都能结束�
 
 it('Hash 直达与前后导航恢复剖面，打开打靶时保持待机', async () => {
   history.replaceState(null, '', '#home/F9_ASDS')
-  await import('./main')
+  await start()
+  expect(location.hash).toBe('#home')
+  prepare()
   expect(get<HTMLButtonElement>('[data-mission="F9_ASDS"]').getAttribute('aria-pressed')).toBe('true')
   get<HTMLButtonElement>('.lobby-monte-carlo').click()
   expect(location.hash).toBe('#sim/F9_ASDS')
@@ -364,15 +489,15 @@ it('Hash 直达与前后导航恢复剖面，打开打靶时保持待机', async
 
   history.replaceState(null, '', '#home/SH_CATCH')
   window.dispatchEvent(new HashChangeEvent('hashchange'))
-  expect(get('.ui-root').dataset.view).toBe('HOME')
-  expect(get<HTMLButtonElement>('[data-vehicle="SUPER_HEAVY"]').getAttribute('aria-pressed')).toBe('true')
-  expect(preview.applyConfig).toHaveBeenLastCalledWith(missionConfig('SH_CATCH'))
+  await vi.waitFor(() => expect(get('.ui-root').dataset.view).toBe('HOME'), { interval: 5 })
+  expect(focusedVehicle()).toBe('SUPER_HEAVY')
+  expect(preview.applyConfigAsync).toHaveBeenLastCalledWith(missionConfig('SH_CATCH'), expect.objectContaining({ signal: expect.any(AbortSignal) }))
   expect(renderFrame(3000)[0].t).toBe(0)
 })
 
-it('直选朱雀场坪同步展台和参数，切换语言保留同一剖面与展台', async () => {
+it('朱雀剖面在整备阶段切换，双语同步展台、场坪与飞行任务', async () => {
   history.replaceState(null, '', '#home/F9_RTLS')
-  await import('./main')
+  await start()
   const { resetLocaleForTests } = await import('@/i18n')
   onTestFinished(resetLocaleForTests)
   const site = get('.lobby-site')
@@ -385,32 +510,36 @@ it('直选朱雀场坪同步展台和参数，切换语言保留同一剖面与�
   language.click()
   expect(site.textContent).toContain('博卡奇卡')
 
-  const minqin = get<HTMLButtonElement>('.lobby-dock [data-profile="ZQ3_DOWNRANGE"]')
-  expect(minqin).not.toBeNull()
-  minqin.click()
+  const minqin = get('.lobby-dock [data-profile="ZQ3_DOWNRANGE"]')
+  get<HTMLButtonElement>('[data-vehicle="zhuque3"]').click()
+  await vi.waitFor(() => expect(get<HTMLButtonElement>('.lobby-select').disabled).toBe(false), { interval: 5 })
+  prepare()
   const target = get('.lobby-placement')
-  expect(location.hash).toBe('#home/ZQ3_DOWNRANGE')
-  expect(preview.applyConfig).toHaveBeenLastCalledWith(expect.objectContaining({
+  expect(location.hash).toBe('#home')
+  expect(preview.applyConfigAsync).toHaveBeenLastCalledWith(expect.objectContaining({
     vehicle: 'zhuque3', launchSite: expect.objectContaining({ name: 'LC-96B', biome: 'gobi_desert' }),
     targetSite: expect.objectContaining({ name: '民勤着陆坪', padShape: 'square' }),
-  }))
+  }), expect.objectContaining({ signal: expect.any(AbortSignal) }))
   expect(preview.setCameraMode).toHaveBeenLastCalledWith('SHOWCASE')
   expect(site.textContent).toContain('酒泉 LC-96B')
   expect(target.textContent).toContain('民勤')
-  const configUpdates = preview.applyConfig.mock.calls.length
+  const configUpdates = preview.applyConfigAsync.mock.calls.length
 
   language.click()
   expect(site.textContent).toContain('Jiuquan LC-96B')
   expect(target.textContent).toContain('Minqin')
   expect(minqin.textContent).toBe('Minqin Downrange')
-  expect(minqin.getAttribute('aria-pressed')).toBe('true')
-  expect(preview.applyConfig).toHaveBeenCalledTimes(configUpdates)
+  expect(minqin.hasAttribute('data-current')).toBe(true)
+  expect(preview.applyConfigAsync).toHaveBeenCalledTimes(configUpdates)
 
-  get<HTMLButtonElement>('.lobby-dock [data-profile="ZQ3_RTLS"]').click()
-  expect(location.hash).toBe('#home/ZQ3_RTLS')
-  expect(preview.applyConfig).toHaveBeenLastCalledWith(expect.objectContaining({
+  get<HTMLButtonElement>('.lobby-profile [data-mission="ZQ3_RTLS"]').click()
+  expect(get<HTMLButtonElement>('.lobby-launch').disabled).toBe(true)
+  expect(get<HTMLButtonElement>('.lobby-monte-carlo').disabled).toBe(true)
+  await vi.waitFor(() => expect(get<HTMLButtonElement>('.lobby-launch').disabled).toBe(false), { interval: 5 })
+  expect(location.hash).toBe('#home')
+  expect(preview.applyConfigAsync).toHaveBeenLastCalledWith(expect.objectContaining({
     vehicle: 'zhuque3', targetSite: expect.objectContaining({ name: '酒泉返场坪', padHalfSize: 30 }),
-  }))
+  }), expect.objectContaining({ signal: expect.any(AbortSignal) }))
   expect(target.textContent).toContain('Jiuquan RTLS')
   language.click()
   expect(target.textContent).toContain('酒泉')
@@ -436,7 +565,8 @@ it('显示驳船迭代进度，离开大厅后取消任务并丢弃迟到的结�
     onProgress(2, 82)
     return { requestId: 42, promise }
   })
-  await import('./main')
+  await start()
+  prepare()
   get<HTMLButtonElement>('.lobby-solve').click()
   expect(get('.lobby-solve-status').textContent).toContain('第 2 次')
   get<HTMLButtonElement>('.lobby-launch').click()
@@ -445,7 +575,7 @@ it('显示驳船迭代进度，离开大厅后取消任务并丢弃迟到的结�
   resolve({ site: { name: '测试', latitude: 27, longitude: -74, elevation: 0 }, residual: 82, converged: true })
   await promise
   expect(get('.lobby-solve-status').textContent).toContain('预置解')
-  expect(preview.applyConfig.mock.lastCall?.[0].droneShipSite).toEqual(missionConfig('F9_ASDS').droneShipSite)
+  expect(preview.applyConfigAsync).not.toHaveBeenCalled()
 })
 
 it.each([
@@ -456,15 +586,33 @@ it.each([
   const site = { name: 'ASOG', latitude: 28.263, longitude: -73.468, elevation: 0 }
   const promise = Promise.resolve({ ...result, site })
   worker.request.mockReturnValueOnce({ requestId: 41, promise })
-  await import('./main')
+  await start()
+  prepare()
   const solve = get<HTMLButtonElement>('.lobby-solve')
   solve.click()
   expect(solve.disabled).toBe(true)
   expect(get('.lobby-solve-status').textContent).toContain('解算中')
-  await promise
-  expect(solve.disabled).toBe(false)
+  await vi.waitFor(() => expect(solve.disabled).toBe(false), { interval: 5 })
   expect(get('.lobby-solve-status').textContent).toContain(display)
-  expect(preview.applyConfig).toHaveBeenLastCalledWith(expect.objectContaining({ droneShipSite: site }))
+  expect(preview.applyConfigAsync).toHaveBeenLastCalledWith(expect.objectContaining({ droneShipSite: site }), expect.objectContaining({ signal: expect.any(AbortSignal) }))
+})
+
+it('位置解算完成后场站重建失败，仍可以重新解算', async () => {
+  history.replaceState(null, '', '#home/F9_ASDS')
+  worker.request.mockReturnValueOnce({
+    requestId: 44,
+    promise: Promise.resolve({ site: { name: 'ASOG', latitude: 28.263, longitude: -73.468, elevation: 0 }, converged: true, residual: 0 }),
+  })
+  await start()
+  prepare()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  preview.applyConfigAsync.mockRejectedValueOnce(new Error('Station failed to load'))
+  const solve = get<HTMLButtonElement>('.lobby-solve')
+  solve.click()
+  expect(solve.disabled).toBe(true)
+  await vi.waitFor(() => expect(get('.lobby-notice').hidden).toBe(false), { interval: 5 })
+  expect(solve.disabled).toBe(false)
+  expect(get('.lobby-solve-status').textContent).not.toContain('解算中')
 })
 
 it('星舰 EI 解算读取当前草稿并将迭代结果回填大厅', async () => {
@@ -475,7 +623,8 @@ it('星舰 EI 解算读取当前草稿并将迭代结果回填大厅', async () 
     onProgress(1, 21_000)
     return { requestId: 43, promise }
   })
-  await import('./main')
+  await start()
+  prepare()
   const altitude = get<HTMLInputElement>('[data-param="entryAltitude"] input')
   altitude.value = '123'
   altitude.dispatchEvent(new Event('change'))
@@ -499,7 +648,8 @@ it('载入打靶样本直接进入该发 3D 倒计时，返回保留草稿并取
     return { requestId: 50, promise }
   })
   worker.cancel.mockImplementationOnce(() => cancel(new DOMException('已取消', 'AbortError')))
-  await import('./main')
+  await start()
+  prepare()
   const mass = get<HTMLInputElement>('[data-param="dryMass"] input')
   mass.value = '27000'
   mass.dispatchEvent(new Event('change'))
@@ -531,7 +681,9 @@ it('载入打靶样本直接进入该发 3D 倒计时，返回保留草稿并取
 
 it('减少动态效果时跳过镜头推进，仿真仍自动倒计时', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn() }))
-  await import('./main')
+  history.replaceState(null, '', '#home/F9_RTLS')
+  await start()
+  prepare()
   expect(preview.setReducedMotion).toHaveBeenCalledWith(true)
   const viewport = get('.ui-viewport')
   vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1280, 720))
@@ -544,13 +696,15 @@ it('减少动态效果时跳过镜头推进，仿真仍自动倒计时', async (
 })
 
 it('大厅按 C 不切机位，进入倒计时后 C 与 Shift+C 在纯净画面同样生效', async () => {
-  await import('./main')
+  history.replaceState(null, '', '#home/F9_RTLS')
+  await start()
   const press = (key: string, shiftKey = false) => {
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true }))
   }
   press('c')
   expect(preview.setCameraMode).toHaveBeenLastCalledWith('SHOWCASE')
 
+  prepare()
   get<HTMLButtonElement>('.lobby-launch').click()
   expect(renderFrame()[3]).toBe(5)
   press('c')
@@ -566,6 +720,6 @@ it('大厅按 C 不切机位，进入倒计时后 C 与 Shift+C 在纯净画面�
 
 it('长征十号乙渲染帧接收仿真的网系快照', async () => {
   history.replaceState(null, '', '#sim/CZ10B_NET_CATCH')
-  await import('./main')
+  await start()
   expect(renderFrame()[4]).toMatchObject({ stage: 'STANDBY', cinchRatio: 0, hookDrop: 0 })
 })

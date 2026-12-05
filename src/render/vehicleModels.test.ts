@@ -7,7 +7,7 @@ import { BOOSTER_CATCH_PIN_HEIGHT, BOOSTER_LENGTH, BOOSTER_RADIUS, SuperHeavyMod
 import { SHIP_CATCH_PIN_HEIGHT, SHIP_LENGTH, SHIP_RADIUS, StarshipModel, shipHeatingLevel, shipRadiusAt } from './starship'
 import { RocketModel } from './rocket'
 import { Zhuque3Model } from './zhuque3'
-import { createVehicleModel } from './index'
+import { loadVehicleModel } from './vehicleLoader'
 import { CZ10BModel } from './cz10b'
 import { firingEngineIndices } from './plume'
 import { buildStarbase } from './starbase'
@@ -549,8 +549,8 @@ it('飞船真实姿态读取目标 ENU 鼻轴与迎风面，演示仍沿用欧�
   model.dispose()
 })
 
-it('长征十号乙使用首飞构型，喷口索引与捕获机构分别跟随仿真', () => {
-  const model = createVehicleModel('CZ10B', undefined, 'cz10b-maiden-63.6m')
+it('长征十号乙使用首飞构型，喷口索引与捕获机构分别跟随仿真', async () => {
+  const model = await loadVehicleModel('CZ10B', undefined, 'cz10b-maiden-63.6m')
   expect(model).toBeInstanceOf(CZ10BModel)
   expect(new THREE.Box3().setFromObject(model.object, true).max.y).toBeCloseTo(63.6)
   const mounts = model.getEngineExhaustMounts()
@@ -596,10 +596,10 @@ it('长征十号乙使用首飞构型，喷口索引与捕获机构分别跟随�
   model.dispose()
 })
 
-it('构型标识缺省或未知时回落到各箭型默认构型', () => {
+it('构型标识缺省或未知时回落到各箭型默认构型', async () => {
   for (const [vehicle, length] of [['CZ10B', 63.6], ['zhuque3', 66.1]] as const) {
-    const a = createVehicleModel(vehicle)
-    const b = createVehicleModel(vehicle, undefined, 'unknown')
+    const a = await loadVehicleModel(vehicle)
+    const b = await loadVehicleModel(vehicle, undefined, 'unknown')
     expect(a.stackLength).toBe(length)
     expect(b.stackLength).toBe(length)
     expect(new THREE.Box3().setFromObject(a.object, true).equals(new THREE.Box3().setFromObject(b.object, true))).toBe(true)

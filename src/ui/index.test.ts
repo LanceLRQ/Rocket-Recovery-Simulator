@@ -255,6 +255,7 @@ it('大厅与模拟器即时切换语言，保留整备输入、打开的指南�
   const { setLocale, resetLocaleForTests } = await import('@/i18n')
   onTestFinished(resetLocaleForTests)
 
+  find<HTMLButtonElement>('.lobby-select').click()
   const mass = find<HTMLInputElement>('[data-param="dryMass"] input')
   mass.value = '21000'
   find<HTMLButtonElement>('[data-param="dryMass"] button').click()
@@ -268,7 +269,9 @@ it('大厅与模拟器即时切换语言，保留整备输入、打开的指南�
   expect(lobbyToggle.getAttribute('aria-label')).toBe('切换为中文')
   expect(document.documentElement.lang).toBe('en')
   expect(document.title).toContain('Rocket Recovery Simulator')
+  expect(find('.lobby-subtitle').textContent).toBe('ORBITAL BOOSTER RECOVERY SIMULATION')
   expect(find('.lobby-setup__title').textContent).toBe('Falcon 9')
+  expect(find('.lobby-setup').textContent).not.toMatch(/\p{Script=Han}/u)
   expect(find('[data-vehicle="zhuque3"] .lobby-vehicle__manufacturer').textContent).toBe('LandSpace')
   expect(find('svg[data-country="CN"]').getAttribute('aria-label')).toBe('Chinese flag')
   expect(find('[data-mission="F9_RTLS"]').textContent).toBe('RTLS')

@@ -1,14 +1,16 @@
 import { bi, type BilingualText } from '@/i18n'
-import type { RenderQuality } from '@/render'
+import type { RenderQuality, ShowcaseStage } from '@/render'
 import type { MissionId, SimConfig, VehicleId } from '@/types'
 import { createCountryFlag, type CountryCode } from './countryFlag'
 import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   CircleHelp,
   createIcon,
   Crosshair,
   Moon,
-  PanelRightClose,
-  PanelRightOpen,
+  Loader2,
   Rocket,
   RotateCcw,
   Sun,
@@ -49,6 +51,7 @@ export interface HomeLobbyModel {
   vehicle: VehicleId
   mission: MissionId
   recoveryHelp: HelpText
+  targetSite?: { latitude: number; longitude: number }
   groups: readonly { title: string; advanced?: boolean; fields: readonly LobbyField[] }[]
 }
 
@@ -72,6 +75,7 @@ export interface HomeLobbyOptions {
   specsButton?: HTMLButtonElement
   callbacks: {
     onMissionChange(mission: MissionId): void
+    onShowcaseStageChange?(stage: ShowcaseStage): void
     onConfigChange(patch: Partial<SimConfig>): void
     onRestoreDefaults(): void
     onLaunch(): void
@@ -81,6 +85,10 @@ export interface HomeLobbyOptions {
     onRenderQualityChange(quality: RenderQuality): void
     onCameraShakeChange(enabled: boolean): void
   }
+}
+
+function siteCoordinates(latitude: number, longitude: number): string {
+  return `${Math.abs(latitude).toFixed(3)}°${latitude < 0 ? 'S' : 'N'} ${Math.abs(longitude).toFixed(3)}°${longitude < 0 ? 'W' : 'E'}`
 }
 
 let nextLobbyId = 0
@@ -97,11 +105,11 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   const element = el('section', 'home-lobby')
   bindLocale(element, ['任务大厅', 'Mission Lobby'], 'aria-label')
 
-  const masthead = el('header', 'lobby-masthead ui-topbar')
+  const masthead = el('header', 'lobby-masthead')
   const identity = el('div', 'lobby-masthead__identity')
   const title = el('h1', 'lobby-title', 'ROCKET RECOVERY SIMULATOR')
   const site = el('p', 'lobby-site')
-  identity.append(title, site)
+  identity.append(title, el('p', 'lobby-subtitle', ['火箭回收三维仿真系统', 'ORBITAL BOOSTER RECOVERY SIMULATION']), site)
   const preview = el('div', 'lobby-preview')
   preview.setAttribute('role', 'group')
   bindLocale(preview, ['场景预览设置', 'Scene Preview Settings'], 'aria-label')
@@ -132,26 +140,48 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   quality.addEventListener('change', () => callbacks.onRenderQualityChange(quality.value as RenderQuality))
   preview.append(light, quality, shake)
   const mastheadActions = el('div', 'lobby-masthead__actions')
-  const expand = button('lobby-expand ui-button--icon-only', '', () => setCollapsed(false))
-  expand.append(createIcon(PanelRightOpen, { size: 16 }))
-  bindLocale(expand, ['展开整备', 'Expand Setup'], 'aria-label')
-  attachTooltip(expand, ['展开整备面板', 'Expand Setup Panel'])
-  expand.setAttribute('aria-controls', `${id}-setup`)
-  mastheadActions.append(preview, expand)
+  mastheadActions.append(preview)
   if (guideButton) mastheadActions.append(guideButton)
   const languageToggle = createLanguageToggle()
   mastheadActions.append(languageToggle)
   if (disclaimerButton) mastheadActions.append(disclaimerButton)
-  masthead.append(identity, mastheadActions)
+  masthead.append(mastheadActions)
 
+  const selection = el('div', 'lobby-selection')
+  const controls = el('div', 'lobby-selection__controls')
   const dock = el('nav', 'lobby-dock')
   bindLocale(dock, ['选择载具', 'Select a Vehicle'], 'aria-label')
-  const vehicleButtons = new Map<VehicleId, { item: HTMLButtonElement; name: HTMLElement; badge: HTMLElement }>()
-  const profileButtons = new Map<MissionId, HTMLButtonElement>()
+  const track = el('div', 'lobby-dock__track')
+  const previous = button('lobby-arrow lobby-prev ui-button--icon-only', '', () => cycle(-1))
+  const next = button('lobby-arrow lobby-next ui-button--icon-only', '', () => cycle(1))
+  previous.append(createIcon(ChevronLeft, { size: 22 }))
+  next.append(createIcon(ChevronRight, { size: 22 }))
+  bindLocale(previous, ['上一款火箭', 'Previous Rocket'], 'aria-label')
+  bindLocale(next, ['下一款火箭', 'Next Rocket'], 'aria-label')
+  attachTooltip(previous, ['上一款火箭', 'Previous Rocket'], { shortcut: '←' })
+  attachTooltip(next, ['下一款火箭', 'Next Rocket'], { shortcut: '→' })
+  dock.append(track, previous, next)
+
+  const select = button('lobby-select ui-button--with-icon', '', () => {
+    if (!loading && stage === 'select') setStage('prepare')
+  })
+  select.setAttribute('aria-controls', `${id}-setup`)
+  const selectLabel = el('span', undefined, ['选择此火箭', 'Select Rocket'])
+  const selectBusyLabel = el('span', undefined, ['正在加载载具…', 'Loading Vehicle…'])
+  const selectIcon = createIcon(Rocket, { size: 18 })
+  const selectSpinner = el('span', 'lobby-select__spinner')
+  selectSpinner.append(createIcon(Loader2, { size: 18, className: 'lobby-spinner' }))
+  select.append(selectIcon, selectLabel, selectSpinner, selectBusyLabel)
+  attachTooltip(select, ['选择此火箭', 'Select Rocket'])
+  controls.append(dock, select)
+  selection.append(identity, controls)
+
+  const vehicleButtons = new Map<VehicleId, { card: HTMLElement; item: HTMLButtonElement; name: HTMLElement; badge: HTMLElement }>()
+  const profileBadges = new Map<MissionId, HTMLElement>()
   const lastProfile = new Map<VehicleId, MissionId>()
   for (const vehicle of vehicles) {
     const card = el('div', 'lobby-card')
-    const item = button('lobby-vehicle', '', () => callbacks.onMissionChange(lastProfile.get(vehicle.vehicle) ?? vehicle.profiles[0]!.id))
+    const item = button('lobby-vehicle', '', () => focusVehicle(vehicle))
     item.dataset.vehicle = vehicle.vehicle
     const artwork = el('span', 'lobby-vehicle__artwork')
     const thumbnail = el('img', 'lobby-vehicle__thumbnail')
@@ -170,14 +200,14 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     item.append(artwork, info)
     const choices = el('div', 'lobby-card__profiles')
     for (const profile of vehicle.profiles) {
-      const choice = button('lobby-card__profile', profile.cardLabel, () => callbacks.onMissionChange(profile.id))
+      const choice = el('span', 'lobby-card__profile', profile.cardLabel)
       choice.dataset.profile = profile.id
       choices.append(choice)
-      profileButtons.set(profile.id, choice)
+      profileBadges.set(profile.id, choice)
     }
     card.append(item, choices)
-    dock.append(card)
-    vehicleButtons.set(vehicle.vehicle, { item, name, badge })
+    track.append(card)
+    vehicleButtons.set(vehicle.vehicle, { card, item, name, badge })
   }
 
   const setup = el('aside', 'lobby-setup')
@@ -190,32 +220,57 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   reset.append(createIcon(RotateCcw, { size: 15 }))
   bindLocale(reset, ['恢复默认', 'Restore Defaults'], 'aria-label')
   attachTooltip(reset, ['恢复默认参数', 'Restore Defaults'])
-  const collapse = button('lobby-text-button lobby-collapse ui-button--icon-only', '', () => setCollapsed(true))
-  collapse.append(createIcon(PanelRightClose, { size: 16 }))
-  bindLocale(collapse, ['收起整备', 'Collapse Setup'], 'aria-label')
-  attachTooltip(collapse, ['收起整备面板', 'Collapse Setup Panel'])
-  collapse.setAttribute('aria-controls', setup.id)
+  const back = button('lobby-back lobby-text-button ui-button--with-icon', '', () => setStage('select'))
+  back.append(createIcon(ArrowLeft, { size: 16 }), el('span', undefined, ['重选火箭', 'Change Rocket']))
+  attachTooltip(back, ['重选火箭', 'Change Rocket'], { shortcut: 'Esc' })
   const heading = el('div', 'lobby-setup__heading')
   const headingTools = el('div', 'lobby-setup__tools')
   if (specsButton) headingTools.append(specsButton)
-  headingTools.append(reset, collapse)
-  heading.append(setupTitle, headingTools)
+  headingTools.append(reset)
+
+  const setupOrigin = el('div', 'lobby-vehicle__origin')
   const profileRow = el('div', 'lobby-profile')
   profileRow.dataset.param = 'recoveryMode'
-  const siteDescription = el('p', 'lobby-placement')
-  const scroll = el('div', 'lobby-setup__scroll')
+  heading.append(setupOrigin, setupTitle, profileRow)
+  setupHeader.append(back, heading, headingTools)
+
+  const body = el('div', 'lobby-setup__body')
+  const dossier = el('div', 'lobby-dossier')
+  const setupThumbnail = el('img', 'lobby-dossier__thumbnail')
+  setupThumbnail.alt = ''
   const specs = el('dl', 'lobby-specs')
+  const placement = el('div', 'lobby-placement')
+  const launchSite = el('p', 'lobby-placement__launch')
+  const launchCoordinates = el('span', 'lobby-placement__coordinates')
+  const landingSite = el('p', 'lobby-placement__target')
+  const landingCoordinates = el('span', 'lobby-placement__coordinates')
+  placement.append(launchSite, launchCoordinates, landingSite, landingCoordinates)
+  dossier.append(setupThumbnail, specs, placement)
+  const scroll = el('div', 'lobby-setup__scroll')
   const groups = el('div', 'lobby-groups')
-  scroll.append(specs, groups)
-  setupHeader.append(heading, profileRow, siteDescription)
+  scroll.append(groups)
+  body.append(dossier, scroll)
+
   const actions = el('footer', 'lobby-actions')
-  const launch = button('lobby-launch ui-button--with-icon', '', callbacks.onLaunch)
-  const launchPrefix = document.createTextNode(bi('启动模拟 · ', ''))
-  launch.append(createIcon(Rocket, { size: 16 }), launchPrefix, el('span', undefined, ['LAUNCH', 'Launch']))
-  const monteCarlo = button('lobby-monte-carlo ui-button--with-icon', '', callbacks.onMonteCarlo)
+  const launch = button('lobby-launch ui-button--with-icon', '', () => {
+    if (!loading && stage === 'prepare') callbacks.onLaunch()
+  })
+  launch.append(createIcon(Rocket, { size: 16 }), el('span', undefined, ['启动模拟 · LAUNCH', 'LAUNCH']))
+  attachTooltip(launch, ['启动模拟', 'Launch Simulation'])
+  const monteCarlo = button('lobby-monte-carlo ui-button--with-icon', '', () => {
+    if (!loading && stage === 'prepare') callbacks.onMonteCarlo()
+  })
   monteCarlo.append(createIcon(Crosshair, { size: 15 }), el('span', undefined, ['蒙特卡洛打靶', 'Monte Carlo']))
-  actions.append(launch, monteCarlo)
-  setup.append(setupHeader, scroll, actions)
+  attachTooltip(monteCarlo, ['蒙特卡洛打靶', 'Monte Carlo'])
+  const setupLoading = el('span', 'lobby-actions__loading')
+  setupLoading.append(createIcon(Loader2, { size: 14, className: 'lobby-spinner' }), el('span', undefined, ['加载 3D 模型…', 'Loading 3D…']))
+  actions.append(setupLoading, launch, monteCarlo)
+  setup.append(setupHeader, body, actions)
+
+  const loadBadge = el('span', 'lobby-card__loading', ['加载 3D 模型…', 'Loading 3D…'])
+  const notice = el('p', 'lobby-notice')
+  notice.setAttribute('role', 'status')
+  notice.hidden = true
 
   const popup = el('aside', 'lobby-help')
   popup.id = `${id}-help`
@@ -243,11 +298,16 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     return value
   })
   popup.append(popupHeader, popupSummary, popupDetails)
-  element.append(masthead, dock, setup, popup)
+  element.append(masthead, selection, setup, popup, notice)
 
   let helpTrigger: HTMLButtonElement | undefined
   let currentMission: MissionId | undefined
   let currentModel = model
+  let stage: ShowcaseStage = 'select'
+  let activeIndex = 0
+  let focusMission = model.mission
+  let loading = false
+  let loadError: BilingualText | undefined
   let solveStatus: SolveStatus | null = null
   let updateSolveRow: (() => void) | undefined
   let refreshMissionCopy: ((next: HomeLobbyModel) => void) | undefined
@@ -312,20 +372,114 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     }
   }
 
-  function onEscape(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && helpTrigger) { event.preventDefault(); closeHelp(true) }
+  function onKeyDown(event: KeyboardEvent): void {
+    if (element.dataset.active !== 'true' || element.closest('[inert]') || event.defaultPrevented || event.isComposing
+      || event.altKey || event.ctrlKey || event.metaKey || document.querySelector('dialog[open]')) return
+    if (event.key === 'Escape' && (helpTrigger || stage === 'prepare')) {
+      event.preventDefault()
+      if (helpTrigger) closeHelp(true)
+      else setStage('select')
+      return
+    }
+    if (stage !== 'select' || helpTrigger || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+    if (event.target instanceof HTMLElement && event.target.closest('input, select, textarea, [contenteditable]')) return
+    event.preventDefault()
+    cycle(event.key === 'ArrowLeft' ? -1 : 1)
   }
 
-  function setCollapsed(collapsed: boolean, focus = true): void {
+  function setStage(next: ShowcaseStage, focus = true): void {
+    const changed = next !== stage
+    stage = next
     closeHelp()
-    element.dataset.setup = collapsed ? 'collapsed' : 'open'
-    setup.dataset.collapsed = String(collapsed)
-    setup.toggleAttribute('inert', collapsed)
-    expand.hidden = !collapsed
-    expand.setAttribute('aria-expanded', String(!collapsed))
-    collapse.setAttribute('aria-expanded', String(!collapsed))
-    if (focus) (collapsed ? expand : collapse).focus({ preventScroll: true })
+    element.dataset.stage = next
+    const preparing = next === 'prepare'
+    setup.hidden = !preparing
+    setup.toggleAttribute('inert', !preparing)
+    selection.hidden = preparing
+    select.setAttribute('aria-expanded', String(preparing))
+    if (changed) callbacks.onShowcaseStageChange?.(next)
+    if (focus) (preparing ? back : select.disabled ? vehicleButtons.get(vehicles[activeIndex]!.vehicle)!.item : select).focus({ preventScroll: true })
   }
+
+  function focusVehicle(vehicle: LobbyVehicle): void {
+    if (stage === 'select') callbacks.onMissionChange(lastProfile.get(vehicle.vehicle) ?? vehicle.profiles[0]!.id)
+  }
+
+  function cycle(direction: number): void {
+    focusVehicle(vehicles[(activeIndex + direction + vehicles.length) % vehicles.length]!)
+  }
+
+  function updateFocus(mission: MissionId): void {
+    focusMission = mission
+    activeIndex = vehicles.findIndex(vehicle => vehicle.profiles.some(profile => profile.id === mission))
+    const count = vehicles.length
+    const middle = Math.floor(count / 2)
+    vehicles.forEach((vehicle, index) => {
+      const { card, item } = vehicleButtons.get(vehicle.vehicle)!
+      const offset = ((index - activeIndex + count + middle) % count) - middle
+      const previousOffset = Number(card.dataset.offset)
+      card.toggleAttribute('data-wrap', Math.abs(previousOffset - offset) > middle)
+      card.style.setProperty('--offset', String(offset))
+      card.dataset.offset = String(offset)
+      item.setAttribute('aria-pressed', String(offset === 0))
+      if (offset === 0) card.append(loadBadge)
+      for (const profile of vehicle.profiles) {
+        profileBadges.get(profile.id)?.toggleAttribute('data-current', profile.id === mission || profile.id === lastProfile.get(vehicle.vehicle) && offset !== 0)
+      }
+    })
+    const { name, latitude, longitude } = vehicles[activeIndex]!.site
+    site.textContent = `${name} · ${siteCoordinates(latitude, longitude)}`
+  }
+
+  function setLoading(busy: boolean, mission = currentModel.mission, error?: BilingualText): void {
+    loading = busy
+    loadError = error
+    updateFocus(mission)
+    loadBadge.hidden = !busy
+    selectIcon.classList.toggle('lobby-icon--hidden', busy)
+    selectLabel.hidden = busy
+    selectSpinner.hidden = !busy
+    selectBusyLabel.hidden = !busy
+    setupLoading.hidden = !busy
+    for (const action of [select, launch, monteCarlo]) {
+      action.disabled = busy
+      action.setAttribute('aria-busy', String(busy))
+    }
+    reset.disabled = busy
+    scroll.toggleAttribute('inert', busy)
+    notice.hidden = !error
+    notice.textContent = error ? bi(...error) : ''
+  }
+
+  let swipeStart: Touch | undefined
+  track.addEventListener('touchstart', event => { swipeStart = event.touches.length === 1 ? event.touches[0] : undefined }, { passive: true })
+  track.addEventListener('touchend', event => {
+    const start = swipeStart
+    swipeStart = undefined
+    const end = Array.from(event.changedTouches).find(touch => touch.identifier === start?.identifier)
+    if (!start || !end) return
+    const dx = end.clientX - start.clientX
+    if (Math.abs(dx) < 35 || Math.abs(dx) < Math.abs(end.clientY - start.clientY)) return
+    if (event.cancelable) event.preventDefault()
+    cycle(dx < 0 ? 1 : -1)
+  }, { passive: false })
+  let wheelDelta = 0
+  let wheelHandled = false
+  let lastWheelMs = -Infinity
+  track.addEventListener('wheel', event => {
+    if (event.ctrlKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return
+    if (event.cancelable) event.preventDefault()
+    if (event.timeStamp - lastWheelMs > 200) {
+      wheelHandled = false
+      wheelDelta = 0
+    }
+    lastWheelMs = event.timeStamp
+    if (wheelHandled) return
+    wheelDelta += event.deltaX * (event.deltaMode === 1 ? 16 : 1)
+    if (Math.abs(wheelDelta) < 35) return
+    wheelHandled = true
+    cycle(wheelDelta > 0 ? 1 : -1)
+  }, { passive: false })
 
   function addField(parent: HTMLElement, field: LobbyField): void {
     const row = el('div', `lobby-field lobby-field--${field.kind}`)
@@ -461,14 +615,13 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
       updateSolveRow = undefined
       fieldSync.clear()
       lastProfile.set(next.vehicle, next.mission)
-      for (const [vehicle, { item }] of vehicleButtons) item.setAttribute('aria-pressed', String(vehicle === next.vehicle))
-      for (const [mission, choice] of profileButtons) choice.setAttribute('aria-pressed', String(mission === next.mission))
+      if (!loading) updateFocus(next.mission)
       const vehicle = vehicles.find(vehicle => vehicle.vehicle === next.vehicle)!
       const profiles = vehicle.profiles
       profileRow.replaceChildren()
       const profileLabels = profiles.map(option => {
         const choice = profiles.length === 1 ? el('span', 'lobby-profile__badge')
-          : button('lobby-profile__choice', '', () => callbacks.onMissionChange(option.id))
+          : button('lobby-profile__choice', '', () => { if (stage === 'prepare') callbacks.onMissionChange(option.id) })
         if (choice instanceof HTMLButtonElement) {
           choice.dataset.mission = option.id
           choice.setAttribute('aria-pressed', String(option.id === next.mission))
@@ -485,7 +638,9 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
         const block = el(group.advanced ? 'details' : 'section', 'lobby-group')
         const title = el(group.advanced ? 'summary' : 'h3', 'lobby-group__title')
         block.append(title)
-        for (const field of group.fields) addField(block, field)
+        const fields = el('div', 'lobby-group__fields')
+        for (const field of group.fields) addField(fields, field)
+        block.append(fields)
         groups.append(block)
         return title
       })
@@ -493,10 +648,13 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
       refreshMissionCopy = model => {
         const localizedProfiles = vehicle.profiles
         const profile = localizedProfiles.find(profile => profile.id === model.mission)!
-        const { latitude, longitude, name, description } = vehicle.site
-        site.textContent = `${name} · ${Math.abs(latitude).toFixed(3)}°${latitude < 0 ? 'S' : 'N'} ${Math.abs(longitude).toFixed(3)}°${longitude < 0 ? 'W' : 'E'}`
+        const { latitude, longitude, description } = vehicle.site
         setupTitle.textContent = vehicle.title
-        siteDescription.textContent = `${description} → ${profile.target}`
+        setupOrigin.replaceChildren(createCountryFlag(vehicle.manufacturer.country), bi(...vehicle.manufacturer.name))
+        setupThumbnail.src = vehicle.thumbnail
+        launchSite.textContent = description
+        launchCoordinates.textContent = siteCoordinates(latitude, longitude)
+        landingSite.textContent = profile.target
         localizedProfiles.forEach((option, i) => { profileLabels[i].textContent = option.label })
         recoveryHelp.update(model.recoveryHelp)
         specs.replaceChildren(...vehicle.specs.map(spec => {
@@ -508,6 +666,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
       }
     }
     if (missionChanged || localeOnly) refreshMissionCopy?.(next)
+    landingCoordinates.textContent = next.targetSite ? siteCoordinates(next.targetSite.latitude, next.targetSite.longitude) : ''
     for (const group of nextGroups) for (const field of group.fields) fieldSync.get(field.id)?.(field, localeOnly)
   }
 
@@ -518,18 +677,19 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   }
 
   document.addEventListener('click', onOutsideClick)
-  document.addEventListener('keydown', onEscape)
+  window.addEventListener('keydown', onKeyDown)
   window.addEventListener('resize', positionHelp)
-  element.addEventListener('scroll', positionHelp)
-  scroll.addEventListener('scroll', positionHelp)
+  element.addEventListener('scroll', positionHelp, true)
   update(model)
-  setCollapsed(false, false)
+  setStage('select', false)
+  setLoading(false)
 
   return {
     element,
     update,
     refreshLocale() {
-      launchPrefix.data = bi('启动模拟 · ', '')
+      notice.textContent = loadError ? bi(...loadError) : ''
+      updateFocus(focusMission)
       updateLighting(light.getAttribute('aria-pressed') === 'true')
       for (const vehicle of vehicles) {
         const { item, name, badge } = vehicleButtons.get(vehicle.vehicle)!
@@ -537,7 +697,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
         name.textContent = vehicle.title
         badge.textContent = vehicle.badge
         for (const profile of vehicle.profiles) {
-          const choice = profileButtons.get(profile.id)
+          const choice = profileBadges.get(profile.id)
           if (choice) choice.textContent = profile.cardLabel
         }
       }
@@ -546,9 +706,10 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     setActive(active: boolean) {
       element.dataset.active = String(active)
       element.toggleAttribute('inert', !active)
-      if (!active) closeHelp()
+      setStage('select', false)
     },
-    focus() { (expand.hidden ? launch : expand).focus({ preventScroll: true }) },
+    focus() { (select.disabled ? vehicleButtons.get(vehicles[activeIndex]!.vehicle)!.item : select).focus({ preventScroll: true }) },
+    setLoading,
     setPreferences(preferences: ViewPreferences) {
       updateLighting(preferences.night)
       shake.setAttribute('aria-pressed', String(preferences.shake))
@@ -557,10 +718,9 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     setSolveStatus(status: SolveStatus | null) { solveStatus = status; updateSolveRow?.() },
     dispose() {
       document.removeEventListener('click', onOutsideClick)
-      document.removeEventListener('keydown', onEscape)
+      window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('resize', positionHelp)
-      element.removeEventListener('scroll', positionHelp)
-      scroll.removeEventListener('scroll', positionHelp)
+      element.removeEventListener('scroll', positionHelp, true)
     },
   }
 }

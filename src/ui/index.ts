@@ -135,6 +135,7 @@ export interface UiRoot {
   setView(view: ViewMode): void
   showFirstVisitDisclaimer(): void
   setCameraMode(mode: CameraMode): void
+  setLobbyLoading(loading: boolean, mission?: MissionId, error?: BilingualText): void
   setSolveStatus(status: SolveStatus | null): void
   openMonteCarlo(): void
   setFps(fps: number): void
@@ -642,7 +643,7 @@ export function createUi(
   }
 
   function onInfoDialogKeyDown(event: KeyboardEvent): void {
-    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+    if (root.closest('[inert]') || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
     const openModal = infoDialogs.find(modal => modal.element.open)
     if (openModal && event.key === 'Escape') {
       event.preventDefault()
@@ -850,6 +851,7 @@ export function createUi(
     setView,
     showFirstVisitDisclaimer() { disclaimer.openOnFirstVisit(view === 'HOME' ? lobbyDisclaimer : simulatorDisclaimer) },
     setCameraMode,
+    setLobbyLoading(loading, mission, error) { home?.setLoading(loading, mission, error) },
     setSolveStatus(status) { home?.setSolveStatus(status) },
     openMonteCarlo,
     setFps(fps) {

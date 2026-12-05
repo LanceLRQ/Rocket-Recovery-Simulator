@@ -4,6 +4,7 @@ import { ZHUQUE3_SPEC as spec } from '@/vehicle/zhuque3'
 import { attitudeToThreeQuaternion, enuFrameToThreeQuaternion, enuToThreeVector3 } from './adapters'
 import { bellNozzleGeometry, fairingGeometry, gridFinGeometry, gridFinHingeY, gridFinHousingGeometry, heatShieldGeometry, zhuque3LegFairingGeometry } from './rocketGeometry'
 import { beamGeometry, mergeAll } from './structureGeometry'
+import { ZHUQUE3_NOZZLE_CLEARANCE } from './padClearance'
 import type { PlumeProfile, VehicleModel } from './vehicleModel'
 import { createZhuque3Livery } from './zhuque3Livery'
 import { plantLandingFoot } from './landingFoot'
@@ -13,7 +14,7 @@ const BASELINE = VARIANTS[0]!
 
 export const ZHUQUE3_LENGTH = spec.totalLength
 /** 视觉净空。发射工位支座、喷管最低点和展开后脚底使用同一模型基准。 */
-export const ZHUQUE3_NOZZLE_CLEARANCE = 1.15
+export { ZHUQUE3_NOZZLE_CLEARANCE }
 const RADIUS = spec.diameter / 2
 const STAGE_JOINT_Y = ZHUQUE3_NOZZLE_CLEARANCE + spec.length
 const INTERSTAGE_Y = STAGE_JOINT_Y - 5.55

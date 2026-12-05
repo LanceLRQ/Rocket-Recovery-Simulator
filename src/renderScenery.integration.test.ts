@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { EARTH } from './core/constants'
 import { NET_GANTRY } from './core/netGeometry'
 import { JIUQUAN_RTLS_PAD, MINQIN_LP } from './core/sites'
-import { createVehicleModel } from './render'
+import { loadVehicleModel } from './render/vehicleLoader'
 import { padStandoffDirection } from './render/cameras'
 import { PlumeSystem } from './render/plume'
 import { renderSetupFor } from './render/renderSetup'
@@ -38,7 +38,7 @@ describe('发射支座与仿真初始位置', () => {
   it.each([
     ['ZQ3_DOWNRANGE', MINQIN_LP, 2],
     ['ZQ3_RTLS', JIUQUAN_RTLS_PAD, 1],
-  ] as const)('%s 的戈壁地表与起降设施对齐', (mission, target, patchCount) => {
+  ] as const)('%s 的戈壁地表与起降设施对齐', async (mission, target, patchCount) => {
     const config = missionConfig(mission)
     const world = new WorldScenery(config)
     const sim = createSimulation(config)
@@ -74,7 +74,7 @@ describe('发射支座与仿真初始位置', () => {
 
     const setup = renderSetupFor(config)
     expect(setup).toEqual({ vehicle: 'zhuque3', site: 'JIUQUAN' })
-    const rocket = createVehicleModel(setup.vehicle)
+    const rocket = await loadVehicleModel(setup.vehicle)
     rocket.update(sim.state, sim.derived, sim.actuator, 0)
     const mount = world.object.getObjectByName('launch-mount-top')!
     const mountTopY = new THREE.Box3().setFromObject(mount).max.y
@@ -145,9 +145,9 @@ describe('发射支座与仿真初始位置', () => {
 })
 
 describe('朱雀三号渲染模型', () => {
-  it('具有独立的上下级、面对称边条翼、四舵四腿和九喷口', () => {
+  it('具有独立的上下级、面对称边条翼、四舵四腿和九喷口', async () => {
     const sim = createSimulation(missionConfig('ZQ3_RTLS'))
-    const rocket = createVehicleModel(renderSetupFor(missionConfig('ZQ3_RTLS')).vehicle)
+    const rocket = await loadVehicleModel(renderSetupFor(missionConfig('ZQ3_RTLS')).vehicle)
     const derived = {
       ...sim.derived, localEnuFrame: undefined, targetEnuFrame: undefined,
       enuPosition: { x: 0, y: 0, z: 0 }, enuVelocity: { x: 0, y: 0, z: 0 }, pitch: Math.PI / 2, yaw: 0, roll: 0,
@@ -212,8 +212,8 @@ describe('朱雀三号渲染模型', () => {
     rocket.dispose()
   })
 
-  it('两级筒身使用拉丝钢 PBR，整流罩、级间段和尾裙为白色，舵和腿罩为深炭黑', () => {
-    const rocket = createVehicleModel('zhuque3')
+  it('两级筒身使用拉丝钢 PBR，整流罩、级间段和尾裙为白色，舵和腿罩为深炭黑', async () => {
+    const rocket = await loadVehicleModel('zhuque3')
     const materialOf = (name: string) => (rocket.object.getObjectByName(name) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>).material
     for (const name of ['zq3-core', 'zq3-second-stage']) {
       const material = materialOf(name)
@@ -235,10 +235,10 @@ describe('朱雀三号渲染模型', () => {
     rocket.dispose()
   })
 
-  it('按任务点亮 9 / 3 / 1 台发动机并使用蓝紫尾焰', () => {
+  it('按任务点亮 9 / 3 / 1 台发动机并使用蓝紫尾焰', async () => {
     const config = missionConfig('ZQ3_RTLS')
     const sim = createSimulation(config)
-    const rocket = createVehicleModel(renderSetupFor(config).vehicle)
+    const rocket = await loadVehicleModel(renderSetupFor(config).vehicle)
     const plume = new PlumeSystem(rocket)
     const meshes = rocket.getEngineExhaustMounts().map(mount => mount.getObjectByName('engine-plume') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>)
     for (const [count, expected] of [[9, [0, 1, 2, 3, 4, 5, 6, 7, 8]], [3, [0, 1, 5]], [1, [0]], [0, []]] as const) {
@@ -253,10 +253,10 @@ describe('朱雀三号渲染模型', () => {
   })
 })
 
-it('长征十号乙按箭底机盘的方位点亮尾焰，只有 N 型喷管可摆动', () => {
+it('长征十号乙按箭底机盘的方位点亮尾焰，只有 N 型喷管可摆动', async () => {
   const config = missionConfig('CZ10B_NET_CATCH')
   const sim = createSimulation(config)
-  const rocket = createVehicleModel(config.vehicle)
+  const rocket = await loadVehicleModel(config.vehicle)
   const plume = new PlumeSystem(rocket)
   const nozzles = rocket.getEngineExhaustMounts()
   const pivots = nozzles.map(nozzle => nozzle.parent!)
@@ -279,13 +279,13 @@ it('长征十号乙按箭底机盘的方位点亮尾焰，只有 N 型喷管可�
   rocket.dispose()
 })
 
-it('长征十号乙初始喷口与 LC-2 台面对齐', () => {
+it('长征十号乙初始喷口与 LC-2 台面对齐', async () => {
   const config = missionConfig('CZ10B_NET_CATCH')
   const setup = renderSetupFor(config)
   expect(setup).toEqual({ vehicle: 'CZ10B', site: 'WENCHANG' })
   const world = new WorldScenery({ ...config, site: setup.site })
   const sim = createSimulation(config)
-  const rocket = createVehicleModel(setup.vehicle, undefined, config.variantId)
+  const rocket = await loadVehicleModel(setup.vehicle, undefined, config.variantId)
   rocket.update(sim.state, sim.derived, sim.actuator, 0, sim.netCatchMechanism)
   world.object.updateMatrixWorld(true)
   const mount = world.object.getObjectByName('launch-mount-top')!
@@ -295,11 +295,11 @@ it('长征十号乙初始喷口与 LC-2 台面对齐', () => {
   world.dispose()
 })
 
-it.each([0, 5])('领航者在 %i m/s 风中保持栅格舵净空，四个钩头随绳网下沉', windSpeed => {
+it.each([0, 5])('领航者在 %i m/s 风中保持栅格舵净空，四个钩头随绳网下沉', async windSpeed => {
   const config = { ...missionConfig('CZ10B_NET_CATCH'), windEnabled: windSpeed > 0, windSpeed }
   const world = new WorldScenery({ ...config, site: renderSetupFor(config).site })
   const sim = createSimulation(config)
-  const rocket = createVehicleModel(config.vehicle)
+  const rocket = await loadVehicleModel(config.vehicle)
   const fins = rocket.object.getObjectsByProperty('name', 'cz10b-grid-fin') as THREE.Mesh[]
   const hooks = rocket.object.getObjectsByProperty('name', 'cz10b-hook-contact')
   const nodes = world.object.getObjectsByProperty('name', 'net-crossing')

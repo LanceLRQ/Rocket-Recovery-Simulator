@@ -271,3 +271,25 @@ describe('PostProcessingPipeline', () => {
     pipeline.dispose()
   })
 })
+
+it('离屏预编译使用 HDR 目标，并在着色器就绪前恢复当前渲染目标', async () => {
+  const { renderer } = stubRenderer()
+  const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera()
+  const staging = new THREE.Scene()
+  const lighting = new THREE.Scene()
+  const compileAsync = vi.fn().mockResolvedValue(staging)
+  const setRenderTarget = vi.fn()
+  Object.assign(renderer, { compileAsync, setRenderTarget, getRenderTarget: () => null })
+  const pipeline = new PostProcessingPipeline(renderer, scene)
+
+  const ready = pipeline.compileSceneAsync(staging, camera, lighting)
+  const target = setRenderTarget.mock.calls[0]?.[0] as THREE.WebGLRenderTarget
+  expect(target.texture.type).toBe(THREE.HalfFloatType)
+  expect(setRenderTarget).toHaveBeenLastCalledWith(null)
+  expect(compileAsync).toHaveBeenCalledWith(staging, camera, lighting)
+  expect(setRenderTarget.mock.invocationCallOrder[0]).toBeLessThan(compileAsync.mock.invocationCallOrder[0]!)
+  expect(setRenderTarget.mock.invocationCallOrder[1]).toBeGreaterThan(compileAsync.mock.invocationCallOrder[0]!)
+  await expect(ready).resolves.toBe(staging)
+  pipeline.dispose()
+})

@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { missionConfig } from '@/vehicle/missions'
@@ -23,8 +22,8 @@ function mount(mission: MissionId = 'F9_RTLS') {
   return { lobby, callbacks, root: lobby.element }
 }
 
-it('载具轨道单行滚动，每张卡片都显示 SVG 缩略图、国旗和任务胶囊', () => {
-  const { root } = mount()
+it('灯箱按任务模块排序，每张卡片都显示 SVG 缩略图、国旗和只读任务胶囊', () => {
+  const { root, callbacks } = mount()
   const dock = root.querySelector('nav.lobby-dock')!
   const cards = [...dock.querySelectorAll('.lobby-card')]
   expect(cards.map(card => card.querySelector<HTMLButtonElement>('[data-vehicle]')?.dataset.vehicle))
@@ -51,61 +50,103 @@ it('载具轨道单行滚动，每张卡片都显示 SVG 缩略图、国旗和�
   expect(china.querySelector('g')?.getAttribute('fill')).toBe('#ffde00')
   expect(china.querySelectorAll('polygon')).toHaveLength(5)
   expect(landSpace.querySelector('.lobby-vehicle__manufacturer')?.textContent).toBe('蓝箭航天')
-  expect(cards.map(card => card.querySelectorAll('button[data-profile]').length)).toEqual([1, 2, 2, 1, 1])
-
-  const css = readFileSync('src/ui/homeLobby.css', 'utf8')
-  expect(css).toMatch(/\.lobby-dock\s*\{[^}]*display:\s*flex;[^}]*overflow-x:\s*auto;[^}]*scroll-snap-type:\s*x proximity;/s)
-  expect(css).toMatch(/\.lobby-card\s*\{[^}]*flex:\s*0 0 256px;/s)
+  expect(cards.map(card => card.querySelectorAll('span[data-profile]').length)).toEqual([1, 2, 2, 1, 1])
+  expect(dock.querySelector('button[data-profile]')).toBeNull()
+  dock.querySelector<HTMLElement>('[data-profile="F9_ASDS"]')!.click()
+  expect(callbacks.onMissionChange).not.toHaveBeenCalled()
 })
 
-it('切换火箭和剖面，只呈现当前任务的参数与解算操作', () => {
+const click = (root: HTMLElement, selector: string) => root.querySelector<HTMLButtonElement>(selector)!.click()
+const press = (key: string, target: EventTarget = window) => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+
+it('默认是灯箱，按钮、键盘和侧卡按最短偏移循环切箭', () => {
+  const { root, callbacks } = mount('CZ10B_NET_CATCH')
+  const active = () => root.querySelector<HTMLElement>('.lobby-card[data-offset="0"] [data-vehicle]')?.dataset.vehicle
+  expect(root.dataset.stage).toBe('select')
+  expect(root.querySelector<HTMLElement>('.lobby-setup')?.hidden).toBe(true)
+  expect(root.querySelector('.lobby-setup')?.hasAttribute('inert')).toBe(true)
+  expect(active()).toBe('CZ10B')
+  expect([...root.querySelectorAll<HTMLElement>('.lobby-card')].map(card => card.dataset.offset)).toEqual(['0', '1', '2', '-2', '-1'])
+  click(root, '.lobby-prev')
+  expect(active()).toBe('STARSHIP')
+  click(root, '.lobby-next')
+  expect(active()).toBe('CZ10B')
+  press('ArrowLeft')
+  expect(active()).toBe('STARSHIP')
+  press('ArrowRight')
+  expect(active()).toBe('CZ10B')
+  click(root, '[data-vehicle="FALCON9"]')
+  expect(active()).toBe('FALCON9')
+  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('F9_RTLS')
+  press('ArrowRight', root.querySelector('.lobby-preview__select')!)
+  expect(active()).toBe('FALCON9')
+  const modal = document.createElement('dialog')
+  modal.open = true
+  root.append(modal)
+  press('ArrowRight')
+  expect(active()).toBe('FALCON9')
+})
+
+it('横向触屏滑动和触控板滚动可切换，纵向滚动不切换', () => {
+  const { root, callbacks } = mount('CZ10B_NET_CATCH')
+  const track = root.querySelector('.lobby-dock__track')!
+  function touch(type: string, property: string, clientX: number, clientY: number): void {
+    const event = new Event(type, { cancelable: true })
+    Object.defineProperty(event, property, { value: [{ identifier: 1, clientX, clientY }] })
+    track.dispatchEvent(event)
+  }
+  touch('touchstart', 'touches', 250, 80)
+  touch('touchend', 'changedTouches', 192, 84)
+  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('ZQ3_DOWNRANGE')
+  track.dispatchEvent(new WheelEvent('wheel', { deltaX: -40, deltaY: 1, cancelable: true }))
+  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('CZ10B_NET_CATCH')
+  track.dispatchEvent(new WheelEvent('wheel', { deltaX: -40, deltaY: 1, cancelable: true }))
+  track.dispatchEvent(new WheelEvent('wheel', { deltaX: 2, deltaY: 40 }))
+  expect(callbacks.onMissionChange).toHaveBeenCalledTimes(2)
+})
+
+it('加载期间焦点先切换，选择按钮不可用，灯箱仍接受其他切换', () => {
+  const { root, callbacks, lobby } = mount('CZ10B_NET_CATCH')
+  const select = root.querySelector<HTMLButtonElement>('.lobby-select')!
+  lobby.setLoading(true, 'F9_RTLS')
+  expect(root.querySelector('.lobby-card[data-offset="0"] [data-vehicle]')?.getAttribute('data-vehicle')).toBe('FALCON9')
+  expect(root.querySelector('.lobby-site')?.textContent).toContain('LC-39A')
+  expect(select.disabled).toBe(true)
+  expect(select.getAttribute('aria-busy')).toBe('true')
+  select.click()
+  expect(root.dataset.stage).toBe('select')
+  click(root, '.lobby-next')
+  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('SH_CATCH')
+  lobby.setLoading(false)
+  select.click()
+  expect(root.dataset.stage).toBe('prepare')
+})
+
+it('整备栏切换剖面并按任务显示参数，重选时记住已选剖面', () => {
   const { root, callbacks } = mount()
+  click(root, '.lobby-select')
+  expect(root.querySelector<HTMLElement>('.lobby-setup')?.hidden).toBe(false)
+  expect(root.querySelector<HTMLElement>('nav.lobby-dock')?.closest<HTMLElement>('.lobby-selection')?.hidden).toBe(true)
+  expect(root.querySelectorAll('dl.lobby-specs dt')).toHaveLength(4)
   expect(root.querySelector('[data-param="solveDroneShipSite"]')).toBeNull()
-  root.querySelector<HTMLButtonElement>('[data-mission="F9_ASDS"]')!.click()
+  click(root, '[data-mission="F9_ASDS"]')
   expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('F9_ASDS')
   expect(root.querySelector('[data-param="solveDroneShipSite"]')).not.toBeNull()
-  root.querySelector<HTMLButtonElement>('[data-vehicle="SUPER_HEAVY"]')!.click()
+  click(root, '.lobby-back')
+  click(root, '[data-vehicle="SUPER_HEAVY"]')
   expect(root.querySelector('[data-param="catchDivertOffset"]')).not.toBeNull()
   expect(root.querySelector('[data-param="landingEngineCount"]')).toBeNull()
-  root.querySelector<HTMLButtonElement>('[data-vehicle="STARSHIP"]')!.click()
-  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('SHIP_CATCH')
+  click(root, '[data-vehicle="STARSHIP"]')
   expect(root.querySelector('[data-param="entryAltitude"]')).not.toBeNull()
   expect(root.querySelector('[data-param="launchAzimuth"]')).toBeNull()
   expect(root.querySelector('details')!.open).toBe(false)
-  root.querySelector<HTMLButtonElement>('[data-vehicle="FALCON9"]')!.click()
+  click(root, '[data-vehicle="FALCON9"]')
   expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('F9_ASDS')
-})
-
-it.each([
-  ['FALCON9', 'F9_ASDS', 'ASDS 海上', 'F9_RTLS', '卡纳维拉尔角 LZ-1'],
-  ['zhuque3', 'ZQ3_DOWNRANGE', '民勤下航程', 'ZQ3_RTLS', '酒泉 60 m × 60 m'],
-] as const)('%s 可从另一载具直接选择两种剖面，卡片与整备区双向同步', (vehicle, initial, label, alternate, target) => {
-  const { root, callbacks } = mount('SH_CATCH')
-  const pill = (mission: MissionId) => root.querySelector<HTMLButtonElement>(`.lobby-dock [data-profile="${mission}"]`)!
-  const option = (mission: MissionId) => root.querySelector<HTMLButtonElement>(`.lobby-setup [data-mission="${mission}"]`)!
-  expect(root.querySelectorAll('.lobby-dock [data-vehicle]')).toHaveLength(5)
-  expect(pill(initial)?.textContent).toBe(label)
-  expect(pill(initial).closest('button')).toBe(pill(initial))
-  expect(pill(initial).parentElement?.closest('button')).toBeNull()
-  pill(initial).click()
-  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith(initial)
-  expect(root.querySelector(`[data-vehicle="${vehicle}"]`)?.getAttribute('aria-pressed')).toBe('true')
-  expect(pill(initial).getAttribute('aria-pressed')).toBe('true')
-  expect(option(initial).getAttribute('aria-pressed')).toBe('true')
-  expect(Boolean(root.querySelector('[data-param="solveDroneShipSite"]'))).toBe(initial === 'F9_ASDS')
-
-  pill(alternate).click()
-  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith(alternate)
-  expect(option(alternate).getAttribute('aria-pressed')).toBe('true')
-  expect(root.querySelector('.lobby-placement')?.textContent).toContain(target)
-  expect(root.querySelector('[data-param="solveDroneShipSite"]')).toBeNull()
-  option(initial).click()
-  expect(pill(alternate).getAttribute('aria-pressed')).toBe('false')
-  expect(pill(initial).getAttribute('aria-pressed')).toBe('true')
 })
 
 it('每个参数的说明从按钮打开，可用 ESC、再次点击或点击外部关闭', () => {
   const { root } = mount()
+  click(root, '.lobby-select')
   const fields = [...root.querySelectorAll('[data-param]')]
   expect(fields.length).toBeGreaterThan(8)
   for (const field of fields) expect(field.querySelector('button[aria-expanded="false"] svg')).not.toBeNull()
@@ -115,10 +156,12 @@ it('每个参数的说明从按钮打开，可用 ESC、再次点击或点击外
   help.click()
   expect(help.getAttribute('aria-expanded')).toBe('true')
   expect(popup.hidden).toBe(false)
+  expect(root.dataset.stage).toBe('prepare')
   expect(popup.textContent).toContain('干质量')
   document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   expect(document.activeElement).toBe(help)
   expect(help.getAttribute('aria-expanded')).toBe('false')
+  expect(root.dataset.stage).toBe('prepare')
   help.click()
   help.click()
   expect(popup.hidden).toBe(true)
@@ -129,6 +172,7 @@ it('每个参数的说明从按钮打开，可用 ESC、再次点击或点击外
 
 it('转发启动、打靶和解算，并显示解算进度', () => {
   const { root, callbacks, lobby } = mount('F9_ASDS')
+  click(root, '.lobby-select')
   root.querySelector<HTMLButtonElement>('.lobby-launch')!.click()
   root.querySelector<HTMLButtonElement>('.lobby-monte-carlo')!.click()
   const solve = root.querySelector<HTMLButtonElement>('[data-param="solveDroneShipSite"] .lobby-solve')!
@@ -138,11 +182,12 @@ it('转发启动、打靶和解算，并显示解算进度', () => {
   expect(callbacks.onSolve).toHaveBeenCalledWith('solveDroneShipSite')
   lobby.setSolveStatus({ busy: true, message: '第 2 次迭代 · 残差 80 m' })
   expect(solve.disabled).toBe(true)
-  expect(root.querySelector('[role="status"]')?.textContent).toContain('残差 80 m')
+  expect(root.querySelector('.lobby-solve-status')?.textContent).toContain('残差 80 m')
 })
 
 it('配置输入按显示量纲回传，风速与制导测风倍率受风场开关控制', () => {
   const { root, callbacks } = mount('SHIP_CATCH')
+  click(root, '.lobby-select')
   const input = (key: string) => root.querySelector<HTMLInputElement>(`[data-param="${key}"] input`)!
   const change = (key: string, value: string) => {
     input(key).value = value
@@ -166,6 +211,7 @@ it('配置输入按显示量纲回传，风速与制导测风倍率受风场开�
 
 it('整备区将倒计时同步到配置草稿，超限时保留上一次有效设置', () => {
   const { root, callbacks, lobby } = mount()
+  click(root, '.lobby-select')
   let draft = missionConfig('F9_RTLS')
   callbacks.onConfigChange.mockImplementation((patch: Partial<SimConfig>) => {
     draft = { ...draft, ...patch }
@@ -195,6 +241,7 @@ it('整备区将倒计时同步到配置草稿，超限时保留上一次有效�
 
 it('发射方位角显示方位并按弧度回传，载荷按千克回传', () => {
   const { root, callbacks } = mount()
+  click(root, '.lobby-select')
   const row = root.querySelector('[data-param="launchAzimuth"]')!
   const azimuth = row.querySelector('input')!
   expect(row.querySelector('output')?.textContent).toBe('90° 东')
@@ -210,17 +257,23 @@ it('发射方位角显示方位并按弧度回传，载荷按千克回传', () =
   expect(root.querySelector('[data-param="atmosphereDensityScale"]')).toBeNull()
 })
 
-it('整备面板可折叠并恢复，恢复默认按钮沿用当前剖面', () => {
-  const { root, callbacks } = mount('SH_CATCH')
-  const panel = root.querySelector('.lobby-setup')!
-  root.querySelector<HTMLButtonElement>('.lobby-collapse')!.click()
-  expect(panel.hasAttribute('inert')).toBe(true)
-  const expand = root.querySelector<HTMLButtonElement>('.lobby-expand')!
-  expect(document.activeElement).toBe(expand)
-  expand.click()
-  expect(panel.hasAttribute('inert')).toBe(false)
-  const reset = [...panel.querySelectorAll('button')].find(btn => btn.getAttribute('aria-label') === '恢复默认')!
-  reset.click()
+it('剖面加载保护发射操作，Escape 退回灯箱，恢复默认沿用当前剖面', () => {
+  const { root, callbacks, lobby } = mount()
+  click(root, '.lobby-select')
+  lobby.setLoading(true, 'F9_ASDS')
+  for (const selector of ['.lobby-launch', '.lobby-monte-carlo']) {
+    const action = root.querySelector<HTMLButtonElement>(selector)!
+    expect(action.disabled).toBe(true)
+    expect(action.getAttribute('aria-busy')).toBe('true')
+    action.click()
+  }
+  expect(callbacks.onLaunch).not.toHaveBeenCalled()
+  expect(callbacks.onMonteCarlo).not.toHaveBeenCalled()
+  lobby.setLoading(false)
+  click(root, '.lobby-setup__tools [aria-label="恢复默认"]')
   expect(callbacks.onRestoreDefaults).toHaveBeenCalledOnce()
   expect(callbacks.onMissionChange).not.toHaveBeenCalled()
+  press('Escape')
+  expect(root.dataset.stage).toBe('select')
+  expect(document.activeElement).toBe(root.querySelector('.lobby-select'))
 })

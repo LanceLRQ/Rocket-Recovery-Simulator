@@ -13,7 +13,7 @@
  */
 
 import * as THREE from 'three'
-import { NOZZLE_GROUND_GAP } from './rocket'
+import { NOZZLE_GROUND_GAP } from './padClearance'
 import { addFloodlight, nightLampMaterial } from './siteLighting'
 import {
   beamGeometry,

@@ -29,7 +29,7 @@ import { CLOUD_DENSITY_GLSL, CLOUD_SHADOW_GLSL, CLOUD_UNIFORMS, cloudShadowCoord
 import { WORLD_OFFSET_UNIFORM } from './floatingOrigin'
 import { ATMOSPHERE_SCATTER_GLSL, EARTH_MESH_SINK_M, SKY_MAX_LUMINANCE, SKY_SPACE_COLOR, SUN_DIRECTION } from './sky'
 import { LAND_NOISE_PERIOD, LAND_NOISE_TEXELS_PER_CELL, landNoiseTexture, tileableFbm } from './textures'
-import { ZHUQUE3_NOZZLE_CLEARANCE } from './zhuque3'
+import { ZHUQUE3_NOZZLE_CLEARANCE } from './padClearance'
 
 /** 地球球体直射高光的软上限（线性 HDR 渐近值），见 buildEarth。 */
 const EARTH_SPECULAR_KNEE = 0.8

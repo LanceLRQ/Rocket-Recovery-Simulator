@@ -8,19 +8,16 @@
 import * as THREE from 'three'
 import type { ActuatorState, CatchMechanismState, DerivedState, NetCatchMechanismState, RenderInterpolation, SimConfig, Vec3, VehicleState } from '@/types'
 import { createSceneContext, setSunShadowForAltitude, type RenderQuality } from './scene'
-import { RocketModel, TOTAL_LENGTH as FALCON9_LENGTH } from './rocket'
-import { BOOSTER_LENGTH, SuperHeavyModel } from './superHeavy'
-import { SHIP_LENGTH, StarshipModel } from './starship'
-import { ZHUQUE3_LENGTH, Zhuque3Model } from './zhuque3'
-import { CZ10B_SPEC } from '@/vehicle/cz10b'
-import { CZ10BModel } from './cz10b'
+import { vehicleSpec } from '@/vehicle/spec'
 import type { VehicleModel } from './vehicleModel'
-import { renderSetupEquals, renderSetupFor, type RenderSetup, type RenderVehicle } from './renderSetup'
+import { getCachedVehicleFactory, loadVehicleFactory, loadVehicleModel } from './vehicleLoader'
+import { yieldToNextFrame } from './nextFrame'
+import { renderSetupFor, type RenderSetup, type RenderVehicle } from './renderSetup'
 import { PlumeSystem } from './plume'
 import { WorldScenery } from './world'
 import { TrajectoryTrail, toThreePoints } from './trajectory'
 import { CameraRig, netCatchTowerView } from './cameras'
-import type { CameraMode, CameraTarget } from './cameras'
+import type { CameraMode, CameraTarget, ShowcaseStage } from './cameras'
 import { enuToThreeVector3 } from './adapters'
 import { RenderPose } from './interpolation'
 import { SkyAtmosphere } from './sky'
@@ -32,7 +29,7 @@ import { PostProcessingPipeline } from './postprocessing'
 import { applyShadowFlags } from './shadowRig'
 import { FloatingOrigin } from './floatingOrigin'
 
-export type { CameraMode } from './cameras'
+export type { CameraMode, ShowcaseStage } from './cameras'
 export type { RenderQuality } from './scene'
 export type { RenderSetup } from './renderSetup'
 
@@ -41,6 +38,7 @@ export interface Renderer {
   /** 兼容既有演示页。 */
   update: Renderer['render']
   setCameraMode(mode: CameraMode): void
+  setShowcaseStage(stage: ShowcaseStage): void
   setShowcaseParallax(nx: number, ny: number): void
   setReducedMotion(reduced: boolean): void
   transitionFromShowcaseTo(mode: CameraMode): void
@@ -65,6 +63,7 @@ export interface Renderer {
    * 两个字段都没变时直接返回，避免重建场站网格和 GPU 贴图。
    */
   applyConfig(config: SimConfig): void
+  applyConfigAsync(config: SimConfig, options?: ApplyConfigOptions): Promise<{ applied: boolean }>
   /** 夜间模式（docs/12 S9b）：关掉太阳、天空转夜空，场景靠发动机光与场站灯照明。 */
   setNightMode(night: boolean): void
   /** 星舰基地发射塔机构状态（滑车、夹臂、加注臂）；其他场站下为空操作。 */
@@ -76,27 +75,21 @@ export interface RendererOptions {
   setup?: RenderSetup
 }
 
-const SHOWCASE_SPANS: Record<RenderVehicle, number> = {
-  FALCON9: FALCON9_LENGTH,
-  SUPER_HEAVY: BOOSTER_LENGTH + SHIP_LENGTH,
-  STARSHIP: SHIP_LENGTH,
-  zhuque3: ZHUQUE3_LENGTH,
-  CZ10B: CZ10B_SPEC.totalLength,
+export type RenderLoadStage = 'engine' | 'models' | 'shaders'
+
+interface LoadProgress {
+  onProgress?(stage: RenderLoadStage): void
 }
 
+interface ApplyConfigOptions extends LoadProgress {
+  signal?: AbortSignal
+}
+
+/** Synchronous path for callers that have already loaded the vehicle module. */
 export function createVehicleModel(vehicle: RenderVehicle, steelEnvironment?: THREE.Texture, variantId?: string): VehicleModel {
-  switch (vehicle) {
-    case 'FALCON9':
-      return new RocketModel()
-    case 'SUPER_HEAVY':
-      return new SuperHeavyModel()
-    case 'STARSHIP':
-      return new StarshipModel()
-    case 'CZ10B':
-      return new CZ10BModel(variantId)
-    case 'zhuque3':
-      return new Zhuque3Model(steelEnvironment, variantId)
-  }
+  const factory = getCachedVehicleFactory(vehicle)
+  if (!factory) throw new Error(`Vehicle module is not loaded: ${vehicle}`)
+  return factory(steelEnvironment, variantId)
 }
 
 /**
@@ -110,15 +103,42 @@ function towerCameraPosition(setup: RenderSetup, padPosition: THREE.Vector3): TH
 }
 
 export function createRenderer(container: HTMLElement, config: SimConfig, options: RendererOptions = {}): Renderer {
-  const sceneContext = createSceneContext(container)
-  const setupFor = (c: SimConfig): RenderSetup => options.setup ?? renderSetupFor(c)
-  const makeRocket = (vehicle: RenderVehicle, variantId?: string) =>
-    createVehicleModel(vehicle, vehicle === 'zhuque3' ? sceneContext.steelEnvironment() : undefined, variantId)
+  const { renderer, warmupScene } = buildRenderer(container, config, options)
+  warmupScene()
+  return renderer
+}
+
+export async function createRendererAsync(
+  container: HTMLElement, config: SimConfig, options: RendererOptions & LoadProgress = {},
+): Promise<Renderer> {
+  options.onProgress?.('engine')
+  await loadVehicleFactory((options.setup ?? renderSetupFor(config)).vehicle)
+  options.onProgress?.('models')
+  await yieldToNextFrame()
+  const { renderer, warmupScene, drawFirstFrame } = buildRenderer(container, config, options)
+  try {
+    options.onProgress?.('shaders')
+    await yieldToNextFrame()
+    warmupScene()
+    drawFirstFrame()
+    return renderer
+  } catch (error) {
+    renderer.dispose()
+    throw error
+  }
+}
+
+function buildRenderer(container: HTMLElement, config: SimConfig, options: RendererOptions) {
+  const setupFor = (config: SimConfig): RenderSetup => options.setup ?? renderSetupFor(config)
   let setup = setupFor(config)
-  // 箭体与尾焰随箭型重建（见 applyConfig），布景随场站 / 回收剖面重建，故都不用 const
-  let rocket = makeRocket(setup.vehicle, config.variantId)
+  if (!getCachedVehicleFactory(setup.vehicle)) throw new Error(`Vehicle module is not loaded: ${setup.vehicle}`)
+  const sceneContext = createSceneContext(container)
+  const steelEnvironment = (vehicle: RenderVehicle) => vehicle === 'zhuque3' ? sceneContext.steelEnvironment() : undefined
+  let rocket = createVehicleModel(setup.vehicle, steelEnvironment(setup.vehicle), config.variantId)
   let plume = new PlumeSystem(rocket)
-  let world = new WorldScenery({ ...config, site: setup.site, vehicle: options.setup?.vehicle ?? config.vehicle })
+  const makeWorld = (config: SimConfig, { site, vehicle }: RenderSetup) =>
+    new WorldScenery({ ...config, site, vehicle })
+  let world = makeWorld(config, setup)
   const trail = new TrajectoryTrail((x, z) => world.surfaceHeightAt(x, z))
   trail.setTargetSurfaceY(world.targetSurfaceY, config.recoveryMode !== 'NET_CATCH')
   const sky = new SkyAtmosphere()
@@ -386,7 +406,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     cameraTarget.framingCenter = rocket.getFramingPosition?.()
     cameraTarget.quaternion = rocket.getBodyQuaternion()
     if (showcase) {
-      const span = rocket.stackLength ?? SHOWCASE_SPANS[setup.vehicle]
+      const span = rocket.stackLength ?? vehicleSpec(setup.vehicle).totalLength
       cameraTarget.showcaseSpanM = span
       cameraTarget.showcaseCenter = showcaseCenter.set(0, span / 2, 0)
         .applyQuaternion(cameraTarget.quaternion).add(particleContext.rocketBase)
@@ -447,72 +467,154 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     cameraRig.resetTracking()
   }
 
-  /** 箭型变了：箭体模型与挂在它挂点上的尾焰整体换掉。 */
-  function rebuildVehicle(vehicle: RenderVehicle, variantId?: string): void {
-    floatingOrigin.root.remove(rocket.object)
-    plume.dispose()
-    rocket.dispose()
-    rocket = makeRocket(vehicle, variantId)
-    plume = new PlumeSystem(rocket)
-    cameraTarget.onboardLocalOffset = rocket.getOnboardCameraOffset()
-    cameraTarget.onboardLocalAim = rocket.getOnboardCameraAim()
-    applyShadowFlags(rocket.object)
-    floatingOrigin.root.add(rocket.object)
-    rcsNozzles = rocket.getRcsMounts().map(() => ({ position: new THREE.Vector3(), direction: new THREE.Vector3() }))
-    particleContext.rcsNozzles = rcsNozzles
-    trail.reset()
-    lastT = null
-    lastEffectsTimeS = null
+  function configChanges(next: SimConfig, nextSetup: RenderSetup) {
+    const modelChanged = nextSetup.vehicle !== setup.vehicle
+      || ((nextSetup.vehicle === 'CZ10B' || nextSetup.vehicle === 'zhuque3') && next.variantId !== appliedConfig.variantId)
+    const worldChanged = nextSetup.site !== setup.site
+      || (nextSetup.site !== 'STARBASE' && nextSetup.vehicle !== setup.vehicle)
+      || next.recoveryMode !== appliedConfig.recoveryMode
+      || !siteDatumEquals(next.droneShipSite, appliedConfig.droneShipSite)
+      || !siteDatumEquals(next.launchSite, appliedConfig.launchSite)
+      || !siteDatumEquals(next.targetSite, appliedConfig.targetSite)
+      || next.launchSite?.biome !== appliedConfig.launchSite?.biome
+      || next.targetSite?.biome !== appliedConfig.targetSite?.biome
+      || next.targetSite?.padShape !== appliedConfig.targetSite?.padShape
+      || next.targetSite?.padHalfSize !== appliedConfig.targetSite?.padHalfSize
+    return { modelChanged, worldChanged }
   }
 
-  function applyConfig(newConfig: SimConfig): void {
-    const newSetup = setupFor(newConfig)
-    const modelChanged = newSetup.vehicle !== setup.vehicle
-      || ((newSetup.vehicle === 'CZ10B' || newSetup.vehicle === 'zhuque3') && newConfig.variantId !== appliedConfig.variantId)
-    if (
-      renderSetupEquals(newSetup, setup) &&
-      newConfig.vehicle === appliedConfig.vehicle &&
-      newConfig.recoveryMode === appliedConfig.recoveryMode &&
-      siteDatumEquals(newConfig.droneShipSite, appliedConfig.droneShipSite) &&
-      siteDatumEquals(newConfig.launchSite, appliedConfig.launchSite) &&
-      siteDatumEquals(newConfig.targetSite, appliedConfig.targetSite) &&
-      newConfig.launchSite?.biome === appliedConfig.launchSite?.biome &&
-      newConfig.targetSite?.biome === appliedConfig.targetSite?.biome &&
-      newConfig.targetSite?.padShape === appliedConfig.targetSite?.padShape &&
-      newConfig.targetSite?.padHalfSize === appliedConfig.targetSite?.padHalfSize
-    ) {
-      if (modelChanged) {
-        appliedConfig = newConfig
-        rebuildVehicle(newSetup.vehicle, newConfig.variantId)
-        warmupScene()
-      }
-      return
+  interface PendingScene {
+    rocket?: VehicleModel
+    plume?: PlumeSystem
+    world?: WorldScenery
+  }
+
+  function disposeScene(scene: PendingScene): void {
+    scene.plume?.dispose()
+    scene.rocket?.dispose()
+    scene.world?.dispose()
+  }
+
+  function commitScene(nextConfig: SimConfig, nextSetup: RenderSetup, next: PendingScene): void {
+    const old: PendingScene = {}
+    const root = floatingOrigin.root
+    if (next.rocket && next.plume) {
+      old.rocket = rocket
+      old.plume = plume
+      root.remove(rocket.object)
+      rocket = next.rocket
+      plume = next.plume
+      root.add(rocket.object)
+      cameraTarget.position = rocket.getBodyPosition()
+      cameraTarget.quaternion = rocket.getBodyQuaternion()
+      cameraTarget.framingCenter = rocket.getFramingPosition?.()
+      cameraTarget.onboardLocalOffset = rocket.getOnboardCameraOffset()
+      cameraTarget.onboardLocalAim = rocket.getOnboardCameraAim()
+      rcsNozzles = rocket.getRcsMounts().map(() => ({ position: new THREE.Vector3(), direction: new THREE.Vector3() }))
+      particleContext.rcsNozzles = rcsNozzles
     }
-    if (modelChanged) rebuildVehicle(newSetup.vehicle, newConfig.variantId)
-    setup = newSetup
-    appliedConfig = newConfig
-
-    floatingOrigin.root.remove(world.object)
-    world.dispose()
-    world = new WorldScenery({ ...newConfig, site: setup.site, vehicle: options.setup?.vehicle ?? newConfig.vehicle })
-    applyShadowFlags(world.object)
-    world.setNightMode(nightMode)
-    floatingOrigin.root.add(world.object)
-
-    // PAD 机位的发射台锚点绑死在构造时那次 launchPadWorldPosition，布景重建后
-    // 必须同步告诉 CameraRig，否则镜头继续盯着旧坐标（见该方法注释）。
-    const padPosition = world.launchPadPosition
-    configureSiteCameras(newConfig.recoveryMode)
+    if (next.world) {
+      old.world = world
+      root.remove(world.object)
+      world = next.world
+      world.setNightMode(nightMode)
+      root.add(world.object)
+    }
+    setup = nextSetup
+    appliedConfig = nextConfig
+    configureSiteCameras(nextConfig.recoveryMode)
     cameraRig.resetTracking()
     showcaseSource = undefined
-    particleContext.launchPad.copy(padPosition)
+    particleContext.launchPad.copy(world.launchPadPosition)
     particleContext.targetGroundY = world.touchdownGroundY
     particleContext.seaLanding = world.seaLanding
     particles.reset()
-    trail.setTargetSurfaceY(world.targetSurfaceY, newConfig.recoveryMode !== 'NET_CATCH')
+    trail.setTargetSurfaceY(world.targetSurfaceY, nextConfig.recoveryMode !== 'NET_CATCH')
     trail.reset()
-    // rebuildVehicle 也从此入口调用；场站和箭体就绪后一起预热。
+    lastT = null
+    lastEffectsTimeS = null
+    disposeScene(old)
+  }
+
+  function applyConfig(nextConfig: SimConfig): void {
+    const nextSetup = setupFor(nextConfig)
+    const { modelChanged, worldChanged } = configChanges(nextConfig, nextSetup)
+    if (!modelChanged && !worldChanged) return
+    const next: PendingScene = {}
+    try {
+      if (modelChanged) {
+        next.rocket = createVehicleModel(nextSetup.vehicle, steelEnvironment(nextSetup.vehicle), nextConfig.variantId)
+        next.plume = new PlumeSystem(next.rocket)
+        applyShadowFlags(next.rocket.object)
+      }
+      if (worldChanged) {
+        next.world = makeWorld(nextConfig, nextSetup)
+        applyShadowFlags(next.world.object)
+      }
+    } catch (error) {
+      disposeScene(next)
+      throw error
+    }
+    commitScene(nextConfig, nextSetup, next)
     warmupScene()
+  }
+
+  async function applyConfigAsync(nextConfig: SimConfig, { signal, onProgress }: ApplyConfigOptions = {}): Promise<{ applied: boolean }> {
+    const nextSetup = setupFor(nextConfig)
+    const { modelChanged, worldChanged } = configChanges(nextConfig, nextSetup)
+    if (signal?.aborted || (!modelChanged && !worldChanged)) return { applied: false }
+
+    const next: PendingScene = {}
+    let committed = false
+    try {
+      if (modelChanged) {
+        onProgress?.('engine')
+        await loadVehicleFactory(nextSetup.vehicle)
+        if (signal?.aborted) return { applied: false }
+        onProgress?.('models')
+        await yieldToNextFrame()
+        if (signal?.aborted) return { applied: false }
+        next.rocket = await loadVehicleModel(nextSetup.vehicle, steelEnvironment(nextSetup.vehicle), nextConfig.variantId)
+        if (signal?.aborted) return { applied: false }
+        next.plume = new PlumeSystem(next.rocket)
+        applyShadowFlags(next.rocket.object)
+      }
+      if (worldChanged) {
+        if (!modelChanged) onProgress?.('models')
+        await yieldToNextFrame()
+        if (signal?.aborted) return { applied: false }
+        next.world = makeWorld(nextConfig, nextSetup)
+        applyShadowFlags(next.world.object)
+        next.world.setNightMode(nightMode)
+      }
+
+      const { scene, renderer } = sceneContext
+      const camera = cameraRig.getActiveCameras()[0]?.camera
+      if (camera && typeof renderer.compileAsync === 'function') {
+        onProgress?.('shaders')
+        await yieldToNextFrame()
+        if (signal?.aborted) return { applied: false }
+        const staging = new THREE.Scene()
+        const lighting = new THREE.Scene()
+        lighting.environment = scene.environment
+        lighting.environmentIntensity = scene.environmentIntensity
+        lighting.fog = scene.fog
+        // Match the final light set without moving anything out of the live scene.
+        for (const root of floatingOrigin.root.children) {
+          if ((root === rocket.object && next.rocket) || (root === world.object && next.world)) continue
+          root.traverseVisible(object => { if (object instanceof THREE.Light) lighting.add(object.clone()) })
+        }
+        if (next.rocket) staging.add(next.rocket.object)
+        if (next.world) staging.add(next.world.object)
+        await postprocessing.compileSceneAsync(staging, camera, lighting)
+      }
+      if (signal?.aborted) return { applied: false }
+      commitScene(nextConfig, nextSetup, next)
+      committed = true
+      return { applied: true }
+    } finally {
+      if (!committed) disposeScene(next)
+    }
   }
 
   function setCatchMechanism(state: CatchMechanismState): void {
@@ -532,9 +634,7 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
   }
 
   function dispose(): void {
-    rocket.dispose()
-    plume.dispose()
-    world.dispose()
+    disposeScene({ rocket, plume, world })
     trail.dispose()
     particles.dispose()
     sky.dispose()
@@ -544,12 +644,12 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     sceneContext.dispose()
   }
 
-  warmupScene()
-  return {
+  const renderer: Renderer = {
     render,
     update: render,
     setCameraMode,
     transitionFromShowcaseTo,
+    setShowcaseStage(stage) { cameraRig.setShowcaseStage(stage) },
     setShowcaseParallax(nx, ny) { cameraRig.setShowcaseParallax(nx, ny) },
     setReducedMotion(reduced) { cameraRig.setReducedMotion(reduced) },
     setCameraShakeEnabled(enabled) { cameraRig.setShakeEnabled(enabled) },
@@ -564,7 +664,9 @@ export function createRenderer(container: HTMLElement, config: SimConfig, option
     resetTrajectory,
     rewindTo,
     applyConfig,
+    applyConfigAsync,
     setNightMode,
     setCatchMechanism,
   }
+  return { renderer, warmupScene, drawFirstFrame: draw }
 }

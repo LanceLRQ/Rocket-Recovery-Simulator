@@ -23,7 +23,7 @@ import {
 } from './rocketGeometry'
 import { beamGeometry, mergeAll } from './structureGeometry'
 import { PlumeSystem } from './plume'
-import { StarshipBody, STARSHIP_PLUME, stainlessMaterial } from './starship'
+import { StarshipBody, STARSHIP_PLUME, stainlessMaterial } from './starshipBody'
 import { engineMetalMaterial } from './textures'
 import type { PlumeProfile, VehicleModel } from './vehicleModel'
 

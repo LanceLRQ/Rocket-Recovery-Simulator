@@ -13,6 +13,8 @@ import { LAUNCH_PAD_CLUSTER_DIRECTION } from './world'
  */
 export type CameraMode = 'CHASE' | 'ONBOARD' | 'PAD' | 'ORBIT' | 'SPLIT' | 'TOWER' | 'ENTRY' | 'SHOWCASE'
 
+export type ShowcaseStage = 'select' | 'prepare'
+
 const WORLD_UP = new THREE.Vector3(0, 1, 0)
 
 // ============================================================
@@ -621,6 +623,9 @@ export class CameraRig {
   private orbitLogDistance = DEFAULT_ORBIT_LOG_DISTANCE
   private orbitLogDistanceTarget = DEFAULT_ORBIT_LOG_DISTANCE
 
+  private showcaseStage: ShowcaseStage = 'select'
+  private showcaseStageZoom = 1
+  private showcaseAimOffset: number | undefined
   private showcaseReady = false
   private showcaseDefaultAzimuth = 0
   private showcaseAzimuth = 0
@@ -879,6 +884,10 @@ export class CameraRig {
     return this.mode
   }
 
+  setShowcaseStage(stage: ShowcaseStage): void {
+    this.showcaseStage = stage
+  }
+
   /** 首页展示镜头不再响应鼠标移动视差；保留空实现以兼容旧接口签名。 */
   setShowcaseParallax(_nx: number, _ny: number): void {}
 
@@ -1078,10 +1087,16 @@ export class CameraRig {
 
     const camera = this.showcaseCamera
     const center = target.showcaseCenter ?? target.position
-    // 窄屏在画面下半部停靠整备面板，展示箭体取景随之上移、缩小。
     const narrow = this.fullViewport.width <= 820
-    const frameScale = narrow ? Math.max(this.fullViewport.height <= 600 ? 3.5 : 2.7, 1.15 / camera.aspect) : Math.max(1, 0.85 / camera.aspect)
-    const distance = (target.showcaseSpanM ?? 70) * 1.7 * frameScale * (narrow ? 1 : this.showcaseZoom)
+    const preparing = this.showcaseStage === 'prepare'
+    const selectAim = narrow ? -0.28 : -0.14
+    this.showcaseAimOffset = expDamp(this.showcaseAimOffset ?? selectAim, preparing ? 0 : selectAim, dt, SHOWCASE_DAMPING_TAU)
+    this.showcaseStageZoom = expDamp(this.showcaseStageZoom, preparing ? 1.12 : 1, dt, SHOWCASE_DAMPING_TAU)
+    const { height } = this.fullViewport
+    const frameScale = narrow
+      ? Math.max(height <= 600 ? 2.45 : 2.1, 0.9 / camera.aspect)
+      : 1.85 * Math.max(1, 680 / Math.max(height, 460))
+    const distance = (target.showcaseSpanM ?? 70) * 1.7 * frameScale * (narrow ? 1 : this.showcaseZoom) * this.showcaseStageZoom
     const azimuth = this.showcaseAzimuth
     const elevation = narrow
       ? THREE.MathUtils.clamp(this.showcaseElevation, SHOWCASE_NARROW_MIN_ELEVATION, SHOWCASE_NARROW_MAX_ELEVATION)
@@ -1091,12 +1106,9 @@ export class CameraRig {
     camera.position.copy(center).add(offset)
     this.keepAboveSurface(camera.position)
 
-    // 向镜头右侧移瞄准点，给发射准备区留出画面空间。
-    const right = this.scratchSide.crossVectors(WORLD_UP, offset).normalize()
     const halfHeight = distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
     const aim = this.scratchForward.copy(center)
-    if (narrow) aim.y -= halfHeight * 0.46
-    else aim.addScaledVector(right, 0.28 * halfHeight * camera.aspect)
+    aim.y += halfHeight * this.showcaseAimOffset
     camera.lookAt(aim)
     updateNear(camera, distance)
     this.showcaseReady = true
