@@ -6,7 +6,6 @@ import { vehicleSpec } from '@/vehicle/spec'
 import type { UiCallbacks, UiSnapshot } from './index'
 import { createAlarmPanel } from './alarmPanel'
 import { createChartsPanel } from './charts'
-import { createDecisionLogPanel } from './decisionLog'
 import { EXPORT_DEFS, type ExportKind } from './decisionLogModal'
 import { createEngineDiagramPanel } from './engineDiagram'
 import { createGuidanceViz } from './guidanceViz'
@@ -119,10 +118,10 @@ export function createDrawer(
   const engine = createEngineDiagramPanel()
   paneEls.get('power')!.append(engine.element)
 
-  const guidance = createGuidanceViz()
+  const guidance = createGuidanceViz({ onOpenDecisionLog: hooks.onExpandDecisionLog })
   const attitude = createAttitudePanel()
-  const decisionLog = createDecisionLogPanel({ onExpand: hooks.onExpandDecisionLog })
-  paneEls.get('guidance')!.append(guidance.element, attitude.element, decisionLog.element)
+  attitude.element.classList.add('ui-drawer__attitude')
+  paneEls.get('guidance')!.append(guidance.element, attitude.element)
 
   const charts = createChartsPanel()
   const telemetryExport = el('section', 'ui-panel ui-drawer__telemetry-export')
@@ -159,7 +158,6 @@ export function createDrawer(
       case 'guidance':
         guidance.update(snapshot.command.debug, snapshot.derived.heatFlux)
         attitude.update(snapshot.derived, snapshot.actuator, spec)
-        decisionLog.update(snapshot.telemetry.decisions())
         break
       case 'charts': {
         const counts = `${bi('采样', 'Samples')} ${snapshot.telemetry.totalRecorded()} · ${bi('决策', 'Decisions')} ${snapshot.telemetry.totalDecisionsRecorded()}`

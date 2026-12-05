@@ -54,6 +54,7 @@ import {
   Crosshair,
   Download,
   Eye,
+  FileText,
   PanelRight,
   SkipForward,
   SlidersHorizontal,
@@ -386,6 +387,20 @@ export function createUi(
     monteCarloModal.open()
   })
   toolsOptions.appendChild(monteCarloButton)
+
+  const decisionLogModal = createDecisionLogModal({ onExport: (kind) => callbacks.onExportRun(kind) })
+  const decisionLogButton = el('button', 'ui-button ui-button--with-icon')
+  decisionLogButton.type = 'button'
+  decisionLogButton.append(createIcon(FileText, { size: 14 }), el('span', undefined, ['决策日志', 'Decision Log']))
+  decisionLogButton.setAttribute('aria-haspopup', 'dialog')
+  decisionLogButton.setAttribute('aria-keyshortcuts', 'L')
+  attachTooltip(decisionLogButton, ['算法决策日志', 'Guidance Decision Log'], { shortcut: 'L' })
+  decisionLogButton.addEventListener('click', () => {
+    toolsMenu.open = false
+    toolsTrigger.focus({ preventScroll: true })
+    decisionLogModal.open()
+  })
+  toolsOptions.append(decisionLogButton)
 
   const exportOptions = el('div', 'ui-top__export-options')
   for (const { kind, label } of EXPORT_DEFS) {
@@ -746,15 +761,7 @@ export function createUi(
   drawer.append(drawerClose)
   root.appendChild(drawer)
 
-  // ---- 决策日志弹层：挂在 .ui-root 下，**不能**挂进抽屉子树 ----
-  //
-  // 弹层是 position: fixed 的全屏遮罩，而 .ui-drawer 折叠时带
-  // transform: translateX(100%)。带 transform 的祖先会成为 fixed 元素的包含块，
-  // 挂在抽屉里的话，抽屉一收弹层就跟着整体平移出屏幕——而抽屉恰恰可以在弹层
-  // 开着的时候被 E 键收起来。
-  const decisionLogModal = createDecisionLogModal({
-    onExport: (kind) => callbacks.onExportRun(kind),
-  })
+  // 全屏遮罩独立挂在根节点，避免受抽屉的平移变换影响。
   root.appendChild(decisionLogModal.element)
 
   let preferences: ViewPreferences = { night: false, quality: initialRenderQuality, shake: true, soot: false, muted: false, volume: 0.75 }
@@ -1087,8 +1094,6 @@ export function createUi(
     if (!cornerHud.element.hidden) cornerHud.update(snapshot)
     eventArc.update(snapshot.state.t, snapshot.telemetry.events(), snapshot.config.recoveryMode, snapshot.config.vehicle, snapshot.countdownRemainingS)
     drawerPanel.update(snapshot)
-    // 弹层吃全量决策（抽屉里那个小面板只拿 200 条滚动窗口）。关着的时候它会在
-    // 第一行就返回，只留下一次赋值的开销。
     decisionLogModal.update(snapshot.telemetry.allDecisions())
   }
 

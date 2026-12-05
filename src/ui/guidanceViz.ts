@@ -1,8 +1,10 @@
 import type { GuidanceDebug } from '@/types'
 import { bi, type BilingualText } from '@/i18n'
 import { clamp } from '@/core/math'
+import { createIcon, FileText } from './icons'
 import { bindLocale } from './localizedDom'
 import { el, formatDegrees, formatNumber, section } from './panels'
+import { attachTooltip } from './tooltip'
 import './guidanceViz.css'
 
 const PROJECTION_LABELS: Record<NonNullable<GuidanceDebug['projection']>['kind'], BilingualText> = {
@@ -32,9 +34,23 @@ function metric(parent: HTMLElement, title: string | BilingualText, unit: string
   }
 }
 
-export function createGuidanceViz() {
-  const { element, body } = section(['制导观测', 'Guidance Diagnostics'])
+export function createGuidanceViz({ onOpenDecisionLog }: { onOpenDecisionLog?(): void } = {}) {
+  const { element, heading, body } = section(['制导观测', 'Guidance Diagnostics'])
   element.classList.add('ui-guidance')
+  if (onOpenDecisionLog) {
+    const header = el('div', 'ui-guidance__header')
+    const button = el('button', 'ui-guidance__log-btn ui-button--icon-only')
+    button.type = 'button'
+    button.append(createIcon(FileText, { size: 14 }))
+    button.setAttribute('aria-haspopup', 'dialog')
+    button.setAttribute('aria-keyshortcuts', 'L')
+    bindLocale(button, ['打开算法决策日志', 'Open Guidance Decision Log'], 'aria-label')
+    attachTooltip(button, ['算法决策日志', 'Guidance Decision Log'], { shortcut: 'L' })
+    button.addEventListener('click', () => onOpenDecisionLog())
+    header.append(heading, button)
+    element.prepend(header)
+  }
+
   const radar = el('figure', 'ui-guidance__radar')
   radar.innerHTML = `<svg viewBox="0 0 160 160" aria-hidden="true">
     <g class="ui-guidance__grid">

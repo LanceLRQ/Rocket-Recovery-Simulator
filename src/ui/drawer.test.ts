@@ -190,7 +190,8 @@ describe('工程抽屉 · 结构', () => {
     expect(power.querySelector('.ui-chart__canvas')).toBeNull()
     expect(guidance.hidden).toBe(true)
     const titles = (pane: HTMLElement) => [...pane.querySelectorAll('.ui-panel__title')].map(title => title.textContent)
-    expect(titles(guidance)).toEqual(['制导观测', '姿态与气动面', '阶段决策日志'])
+    expect(titles(guidance)).toEqual(['制导观测', '姿态与气动面'])
+    expect(guidance.querySelector('.ui-decisionlog')).toBeNull()
     expect(charts.querySelectorAll('.ui-chart__canvas')).toHaveLength(4)
     expect(titles(charts)).toEqual(['核心曲线', '飞行遥测导出'])
     expect(titles(timeline)).toEqual(['时间线闹钟', '画面与声音设置'])
@@ -273,16 +274,15 @@ describe('工程抽屉 · Tab 切换是 CSS 显隐，不是重建', () => {
     expect(canvasesAfter).toEqual(canvasesBefore)
   })
 
-  it('切换 Tab 保留决策日志滚动容器', () => {
+  it('切换 Tab 保留制导观测卡片', () => {
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
-    const scrollerBefore = drawer.element.querySelector('.ui-decisionlog__scroller')
-
-    const tabs = Array.from(drawer.element.querySelectorAll('.ui-drawer__tab')) as HTMLButtonElement[]
-    tabs[2]!.click()
-    tabs[0]!.click()
-
-    const scrollerAfter = drawer.element.querySelector('.ui-decisionlog__scroller')
-    expect(scrollerAfter).toBe(scrollerBefore)
+    const tabs = drawer.element.querySelectorAll<HTMLButtonElement>('.ui-drawer__tab')
+    tabs[1].click()
+    const guidance = drawer.element.querySelector('.ui-guidance')
+    expect(guidance).not.toBeNull()
+    tabs[2].click()
+    tabs[1].click()
+    expect(drawer.element.querySelector('.ui-guidance')).toBe(guidance)
   })
 })
 
@@ -355,19 +355,27 @@ describe('工程抽屉 · update() 转发快照', () => {
 })
 
 describe('工程抽屉 · 决策日志展开钩子', () => {
-  it('不传 hooks 时不渲染展开按钮', () => {
+  it('不传 hooks 时不渲染日志快捷按钮', () => {
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks())
-    expect(drawer.element.querySelector('.ui-decisionlog__expand')).toBeNull()
+    expect(drawer.element.querySelector('.ui-guidance__log-btn')).toBeNull()
   })
 
-  it('传了 onExpandDecisionLog 时按钮出现，点击回传给装配层', () => {
+  it('制导观测标题栏的日志快捷按钮点击回传给装配层', () => {
     const onExpandDecisionLog = vi.fn()
     const drawer = createDrawer(defaultSimConfig(), makeCallbacks(), { onExpandDecisionLog })
-    const button = drawer.element.querySelector<HTMLButtonElement>('.ui-decisionlog__expand')
-    expect(button).not.toBeNull()
+    onTestFinished(() => { drawer.dispose(); resetLocaleForTests() })
+    drawer.element.querySelectorAll<HTMLButtonElement>('.ui-drawer__tab')[1].click()
+    const header = drawer.element.querySelector('.ui-guidance h2')!.parentElement!
+    const button = header.querySelector<HTMLButtonElement>('.ui-guidance__log-btn')!
+    expect(button?.getAttribute('aria-label')).toBe('打开算法决策日志')
+    expect(button.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(button.getAttribute('aria-keyshortcuts')).toBe('L')
 
-    button!.click()
+    button.click()
     expect(onExpandDecisionLog).toHaveBeenCalledOnce()
+    setLocale('en')
+    refreshLocalized(drawer.element)
+    expect(button.getAttribute('aria-label')).toBe('Open Guidance Decision Log')
   })
 })
 

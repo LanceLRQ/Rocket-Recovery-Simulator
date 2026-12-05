@@ -1,15 +1,44 @@
+.ui-panel.ui-guidance {
+  margin-bottom: 8px;
+  padding-block: 8px;
+}
+
+.ui-guidance__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.ui-guidance__header .ui-panel__title { margin: 0; }
+
+.ui-root .ui-guidance .ui-guidance__log-btn {
+  flex: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-3);
+}
+
+.ui-root .ui-guidance .ui-guidance__log-btn:is(:hover, :focus-visible) {
+  border-color: var(--hair-2);
+  background: var(--hair-3);
+  color: var(--ink);
+}
+
 .ui-guidance__radar {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
   gap: 8px;
-  margin: 0 0 10px;
-  padding: 6px;
+  margin: 0 0 8px;
+  padding: 4px 6px;
   border-radius: 10px;
   background: var(--hair-3);
 }
 
-.ui-guidance__radar svg { display: block; width: 100%; }
+.ui-guidance__radar svg { display: block; width: min(100%, 144px); margin-inline: auto; }
 .ui-guidance__grid { fill: none; stroke: var(--hair); }
 .ui-guidance__radar text { fill: var(--ink-3); font: 10px var(--font-mono); }
 .ui-guidance__origin { fill: var(--ink-3); }
@@ -29,7 +58,7 @@
 .ui-guidance__status { color: var(--ink-3); font: 600 var(--fs-xs) var(--font-display); }
 .ui-guidance__status[data-converged] { color: var(--ink); }
 
-.ui-guidance__metrics { display: grid; gap: 5px; }
+.ui-guidance__metrics { display: grid; gap: 4px; }
 
 .ui-guidance__metric {
   display: grid;
@@ -49,7 +78,7 @@
 }
 
 .ui-guidance__fill, .ui-guidance__margin-fill { height: 100%; background: var(--ink-2); }
-.ui-guidance__margin, .ui-guidance__entry { margin-top: 10px; }
+.ui-guidance__margin, .ui-guidance__entry { margin-top: 8px; }
 .ui-guidance__track--signed { height: 7px; }
 .ui-guidance__margin-fill { position: absolute; }
 .ui-guidance__margin-fill[data-late] { background: var(--alert); }
@@ -74,3 +103,7 @@
 
 .ui-guidance__margin-scale span:last-child { text-align: right; }
 .ui-guidance__aero { margin-top: 5px; color: var(--ink-2); font-size: var(--fs-xs); }
+
+@media (max-width: 767px), (max-height: 460px) and (orientation: landscape) {
+  .ui-root .ui-guidance .ui-guidance__log-btn { min-width: 40px; min-height: 40px; }
+}

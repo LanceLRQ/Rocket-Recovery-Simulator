@@ -1,10 +1,8 @@
 /**
  * 决策日志全屏弹层：完整浏览与导出全量算法决策。
  *
- * 抽屉里的 decisionLog.ts 只留最近 200 条（遥测存储的滚动窗口），而一次 ASDS
- * 任务全程 570 秒、10 Hz 决策频率会产生约 5700 条——这里补一个能看全量的入口。
- * 本模块只管展示与筛选，导出内容的生成/序列化由调用方通过 onExport 回调
- * 负责（禁止在此 import 任何导出/序列化逻辑，避免与并行开发的导出模块相撞）。
+ * 一次 ASDS 任务全程约有 5700 条决策，列表分批呈现。导出内容的生成与下载由
+ * 调用方通过 onExport 回调负责。
  */
 
 import type { BilingualText } from '@/i18n'
@@ -56,10 +54,10 @@ export function createDecisionLogModal(options: DecisionLogModalOptions): Decisi
 
   // ---- 标题栏：标题 + 条数统计 + 关闭 ----
   const header = el('div', 'ui-decisionlog-modal__header')
-  header.appendChild(el('h2', 'ui-decisionlog-modal__title', ['算法决策日志', 'Guidance Decision Log']))
+  const heading = el('div')
   const headCount = el('span', 'ui-decisionlog-modal__headcount')
-  header.appendChild(headCount)
-  const closeButton = el('button', 'ui-decisionlog-modal__close ui-button--icon-only')
+  heading.append(el('h2', 'ui-decisionlog-modal__title', ['算法决策日志', 'Guidance Decision Log']), headCount)
+  const closeButton = el('button', 'ui-button ui-button--icon-only ui-decisionlog-modal__close')
   closeButton.type = 'button'
   closeButton.append(createIcon(X, { size: 16 }))
   bindLocale(closeButton, ['关闭', 'Close'], 'aria-label')
@@ -67,7 +65,7 @@ export function createDecisionLogModal(options: DecisionLogModalOptions): Decisi
   closeButton.addEventListener('click', () => close())
   const actions = el('div', 'ui-dialog-actions')
   actions.append(closeButton, createLanguageToggle({ translateChineseOption: true }))
-  header.appendChild(actions)
+  header.append(heading, actions)
   panel.appendChild(header)
 
   // ---- 筛选工具条 ----
@@ -75,21 +73,18 @@ export function createDecisionLogModal(options: DecisionLogModalOptions): Decisi
   panel.appendChild(toolbar)
 
   const chipsRow = el('div', 'ui-decisionlog-modal__chips')
-  toolbar.appendChild(chipsRow)
+  const filtersRow = el('div', 'ui-decisionlog-modal__filters')
+  toolbar.append(chipsRow, filtersRow)
 
   const selectedPhases = new Set<Phase>()
   const chipButtons = new Map<Phase, HTMLButtonElement>()
 
-  function togglePhase(phase: Phase): void {
-    if (selectedPhases.has(phase)) selectedPhases.delete(phase)
-    else selectedPhases.add(phase)
-    const button = chipButtons.get(phase)
-    if (button) {
-      const active = selectedPhases.has(phase)
-      button.classList.toggle('ui-decisionlog-modal__chip--active', active)
-      button.setAttribute('aria-pressed', String(active))
-    }
-    resetWindowAndRerender()
+  function setPhaseSelected(phase: Phase, active: boolean): void {
+    if (active) selectedPhases.add(phase)
+    else selectedPhases.delete(phase)
+    const button = chipButtons.get(phase)!
+    button.classList.toggle('ui-decisionlog-modal__chip--active', active)
+    button.setAttribute('aria-pressed', String(active))
   }
 
   for (const phase of PHASES) {
@@ -97,7 +92,10 @@ export function createDecisionLogModal(options: DecisionLogModalOptions): Decisi
     chip.type = 'button'
     chip.setAttribute('aria-pressed', 'false')
     chip.style.setProperty('--phase-color', PHASE_COLORS[phase] ?? '#888')
-    chip.addEventListener('click', () => togglePhase(phase))
+    chip.addEventListener('click', () => {
+      setPhaseSelected(phase, !selectedPhases.has(phase))
+      resetWindowAndRerender()
+    })
     chipsRow.appendChild(chip)
     chipButtons.set(phase, chip)
   }
@@ -111,7 +109,6 @@ export function createDecisionLogModal(options: DecisionLogModalOptions): Decisi
     saturatedToggleButton.setAttribute('aria-pressed', String(onlySaturated))
     resetWindowAndRerender()
   })
-  toolbar.appendChild(saturatedToggleButton)
 
   let keyword = ''
   const searchInput = el('input', 'ui-decisionlog-modal__search')
@@ -122,14 +119,26 @@ export function createDecisionLogModal(options: DecisionLogModalOptions): Decisi
     keyword = searchInput.value
     resetWindowAndRerender()
   })
-  toolbar.appendChild(searchInput)
+
+  const resetButton = el('button', 'ui-decisionlog-modal__reset', ['清空筛选', 'Clear Filters'])
+  resetButton.type = 'button'
+  resetButton.hidden = true
+  resetButton.addEventListener('click', () => {
+    for (const phase of selectedPhases) setPhaseSelected(phase, false)
+    onlySaturated = false
+    saturatedToggleButton.setAttribute('aria-pressed', 'false')
+    searchInput.value = keyword = ''
+    searchInput.focus()
+    resetWindowAndRerender()
+  })
 
   const countText = el('span', 'ui-decisionlog-modal__count')
-  toolbar.appendChild(countText)
+  filtersRow.append(saturatedToggleButton, searchInput, resetButton, countText)
 
   // ---- 列表：顶部可选的「载入更早」按钮 + 条目 ----
   const listEl = el('div', 'ui-decisionlog-modal__list')
   panel.appendChild(listEl)
+  const emptyMessage = el('p', 'ui-decisionlog-modal__empty')
 
   const loadMoreButton = el('button', 'ui-decisionlog-modal__loadmore', [`载入更早的 ${BATCH_SIZE} 条`, `Load ${BATCH_SIZE} Earlier Entries`])
   loadMoreButton.type = 'button'
@@ -141,7 +150,7 @@ export function createDecisionLogModal(options: DecisionLogModalOptions): Decisi
   // ---- 导出按钮组 ----
   const exportsRow = el('div', 'ui-decisionlog-modal__exports')
   for (const def of EXPORT_DEFS) {
-    const button = el('button', 'ui-decisionlog-modal__export ui-button--with-icon')
+    const button = el('button', 'ui-button ui-button--with-icon ui-decisionlog-modal__export')
     button.type = 'button'
     button.append(createIcon(Download, { size: 13 }), el('span', undefined, def.label))
     attachTooltip(button, def.label)
@@ -162,7 +171,8 @@ export function createDecisionLogModal(options: DecisionLogModalOptions): Decisi
 
     row.appendChild(el('div', 'ui-decisionlog-modal__phase', [PHASE_LABELS[entry.phase], PHASE_LABELS_EN[entry.phase]]))
     for (const [index, line] of entry.lines.entries()) {
-      row.appendChild(el('div', 'ui-decisionlog-modal__line', [line, entry.linesEn?.[index] ?? line]))
+      const english = entry.linesEn?.[index] ?? line
+      row.appendChild(el('div', 'ui-decisionlog-modal__line', [line, /\p{Script=Han}/u.test(english) ? 'Translation unavailable' : english]))
     }
     return row
   }
@@ -198,6 +208,16 @@ export function createDecisionLogModal(options: DecisionLogModalOptions): Decisi
   }
 
   function doRender(): void {
+    const empty = currentDecisions.length === 0
+    const availablePhases = new Set<Phase>()
+    for (const { phase } of currentDecisions) availablePhases.add(phase)
+    for (const [phase, chip] of chipButtons) {
+      const hidden = empty || (!availablePhases.has(phase) && !selectedPhases.has(phase))
+      if (chip.hidden !== hidden) chip.hidden = hidden
+    }
+    chipsRow.hidden = empty
+    resetButton.hidden = selectedPhases.size === 0 && !onlySaturated && !keyword.trim()
+
     const filtered = applyFilters(currentDecisions)
     const windowStart = Math.max(0, filtered.length - visibleCount)
     const windowed = filtered.slice(windowStart)
@@ -207,6 +227,13 @@ export function createDecisionLogModal(options: DecisionLogModalOptions): Decisi
     bindLocale(headCount, [`共 ${currentDecisions.length} 条`, `${currentDecisions.length} entries`])
 
     listEl.textContent = ''
+    if (filtered.length === 0) {
+      bindLocale(emptyMessage, empty
+        ? ['暂无决策记录，启动飞行后将实时记录制导决策', 'No decisions recorded yet. Start a flight to capture guidance decisions.']
+        : ['没有符合当前筛选条件的决策记录', 'No decisions match the current filters.'])
+      listEl.appendChild(emptyMessage)
+      return
+    }
     if (windowStart > 0) {
       refreshLocalized(loadMoreButton)
       listEl.appendChild(loadMoreButton)
@@ -232,10 +259,11 @@ export function createDecisionLogModal(options: DecisionLogModalOptions): Decisi
   }
 
   function update(decisions: readonly DecisionEntry[]): void {
+    const replaced = currentDecisions !== decisions
     currentDecisions = decisions
-    // 关闭时是渲染热路径之外的状态——每帧都会被调用，必须在这里就返回，
-    // 不做任何 DOM 工作，否则弹层关着也要为看不见的东西付渲染开销。
+    // 关闭时仅缓存数据，重新打开时再更新标签和列表。
     if (!isOpenState) return
+    if (replaced) lastSignature = null
     renderIfNeeded()
   }
 

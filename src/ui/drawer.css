@@ -53,6 +53,8 @@
   padding: 0 0 56px;
 }
 
+.ui-drawer__panes:has(> :not([hidden]) > .ui-guidance) { padding-bottom: 44px; }
+
 .ui-drawer__export-counts { color: var(--ink-3); margin-bottom: 6px; }
 
 .ui-drawer__export-actions {
@@ -149,6 +151,23 @@
 .ui-observations .ui-row__label { grid-column: 1 / -1; }
 .ui-observations .ui-row__value { font-size: var(--fs-lg); }
 .ui-attitude__surfaces { margin-top: 7px; }
+
+.ui-panel.ui-drawer__attitude {
+  container: drawer-attitude / inline-size;
+  padding-block: 8px;
+}
+
+.ui-drawer__attitude .ui-observations .ui-row { padding-block: 4px; }
+
+@container drawer-attitude (min-width: 256px) {
+  .ui-drawer__attitude .ui-panel__body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 12px;
+  }
+
+  .ui-drawer__attitude :is(.ui-observations, .ui-attitude__surfaces) { grid-column: 1 / -1; }
+}
 
 /* ---- 图表（charts.ts 套壳）：无边框无坐标轴的 Territory 风格，
    .ui-chart__canvas 类名不许改，charts.ts 自己按容器宽度绘制 ---- */

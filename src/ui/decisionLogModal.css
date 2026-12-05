@@ -1,232 +1,253 @@
-/* 决策日志全屏弹层。
- *
- * 只画本模块自己的类名，不动 drawer.css / ui.css——那两个文件由装配层与
- * 抽屉模块负责。z-index 必须高于工程抽屉（.ui-drawer 是 30）。
- *
- * 按钮特异度说明：ui.css 里 `.ui-root button` 做了一条全局重置（specificity
- * (0,1,1)：background:none / border:0 / color:inherit），任何只用单个类名的
- * 按钮选择器 (0,1,0) 都会被它吃掉。本文件里凡是 <button> 都额外套一层
- * `.ui-root ` 前缀把特异度提到 (0,2,0)，稳定压过那条重置——这正是 drawer.css
- * 里 `.ui-root .ui-button` 那条注释讲过的同一个坑。
- */
-
 .ui-decisionlog-modal {
   display: none;
   position: fixed;
   inset: 0;
-  z-index: 100; /* 高于工程抽屉的 30 */
+  z-index: 100;
   align-items: center;
   justify-content: center;
-  background: var(--scrim);
+  background: radial-gradient(ellipse at center, rgb(3 6 12 / 0.34), rgb(3 6 12 / 0.50));
 }
 
-.ui-decisionlog-modal--open {
-  display: flex;
-}
+.ui-decisionlog-modal--open { display: flex; }
 
 .ui-decisionlog-modal__panel {
+  --ink: #f6f9fe;
+  --ink-2: rgb(228 238 250 / 0.86);
+  --ink-3: rgb(200 216 236 / 0.76);
+  --decisionlog-gutter: clamp(14px, 2vw, 24px);
+  --decisionlog-control-height: 34px;
   display: flex;
   flex-direction: column;
-  width: min(1100px, 92vw);
-  height: 80vh;
-  background: var(--bg);
-  border: 1px solid var(--hair);
+  width: min(1040px, calc(100vw - 32px));
+  height: min(780px, calc(100dvh - 48px));
   overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.20);
+  border-radius: 16px;
+  background: linear-gradient(155deg, rgb(22 31 46 / 0.86) 0%, rgb(12 18 28 / 0.90) 42%, rgb(8 12 20 / 0.94) 100%);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  box-shadow:
+    0 28px 80px rgb(0 0 0 / 0.44),
+    0 2px 10px rgb(0 0 0 / 0.22),
+    inset 0 1px 0 rgb(255 255 255 / 0.24),
+    inset 0 -1px 0 rgb(255 255 255 / 0.06);
+  color: var(--ink);
 }
-
-/* ---- 标题栏 ---- */
 
 .ui-decisionlog-modal__header {
   display: flex;
-  flex: 0 0 auto;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 14px;
-  padding: 14px 18px 12px;
-  border-bottom: 1px solid var(--hair-2);
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px var(--decisionlog-gutter);
+  border-bottom: 1px solid var(--hair);
+  background: rgb(8 14 24 / 0.28);
 }
 
 .ui-decisionlog-modal__title {
   margin: 0;
-  font: 600 var(--fs-lg) / 1 var(--font-display);
-  letter-spacing: 0.04em;
-  color: var(--ink);
+  font: 700 24px/1.2 var(--font-display);
 }
 
 .ui-decisionlog-modal__headcount {
-  font: 400 var(--fs-sm) / 1 var(--font-mono);
+  display: block;
+  margin-top: 3px;
   color: var(--ink-3);
+  font: 400 var(--fs-xs)/1.3 var(--font-mono);
 }
 
-.ui-root .ui-decisionlog-modal__close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid var(--hair);
-  border-radius: 4px;
-  color: var(--ink-2);
+.ui-root .ui-decisionlog-modal__header .ui-button {
+  min-height: var(--decisionlog-control-height);
 }
 
-.ui-root .ui-decisionlog-modal__close:hover {
-  color: var(--ink);
-  border-color: var(--ink-3);
+.ui-root .ui-decisionlog-modal__header .ui-decisionlog-modal__close {
+  width: var(--decisionlog-control-height);
+  padding-inline: 0;
 }
-
-/* ---- 筛选工具条 ---- */
 
 .ui-decisionlog-modal__toolbar {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 18px;
+  display: grid;
+  flex: none;
+  gap: 8px;
+  padding: 10px var(--decisionlog-gutter);
   border-bottom: 1px solid var(--hair-2);
 }
 
-.ui-decisionlog-modal__chips {
+.ui-decisionlog-modal__chips:not([hidden]),
+.ui-decisionlog-modal__filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.ui-root :is(.ui-decisionlog-modal__chip, .ui-decisionlog-modal__phase) {
+  color: var(--ink);
+  color: color-mix(in oklab, var(--phase-color, var(--ink)) 60%, var(--ink));
 }
 
 .ui-root .ui-decisionlog-modal__chip {
-  padding: 3px 9px;
+  min-height: 28px;
+  padding: 4px 10px;
   border: 1px solid var(--hair);
-  font: 500 var(--fs-xs) / 1 var(--font-display);
-  letter-spacing: 0.04em;
-  color: var(--phase-color, var(--ink-3));
+  border-radius: 999px;
+  background: rgb(200 222 255 / 0.05);
+  font: 600 var(--fs-xs)/1.15 var(--font-display);
 }
+
+.ui-root .ui-decisionlog-modal__chip:hover { border-color: var(--phase-color, var(--ink-3)); }
 
 .ui-root .ui-decisionlog-modal__chip--active {
-  background: var(--phase-color, var(--ink-2));
-  color: #000;
   border-color: var(--phase-color, var(--ink-2));
+  background: var(--ink);
+  background: color-mix(in oklab, var(--phase-color, var(--ink)) 60%, var(--ink));
+  color: #06101e;
 }
 
-.ui-root .ui-decisionlog-modal__saturated-toggle {
-  padding: 3px 9px;
+.ui-root :is(.ui-decisionlog-modal__saturated-toggle, .ui-decisionlog-modal__reset) {
+  min-height: var(--decisionlog-control-height);
+  padding: 5px 10px;
   border: 1px solid var(--hair);
-  font: 500 var(--fs-xs) / 1 var(--font-display);
-  letter-spacing: 0.04em;
-  color: var(--ink-3);
+  border-radius: 6px;
+  color: var(--ink-2);
+  font: 600 var(--fs-xs)/1.2 var(--font-display);
+}
+
+.ui-root .ui-decisionlog-modal__saturated-toggle { background: rgb(200 222 255 / 0.05); }
+
+.ui-root :is(.ui-decisionlog-modal__saturated-toggle, .ui-decisionlog-modal__reset):hover {
+  border-color: var(--ink-3);
+  color: var(--ink);
 }
 
 .ui-root .ui-decisionlog-modal__saturated-toggle[aria-pressed='true'] {
-  color: var(--alert);
   border-color: var(--alert);
+  background: rgb(255 138 30 / 0.13);
+  color: var(--alert);
 }
+
+.ui-root .ui-decisionlog-modal__reset { border-color: transparent; }
 
 .ui-decisionlog-modal__search {
   flex: 1 1 160px;
-  min-width: 140px;
-  padding: 4px 8px;
+  min-width: 0;
+  min-height: var(--decisionlog-control-height);
+  padding: 5px 10px;
   border: 1px solid var(--hair);
-  background: rgba(6, 7, 9, 0.7);
+  border-radius: 6px;
+  background: rgb(5 10 18 / 0.65);
   color: var(--ink);
-  font: 400 var(--fs-sm) / 1 var(--font-mono);
+  font: 400 var(--fs-sm)/1.3 var(--font-mono);
 }
 
+.ui-decisionlog-modal__search::placeholder { color: var(--ink-3); }
+
 .ui-decisionlog-modal__count {
-  margin-left: auto;
-  font: 400 var(--fs-xs) / 1 var(--font-mono);
+  margin-inline-start: auto;
   color: var(--ink-3);
+  font: 400 var(--fs-xs)/1.3 var(--font-mono);
   white-space: nowrap;
 }
 
-/* ---- 列表 ---- */
-
 .ui-decisionlog-modal__list {
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
-  padding: 12px 18px;
+  overscroll-behavior: contain;
+  padding: 12px var(--decisionlog-gutter);
+}
+
+.ui-decisionlog-modal__empty {
+  margin: clamp(20px, 8vh, 64px) 0;
+  color: var(--ink-3);
+  text-align: center;
 }
 
 .ui-root .ui-decisionlog-modal__loadmore {
   display: block;
   width: 100%;
-  margin-bottom: 10px;
-  padding: 6px 0;
+  min-height: var(--decisionlog-control-height);
+  margin-bottom: 8px;
+  padding: 5px 10px;
   border: 1px dashed var(--hair);
-  font: 500 var(--fs-xs) / 1 var(--font-display);
-  letter-spacing: 0.04em;
-  text-align: center;
+  border-radius: 6px;
   color: var(--ink-3);
+  font: 600 var(--fs-xs)/1.2 var(--font-display);
 }
 
 .ui-root .ui-decisionlog-modal__loadmore:hover {
-  color: var(--ink);
   border-color: var(--ink-3);
+  background: rgb(200 222 255 / 0.05);
+  color: var(--ink);
 }
 
 .ui-decisionlog-modal__entry {
-  border-left: 2px solid var(--hair);
-  padding: 5px 0 6px 12px;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
+  padding: 7px 11px;
+  border-inline-start: 2px solid var(--hair);
+  border-radius: 8px;
+  background: rgb(200 222 255 / 0.05);
 }
+
+.ui-decisionlog-modal__entry:last-child { margin-bottom: 0; }
+.ui-decisionlog-modal__entry:hover { background: rgb(200 222 255 / 0.08); }
 
 .ui-decisionlog-modal__entry--saturated {
-  border-left-color: var(--alert);
-  background: rgba(255, 138, 30, 0.07);
+  border-inline-start-color: var(--alert);
+  background: rgb(255 138 30 / 0.08);
 }
 
+.ui-decisionlog-modal__entry--saturated:hover { background: rgb(255 138 30 / 0.12); }
+
 .ui-decisionlog-modal__phase {
-  font: 600 var(--fs-xs) / 1 var(--font-display);
+  font: 600 var(--fs-xs)/1.25 var(--font-display);
   letter-spacing: 0.04em;
-  color: var(--phase-color, var(--ink-2));
 }
 
 .ui-decisionlog-modal__line {
   margin-top: 2px;
-  font-size: var(--fs-sm);
   color: var(--ink-2);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
 }
-
-/* ---- 导出按钮组 ---- */
 
 .ui-decisionlog-modal__exports {
   display: flex;
-  flex: 0 0 auto;
+  flex: none;
+  flex-wrap: wrap;
   gap: 8px;
-  padding: 12px 18px;
+  padding: 10px var(--decisionlog-gutter);
   border-top: 1px solid var(--hair-2);
+  background: rgb(8 14 24 / 0.28);
 }
 
-.ui-root .ui-decisionlog-modal__export {
-  padding: 6px 14px;
-  border: 1px solid var(--hair);
-  font: 600 var(--fs-xs) / 1 var(--font-display);
-  letter-spacing: 0.04em;
-  color: var(--ink-2);
-}
-
-.ui-root .ui-decisionlog-modal__export:hover {
-  color: var(--ink);
-  border-color: var(--ink-3);
+.ui-root .ui-decisionlog-modal__exports .ui-decisionlog-modal__export {
+  min-height: var(--decisionlog-control-height);
 }
 
 @media (max-width: 767px), (max-height: 460px) and (orientation: landscape) {
+  .ui-decisionlog-modal { align-items: flex-end; }
+
   .ui-decisionlog-modal__panel {
-    display: flex;
-    width: 100vw;
-    max-width: 100vw;
+    --decisionlog-gutter: 12px;
+    --decisionlog-control-height: 40px;
+    width: 100%;
     height: 90dvh;
-    max-height: 92dvh;
-    margin: auto 0 0;
     padding-bottom: var(--safe-bottom);
     padding-inline: var(--safe-left) var(--safe-right);
     border-radius: 16px 16px 0 0;
-    background: rgb(16 23 34 / 0.94);
-    -webkit-backdrop-filter: blur(18px);
-    backdrop-filter: blur(18px);
   }
-  .ui-decisionlog-modal__header { align-items: center; padding: 8px 12px; gap: 8px; }
-  .ui-decisionlog-modal__toolbar { max-height: 32dvh; overflow-y: auto; padding: 8px 12px; gap: 6px; }
-  .ui-decisionlog-modal__exports { flex-wrap: wrap; padding: 8px 12px; }
-  .ui-root .ui-decisionlog-modal__panel button { min-height: 40px; }
-  .ui-root .ui-decisionlog-modal__close { width: 40px; height: 40px; }
-  .ui-decisionlog-modal__search { min-height: 40px; font-size: 16px; }
+
+  .ui-decisionlog-modal__header { gap: 8px; padding-block: 8px; }
+  .ui-decisionlog-modal__title { font-size: 20px; }
+  .ui-decisionlog-modal__toolbar, .ui-decisionlog-modal__exports { padding-block: 8px; }
+  .ui-decisionlog-modal__chips {
+    max-height: min(136px, 23dvh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .ui-root .ui-decisionlog-modal__chip { min-height: var(--decisionlog-control-height); }
+  .ui-root .ui-decisionlog-modal__chip:focus-visible { outline-offset: -3px; }
+  .ui-decisionlog-modal__search { font-size: 16px; }
 }

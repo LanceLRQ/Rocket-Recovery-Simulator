@@ -122,6 +122,20 @@ it('中英文指南说明 Space 启动与暂停，并使用工程数据面板名
   expect(dialog.textContent).toContain('Charts · Settings')
 })
 
+it('中英文指南标明决策日志的工具菜单、卡片图标和快捷键入口', () => {
+  const { dialog } = mount()
+  onTestFinished(async () => { (await import('@/i18n')).resetLocaleForTests() })
+  press('F1')
+  const logHelp = [...dialog.querySelectorAll('.ui-help-modal__details dd')]
+    .find(detail => detail.querySelector('kbd')?.textContent === 'L')
+  expect(logHelp?.textContent).toContain('顶栏「工具」')
+  expect(logHelp?.textContent).toContain('「制导观测」标题栏的日志图标')
+
+  dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
+  expect(dialog.textContent).toContain('Decision Log from Tools')
+  expect(dialog.textContent).toContain('log icon in the Guidance Diagnostics header')
+})
+
 it('指南列出单步、视角和 Xbox 操作，切换到英文时正文和无障碍文案无汉字', () => {
   const { dialog } = mount()
   onTestFinished(async () => { (await import('@/i18n')).resetLocaleForTests() })

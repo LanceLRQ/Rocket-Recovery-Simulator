@@ -29,8 +29,8 @@ export function createHelpModal() {
       ['进入模拟后，按 Space 或点「开始」启动倒计时。倒计时结束后，发射任务起飞，星舰从再入接口（EI）接入。',
         'In the simulation, press Space or select Start to begin the countdown. After it ends, launch missions lift off and Starship begins at entry interface (EI).']],
     [Activity, ['观演和分析。', 'Watch and analyze.'],
-      ['在工程数据面板查看实时遥测、制导决策和图表。网系结果显示挂钩相对井字框中心的偏差。',
-        'Open the Engineering Panel for live telemetry, guidance decisions, and charts. Net-catch results show hook offsets from the center of the cable opening.']],
+      ['在工程数据面板查看制导观测和飞行图表，在顶栏「工具」打开「决策日志」。网系结果显示挂钩相对井字框中心的偏差。',
+        'Use the Engineering Panel for guidance diagnostics and flight charts, and open Decision Log from the Tools menu. Net-catch results show hook offsets from the center of the cable opening.']],
     [RotateCcw, ['微调重飞。', 'Tune and rerun.'],
       ['用顶栏「返回大厅」调整任务参数，再启动一轮模拟。',
         'Use Lobby in the top bar to adjust the mission parameters and launch another run.']],
@@ -124,7 +124,7 @@ export function createHelpModal() {
         <h4>${bi('工程数据面板', 'Engineering Panel')}</h4>
         <dl class="ui-help-modal__details">
           <dt>${bi('动力燃料', 'Propulsion')}</dt><dd>${bi('各发动机点火、总推力及推进剂和 RCS 余量。', 'Individual engine firing, total thrust, remaining propellant, and RCS reserves.')}</dd>
-          <dt>${bi('制导算法', 'Guidance')}</dt><dd>${bi('制导观测、姿态与气动面、阶段决策日志。可按 <kbd>L</kbd> 展开决策日志。', 'Guidance diagnostics, attitude and control surfaces, and phase decisions. Press <kbd>L</kbd> to expand the decision log.')}</dd>
+          <dt>${bi('制导算法', 'Guidance')}</dt><dd>${bi('查看制导观测、姿态与气动面。可从顶栏「工具」打开「决策日志」，也可点击「制导观测」标题栏的日志图标或按 <kbd>L</kbd>。', 'View guidance diagnostics, attitude, and control surfaces. Open Decision Log from Tools in the top bar, click the log icon in the Guidance Diagnostics header, or press <kbd>L</kbd>.')}</dd>
           <dt>${bi('飞行图表', 'Charts')}</dt><dd>${bi('高度剖面、速度–高度、节流、动压等曲线与飞行导出。', 'Altitude, speed versus altitude, throttle, dynamic pressure, and other plots, plus flight data exports.')}</dd>
           <dt>${bi('运行设置', 'Settings')}</dt><dd>${bi('管理时间线闹钟，调整画面与声音。', 'Manage timeline alarms and adjust view and audio settings.')}</dd>
         </dl>

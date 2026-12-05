@@ -10,7 +10,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DecisionEntry } from '@/sim/telemetry'
-import type { GuidanceDebug } from '@/types'
+import { PHASES, type GuidanceDebug } from '@/types'
 import { PHASE_LABELS } from './panels'
 import {
   createDecisionLogModal,
@@ -182,6 +182,24 @@ describe('决策日志弹层 · 关闭状态下 update() 不做任何 DOM 工作
     expect(modal.element.innerHTML).toBe(before)
     expect(entryCount(modal)).toBe(0)
   })
+
+  it('关闭后的更新无 DOM 变更，再打开时才刷新阶段和条目', () => {
+    modal.update([makeEntry({ phase: 'GRAVITY_TURN' })])
+    modal.open()
+    modal.close()
+
+    const observer = new MutationObserver(() => {})
+    observer.observe(modal.element, { attributes: true, childList: true, characterData: true, subtree: true })
+    modal.update([makeEntry({ phase: 'LANDING_BURN' })])
+    const mutations = observer.takeRecords()
+    observer.disconnect()
+    expect(mutations).toEqual([])
+
+    modal.open()
+    expect(findChip(modal, PHASE_LABELS.GRAVITY_TURN).hidden).toBe(true)
+    expect(findChip(modal, PHASE_LABELS.LANDING_BURN).hidden).toBe(false)
+    expect(modal.element.querySelector('.ui-decisionlog-modal__phase')?.textContent).toBe(PHASE_LABELS.LANDING_BURN)
+  })
 })
 
 describe('决策日志弹层 · 分块渲染', () => {
@@ -241,6 +259,36 @@ describe('决策日志弹层 · 分块渲染', () => {
 })
 
 describe('决策日志弹层 · 阶段筛选', () => {
+  it('无日志时提示如何开始记录，全部阶段按钮仍在 DOM 中', () => {
+    modal.open()
+    const chips = [...modal.element.querySelectorAll<HTMLButtonElement>('.ui-decisionlog-modal__chip')]
+    expect(chips).toHaveLength(PHASES.length)
+    expect(chips.every(chip => chip.hidden)).toBe(true)
+    expect(modal.element.querySelector<HTMLElement>('.ui-decisionlog-modal__chips')?.hidden).toBe(true)
+    expect(modal.element.querySelector('.ui-decisionlog-modal__list')?.textContent).toContain('暂无决策记录')
+  })
+
+  it('仅显示全量记录出现过的阶段，已选阶段消失后仍可取消选择', () => {
+    const visiblePhases = () => [...modal.element.querySelectorAll('.ui-decisionlog-modal__chip:not([hidden])')]
+      .map(chip => chip.textContent)
+    const gravity = makeEntry({ t: 1, phase: 'GRAVITY_TURN' })
+    const landing = makeEntry({ t: 2, phase: 'LANDING_BURN' })
+    modal.update([gravity, landing])
+    modal.open()
+    expect(visiblePhases()).toEqual([PHASE_LABELS.GRAVITY_TURN, PHASE_LABELS.LANDING_BURN])
+
+    const selected = findChip(modal, PHASE_LABELS.LANDING_BURN)
+    selected.click()
+    modal.update([gravity, makeEntry({ t: 2, phase: 'GRAVITY_TURN' })])
+    expect(visiblePhases()).toEqual([PHASE_LABELS.GRAVITY_TURN, PHASE_LABELS.LANDING_BURN])
+    expect(selected.getAttribute('aria-pressed')).toBe('true')
+    expect(entryCount(modal)).toBe(0)
+
+    selected.click()
+    expect(visiblePhases()).toEqual([PHASE_LABELS.GRAVITY_TURN])
+    expect(entryCount(modal)).toBe(2)
+  })
+
   it('选中的阶段之外的条目被过滤掉', () => {
     const entries = [
       makeEntry({ t: 1, phase: 'GRAVITY_TURN' }),
@@ -335,6 +383,29 @@ describe('决策日志弹层 · 组合筛选', () => {
 
     // 只有第一条同时满足：LANDING_BURN + 饱和 + reason 含"饱和"
     expect(entryCount(modal)).toBe(1)
+  })
+
+  it('一键清空阶段、饱和和关键字筛选', () => {
+    modal.update([makeEntry(), makeEntry({ t: 1, phase: 'LANDING_BURN', hasSaturation: true })])
+    modal.open()
+    const reset = modal.element.querySelector<HTMLButtonElement>('.ui-decisionlog-modal__reset')!
+    expect(reset?.hidden).toBe(true)
+    const chip = findChip(modal, PHASE_LABELS.LANDING_BURN)
+    const saturated = saturatedToggle(modal)
+    const search = searchInput(modal)
+    chip.click()
+    saturated.click()
+    search.value = '不匹配'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(reset.hidden).toBe(false)
+    expect(entryCount(modal)).toBe(0)
+
+    reset.click()
+    expect(chip.getAttribute('aria-pressed')).toBe('false')
+    expect(saturated.getAttribute('aria-pressed')).toBe('false')
+    expect(search.value).toBe('')
+    expect(entryCount(modal)).toBe(2)
+    expect(reset.hidden).toBe(true)
   })
 })
 

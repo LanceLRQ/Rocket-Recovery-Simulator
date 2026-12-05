@@ -478,6 +478,8 @@ it('打开的工具菜单和参数摘要切换语言后保持原样', async () =
   tools.open = true
   container.querySelector<HTMLButtonElement>('.ui-top .ui-lang-toggle')!.click()
   expect(tools.open).toBe(true)
+  expect([...tools.querySelectorAll('.ui-top__tools-options > button[aria-haspopup="dialog"]')].map(button => button.textContent))
+    .toEqual(['Parameters', 'Monte Carlo', 'Decision Log'])
   expect(tools.textContent).toContain('Export Decision Log')
   tools.querySelector<HTMLButtonElement>('.ui-top__summary')!.click()
 
@@ -1485,9 +1487,10 @@ describe('createUi · 决策日志弹层', () => {
     expect(container.querySelector('.ui-drawer')?.contains(modal!)).toBe(false)
   })
 
-  it('L 键开、再按 L 关；抽屉里的展开按钮也能开', () => {
+  it('L 键打开和关闭决策日志', () => {
     const container = document.createElement('div')
-    createUi(container, defaultSimConfig(), makeCallbacks())
+    const ui = createUi(container, defaultSimConfig(), makeCallbacks())
+    onTestFinished(() => ui.dispose())
     const modal = container.querySelector('.ui-decisionlog-modal')!
 
     expect(modal.classList.contains('ui-decisionlog-modal--open')).toBe(false)
@@ -1497,9 +1500,74 @@ describe('createUi · 决策日志弹层', () => {
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l' }))
     expect(modal.classList.contains('ui-decisionlog-modal--open')).toBe(false)
+  })
 
-    container.querySelector<HTMLButtonElement>('.ui-decisionlog__expand')!.click()
+  it('从工具菜单打开决策日志时关闭菜单，并把焦点移入弹层', () => {
+    const container = document.body.appendChild(document.createElement('div'))
+    const ui = createUi(container, defaultSimConfig(), makeCallbacks())
+    onTestFinished(() => { ui.dispose(); container.remove() })
+    const tools = container.querySelector<HTMLDetailsElement>('.ui-top__tools')!
+    const trigger = tools.querySelector('summary')!
+    const modal = container.querySelector('.ui-decisionlog-modal')!
+    tools.open = true
+    const button = findButton(tools, '决策日志')!
+    expect(button?.getAttribute('aria-keyshortcuts')).toBe('L')
+    expect(button.getAttribute('aria-haspopup')).toBe('dialog')
+    button.focus()
+    button.click()
+
+    expect(tools.open).toBe(false)
     expect(modal.classList.contains('ui-decisionlog-modal--open')).toBe(true)
+    expect(document.activeElement).toBe(modal.querySelector('.ui-decisionlog-modal__close'))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(modal.classList.contains('ui-decisionlog-modal--open')).toBe(false)
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('制导观测标题栏的日志按钮打开决策日志，切回大厅自动关闭', () => {
+    const container = document.createElement('div')
+    const ui = createUi(container, defaultSimConfig(), makeCallbacks())
+    onTestFinished(() => ui.dispose())
+    const modal = container.querySelector('.ui-decisionlog-modal')!
+    container.querySelectorAll<HTMLButtonElement>('.ui-drawer__tab')[1].click()
+    const button = container.querySelector<HTMLButtonElement>('.ui-guidance__log-btn')
+    expect(button).not.toBeNull()
+    button!.click()
+    expect(modal.classList.contains('ui-decisionlog-modal--open')).toBe(true)
+    ui.setView('HOME')
+    expect(modal.classList.contains('ui-decisionlog-modal--open')).toBe(false)
+  })
+
+  it('弹层内切换语言会立即更新空状态、计数、按钮与记录行', () => {
+    const container = document.createElement('div')
+    const ui = createUi(container, defaultSimConfig(), makeCallbacks())
+    onTestFinished(() => { ui.dispose(); resetLocaleForTests() })
+    const modal = container.querySelector('.ui-decisionlog-modal')!
+    const language = modal.querySelector<HTMLButtonElement>('.ui-lang-toggle')!
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l' }))
+    language.click()
+    expect(modal.textContent).toContain('No decisions recorded yet')
+    expect(modal.textContent).not.toMatch(/\p{Script=Han}/u)
+
+    language.click()
+    const telemetry = makeFakeTelemetryView()
+    const entry = telemetry.allDecisions()[0]!
+    const full = [
+      { ...entry, linesEn: ['T+ 10.0  [GRAVITY_TURN]', 'Open-loop attitude tracking'] },
+      { ...entry, t: 11, lines: ['T+ 11.0  [GRAVITY_TURN]', '旧版记录'] },
+    ]
+    ui.update(makeSnapshot({ telemetry: { ...telemetry, allDecisions: () => full } }))
+    expect(modal.textContent).toContain('共 2 条')
+    expect(modal.textContent).toContain('旧版记录')
+
+    language.click()
+    expect(modal.textContent).toContain('2 shown / 2 total')
+    expect(modal.textContent).toContain('Gravity Turn')
+    expect(modal.textContent).toContain('Saturated Only')
+    expect(modal.textContent).toContain('Export Decision Log')
+    expect(modal.textContent).toContain('Open-loop attitude tracking')
+    expect(modal.textContent).toContain('T+ 11.0')
+    expect(modal.textContent).not.toMatch(/\p{Script=Han}/u)
   })
 
   it('弹层开着时其余快捷键不响应——读日志时按空格不该把仿真放出去', () => {
