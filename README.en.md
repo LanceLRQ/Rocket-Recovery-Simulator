@@ -1,7 +1,7 @@
 # Rocket Recovery Simulator · 火箭回收三维仿真系统
 
 <p align="center">
-  <a href="./README.md">中文</a> · <strong>English</strong>
+  <a href="./README.md">中文</a> · <strong>English</strong> · <a href="https://rocket.hutao.wiki/"><strong>Live Demo</strong></a> · <a href="https://lancelrq.github.io/Rocket-Recovery-Simulator/">GitHub Pages Mirror</a>
 </p>
 
 <p align="center">
