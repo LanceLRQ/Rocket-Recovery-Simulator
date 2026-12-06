@@ -1,3 +1,7 @@
+import {
+  chordParts, KEYBOARD_ACTION_IDS, KEYBOARD_ACTIONS, SHORTCUT_GROUPS, XBOX_ACTIONS, XBOX_BUTTONS,
+  type Keybindings, type ShortcutTone, type XboxButton,
+} from '@/app/keybindings'
 import { MISSION_MODULES, MISSION_PHASES, ZQ3_Y2_TIMELINE } from '@/app/missionModules'
 import { SITES } from '@/core/constants'
 import { NET_CATCH_LABEL, NET_RECOVERY_BURN_LABEL, type BilingualText } from '@/i18n'
@@ -352,7 +356,7 @@ export function createHudOverviewDiagram(): HTMLElement {
   const figure = el('figure', 'ui-help-modal__overview ui-doc-card')
   figure.append(el('figcaption', undefined, title))
   const svg = drawing(figure, 'ui-doc-hud__drawing ui-doc-grid', '0 0 800 450', title)
-  const cameraLabels: readonly BilingualText[] = CAMERA_BUTTONS.map(({ label, hint }) => [`${label[0]}(${hint})`, `${label[1]}(${hint})`])
+  const cameraLabels = CAMERA_BUTTONS.map(({ label }) => label)
   const cameras = (start: number, end: number): BilingualText => [
     cameraLabels.slice(start, end).map(label => label[0]).join(' · '),
     cameraLabels.slice(start, end).map(label => label[1]).join(' · '),
@@ -363,25 +367,25 @@ export function createHudOverviewDiagram(): HTMLElement {
     details: readonly BilingualText[]
     hot?: boolean
   }[] = [
-    { box: [20, 19, 760, 62], name: ['顶栏 · T', 'Top Bar · T'], details: [
-      ['返回大厅 · 阶段计数 · 工具 · HUD 显隐 · 语言 · 说明书 · 指南 (?)',
-        'Lobby · Phase count · Tools · HUD visibility · Language · Specs · Guide (?)'],
+    { box: [20, 19, 760, 62], name: ['顶栏', 'Top Bar'], details: [
+      ['返回大厅 · 阶段计数 · 工具 · HUD 显隐 · 语言 · 说明书 · 指南',
+        'Lobby · Phase count · Tools · HUD visibility · Language · Specs · Guide'],
     ] },
-    { box: [20, 99, 228, 119], name: ['制导遥测 · G', 'Guidance · G'], details: [
+    { box: [20, 99, 228, 119], name: ['制导遥测', 'Guidance'], details: [
       ['左侧浮层', 'Left overlay'], ['姿态、制导与飞行读数', 'Attitude & flight readouts'],
     ] },
     { box: [329, 99, 451, 122], hot: true, name: ['飞行控制 HUD', 'Flight Controls HUD'], details: [
-      ['单步 (.) · 重跑 (R) · 单向进度回退', 'Step (.) · Reset (R) · Backward-only rewind'],
+      ['单步 · 重跑 · 单向进度回退', 'Step · Reset · Backward-only rewind'],
       cameras(0, 4), cameras(4, 7),
     ] },
-    { box: [562, 230, 218, 91], name: ['工程观测 · E', 'Engineering · E'], details: [
+    { box: [562, 230, 218, 91], name: ['工程观测', 'Engineering'], details: [
       ['动力 · 制导', 'Propulsion · Guidance'], ['图表 · 运行设置', 'Charts · Settings'],
     ] },
-    { box: [20, 332, 760, 59], name: ['底栏控制 · B', 'Bottom Controls · B'], details: [
-      [`Space 播控   /   居中倍速   /   ${cameras(0, 2)[0]} · 飞行控制开关`,
-        `Space playback   /   Speed   /   ${cameras(0, 2)[1]} · Flight controls toggle`],
+    { box: [20, 332, 760, 59], name: ['底栏控制', 'Bottom Controls'], details: [
+      [`播控   /   居中倍速   /   ${cameras(0, 2)[0]} · 飞行控制开关`,
+        `Playback   /   Speed   /   ${cameras(0, 2)[1]} · Flight controls toggle`],
     ] },
-    { box: [20, 402, 760, 33], hot: true, name: ['转播带与任务事件弧 · S', 'Flight Instruments & Event Arc · S'], details: [
+    { box: [20, 402, 760, 33], hot: true, name: ['转播带与任务事件弧', 'Flight Instruments & Event Arc'], details: [
       ['点击已飞位置回退', 'Click a flown point to rewind'],
     ] },
   ]
@@ -408,4 +412,215 @@ export function createHudOverviewDiagram(): HTMLElement {
   }
   figure.append(key)
   return figure
+}
+
+export function createKeyboardLayoutDiagram() {
+  const title: BilingualText = ['键盘键位示意图', 'Keyboard layout']
+  const figure = el('figure', 'ui-doc-input ui-doc-input--keyboard')
+  const svg = drawing(figure, 'ui-doc-input__drawing ui-doc-grid', '0 0 760 268', title)
+  svgNode(svg, 'title', {}, title)
+
+  const keycaps = new Map<string, { group: SVGGElement; title: SVGTitleElement }[]>()
+
+  svgNode(svg, 'rect', { class: 'ui-doc-input__body', x: 10, y: 10, width: 740, height: 248, rx: 12 })
+  svgNode(svg, 'path', { class: 'ui-doc-input__detail', d: 'M610 22v224 M22 60h579' })
+  svgNode(svg, 'text', { class: 'ui-doc-input__label', x: 680, y: 87, 'text-anchor': 'middle' }, ['视角', 'View'])
+
+  type Key = string | readonly [label: string, units: number]
+  const rows: readonly (readonly Key[])[] = [
+    [['Esc', 1.4], ['', 0.6], 'F1', 'F2', 'F3', 'F4', ['', 0.25],
+      'F5', 'F6', 'F7', 'F8', ['', 0.25], 'F9', 'F10', 'F11', 'F12'],
+    ['~', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '+', ['⌫', 2]],
+    [['Tab', 1.5], ...'QWERTYUIOP', '[', ']', ['\\', 1.5]],
+    [['Caps', 1.75], ...'ASDFGHJKL', ';', "'", ['Enter', 2.25]],
+    [['Shift', 2.25], ...'ZXCVBNM', ',', '.', '?', ['Shift', 2.75]],
+    [['Ctrl', 1.25], ['Win', 1.25], ['Alt', 1.25], ['Space', 6.25], ['Alt', 1.25], ['Win', 1.25], ['Menu', 1.25], ['Ctrl', 1.25]],
+  ]
+
+  function keycap(key: string, x: number, y: number, width: number, parent = svg as SVGElement) {
+    const group = svgNode(parent, 'g', { class: 'ui-doc-input__key' })
+    const title = svgNode(group, 'title', {})
+    svgNode(group, 'rect', { x, y, width, height: 32, rx: 4 })
+    svgNode(group, 'text', { x: x + width / 2, y: y + 16 }, key)
+    return { group, title }
+  }
+
+  function addKeycap(key: string, x: number, y: number, width: number): void {
+    const entries = keycaps.get(key) ?? []
+    entries.push(keycap(key, x, y, width))
+    keycaps.set(key, entries)
+  }
+
+  for (const [index, row] of rows.entries()) {
+    const y = index === 0 ? 22 : 69 + (index - 1) * 38
+    let x = 22
+    for (const entry of row) {
+      const [key, units] = typeof entry === 'string' ? [entry, 1] : entry
+      if (key) addKeycap(key, x, y, 39 * units - 4)
+      x += 39 * units
+    }
+  }
+  addKeycap('Home', 654, 107, 52)
+  addKeycap('↑', 662, 183, 35)
+  for (const [index, key] of ['←', '↓', '→'].entries()) addKeycap(key, 623 + index * 39, 221, 35)
+
+  const legend = el('ul', 'ui-doc-legend ui-doc-input__legend')
+  legend.setAttribute('role', 'list')
+  for (const [tone, copy] of Object.entries(SHORTCUT_GROUPS)) {
+    const item = el('li', undefined, copy)
+    item.dataset.tone = tone
+    legend.append(item)
+  }
+  figure.append(legend)
+  const extraKeys = svgNode(svg, 'g', {})
+  const keyNames: Record<string, string> = {
+    Meta: 'Win', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', CapsLock: 'Caps',
+    ContextMenu: 'Menu', Backquote: '~', '`': '~', '=': '+', _: '-', '/': '?',
+    '!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7', '*': '8', '(': '9', ')': '0',
+    '{': '[', '}': ']', ':': ';', '"': "'", '<': ',', '>': '.', '|': '\\',
+  }
+
+  function update(bindings: Keybindings['keyboard']): void {
+    type Highlight = { tone: ShortcutTone; label: BilingualText }
+    const highlights = new Map<string, Highlight[]>([
+      ['Esc', [{ tone: 'violet', label: ['关闭弹层或退出整备', 'Dismiss an overlay or exit lobby setup'] }]],
+      ['Shift', [{ tone: 'cyan', label: ['视角操作速度翻倍', 'Double view input speed'] }]],
+    ])
+    for (const action of KEYBOARD_ACTION_IDS) {
+      const chord = bindings[action]
+      if (!chord) continue
+      const [modifiers, key] = chordParts(chord)
+      const [, tone, [zh, en]] = KEYBOARD_ACTIONS[action]
+      const label: BilingualText = [`${chord} · ${zh}`, `${chord} · ${en}`]
+      for (const part of new Set([key, ...modifiers, ...(key === '?' ? ['Shift'] : [])])) {
+        const cap = keyNames[part] ?? part.replace(/^(?:Key|Digit)([A-Z0-9])$/, '$1')
+        const entries = highlights.get(cap) ?? []
+        if (part === key) entries.unshift({ tone, label })
+        else entries.push({ tone, label })
+        highlights.set(cap, entries)
+      }
+    }
+
+    function paint({ group, title }: ReturnType<typeof keycap>, entries: readonly Highlight[]): void {
+      if (entries.length) group.dataset.tone = entries[0]!.tone
+      else delete group.dataset.tone
+      bindLocale(title, [entries.map(({ label }) => label[0]).join(' / '), entries.map(({ label }) => label[1]).join(' / ')])
+    }
+
+    for (const [key, nodes] of keycaps) for (const node of nodes) paint(node, highlights.get(key) ?? [])
+    extraKeys.replaceChildren()
+    const missing = [...highlights].filter(([key]) => !keycaps.has(key))
+    for (const [index, [key, entries]] of missing.entries()) {
+      paint(keycap(key, 22 + (index % 4) * 180, 263 + Math.floor(index / 4) * 38, 174, extraKeys), entries)
+    }
+    svg.setAttribute('viewBox', `0 0 760 ${268 + Math.ceil(missing.length / 4) * 38}`)
+  }
+  return { element: figure, update }
+}
+
+export function createXboxControllerDiagram() {
+  const title: BilingualText = ['Xbox 手柄键位示意图', 'Xbox controller layout']
+  const figure = el('figure', 'ui-doc-input')
+  const svg = drawing(figure, 'ui-doc-input__drawing ui-doc-grid', '-64 0 856 397', title)
+  svgNode(svg, 'title', {}, title)
+
+  for (const transform of ['translate(0 0)', 'translate(708 0) scale(-1 1)']) {
+    svgNode(svg, 'path', {
+      class: 'ui-doc-input__control', 'data-tone': 'cyan', transform,
+      d: 'M226 117l4-21q2-12 15-12h17q12 1 13 13l2 17z',
+    })
+  }
+  svgNode(svg, 'path', {
+    class: 'ui-doc-input__body',
+    d: 'M228 120C243 108 269 106 295 114C326 121 382 121 413 114C440 106 465 108 480 120C501 139 516 182 526 221C541 278 530 321 504 325C477 329 454 295 437 279C426 270 419 267 399 267H309C289 267 282 270 271 279C254 295 231 329 204 325C177 321 167 278 182 221C192 182 207 139 228 120Z',
+  })
+  const controls = new Map<XboxButton, SVGElement>()
+  for (const [button, transform] of [['LB', 'translate(0 0)'], ['RB', 'translate(708 0) scale(-1 1)']] as const) {
+    const group = svgNode(svg, 'g', { 'data-button': button, transform })
+    svgNode(group, 'path', { class: 'ui-doc-input__control', d: 'M220 135Q245 103 291 113L294 125Q253 118 227 146Z' })
+    svgNode(svg, 'path', { class: 'ui-doc-input__detail', d: 'M228 155q-24 38-34 96c-7 39 0 58 14 60q15 3 47-32' })
+    controls.set(button, group)
+  }
+  svgNode(svg, 'path', { class: 'ui-doc-input__detail', d: 'M318 132h21m30 0h21 M322 255h40' })
+  svgNode(svg, 'circle', { class: 'ui-doc-input__control', cx: 354, cy: 135, r: 11 })
+  svgNode(svg, 'path', { class: 'ui-doc-input__detail', d: 'M347 140q7-13 14 0m-14-10q4 0 7 5q4-5 7-5' })
+
+  const faceButtons = [
+    ['L3', 254, 173, 23, 'L3'], ['R3', 392, 239, 23, 'R3'], ['View', 331, 172, 11, '▣'], ['Menu', 366, 172, 11, '≡'],
+    ['X', 425, 172, 12, 'X'], ['Y', 450, 146, 12, 'Y'], ['B', 475, 172, 12, 'B'], ['A', 450, 198, 12, 'A'],
+  ] as const
+  for (const [button, x, y, r, label] of faceButtons) {
+    const group = svgNode(svg, 'g', { 'data-button': button })
+    svgNode(group, 'circle', { class: 'ui-doc-input__control', cx: x, cy: y, r })
+    if (button === 'L3' || button === 'R3') svgNode(group, 'circle', { class: 'ui-doc-input__control', cx: x, cy: y, r: r - 5 })
+    svgNode(group, 'text', { class: 'ui-doc-input__button', x, y }, label)
+    controls.set(button, group)
+  }
+  svgNode(svg, 'path', {
+    class: 'ui-doc-input__control', d: 'M298 207h18v18h18v18h-18v18h-18v-18h-18v-18h18Z',
+  })
+  for (const [button, x, y, label] of [
+    ['Left', 289, 234, '←'], ['Right', 325, 234, '→'], ['Up', 307, 216, '↑'], ['Down', 307, 252, '↓'],
+  ] as const) {
+    const group = svgNode(svg, 'g', { 'data-button': button })
+    svgNode(group, 'rect', { class: 'ui-doc-input__control', x: x - 9, y: y - 9, width: 18, height: 18, rx: 2 })
+    svgNode(group, 'text', { class: 'ui-doc-input__button', x, y }, label)
+    controls.set(button, group)
+  }
+
+  for (const [name, x, lead, copy] of [
+    ['LT', 128, 'M128 57v13l107 17', ['拉远', 'Zoom out']],
+    ['RT', 580, 'M580 57v13l-107 17', ['拉近', 'Zoom in']],
+  ] as const) {
+    const group = svgNode(svg, 'g', { 'data-tone': 'cyan' })
+    svgNode(group, 'path', { class: 'ui-doc-input__lead', d: lead })
+    svgNode(group, 'text', { class: 'ui-doc-input__label', x, y: 27, 'text-anchor': 'middle' }, name)
+    svgNode(group, 'text', { class: 'ui-doc-input__copy', x, y: 48, 'text-anchor': 'middle' }, copy)
+  }
+  const callouts: readonly [XboxButton, Point, string, ('middle' | 'end')?][] = [
+    ['LB', [270, 39], 'M270 51v21l17 13v30', 'middle'],
+    ['RB', [438, 39], 'M438 51v21l-17 13v30', 'middle'],
+    ['View', [185, 91], 'M194 87h96l41 41v33', 'end'],
+    ['L3', [168, 149], 'M179 146h27l27 16', 'end'],
+    ['Up', [168, 195], 'M179 191h104l15 17', 'end'],
+    ['Left', [161, 229], 'M172 225h92l16 9', 'end'],
+    ['Right', [161, 264], 'M172 260h140l13-17', 'end'],
+    ['Down', [175, 298], 'M186 294h99l22-33', 'end'],
+    ['Y', [546, 136], 'M537 131h-62l-15 10'],
+    ['B', [546, 166], 'M537 161h-39l-11 11'],
+    ['A', [546, 213], 'M537 208h-63l-12-10'],
+    ['X', [546, 260], 'M537 255h-93l-19-22v-49'],
+    ['R3', [546, 298], 'M537 293h-82l-45-39'],
+    ['Menu', [366, 366], 'M366 346V183', 'middle'],
+  ]
+  const annotations = callouts.map(([button, [x, y], lead, anchor = 'start']) => {
+    const group = svgNode(svg, 'g', { 'data-callout': button })
+    svgNode(group, 'path', { class: 'ui-doc-input__lead', d: lead })
+    const label = svgNode(group, 'text', { class: 'ui-doc-input__label ui-doc-input__binding-label', x, y, 'text-anchor': anchor })
+    return { button, group, label }
+  })
+  const shortLabels = {
+    dismissOrBack: ['关闭 / 返回', 'Close / back'],
+    resetFlight: ['重置飞行', 'Reset flight'],
+    toggleHelp: ['操作指南', 'Guide'],
+    toggleDecisionLog: ['决策日志', 'Decision Log'],
+  } as const
+
+  function update(bindings: Keybindings['xbox']): void {
+    for (const { button, group, label } of annotations) {
+      const action = bindings[button]
+      const [tone, fullLabel] = XBOX_ACTIONS[action]
+      const [zh, en] = shortLabels[action as keyof typeof shortLabels] ?? fullLabel
+      const name = XBOX_BUTTONS[button][1]
+      const control = controls.get(button)!
+      for (const node of [group, control]) {
+        if (tone) node.dataset.tone = tone
+        else delete node.dataset.tone
+        node.classList.toggle('ui-doc-input__unbound', tone === null)
+      }
+      bindLocale(label, typeof name === 'string' ? [`${name} · ${zh}`, `${name} · ${en}`]
+        : [`${name[0]} · ${zh}`, `${name[1]} · ${en}`])
+    }
+  }
+  return { element: figure, update }
 }

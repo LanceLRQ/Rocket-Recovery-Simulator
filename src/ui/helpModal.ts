@@ -1,17 +1,25 @@
+import {
+  ariaChord, formatChord, KEYBOARD_ACTION_IDS, KEYBOARD_ACTIONS, SHORTCUT_GROUPS, UNBOUND,
+  XBOX_ACTION_IDS, XBOX_ACTIONS, XBOX_BUTTON_IDS, XBOX_BUTTONS,
+  type KeybindingStore, type KeyboardAction, type XboxButton,
+} from '@/app/keybindings'
 import { bi, SELECT_ROCKET_LABEL, type BilingualText } from '@/i18n'
-import { CAMERA_BUTTONS } from './cameraBar'
-import { STEP_SECONDS, TIME_SCALES } from './controlBar'
+import { TIME_SCALES } from './controlBar'
 import { REWIND_PRESETS } from './controlHud'
-import { createHudOverviewDiagram } from './docDiagrams'
+import { createHudOverviewDiagram, createKeyboardLayoutDiagram, createXboxControllerDiagram } from './docDiagrams'
 import { Activity, CircleHelp, createIcon, Crosshair, Play, Rocket, RotateCcw, SlidersHorizontal } from './icons'
 import { createInfoModal } from './infoModal'
-import { bindLocale, el } from './localizedDom'
+import { bindLocale, el, setText } from './localizedDom'
 import { attachTooltip } from './tooltip'
 
-export function createHelpModal() {
-  const { body, ...dialog } = createInfoModal('ui-help-modal', ['操作指南', 'Guide'], ['指南内容', 'Guide Contents'])
+export type HelpTabId = 'overview' | 'keyboard' | 'xbox' | 'mouse' | 'advanced'
 
-  const content = el('div', 'ui-help-modal__content')
+export function createHelpModal(bindings: KeybindingStore) {
+  const { body, ...dialog } = createInfoModal('ui-help-modal', ['操作指南', 'Guide'], ['指南内容', 'Guide Contents'], stopRecording)
+  const listeners = new AbortController()
+  const { signal } = listeners
+  let recording: KeyboardAction | undefined
+
   const introduction = el('section', 'ui-doc-card ui-help-modal__getting-started')
   const steps = el('ol', 'ui-help-modal__steps')
   steps.setAttribute('role', 'list')
@@ -26,8 +34,8 @@ export function createHelpModal() {
       ['猎鹰 9 的 ASDS 任务可点「按弹道解算位置」，长征十号乙可点「解算平台位置」，星舰可点「重新解算 EI」。',
         'Use Compute Drone Ship Position for Falcon 9 ASDS, Compute Platform Position for Long March 10B, or Recompute EI for Starship.']],
     [Play, ['启动模拟。', 'Launch the simulation.'],
-      ['进入模拟后，按 Space 或点「开始」启动倒计时。倒计时结束后，发射任务起飞，星舰从再入接口（EI）接入。',
-        'In the simulation, press Space or select Start to begin the countdown. After it ends, launch missions lift off and Starship begins at entry interface (EI).']],
+      ['进入模拟后，点「开始」启动倒计时。倒计时结束后，发射任务起飞，星舰从再入接口（EI）接入。',
+        'In the simulation, select Start to begin the countdown. After it ends, launch missions lift off and Starship begins at entry interface (EI).']],
     [Activity, ['观演和分析。', 'Watch and analyze.'],
       ['在工程数据面板查看制导观测和飞行图表，在顶栏「工具」打开「决策日志」。网系结果显示挂钩相对井字框中心的偏差。',
         'Use the Engineering Panel for guidance diagnostics and flight charts, and open Decision Log from the Tools menu. Net-catch results show hook offsets from the center of the cable opening.']],
@@ -48,46 +56,231 @@ export function createHelpModal() {
     steps.append(step)
   }
   introduction.append(el('h3', undefined, ['快速上手', 'Getting Started']), steps)
-  body.append(createHudOverviewDiagram(), introduction, content)
+  const keyboard = el('section', 'ui-doc-card ui-help-modal__keyboard')
+  const keyboardDiagram = createKeyboardLayoutDiagram()
+  const keyboardCopy = el('div', 'ui-help-modal__keyboard-copy')
+  const keyRows = new Map<KeyboardAction, { record: HTMLButtonElement; cap: HTMLElement; clear: HTMLButtonElement }>()
+  const recordingStatus = el('div', 'ui-help-modal__recording-status')
+  recordingStatus.setAttribute('role', 'status')
+  const keyGroups = new Map(Object.entries(SHORTCUT_GROUPS).map(([tone, label]) => {
+    const group = el('div', 'ui-help-modal__key-group')
+    group.append(el('h4', undefined, label))
+    for (const action of KEYBOARD_ACTION_IDS) {
+      const [, actionTone, name] = KEYBOARD_ACTIONS[action]
+      if (actionTone !== tone) continue
+      const row = el('div', 'ui-help-modal__binding')
+      const controls = el('div', 'ui-help-modal__binding-controls')
+      const record = el('button', 'ui-button ui-help-modal__keycap')
+      record.type = 'button'
+      record.dataset.bindKey = action
+      const cap = el('kbd')
+      record.append(cap)
+      record.addEventListener('click', () => {
+        recording = recording === action ? undefined : action
+        record.focus({ preventScroll: true })
+        updateKeyboard()
+      }, { signal })
+      const clear = el('button', 'ui-button ui-help-modal__unbind', '×')
+      clear.type = 'button'
+      bindLocale(clear, [`解绑 ${name[0]}`, `Unbind ${name[1]}`], 'aria-label')
+      clear.addEventListener('click', () => {
+        record.focus({ preventScroll: true })
+        recording = undefined
+        if (bindings.current.keyboard[action] === null) updateKeyboard()
+        else bindings.setKeyboard(action, null)
+      }, { signal })
+      keyRows.set(action, { record, cap, clear })
+      controls.append(record, clear)
+      row.append(el('span', undefined, name), controls)
+      group.append(row)
+    }
+    return [tone, group] as const
+  }))
+  const keyboardNotes = el('dl', 'ui-help-modal__keys ui-help-modal__keyboard-notes')
+  for (const [key, copy] of [
+    ['Shift', ['按住使视角旋转与缩放速度翻倍。', 'Hold to double rotation and zoom speed.']],
+    ['← / →', ['在大厅切换火箭。缩放兼容小键盘 + / -。', 'Select a rocket in the lobby. Zoom supports numpad + / -.']],
+    ['Esc', ['取消录制，关闭指南、菜单或飞行控制 HUD，或从大厅整备返回选箭。', 'Cancel recording, close the guide, menu or Flight Controls HUD, or exit lobby setup.']],
+  ] as const) {
+    const term = el('dt')
+    term.append(el('kbd', undefined, key))
+    keyboardNotes.append(term, el('dd', undefined, copy))
+  }
+  const leftColumn = el('div', 'ui-help-modal__key-column')
+  leftColumn.append(keyGroups.get('hot')!, keyGroups.get('steel')!, keyGroups.get('violet')!)
+  const rightColumn = el('div', 'ui-help-modal__key-column')
+  rightColumn.append(keyGroups.get('cyan')!, keyboardNotes)
+  keyboardCopy.append(leftColumn, rightColumn)
+  const recordHint = el('p', 'ui-help-modal__binding-note',
+    ['点击键帽录制。Esc 取消，Backspace / Delete 清除。', 'Select a keycap to record. Esc cancels. Backspace / Delete clears.'])
+  keyboard.append(el('h3', undefined, ['快捷键速查', 'Keyboard Shortcuts']), resetButton('keyboard'),
+    keyboardDiagram.element, recordHint, recordingStatus, keyboardCopy)
+
+  const mouse = el('section', 'ui-doc-card')
+  const xbox = el('section', 'ui-doc-card ui-help-modal__xbox')
+  const xboxDiagram = createXboxControllerDiagram()
+  const xboxCopy = el('div', 'ui-help-modal__xbox-bindings')
+  const xboxRows = new Map<XboxButton, HTMLSelectElement>()
+  for (const button of XBOX_BUTTON_IDS) {
+    const [, name] = XBOX_BUTTONS[button]
+    const row = el('label', 'ui-help-modal__binding')
+    const select = el('select')
+    select.dataset.bindXbox = button
+    for (const action of XBOX_ACTION_IDS) {
+      const option = el('option', undefined, XBOX_ACTIONS[action][1])
+      option.value = action
+      select.append(option)
+    }
+    select.addEventListener('change', () => bindings.setXbox(button, select.value), { signal })
+    xboxRows.set(button, select)
+    row.append(el('kbd', undefined, name), select)
+    xboxCopy.append(row)
+  }
+  const xboxNotes = el('p', 'ui-help-modal__binding-note', [
+    '右摇杆控制旋转与俯仰，静止时可用左摇杆。LT / RT 拉远 / 拉近。大厅保留 A 确认、B 返回、十字键左右选箭。',
+    'Rotate and tilt with the right stick, or use the left stick when the right stick is idle. LT / RT zoom out / in. In the lobby, A confirms, B goes back and D-Pad Left / Right selects a rocket.',
+  ])
+  xbox.append(el('h3', undefined, ['Xbox 手柄操控', 'Xbox Controller']), resetButton('xbox'),
+    xboxDiagram.element, xboxNotes, xboxCopy)
+  const advanced = el('section', 'ui-doc-card ui-help-modal__advanced')
+
+  const tabList = el('div', 'ui-help-modal__tabs')
+  tabList.setAttribute('role', 'tablist')
+  bindLocale(tabList, ['指南分区', 'Guide Sections'], 'aria-label')
+  const tabDefs: readonly (readonly [id: HelpTabId, label: BilingualText, nodes: readonly HTMLElement[]])[] = [
+    ['overview', ['快速上手', 'Overview'], [createHudOverviewDiagram(), introduction]],
+    ['keyboard', ['键盘快捷键', 'Keyboard'], [keyboard]],
+    ['xbox', ['Xbox 手柄', 'Xbox'], [xbox]],
+    ['mouse', ['鼠标与镜头', 'Cameras'], [mouse]],
+    ['advanced', ['进阶功能', 'Advanced'], [advanced]],
+  ]
+  const tabs: HTMLButtonElement[] = []
+  const panels: HTMLElement[] = []
+
+  function selectTab(index: number): void {
+    stopRecording()
+    tabs.forEach((tab, i) => {
+      const selected = i === index
+      tab.setAttribute('aria-selected', String(selected))
+      tab.tabIndex = selected ? 0 : -1
+      panels[i]!.hidden = !selected
+    })
+    body.scrollTop = 0
+  }
+
+  for (const [index, [id, label, nodes]] of tabDefs.entries()) {
+    const tab = el('button', 'ui-help-modal__tab', label)
+    tab.type = 'button'
+    tab.id = `${dialog.element.id}-tab-${id}`
+    tab.dataset.helpTab = id
+    tab.setAttribute('role', 'tab')
+    const panel = el('div', 'ui-help-modal__panel')
+    panel.id = `${dialog.element.id}-panel-${id}`
+    panel.setAttribute('role', 'tabpanel')
+    panel.setAttribute('aria-labelledby', tab.id)
+    tab.setAttribute('aria-controls', panel.id)
+    panel.append(...nodes)
+    tab.addEventListener('click', () => selectTab(index), { signal })
+    tab.addEventListener('keydown', event => {
+      let next: number
+      switch (event.key) {
+        case 'ArrowLeft': next = (index + tabs.length - 1) % tabs.length; break
+        case 'ArrowRight': next = (index + 1) % tabs.length; break
+        case 'Home': next = 0; break
+        case 'End': next = tabs.length - 1; break
+        default: return
+      }
+      event.preventDefault()
+      selectTab(next)
+      tabs[next]!.focus()
+    }, { signal })
+    tabs.push(tab)
+    panels.push(panel)
+    tabList.append(tab)
+    body.append(panel)
+  }
+  dialog.element.insertBefore(tabList, body)
+  selectTab(0)
+
+  function resetButton(device: 'keyboard' | 'xbox'): HTMLButtonElement {
+    const button = el('button', 'ui-button ui-help-modal__reset-defaults', ['恢复默认键位', 'Reset defaults'])
+    button.type = 'button'
+    button.dataset.resetBindings = device
+    button.addEventListener('click', () => {
+      recording = undefined
+      bindings.reset(device)
+    }, { signal })
+    return button
+  }
+
+  function updateKeyboard(): void {
+    const keyboard = bindings.current.keyboard
+    for (const [action, { record, cap, clear }] of keyRows) {
+      const active = action === recording
+      const chord = keyboard[action]
+      const value = active ? bi('请按键…', 'Press keys…') : chord ?? bi(...UNBOUND)
+      const [zh, en] = KEYBOARD_ACTIONS[action][2]
+      setText(cap, value)
+      record.setAttribute('aria-label', `${bi(zh, en)} · ${value}`)
+      record.setAttribute('aria-pressed', String(active))
+      clear.disabled = chord === null
+    }
+    const name: BilingualText | undefined = recording === undefined ? undefined : KEYBOARD_ACTIONS[recording][2]
+    setText(recordingStatus, name ? `${bi(...name)} · ${bi('请按键…', 'Press keys…')}` : '')
+  }
+
+  function stopRecording(): void {
+    if (recording === undefined) return
+    recording = undefined
+    updateKeyboard()
+  }
+
+  function captureKey(event: KeyboardEvent): boolean {
+    if (recording === undefined || !dialog.element.open) return false
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    if (event.repeat || event.isComposing) return true
+    const action = recording
+    const plain = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
+    if (event.key === 'Escape') stopRecording()
+    else if (plain && (event.key === 'Backspace' || event.key === 'Delete')) {
+      stopRecording()
+      bindings.setKeyboard(action, null)
+    } else {
+      const chord = formatChord(event)
+      if (chord) {
+        recording = undefined
+        if (!bindings.setKeyboard(action, chord)) recording = action
+        updateKeyboard()
+      }
+    }
+    return true
+  }
+
+  const guideTriggers: HTMLButtonElement[] = []
+
+  function updateBindings(): void {
+    const current = bindings.current
+    updateKeyboard()
+    for (const [button, select] of xboxRows) select.value = current.xbox[button]
+    keyboardDiagram.update(current.keyboard)
+    xboxDiagram.update(current.xbox)
+    const keys = [current.keyboard.toggleHelpAlt, current.keyboard.toggleHelp].filter(chord => chord !== null)
+    for (const trigger of guideTriggers) {
+      if (keys.length) trigger.setAttribute('aria-keyshortcuts', keys.map(ariaChord).join(' '))
+      else trigger.removeAttribute('aria-keyshortcuts')
+      attachTooltip(trigger, ['操作指南', 'Guide'], { shortcut: keys.join(' / ') || undefined })
+    }
+  }
+
+  const unsubscribe = bindings.subscribe(updateBindings)
+  dialog.element.addEventListener('close', stopRecording, { signal })
 
   function refreshLocale(): void {
     const scrollTop = body.scrollTop
     const scales = TIME_SCALES.map(scale => scale + '×')
-    content.innerHTML = `
-      <section class="ui-doc-card">
-        <h3>${bi('快捷键速查', 'Keyboard Shortcuts')}</h3>
-        <h4>${bi('飞行控制', 'Flight Controls')}</h4>
-        <dl class="ui-help-modal__keys">
-          <dt><kbd>Space</kbd></dt><dd>${bi('启动模拟，或暂停与继续倒计时、飞行。', 'Start the simulation, or pause and resume the countdown or flight.')}</dd>
-          <dt><kbd>.</kbd></dt><dd>${bi(`待机或飞行暂停时推进 ${STEP_SECONDS} 秒`, `Step forward ${STEP_SECONDS} s before launch or while the flight is paused`)}</dd>
-          <dt><kbd>R</kbd></dt><dd>${bi('重置本次飞行', 'Reset the current flight')}</dd>
-        </dl>
-        <h4>${bi('机位切换', 'Cameras')}</h4>
-        <dl class="ui-help-modal__keys">
-          <dt><kbd>C</kbd></dt><dd>${bi('循环切到下一个机位，倒计时和纯净画面中可用', 'Cycle to the next camera, including during the countdown and in Clean View')}</dd>
-          <dt><kbd>Shift+C</kbd></dt><dd>${bi('循环切到上一个机位', 'Cycle to the previous camera')}</dd>
-          <dt><kbd>↑ ↓ ← →</kbd></dt><dd>${bi('按住旋转或俯仰。在大厅选箭时，左右键切换火箭，上下键调整预览。', 'Hold to rotate or tilt the view. In the lobby carousel, Left and Right select a rocket and Up and Down tilt the preview.')}</dd>
-          <dt><kbd>+</kbd> / <kbd>-</kbd></dt><dd>${bi('按住拉近或拉远，也可用数字小键盘。', 'Hold to zoom in or out. The numeric keypad also works.')}</dd>
-          <dt><kbd>0</kbd> / <kbd>Home</kbd></dt><dd>${bi('复位当前视角', 'Reset the current view')}</dd>
-          <dt><kbd>Shift</kbd></dt><dd>${bi('按住使视角旋转与缩放速度翻倍', 'Hold to double the rotation and zoom speed')}</dd>
-        </dl>
-        <p class="ui-help-modal__camera-keys">
-          ${CAMERA_BUTTONS.map(({ label, hint }) => `<span><kbd>${bi(...label)}(${hint})</kbd></span>`).join('')}
-        </p>
-        <h4>${bi('HUD 显隐与纯净录屏', 'HUD Visibility & Clean View')}</h4>
-        <dl class="ui-help-modal__keys">
-          <dt><kbd>H</kbd></dt><dd>${bi('进入纯净画面，再按恢复先前布局。顶栏单独关掉时可用 H 找回。', 'Enter Clean View. Press again to restore the previous layout. H also brings back the top bar if it was hidden separately.')}</dd>
-          <dt><kbd>G</kbd> / <kbd>B</kbd></dt><dd>${bi('制导监测 / 播放与机位栏', 'Guidance Monitor / Playback & Cameras')}</dd>
-          <dt><kbd>S</kbd> / <kbd>E</kbd></dt><dd>${bi('飞行进度与仪表 / 工程数据面板', 'Mission Arc & Gauges / Engineering Panel')}</dd>
-          <dt><kbd>T</kbd></dt><dd>${bi('顶部状态栏显隐。画面网格装饰可在 HUD 菜单切换。', 'Toggle the Top Status Bar. Use the HUD menu to toggle the Grid Overlay.')}</dd>
-        </dl>
-        <h4>${bi('帮助', 'Help')}</h4>
-        <dl class="ui-help-modal__keys">
-          <dt><kbd>?</kbd> / <kbd>F1</kbd></dt><dd>${bi('打开或关闭指南。问号可用 Shift + / 输入。', 'Open or close the guide. Use Shift + / to type the question mark.')}</dd>
-          <dt><kbd>Esc</kbd></dt><dd>${bi('关闭指南', 'Close the guide')}</dd>
-        </dl>
-      </section>
-      <section class="ui-doc-card">
+    updateKeyboard()
+    mouse.innerHTML = `
         <h3>${bi('鼠标与镜头', 'Mouse & Camera Controls')}</h3>
         <dl class="ui-help-modal__details ui-help-modal__mouse">
           <dt>${bi('大厅', 'Lobby')} <code>SHOWCASE</code></dt><dd>${bi('展台镜头自动环绕火箭，连续切换高低角度。鼠标移动不影响构图。', 'The showcase camera orbits the rocket automatically and varies its elevation. Pointer movement leaves the framing steady.')}</dd>
@@ -98,22 +291,8 @@ export function createHelpModal() {
           <dt>${bi('分屏', 'Split')} <code>SPLIT</code></dt><dd>${bi('左侧跟随，右侧地面。拖拽、滚轮和双击作用于跟随镜头。', 'Chase on the left and Pad on the right. Dragging, scrolling, and double-clicking control the Chase camera.')}</dd>
           <dt>${bi('塔顶 / 回收平台', 'Tower / Recovery Platform')} <code>TOWER</code></dt><dd>${bi('6 号固定机位，滚轮调整视野，双击复位。长征十号乙任务从“领航者”号船桥上方看龙门架与钢索。无塔场景使用地面机位。', 'Fixed camera 6. Scroll to adjust the field of view and double-click to reset it. On Long March 10B, it shows the gantry and cables from above the Linghangzhe bridge. Sites without a tower use the Pad camera.')}</dd>
           <dt>${bi('再入', 'Entry')} <code>ENTRY</code></dt><dd>${bi('左键或右键拖拽围绕飞船，滚轮调整跟随距离，双击复位再入取景。', 'Drag with either mouse button to orbit Starship. Scroll to adjust the follow distance. Double-click to reset the entry view.')}</dd>
-        </dl>
-      </section>
-      <section class="ui-doc-card">
-        <h3>${bi('Xbox 手柄操控', 'Xbox Controller')}</h3>
-        <dl class="ui-help-modal__keys">
-          <dt>${bi('摇杆', 'Sticks')}</dt><dd>${bi('右摇杆旋转和俯仰，右摇杆静止时可用左摇杆。', 'Use the right stick to rotate and tilt the view. The left stick also works when the right stick is idle.')}</dd>
-          <dt><kbd>RT</kbd> / <kbd>LT</kbd></dt><dd>${bi('拉近 / 拉远', 'Zoom in / out')}</dd>
-          <dt><kbd>R3</kbd></dt><dd>${bi('按下右摇杆复位视角', 'Press the right stick to reset the view')}</dd>
-          <dt><kbd>LB</kbd> / <kbd>RB</kbd></dt><dd>${bi('仿真中切到上一个 / 下一个机位', 'Switch to the previous / next camera in the simulation')}</dd>
-          <dt><kbd>A</kbd> / <kbd>Menu/Start</kbd></dt><dd>${bi('仿真中开始或暂停。在大厅按 A 确认火箭或启动模拟。', 'Start or pause the simulation. In the lobby, press A to confirm the rocket or launch the simulation.')}</dd>
-          <dt><kbd>X</kbd></dt><dd>${bi('仿真中切换纯净画面', 'Toggle Clean View in the simulation')}</dd>
-          <dt><kbd>B</kbd></dt><dd>${bi('关闭弹层，或在整备时返回选箭', 'Close the open overlay or return from setup to the rocket carousel')}</dd>
-          <dt>${bi('十字键', 'D-Pad')} <kbd>←</kbd> / <kbd>→</kbd></dt><dd>${bi('仿真中降低 / 提高倍速，在大厅切换上一款 / 下一款火箭。', 'Decrease / increase playback speed in the simulation or select the previous / next rocket in the lobby.')}</dd>
-        </dl>
-      </section>
-      <section class="ui-doc-card">
+        </dl>`
+    advanced.innerHTML = `
         <h3>${bi('进阶功能', 'Advanced Features')}</h3>
         <h4>${bi('进度回退', 'Rewind')}</h4>
         <p>${bi('点击底部任务事件弧上任意已飞位置，在气泡中确认回退。也可打开右上角「飞行控制 HUD」，使用预设键、输入回退秒数，或指定时刻（秒数或 mm:ss）。', 'Click any flown position on the bottom Event Arc and confirm in the popover. You can also open the Flight Controls HUD in the upper right and use a preset, enter a number of seconds to rewind, or specify a target time in seconds or mm:ss.')}</p>
@@ -124,17 +303,16 @@ export function createHelpModal() {
         <h4>${bi('工程数据面板', 'Engineering Panel')}</h4>
         <dl class="ui-help-modal__details">
           <dt>${bi('动力燃料', 'Propulsion')}</dt><dd>${bi('各发动机点火、总推力及推进剂和 RCS 余量。', 'Individual engine firing, total thrust, remaining propellant, and RCS reserves.')}</dd>
-          <dt>${bi('制导算法', 'Guidance')}</dt><dd>${bi('查看制导观测、姿态与气动面。可从顶栏「工具」打开「决策日志」，也可点击「制导观测」标题栏的日志图标或按 <kbd>L</kbd>。', 'View guidance diagnostics, attitude, and control surfaces. Open Decision Log from Tools in the top bar, click the log icon in the Guidance Diagnostics header, or press <kbd>L</kbd>.')}</dd>
+          <dt>${bi('制导算法', 'Guidance')}</dt><dd>${bi('查看制导观测、姿态与气动面。可从顶栏「工具」打开「决策日志」，也可点击「制导观测」标题栏的日志图标。', 'View guidance diagnostics, attitude, and control surfaces. Open Decision Log from Tools in the top bar, or click the log icon in the Guidance Diagnostics header.')}</dd>
           <dt>${bi('飞行图表', 'Charts')}</dt><dd>${bi('高度剖面、速度–高度、节流、动压等曲线与飞行导出。', 'Altitude, speed versus altitude, throttle, dynamic pressure, and other plots, plus flight data exports.')}</dd>
           <dt>${bi('运行设置', 'Settings')}</dt><dd>${bi('管理时间线闹钟，调整画面与声音。', 'Manage timeline alarms and adjust view and audio settings.')}</dd>
         </dl>
         <p>${bi('运行时任务参数可在顶栏「工具」中的「参数摘要」查看。', 'Open Tools, then Parameters, to review the configuration for the current run.')}</p>
         <h4>${bi('蒙特卡洛打靶与数据导出', 'Monte Carlo & Data Export')}</h4>
         <p>${bi('从大厅「蒙特卡洛打靶」或顶栏「工具」中的「打靶」进入。选择样本数、随机种子和扰动幅度后点「开始打靶」。结合落点散点、成功率和误差统计比较结果，也可选中单发后点「载入该发复现」。', 'Open Monte Carlo from the lobby or the Tools menu. Choose a sample count, random seed, and disturbance levels, then select Run Batch. Compare the landing scatter, success rate, and error statistics. Select a run and choose Replay Selected Run to reproduce it.')}</p>
-        <p>${bi('打靶结果可导出 CSV 或 JSON。单次飞行可通过「工具」保存全量 JSON、采样 CSV 或决策 CSV。', 'Export batch results as CSV or JSON. The Tools menu provides full JSON, sampled telemetry CSV, and decision log CSV for individual flights.')}</p>
-      </section>`
+        <p>${bi('打靶结果可导出 CSV 或 JSON。单次飞行可通过「工具」保存全量 JSON、采样 CSV 或决策 CSV。', 'Export batch results as CSV or JSON. The Tools menu provides full JSON, sampled telemetry CSV, and decision log CSV for individual flights.')}</p>`
     const gestures: readonly BilingualText[] = [['拖拽', 'Drag'], ['滚轮', 'Scroll'], ['双击', 'Double-click']]
-    content.querySelectorAll('.ui-help-modal__mouse dd').forEach(detail => {
+    mouse.querySelectorAll('dd').forEach(detail => {
       const mode = detail.previousElementSibling?.querySelector('code')?.textContent
       if (mode === 'SHOWCASE') return
       const badges = el('span', 'ui-help-modal__gestures')
@@ -147,14 +325,25 @@ export function createHelpModal() {
   }
   refreshLocale()
 
-  function createTrigger(label: '?' | BilingualText, className: string): HTMLButtonElement {
+  function createTrigger(className: string): HTMLButtonElement {
     const trigger = dialog.createTrigger('', `${className} ui-button--icon-only`)
     trigger.append(createIcon(CircleHelp, { size: 16 }))
     bindLocale(trigger, ['操作指南', 'Guide'], 'aria-label')
-    attachTooltip(trigger, label === '?' ? ['操作指南', 'Guide'] : ['操作指南', 'Guide'], { shortcut: '?' })
-    trigger.setAttribute('aria-keyshortcuts', 'Shift+/ F1')
+    guideTriggers.push(trigger)
+    updateBindings()
     return trigger
   }
 
-  return { ...dialog, createTrigger, refreshLocale }
+  function openTab(id: HelpTabId, trigger?: HTMLElement): void {
+    const index = tabDefs.findIndex(([tabId]) => tabId === id)
+    if (index >= 0) selectTab(index)
+    dialog.open(trigger)
+  }
+
+  updateBindings()
+  return {
+    ...dialog, createTrigger, refreshLocale, captureKey, openTab,
+    close() { stopRecording(); dialog.close() },
+    dispose() { listeners.abort(); unsubscribe(); dialog.dispose() },
+  }
 }

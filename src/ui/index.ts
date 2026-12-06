@@ -9,6 +9,7 @@
 
 import { MISSION_PHASES } from '@/app/missionModules'
 import type { CameraInputUi } from '@/app/cameraInput'
+import { ariaChord, createKeybindings, matchKeyboard, type KeyboardAction, type XboxAction } from '@/app/keybindings'
 import type {
   ActuatorState,
   DerivedState,
@@ -27,7 +28,7 @@ import { formatCountdownClock } from '@/sim/launchCountdown'
 import type { TelemetryView } from '@/sim/telemetry'
 import type { StopReason } from '@/sim/simulation'
 import { createStatusBar } from './panels'
-import { createControlBar } from './controlBar'
+import { createControlBar, TIME_SCALES } from './controlBar'
 import { createControlHud } from './controlHud'
 import { createCornerHud } from './cornerHud'
 import { createEventArc } from './eventArc'
@@ -40,6 +41,7 @@ import { createBackdrop } from './backdrop'
 import { CAMERA_BUTTONS, createCameraBar } from './cameraBar'
 import { createDecisionLogModal, EXPORT_DEFS, type ExportKind } from './decisionLogModal'
 import { createHelpModal } from './helpModal'
+import { createInfoModal } from './infoModal'
 import { createDisclaimerModal } from './disclaimerModal'
 import { createVehicleSpecModal } from './vehicleSpecModal'
 import { createHudVisibility } from './hudVisibility'
@@ -55,6 +57,7 @@ import {
   Download,
   Eye,
   FileText,
+  Keyboard,
   Moon,
   PanelRight,
   SkipForward,
@@ -192,6 +195,7 @@ export function createUi(
   callbacks: UiCallbacks,
   homeOptions?: UiHomeOptions,
   initialRenderQuality: RenderQuality = 'high',
+  bindings = createKeybindings(),
 ): UiRoot {
   container.innerHTML = ''
 
@@ -274,7 +278,7 @@ export function createUi(
       viewportElement.focus({ preventScroll: true })
     },
     onRewindLast() {
-      callbacks.onRewindTo(Math.max(0, (lastSnapshot?.state.t ?? 0) - 15))
+      rewind15s()
       viewportElement.focus({ preventScroll: true })
     },
     ...(callbacks.onReturnHome ? { onReturnHome: () => callbacks.onReturnHome?.() } : {}),
@@ -366,8 +370,6 @@ export function createUi(
   drawerButton.type = 'button'
   drawerButton.append(createIcon(PanelRight, { size: 16 }))
   bindLocale(drawerButton, ['工程数据面板', 'Engineering Panel'], 'aria-label')
-  attachTooltip(drawerButton, ['工程数据面板', 'Engineering Panel'], { shortcut: 'E' })
-  drawerButton.setAttribute('aria-keyshortcuts', 'E')
   drawerButton.addEventListener('click', () => {
     hud.setVisible('drawer', !hud.isVisible('drawer'))
   })
@@ -376,8 +378,6 @@ export function createUi(
   audioButton.type = 'button'
   const audioLabel = ['声音开关', 'Toggle Sound'] as const
   bindLocale(audioButton, audioLabel, 'aria-label')
-  attachTooltip(audioButton, audioLabel, { shortcut: 'M' })
-  audioButton.setAttribute('aria-keyshortcuts', 'M')
   const soundIcon = createIcon(Volume2, { size: 16 })
   const mutedIcon = createIcon(VolumeX, { size: 16 })
   audioButton.addEventListener('click', () => onAudioMutedChange(!preferences.muted))
@@ -399,8 +399,6 @@ export function createUi(
   decisionLogButton.type = 'button'
   decisionLogButton.append(createIcon(FileText, { size: 14 }), el('span', undefined, ['决策日志', 'Decision Log']))
   decisionLogButton.setAttribute('aria-haspopup', 'dialog')
-  decisionLogButton.setAttribute('aria-keyshortcuts', 'L')
-  attachTooltip(decisionLogButton, ['算法决策日志', 'Guidance Decision Log'], { shortcut: 'L' })
   decisionLogButton.addEventListener('click', () => {
     toolsMenu.open = false
     toolsTrigger.focus({ preventScroll: true })
@@ -451,8 +449,33 @@ export function createUi(
   const mobileInstruments = window.matchMedia?.('(max-width: 767px), (max-height: 460px) and (orientation: landscape)')
   const cinema = window.matchMedia?.('(max-height: 460px) and (orientation: landscape)')
   const isCompactDrawerViewport = () => window.innerWidth <= 900 || !!mobileInstruments?.matches
-  const hud = createHudVisibility(!isCompactDrawerViewport(), renderHud)
-  const help = createHelpModal()
+  const hud = createHudVisibility(!isCompactDrawerViewport(), renderHud, bindings)
+  const help = createHelpModal(bindings)
+  const keybindingsButton = el('button', 'ui-button ui-button--with-icon ui-top__keybindings')
+  keybindingsButton.type = 'button'
+  keybindingsButton.append(createIcon(Keyboard, { size: 14 }), el('span', undefined, ['键位设置', 'Keybindings']))
+  keybindingsButton.setAttribute('aria-haspopup', 'dialog')
+  keybindingsButton.setAttribute('aria-controls', help.element.id)
+  keybindingsButton.addEventListener('click', () => {
+    dismissTools()
+    help.openTab('keyboard', toolsTrigger)
+  })
+  toolsOptions.insertBefore(keybindingsButton, quickToggles)
+  const resetDialog = createInfoModal(
+    'ui-reset-confirm', ['重置本次飞行？', 'Reset this flight?'], ['重置选项', 'Reset options'],
+  )
+  resetDialog.element.setAttribute('aria-describedby', `${resetDialog.element.id}-description`)
+  const resetDescription = el('p', undefined, ['当前飞行进度将丢失。', 'Your current flight progress will be lost.'])
+  resetDescription.id = `${resetDialog.element.id}-description`
+  const resetActions = el('div', 'ui-reset-confirm__actions')
+  const cancelReset = el('button', 'ui-button', ['取消', 'Cancel'])
+  const confirmReset = el('button', 'ui-button ui-reset-confirm__accept', ['确认重置', 'Confirm reset'])
+  cancelReset.type = confirmReset.type = 'button'
+  cancelReset.addEventListener('click', resetDialog.close)
+  confirmReset.addEventListener('click', acceptReset)
+  resetActions.append(cancelReset, confirmReset)
+  resetDialog.body.append(resetDescription, resetActions)
+  root.append(resetDialog.element)
   const disclaimer = createDisclaimerModal()
   const specs = createVehicleSpecModal()
   const infoDialogs = [disclaimer, specs, help, monteCarloModal]
@@ -463,7 +486,7 @@ export function createUi(
   const secondaryButtons = [
     createLanguageToggle({ translateChineseOption: true }),
     specs.createTrigger('ui-button', getVehicle),
-    help.createTrigger('?', 'ui-button ui-top__help'),
+    help.createTrigger('ui-button ui-top__help'),
     simulatorDisclaimer,
   ]
   actions.append(audioButton, drawerButton, hud.menu, toolsMenu, ...secondaryButtons)
@@ -636,7 +659,6 @@ export function createUi(
   const leftClosedIcon = createIcon(ChevronRight, { size: 14 })
   const leftOpenIcon = createIcon(ChevronDown, { size: 14 })
   leftToggle.append(leftLabel, leftClosedIcon)
-  attachTooltip(leftToggle, ['展开或收起左侧制导遥测', 'Toggle Left Guidance Telemetry'], { shortcut: 'G' })
   readouts.leftElement.id = 'ui-guidance-telemetry'
   leftToggle.setAttribute('aria-controls', readouts.leftElement.id)
   const mobileGuidance = el('button', 'ui-button ui-button--with-icon ui-top__mobile-guidance')
@@ -683,7 +705,7 @@ export function createUi(
   const cameraBar = createCameraBar(selectCameraMode, toggleControlHud)
   const controlHud = createControlHud({
     onStep: callbacks.onStep,
-    onReset: resetPlayback,
+    onReset: requestReset,
     onRewindTo: callbacks.onRewindTo,
     onCameraChange: selectCameraMode,
   }, open => {
@@ -704,7 +726,7 @@ export function createUi(
     if (target instanceof Element && target.closest('.ui-lang-toggle')) return
     for (const menu of menus) {
       if (menu.open && !menu.contains(target)) {
-        if (menu === toolsMenu && infoDialogs.some(({ element }) => element.contains(target))) continue
+        if (menu === toolsMenu && (infoDialogs.some(({ element }) => element.contains(target)) || resetDialog.element.contains(target))) continue
         menu.open = false
       }
     }
@@ -780,6 +802,28 @@ export function createUi(
     callbacks.onReset()
   }
 
+  function requestReset(): void {
+    if (resetDialog.element.open) return
+    resetDialog.open()
+    cancelReset.focus({ preventScroll: true })
+  }
+
+  function acceptReset(): void {
+    if (!resetDialog.element.open) return
+    resetDialog.close()
+    resetPlayback()
+  }
+
+  function rewind15s(): void {
+    callbacks.onRewindTo(Math.max(0, (lastSnapshot?.state.t ?? 0) - 15))
+  }
+
+  function stepTimeScale(direction: -1 | 1): void {
+    const current = lastSnapshot?.config.timeScale ?? currentConfig.timeScale
+    const next = direction < 0 ? TIME_SCALES.filter(scale => scale < current).at(-1) : TIME_SCALES.find(scale => scale > current)
+    if (next !== undefined) callbacks.onTimeScaleChange(next)
+  }
+
   // ---- 工程观测抽屉 ----
   const drawer = el('aside', 'ui-drawer')
   bindLocale(drawer, ['工程数据面板', 'Engineering Panel'], 'aria-label')
@@ -787,8 +831,6 @@ export function createUi(
   drawerClose.type = 'button'
   drawerClose.append(createIcon(X, { size: 16 }))
   bindLocale(drawerClose, ['关闭数据面板', 'Close Engineering Panel'], 'aria-label')
-  attachTooltip(drawerClose, ['关闭数据面板', 'Close Engineering Panel'], { shortcut: 'E' })
-  drawerClose.setAttribute('aria-keyshortcuts', 'E')
   drawerClose.addEventListener('click', () => hud.setVisible('drawer', false))
   drawer.append(drawerClose)
   root.appendChild(drawer)
@@ -866,7 +908,7 @@ export function createUi(
 
   const home = homeOptions && createHomeLobby({
     ...homeOptions,
-    guideButton: help.createTrigger(['操作指南 ?', 'Guide ?'], 'lobby-preview__button'),
+    guideButton: help.createTrigger('lobby-preview__button'),
     disclaimerButton: lobbyDisclaimer,
     mastheadSpecsButton: specs.createTrigger('lobby-preview__button', getVehicle),
     specsButton: specs.createTrigger('lobby-text-button', getVehicle),
@@ -945,6 +987,7 @@ export function createUi(
     const enteringSimulation = next === 'SIMULATION' && view !== 'SIMULATION'
     if (next !== view) {
       help.close()
+      resetDialog.close()
       disclaimer.close()
       specs.close()
       monteCarloModal.dismiss()
@@ -975,6 +1018,12 @@ export function createUi(
     return target instanceof HTMLElement && (target.matches('input, select, textarea') || target.isContentEditable)
   }
 
+  function usesNativeActivation(event: KeyboardEvent): boolean {
+    return !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+      (event.key === ' ' || event.key === 'Enter') &&
+      event.target instanceof HTMLElement && !!event.target.closest('button, summary')
+  }
+
   function inputOverlayDismissal(): (() => void) | undefined {
     const info = infoDialogs.find(modal => modal.element.open)
     if (info) return info.dismiss
@@ -987,84 +1036,104 @@ export function createUi(
     if (controlHud.open) return () => controlHud.setOpen(false)
   }
 
-  function onInfoDialogKeyDown(event: KeyboardEvent): void {
-    if (root.closest('[inert]') || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
-    const openModal = infoDialogs.find(modal => modal.element.open)
-    if (openModal && event.key === 'Escape') {
-      event.preventDefault()
-      event.stopImmediatePropagation()
-      openModal.dismiss()
-      return
-    }
-    const question = event.key === '?' || (event.shiftKey && (event.key === '/' || event.code === 'Slash'))
-    if (event.key !== 'F1' && (!question || isTypingTarget(event.target))) return
-    event.preventDefault()
-    if (event.repeat || (openModal && openModal !== help)) return
+  function toggleHelp(): void {
     if (help.element.open) help.close()
-    else help.open()
+    else if (!infoDialogs.some(modal => modal.element.open)) help.open()
   }
 
+  function toggleDecisionLog(): void {
+    if (decisionLogModal.isOpen()) decisionLogModal.close()
+    else if (!hud.clean) decisionLogModal.open()
+  }
+
+  function handleGamepadAction(action: XboxAction): void {
+    switch (action) {
+      case 'toggleHelp': toggleHelp(); break
+      case 'dismissOrBack': inputOverlayDismissal()?.(); break
+      case 'resetFlight': requestReset(); break
+      case 'rewind15s': rewind15s(); break
+      case 'toggleNightMode': onNightModeChange(!preferences.night); break
+      case 'toggleMute': onAudioMutedChange(!preferences.muted); break
+      case 'toggleDecisionLog':
+        if (!inputOverlayDismissal() || decisionLogModal.isOpen()) toggleDecisionLog()
+        break
+    }
+  }
+
+  function onInfoDialogKeyDown(event: KeyboardEvent): void {
+    if (root.closest('[inert]') || event.defaultPrevented || event.isComposing) return
+    if (help.captureKey(event)) return
+    const openModal = infoDialogs.find(modal => modal.element.open)
+      ?? (resetDialog.element.open ? resetDialog : undefined)
+    const plain = !event.ctrlKey && !event.metaKey && !event.altKey
+    if (openModal && plain && event.key === 'Tab') return
+    if (openModal && plain && (event.key === 'Escape' || (openModal === resetDialog && event.key === 'Enter'))) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (event.key === 'Escape') openModal.dismiss()
+      else if (!event.repeat) acceptReset()
+      return
+    }
+    const shortcut = matchKeyboard(event, bindings.current.keyboard)
+    if (shortcut !== 'toggleHelp' && shortcut !== 'toggleHelpAlt') return
+    if (usesNativeActivation(event) || (isTypingTarget(event.target) && event.key !== 'F1')) return
+    if (openModal && openModal !== help && openModal !== resetDialog) return
+    event.preventDefault()
+    if (!event.repeat) toggleHelp()
+  }
+
+  const cameraShortcuts = {
+    cameraChase: 'CHASE', cameraOnboard: 'ONBOARD', cameraPad: 'PAD', cameraOrbit: 'ORBIT',
+    cameraSplit: 'SPLIT', cameraTower: 'TOWER', cameraEntry: 'ENTRY',
+  } as const satisfies Partial<Record<KeyboardAction, CameraMode>>
+
   function onKeyDown(event: KeyboardEvent): void {
-    if (view !== 'SIMULATION' || infoDialogs.some(modal => modal.element.open) || event.defaultPrevented || event.isComposing ||
-      event.ctrlKey || event.metaKey || event.altKey ||
-      (event.key !== 'Escape' && isTypingTarget(event.target))) return
-    if (summaryDialog.open) {
-      if (event.key === 'Escape') dismissSummary()
-      return
-    }
-    // 弹层是模态的：开着的时候只接受再按一次 L 把它关掉，其余快捷键一律不响应。
-    // 否则用户正读着日志按个空格，仿真就被放出去跑了。ESC 由弹层自己监听处理。
-    if (decisionLogModal.isOpen()) {
-      if (event.key === 'l' || event.key === 'L') decisionLogModal.close()
-      return
-    }
-    if (hud.handleShortcut(event.key.toUpperCase(), event.repeat)) {
+    if (view !== 'SIMULATION' || root.closest('[inert]') || resetDialog.element.open ||
+      infoDialogs.some(modal => modal.element.open) || event.defaultPrevented || event.isComposing) return
+    const plain = !event.ctrlKey && !event.metaKey && !event.altKey
+    if (event.key === 'Escape' && plain) {
+      if (summaryDialog.open) dismissSummary()
+      else if (!decisionLogModal.isOpen()) {
+        const menu = menus.find(item => item.open)
+        if (menu) dismissMenu(menu)
+        else if (controlHud.open) controlHud.setOpen(false)
+        else return
+      } else return
       event.preventDefault()
       return
     }
-    switch (event.key) {
-      case ' ':
-        if (event.target instanceof HTMLElement && event.target.closest('button, summary')) return
-        event.preventDefault()
-        callbacks.onTogglePause()
-        break
-      case '.':
-        callbacks.onStep()
-        break
-      case 'r':
-      case 'R':
-        resetPlayback()
-        break
-      case 'Escape': {
-        const menu = menus.find(item => item.open)
-        if (menu) {
-          event.preventDefault()
-          dismissMenu(menu)
-        } else if (controlHud.open) {
-          event.preventDefault()
-          controlHud.setOpen(false)
-        }
-        break
-      }
-      case 'l':
-      case 'L':
-        if (!hud.clean) decisionLogModal.open()
-        break
-      case 'm':
-      case 'M':
-        event.preventDefault()
-        if (!event.repeat) onAudioMutedChange(!preferences.muted)
-        break
-      default: {
-        const directMode = CAMERA_BUTTONS.find(({ hint }) => hint === event.key)?.mode
-        const cycle = (event.key === 'c' || event.key === 'C') && !event.repeat
-        if ((!directMode && !cycle) || menus.some(menu => menu.open)) break
-        event.preventDefault()
-        if (directMode) selectCameraMode(directMode)
-        else cycleCamera(event.shiftKey ? -1 : 1)
-        break
-      }
+    if (summaryDialog.open || isTypingTarget(event.target)) return
+    const action = matchKeyboard(event, bindings.current.keyboard)
+    if (!action) return
+    if (decisionLogModal.isOpen() && action !== 'toggleDecisionLog') return
+    if (hud.handleShortcut(action, event.repeat)) {
+      event.preventDefault()
+      return
     }
+
+    const directMode = cameraShortcuts[action as keyof typeof cameraShortcuts]
+    if ((directMode || action === 'nextCamera' || action === 'prevCamera') && menus.some(menu => menu.open)) return
+    if (usesNativeActivation(event)) return
+
+    const run = directMode ? () => selectCameraMode(directMode) : simulationShortcuts[action]
+    if (!run) return
+    event.preventDefault()
+    if (!event.repeat || action === 'step') run()
+  }
+
+  const simulationShortcuts: Partial<Record<KeyboardAction, () => void>> = {
+    togglePause: callbacks.onTogglePause,
+    step: callbacks.onStep,
+    resetFlight: requestReset,
+    rewind15s,
+    speedDown: () => stepTimeScale(-1),
+    speedUp: () => stepTimeScale(1),
+    nextCamera: () => cycleCamera(1),
+    prevCamera: () => cycleCamera(-1),
+    toggleNightMode: () => onNightModeChange(!preferences.night),
+    toggleQuality: () => onRenderQualityChange(preferences.quality === 'high' ? 'balanced' : 'high'),
+    toggleMute: () => onAudioMutedChange(!preferences.muted),
+    toggleDecisionLog,
   }
   window.addEventListener('keydown', onInfoDialogKeyDown, true)
   window.addEventListener('keydown', onKeyDown)
@@ -1142,15 +1211,39 @@ export function createUi(
     decisionLogModal.update(snapshot.telemetry.allDecisions())
   }
 
+  const shortcutHints = [
+    [drawerButton, 'toggleEngineering', ['工程数据面板', 'Engineering Panel']],
+    [drawerClose, 'toggleEngineering', ['关闭数据面板', 'Close Engineering Panel']],
+    [audioButton, 'toggleMute', audioLabel],
+    [leftToggle, 'toggleGuidance', ['展开或收起左侧制导遥测', 'Toggle Left Guidance Telemetry']],
+    [decisionLogButton, 'toggleDecisionLog', ['算法决策日志', 'Guidance Decision Log']],
+  ] as const
+
+  function updateShortcutHints(): void {
+    for (const [element, action, label] of shortcutHints) {
+      const chord = bindings.current.keyboard[action]
+      if (chord) element.setAttribute('aria-keyshortcuts', ariaChord(chord))
+      else element.removeAttribute('aria-keyshortcuts')
+      attachTooltip(element, label, { shortcut: chord ?? undefined })
+    }
+  }
+
+  updateShortcutHints()
+  const unsubscribeBindings = bindings.subscribe(updateShortcutHints)
+
   function dispose(): void {
     hideTooltip()
     delete document.documentElement.dataset.uiQuality
     unsubscribeLocale()
+    unsubscribeBindings()
     document.removeEventListener('click', closeOutsideMenus)
     window.removeEventListener('keydown', onInfoDialogKeyDown, true)
     window.removeEventListener('keydown', onKeyDown)
     window.removeEventListener('resize', onResize)
-    help.close()
+    help.dispose()
+    resetDialog.dispose()
+    cancelReset.removeEventListener('click', resetDialog.close)
+    confirmReset.removeEventListener('click', acceptReset)
     disclaimer.close()
     specs.close()
     monteCarloModal.dispose()
@@ -1208,13 +1301,21 @@ export function createUi(
     cameraInput: {
       getContext(target) {
         if (root.closest('[inert]')) return 'blocked'
-        if (inputOverlayDismissal()) return 'overlay'
+        if (help.element.open) return view === 'HOME' ? 'lobbyOverlay' : 'overlay'
+        if (resetDialog.element.open) return 'confirmReset'
+        if (inputOverlayDismissal()) return view === 'HOME' ? 'lobbyOverlay' : 'overlay'
         if (isTypingTarget(target instanceof HTMLElement ? target : document.activeElement)) return 'blocked'
         return view === 'SIMULATION' ? view : home?.stage ?? 'blocked'
       },
-      dismissOverlay() { inputOverlayDismissal()?.() },
+      dismissOverlay() {
+        if (resetDialog.element.open && !help.element.open) resetDialog.dismiss()
+        else inputOverlayDismissal()?.()
+      },
+      confirmReset: acceptReset,
+      handleGamepadAction,
       cycleCamera,
-      toggleCleanView() { hud.handleShortcut('H', false) },
+      stepTimeScale,
+      toggleCleanView() { hud.handleShortcut('toggleCleanView', false) },
       cycleVehicle(direction) { home?.cycle(direction) },
       confirmLobby() { home?.confirm() },
       backToSelection() { home?.backToSelection() },

@@ -34,10 +34,12 @@ export function createInfoModal(className: string, titleCopy: BilingualText, con
   bindLocale(body, contentLabel, 'aria-label')
   element.append(header, body)
 
+  const listeners = new AbortController()
+  const { signal } = listeners
   const native = typeof element.showModal === 'function'
   let previousFocus: HTMLElement | null = null
 
-  function open(trigger?: HTMLButtonElement): void {
+  function open(trigger?: HTMLElement): void {
     if (element.open) return
     trigger?.focus({ preventScroll: true })
     if (native) element.showModal()
@@ -65,11 +67,11 @@ export function createInfoModal(className: string, titleCopy: BilingualText, con
     onDismiss?.()
   }
 
-  closeButton.addEventListener('click', dismiss)
+  closeButton.addEventListener('click', dismiss, { signal })
   if (onDismiss) element.addEventListener('cancel', event => {
     event.preventDefault()
     dismiss()
-  })
+  }, { signal })
   if (!Reflect.has(element, 'closedBy')) {
     let pressedOutside = false
     function outside(event: PointerEvent): boolean {
@@ -77,11 +79,11 @@ export function createInfoModal(className: string, titleCopy: BilingualText, con
       const { left, right, top, bottom } = element.getBoundingClientRect()
       return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom
     }
-    element.addEventListener('pointerdown', event => { pressedOutside = outside(event) })
+    element.addEventListener('pointerdown', event => { pressedOutside = outside(event) }, { signal })
     element.addEventListener('pointerup', event => {
       if (pressedOutside && outside(event)) dismiss()
       pressedOutside = false
-    })
+    }, { signal })
   }
 
   function createTrigger(label: string | BilingualText, className: string): HTMLButtonElement {
@@ -89,9 +91,9 @@ export function createInfoModal(className: string, titleCopy: BilingualText, con
     trigger.type = 'button'
     trigger.setAttribute('aria-haspopup', 'dialog')
     trigger.setAttribute('aria-controls', element.id)
-    trigger.addEventListener('click', () => open(trigger))
+    trigger.addEventListener('click', () => open(trigger), { signal })
     return trigger
   }
 
-  return { element, body, open, close, dismiss, createTrigger }
+  return { element, body, open, close, dismiss, createTrigger, dispose() { listeners.abort(); close() } }
 }

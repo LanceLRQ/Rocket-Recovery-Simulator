@@ -479,8 +479,14 @@ it('打开的工具菜单和参数摘要切换语言后保持原样', async () =
   container.querySelector<HTMLButtonElement>('.ui-top .ui-lang-toggle')!.click()
   expect(tools.open).toBe(true)
   expect([...tools.querySelectorAll('.ui-top__tools-options > button[aria-haspopup="dialog"]')].map(button => button.textContent))
-    .toEqual(['Parameters', 'Monte Carlo', 'Decision Log'])
+    .toEqual(['Parameters', 'Monte Carlo', 'Decision Log', 'Keybindings'])
   expect(tools.textContent).toContain('Export Decision Log')
+  tools.querySelector<HTMLButtonElement>('.ui-top__keybindings')!.click()
+  const helpDialog = container.querySelector<HTMLDialogElement>('.ui-help-modal')!
+  expect(helpDialog.open).toBe(true)
+  expect(helpDialog.querySelector('[data-help-tab="keyboard"]')?.getAttribute('aria-selected')).toBe('true')
+  helpDialog.querySelector<HTMLButtonElement>('.ui-info-modal__close')!.click()
+  expect(helpDialog.open).toBe(false)
   tools.querySelector<HTMLButtonElement>('.ui-top__summary')!.click()
 
   const summary = container.querySelector<HTMLDialogElement>('.ui-param-summary')!
@@ -1071,6 +1077,17 @@ describe('HUD 显隐与快捷键', () => {
     expect(callbacks.onStep).not.toHaveBeenCalled()
     press('.')
     press('R')
+    const confirmation = document.querySelector<HTMLDialogElement>('.ui-reset-confirm')!
+    expect(confirmation.open).toBe(true)
+    expect(callbacks.onReset).not.toHaveBeenCalled()
+    press('Escape')
+    expect(confirmation.open).toBe(false)
+    expect(callbacks.onReset).not.toHaveBeenCalled()
+    press('R')
+    press('c')
+    expect(callbacks.onCameraChange).not.toHaveBeenCalled()
+    press('Enter')
+    expect(confirmation.open).toBe(false)
     for (const key of '1234567') press(key)
     press('c')
     press('C', { shiftKey: true })

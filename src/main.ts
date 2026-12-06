@@ -1,5 +1,6 @@
 /** 装配层管理任务草稿、视图与飞行播放，并把仿真快照交给 UI 和渲染器。 */
 import { createCameraInput } from '@/app/cameraInput'
+import { createKeybindings } from '@/app/keybindings'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { pickRandomHomeMission, readViewLocation, rememberHomeMission, viewHash, type AppView } from '@/app/viewState'
 import { createRocketAudio } from '@/audio'
@@ -27,7 +28,7 @@ import { yieldToNextFrame } from '@/render/nextFrame'
 import { defaultRenderQuality } from '@/render/quality'
 import { prefetchVehicleModels } from '@/render/vehicleLoader'
 import { createUi } from '@/ui'
-import { STEP_SECONDS, TIME_SCALES } from '@/ui/controlBar'
+import { STEP_SECONDS } from '@/ui/controlBar'
 import type { LobbySolver } from '@/ui/homeLobby'
 import { workerErrorText } from '@/ui/workerError'
 import { missionConfig, missionOf } from '@/vehicle/missions'
@@ -292,6 +293,7 @@ const initialRenderQuality = defaultRenderQuality({
   innerHeight: window.innerHeight,
   coarsePointer: window.matchMedia?.('(pointer: coarse)')?.matches,
 })
+const bindings = createKeybindings()
 const ui = createUi(app, config, {
   onNightModeChange(night: boolean) { renderer?.setNightMode(night) },
   onRenderQualityChange(quality: RenderQuality) { renderer?.setQuality(quality) },
@@ -449,7 +451,7 @@ const ui = createUi(app, config, {
     },
     onSolve: solvePlacement,
   },
-}, initialRenderQuality)
+}, initialRenderQuality, bindings)
 
 const cameraInput = createCameraInput({
   ...ui.cameraInput,
@@ -459,12 +461,7 @@ const cameraInput = createCameraInput({
     rocketAudio.unlock()
     togglePause()
   },
-  stepTimeScale(direction) {
-    const current = simulation.config.timeScale
-    const next = direction < 0 ? TIME_SCALES.filter(scale => scale < current).at(-1) : TIME_SCALES.find(scale => scale > current)
-    if (next !== undefined) setTimeScale(next)
-  },
-})
+}, bindings)
 
 const bootLoader = document.querySelector<HTMLElement>('#boot-loader')
 ui.setLobbyLoading(true, initialMission)

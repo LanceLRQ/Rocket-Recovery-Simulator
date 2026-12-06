@@ -156,6 +156,54 @@
 .ui-doc-hud__scene { fill: none; stroke: #6c9bc6; stroke-opacity: 0.48; stroke-width: 1.5; }
 .ui-doc-hud__arc { fill: none; stroke: #f1a876; stroke-width: 1.7; }
 
+.ui-doc-input { width: 100%; max-width: 780px; margin: 0 auto 10px; }
+.ui-doc-input--keyboard { max-width: 920px; }
+.ui-doc-input__drawing { display: block; width: 100%; height: auto; box-sizing: border-box; }
+.ui-doc-input__legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 3px 20px;
+}
+
+.ui-doc-input__body { fill: #102237; stroke: #5e85aa; stroke-width: 1.4; }
+.ui-doc-input__detail { fill: none; stroke: #587d9d; stroke-width: 1.2; }
+.ui-doc-input__key rect,
+.ui-doc-input__control {
+  fill: #222d3a;
+  stroke: var(--diagram-tone, #4d5c6d);
+  stroke-width: 1.25;
+}
+
+.ui-doc-input__key[data-tone] rect,
+.ui-doc-input__control[data-tone],
+[data-tone] > .ui-doc-input__control {
+  fill: color-mix(in srgb, var(--diagram-tone) 17%, #0d1725);
+}
+
+.ui-doc-input__key text,
+.ui-doc-input__button {
+  fill: var(--diagram-tone, #8e9dad);
+  text-anchor: middle;
+  dominant-baseline: central;
+  font: 600 16px var(--font-mono);
+}
+
+.ui-doc-input__key[data-tone] text { font-size: 20px; }
+.ui-doc-input__label { fill: var(--diagram-tone, #bdcada); font: 700 20px var(--font-display); }
+.ui-doc-input__binding-label { font-size: 14px; }
+.ui-doc-input__copy { fill: #cfdeec; font: 500 19px var(--font-body); }
+.ui-doc-input__lead {
+  fill: none;
+  stroke: var(--diagram-tone, #9eadbe);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ui-doc-input__unbound .ui-doc-input__control,
+.ui-doc-input__unbound .ui-doc-input__lead { stroke-dasharray: 4 4; }
+
 @media (max-width: 767px) {
   .ui-doc-blueprint__frame, .ui-doc-engines__drawing { max-width: 320px; }
   .ui-doc-hud__key {

@@ -353,6 +353,7 @@ it('低空下降穿越音障只播放一次音爆，重跑后高速快进静音'
   expect(audio.triggerSonicBoom).toHaveBeenCalledExactlyOnceWith(120)
 
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r' }))
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
   sim.updateConfig({ timeScale: 4 })
   play.click()
   renderFrame()
@@ -680,6 +681,8 @@ it('首页倒计时草稿用于启动和重跑，长倒计时按墙钟推进并�
   expect(renderFrame(100)[0].t).toBeCloseTo(0.1)
 
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r' }))
+  expect(get<HTMLDialogElement>('.ui-reset-confirm').open).toBe(true)
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
   get<HTMLButtonElement>('.ui-controlbar__play').click()
   expect(renderFrame()[3]).toBe(5400)
 })
@@ -721,6 +724,7 @@ it('自定义闹钟触发后可重跑，切换任务时装入对应预设', asyn
   expect(selectedSpeed()).toBe('1×')
   expect(get('.ui-alarm li').textContent).toContain('已触发')
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r' }))
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
   renderFrame()
   expect(get('.ui-alarm li').textContent).toContain('自定义节点')
   expect(get('.ui-alarm li').textContent).toContain('等待中')

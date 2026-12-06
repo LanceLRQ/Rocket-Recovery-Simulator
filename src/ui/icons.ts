@@ -19,6 +19,7 @@ export {
   FastForward,
   FileText,
   Info,
+  Keyboard,
   Languages,
   Layers,
   Loader2,

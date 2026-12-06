@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { createCameraInput, type CameraInputContext } from './cameraInput'
+import { createKeybindings } from './keybindings'
 
 function setup() {
   const pad = {
@@ -14,14 +15,15 @@ function setup() {
     getContext: vi.fn<() => CameraInputContext>().mockReturnValue('SIMULATION'),
     applyViewInput: vi.fn(), resetView: vi.fn(), cycleCamera: vi.fn(), togglePlayback: vi.fn(),
     toggleCleanView: vi.fn(), dismissOverlay: vi.fn(), stepTimeScale: vi.fn(), cycleVehicle: vi.fn(),
-    confirmLobby: vi.fn(), backToSelection: vi.fn(),
+    confirmLobby: vi.fn(), backToSelection: vi.fn(), confirmReset: vi.fn(), handleGamepadAction: vi.fn(),
   }
-  const { update, dispose } = createCameraInput(actions)
+  const bindings = createKeybindings()
+  const { update, dispose } = createCameraInput(actions, bindings)
   onTestFinished(dispose)
   function buttons(...pressed: number[]): void {
     for (const [index, button] of pad.buttons.entries()) button.pressed = pressed.includes(index)
   }
-  return { actions, pad, gamepads, buttons, update }
+  return { actions, pad, gamepads, buttons, update, bindings }
 }
 
 function key(type: 'keydown' | 'keyup', value: string, init: KeyboardEventInit = {}): KeyboardEvent {
@@ -33,6 +35,54 @@ function key(type: 'keydown' | 'keyup', value: string, init: KeyboardEventInit =
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  localStorage.clear()
+})
+
+it('镜头组合键即时更新，释放修饰键后停止持续操作', () => {
+  const { actions, bindings, update } = setup()
+  bindings.setKeyboard('resetView', 'Ctrl+K')
+  bindings.setKeyboard('viewUp', 'Alt+N')
+  expect(key('keydown', '0').defaultPrevented).toBe(false)
+  expect(key('keydown', 'k', { ctrlKey: true }).defaultPrevented).toBe(true)
+  expect(actions.resetView).toHaveBeenCalledOnce()
+  expect(key('keydown', 'ArrowUp').defaultPrevented).toBe(false)
+  expect(key('keydown', 'n', { altKey: true }).defaultPrevented).toBe(true)
+  update(0.5)
+  expect(actions.applyViewInput).toHaveBeenCalledExactlyOnceWith(0, 0.5, 0)
+  key('keyup', 'Alt')
+  update(0.5)
+  expect(actions.applyViewInput).toHaveBeenCalledOnce()
+})
+
+it('Y 动态触发回退，仿真 A 改绑后交给新动作，大厅与确认框保留固定按钮', () => {
+  const { actions, bindings, pad, gamepads, buttons, update } = setup()
+  gamepads.mockReturnValue([pad])
+  bindings.setXbox('Y', 'rewind15s')
+  bindings.setXbox('A', 'resetFlight')
+  buttons(3)
+  update(0)
+  expect(actions.handleGamepadAction).toHaveBeenCalledExactlyOnceWith('rewind15s')
+  buttons(0, 2)
+  update(0)
+  expect(actions.handleGamepadAction).toHaveBeenLastCalledWith('resetFlight')
+  expect(actions.togglePlayback).not.toHaveBeenCalled()
+  expect(actions.toggleCleanView).not.toHaveBeenCalled()
+  actions.getContext.mockReturnValue('confirmReset')
+  update(0)
+  expect(actions.confirmReset).not.toHaveBeenCalled()
+  buttons(1)
+  update(0)
+  expect(actions.dismissOverlay).toHaveBeenCalledOnce()
+  buttons(0)
+  update(0)
+  expect(actions.confirmReset).toHaveBeenCalledOnce()
+  actions.getContext.mockReturnValue('select')
+  buttons(14)
+  update(0)
+  buttons(0)
+  update(0)
+  expect(actions.cycleVehicle).toHaveBeenCalledExactlyOnceWith(-1)
+  expect(actions.confirmLobby).toHaveBeenCalledOnce()
 })
 
 it('方向键按帧连续移动，Shift 加速，失焦后释放全部按键', () => {

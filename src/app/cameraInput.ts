@@ -1,10 +1,18 @@
-export type CameraInputContext = 'SIMULATION' | 'select' | 'prepare' | 'overlay' | 'blocked'
+import {
+  chordParts, createKeybindings, isHeldViewAction, matchKeyboard, XBOX_BUTTON_IDS, XBOX_BUTTONS,
+  type HeldViewAction, type XboxAction,
+} from './keybindings'
+
+export type CameraInputContext = 'SIMULATION' | 'select' | 'prepare' | 'overlay' | 'lobbyOverlay' | 'confirmReset' | 'blocked'
 
 export interface CameraInputUi {
   getContext(target?: EventTarget | null): CameraInputContext
   dismissOverlay(): void
+  confirmReset(): void
+  handleGamepadAction(action: XboxAction): void
   cycleCamera(direction: -1 | 1): void
   toggleCleanView(): void
+  stepTimeScale(direction: -1 | 1): void
   cycleVehicle(direction: -1 | 1): void
   confirmLobby(): void
   backToSelection(): void
@@ -14,7 +22,6 @@ interface CameraInputActions extends CameraInputUi {
   applyViewInput(yawDeltaRad: number, pitchDeltaRad: number, zoomDelta: number): void
   resetView(): void
   togglePlayback(): void
-  stepTimeScale(direction: -1 | 1): void
 }
 
 const YAW_SPEED = 1.4
@@ -23,45 +30,13 @@ const ZOOM_SPEED = 1.1
 const STICK_DEAD_ZONE = 0.14
 const TRIGGER_DEAD_ZONE = 0.06
 
-const XBOX = {
-  A: 1 << 0, B: 1 << 1, X: 1 << 2, LB: 1 << 4, RB: 1 << 5,
-  MENU: 1 << 9, R3: 1 << 11, LEFT: 1 << 14, RIGHT: 1 << 15,
-}
-
-type HeldKey = 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown' | 'zoomIn' | 'zoomOut'
-
-function cameraKey(event: KeyboardEvent): HeldKey | 'reset' | undefined {
-  if (event.code === 'NumpadAdd') return 'zoomIn'
-  if (event.code === 'NumpadSubtract') return 'zoomOut'
-  switch (event.key) {
-    case 'ArrowLeft':
-    case 'ArrowRight':
-    case 'ArrowUp':
-    case 'ArrowDown':
-      return event.key
-    case '+':
-    case '=':
-      return 'zoomIn'
-    case '-':
-    case '_':
-      return 'zoomOut'
-    case '0':
-    case 'Home':
-      return 'reset'
-  }
-}
-
-function pressedDirection(edges: number, left: number, right: number): -1 | 0 | 1 {
-  const pressed = edges & (left | right)
-  return pressed === left ? -1 : pressed === right ? 1 : 0
-}
-
 function triggerValue(button: GamepadButton | undefined): number {
   return Math.max(0, ((button?.value ?? 0) - TRIGGER_DEAD_ZONE) / (1 - TRIGGER_DEAD_ZONE))
 }
 
-export function createCameraInput(actions: CameraInputActions) {
-  const held = new Map<string, HeldKey>()
+export function createCameraInput(actions: CameraInputActions, bindings = createKeybindings()) {
+  const held = new Map<string, { action: HeldViewAction; modifiers: string[] }>()
+  const unsubscribeBindings = bindings.subscribe(() => held.clear())
   let shift = false
   let focused = true
   let padIndex: number | undefined
@@ -69,28 +44,35 @@ export function createCameraInput(actions: CameraInputActions) {
   let getGamepads: Navigator['getGamepads'] | undefined = navigator.getGamepads?.bind(navigator)
 
   function onKeyDown(event: KeyboardEvent): void {
-    if (!focused || document.hidden || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
-    if (event.key === 'Shift') { shift = true; return }
-    const key = cameraKey(event)
-    if (!key) return
+    if (!focused || document.hidden || event.defaultPrevented || event.isComposing) return
     const context = actions.getContext(event.target)
-    if (context === 'overlay' || context === 'blocked') return
-    if (context !== 'SIMULATION' && (key === 'ArrowLeft' || key === 'ArrowRight')) return
+    if (context !== 'SIMULATION' && context !== 'select' && context !== 'prepare') return
+    if (event.key === 'Shift') { shift = true; return }
+    const lobby = context !== 'SIMULATION'
+    if (lobby && !event.ctrlKey && !event.altKey && !event.metaKey &&
+      (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) return
 
-    event.preventDefault()
-    if (event.repeat) return
-    if (key === 'reset') actions.resetView()
-    else {
-      // code 在 Shift 松开前后保持一致，例如同一个 Equal 键可能发出 + 和 =。
-      held.set(event.code || key, key)
+    const keyboard = bindings.current.keyboard
+    const action = matchKeyboard(event, keyboard)
+    if (action === 'resetView' || action === 'resetViewAlt') {
+      event.preventDefault()
+      if (!event.repeat) actions.resetView()
+    } else if (isHeldViewAction(action)) {
+      event.preventDefault()
+      if (event.repeat) return
+      // code 在 Shift 松开前后不变，例如 Equal 可以发出 + 和 =。
+      held.set(event.code || event.key.toUpperCase(), { action, modifiers: chordParts(keyboard[action]!)[0] })
       shift ||= event.shiftKey
     }
   }
 
   function onKeyUp(event: KeyboardEvent): void {
     if (event.key === 'Shift') shift = event.shiftKey
-    const key = event.code || cameraKey(event)
-    if (key) held.delete(key)
+    held.delete(event.code || event.key.toUpperCase())
+    const modifier = event.key === 'Control' ? 'Ctrl' : event.key
+    for (const [key, binding] of held) {
+      if (binding.modifiers.includes(modifier)) held.delete(key)
+    }
   }
 
   function clearInput(): void {
@@ -140,9 +122,26 @@ export function createCameraInput(actions: CameraInputActions) {
     }
 
     const context = actions.getContext()
-    if (context === 'overlay' || context === 'blocked') {
+    const pressed = new Set(XBOX_BUTTON_IDS.filter(button => edges & (1 << XBOX_BUTTONS[button][0])))
+    const mapped = new Set(Array.from(pressed, button => bindings.current.xbox[button]))
+    if (context === 'confirmReset' || context === 'overlay' || context === 'lobbyOverlay' || context === 'blocked') {
       held.clear()
-      if (context === 'overlay' && (edges & XBOX.B)) actions.dismissOverlay()
+      if (context === 'confirmReset') {
+        if (pressed.has('B')) actions.dismissOverlay()
+        else if (pressed.has('A')) actions.confirmReset()
+        else if (mapped.has('toggleHelp')) actions.handleGamepadAction('toggleHelp')
+      } else if (context === 'overlay' || context === 'lobbyOverlay') {
+        if (context === 'lobbyOverlay' && pressed.has('B')) actions.dismissOverlay()
+        else if (mapped.has('toggleHelp')) actions.handleGamepadAction('toggleHelp')
+        else if (mapped.has('dismissOrBack')) actions.dismissOverlay()
+        else if (mapped.has('toggleDecisionLog')) actions.handleGamepadAction('toggleDecisionLog')
+      }
+      return
+    }
+
+    if (context === 'SIMULATION' && mapped.has('resetFlight')) {
+      held.clear()
+      actions.handleGamepadAction('resetFlight')
       return
     }
 
@@ -150,10 +149,10 @@ export function createCameraInput(actions: CameraInputActions) {
     let pitch = 0
     let zoom = 0
     if (held.size > 0) {
-      const keys = new Set(held.values())
+      const keys = new Set(Array.from(held.values(), ({ action }) => action))
       const speed = shift ? 2 : 1
-      if (context === 'SIMULATION') yaw = (Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft'))) * speed
-      pitch = (Number(keys.has('ArrowUp')) - Number(keys.has('ArrowDown'))) * speed
+      if (context === 'SIMULATION') yaw = (Number(keys.has('viewRight')) - Number(keys.has('viewLeft'))) * speed
+      pitch = (Number(keys.has('viewUp')) - Number(keys.has('viewDown'))) * speed
       zoom = (Number(keys.has('zoomOut')) - Number(keys.has('zoomIn'))) * speed
     }
     if (pad) {
@@ -175,19 +174,26 @@ export function createCameraInput(actions: CameraInputActions) {
       zoom += triggerValue(pad.buttons[6]) - triggerValue(pad.buttons[7])
     }
 
-    if (edges & XBOX.R3) actions.resetView()
+    if (context === 'SIMULATION' ? mapped.has('resetView') : pressed.has('R3')) actions.resetView()
     else if (dt > 0 && (yaw || pitch || zoom)) actions.applyViewInput(yaw * YAW_SPEED * dt, pitch * PITCH_SPEED * dt, zoom * ZOOM_SPEED * dt)
 
-    const direction = pressedDirection(edges, XBOX.LEFT, XBOX.RIGHT)
     if (context === 'SIMULATION') {
-      const cameraDirection = pressedDirection(edges, XBOX.LB, XBOX.RB)
-      if (cameraDirection) actions.cycleCamera(cameraDirection)
-      if (edges & (XBOX.A | XBOX.MENU)) actions.togglePlayback()
-      if (edges & XBOX.X) actions.toggleCleanView()
-      if (direction) actions.stepTimeScale(direction)
-    } else if (context === 'prepare' && (edges & XBOX.B)) actions.backToSelection()
-    else if (edges & XBOX.A) actions.confirmLobby()
-    else if (context === 'select' && direction) actions.cycleVehicle(direction)
+      if (mapped.has('toggleHelp')) {
+        actions.handleGamepadAction('toggleHelp')
+        return
+      }
+      const cameraDirection = Number(mapped.has('nextCamera')) - Number(mapped.has('prevCamera'))
+      if (cameraDirection) actions.cycleCamera(cameraDirection < 0 ? -1 : 1)
+      if (mapped.has('togglePause')) actions.togglePlayback()
+      if (mapped.has('toggleCleanView')) actions.toggleCleanView()
+      const speedDirection = Number(mapped.has('speedUp')) - Number(mapped.has('speedDown'))
+      if (speedDirection) actions.stepTimeScale(speedDirection < 0 ? -1 : 1)
+      for (const action of ['rewind15s', 'toggleNightMode', 'toggleMute', 'toggleDecisionLog', 'dismissOrBack'] as const) {
+        if (mapped.has(action)) actions.handleGamepadAction(action)
+      }
+    } else if (context === 'prepare' && pressed.has('B')) actions.backToSelection()
+    else if (pressed.has('A')) actions.confirmLobby()
+    else if (context === 'select' && pressed.has('Left') !== pressed.has('Right')) actions.cycleVehicle(pressed.has('Left') ? -1 : 1)
   }
 
   window.addEventListener('keydown', onKeyDown)
@@ -200,6 +206,7 @@ export function createCameraInput(actions: CameraInputActions) {
   return {
     update,
     dispose() {
+      unsubscribeBindings()
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onBlur)
