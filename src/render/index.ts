@@ -168,7 +168,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   let world = makeWorld(config, setup)
   const trail = new TrajectoryTrail((x, z) => world.surfaceHeightAt(x, z))
   let trajectoryVisible = true
-  trail.setTargetSurfaceY(world.targetSurfaceY, config.recoveryMode !== 'NET_CATCH')
+  trail.setTargetSurfaceY(world.targetSurfaceY, config.recoveryMode !== 'NET_CATCH' && config.recoveryMode !== 'TOWER_CATCH')
   const sky = new SkyAtmosphere()
   const clouds = new CloudLayer()
   clouds.randomize()
@@ -653,7 +653,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     particleContext.targetGroundY = world.touchdownGroundY
     particleContext.seaLanding = world.seaLanding
     particles.reset()
-    trail.setTargetSurfaceY(world.targetSurfaceY, nextConfig.recoveryMode !== 'NET_CATCH')
+    trail.setTargetSurfaceY(world.targetSurfaceY, nextConfig.recoveryMode !== 'NET_CATCH' && nextConfig.recoveryMode !== 'TOWER_CATCH')
     trail.reset()
     lastT = null
     lastEffectsTimeS = null
