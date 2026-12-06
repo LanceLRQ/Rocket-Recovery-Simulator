@@ -142,6 +142,8 @@ export type { ExportKind }
 
 type ViewMode = 'HOME' | 'SIMULATION'
 const CLEAN_CONTROLS_HIDE_MS = 3000
+const TOPBAR_AUTO_HIDE_MS = 3000
+const TOPBAR_HOTSPOT_PX = 60
 type UiHomeOptions = Omit<HomeLobbyOptions, 'callbacks' | 'guideButton' | 'mastheadSpecsButton' | 'specsButton'> & {
   callbacks: Omit<HomeLobbyOptions['callbacks'], 'onNightModeChange' | 'onRenderQualityChange' | 'onCameraShakeChange'>
 }
@@ -614,6 +616,125 @@ export function createUi(
     }
   }
 
+  let stopTopBarAutoHide: (() => void) | undefined
+  function startTopBarAutoHide(): () => void {
+    const listeners = new AbortController()
+    const { signal } = listeners
+    const input = { signal }
+    const finePointer = window.matchMedia?.('(hover: hover) and (pointer: fine)')
+    let hideTimer: number | undefined
+    let mouseOverTop = false
+    let mouseInHotspot = false
+    let focusInTop = false
+    let tap: PointerEvent | undefined
+
+    function clearHideTimer(): void {
+      window.clearTimeout(hideTimer)
+      hideTimer = undefined
+    }
+
+    function hasOpenMenu(): boolean {
+      return hud.menu.open || toolsMenu.open
+    }
+
+    function setRevealed(revealed: boolean): void {
+      clearHideTimer()
+      top.dataset.revealed = String(revealed)
+      top.toggleAttribute('inert', !revealed)
+      if (!revealed) {
+        hud.menu.open = false
+        toolsMenu.open = false
+        if (document.activeElement instanceof HTMLElement && top.contains(document.activeElement)) {
+          viewportElement.focus({ preventScroll: true })
+        }
+      }
+    }
+
+    function scheduleHide(): void {
+      if (hideTimer !== undefined || top.dataset.revealed !== 'true' ||
+          mouseOverTop || mouseInHotspot || focusInTop || hasOpenMenu()) return
+      hideTimer = window.setTimeout(() => setRevealed(false), TOPBAR_AUTO_HIDE_MS)
+    }
+
+    top.addEventListener('pointerenter', event => {
+      if (event.pointerType !== 'mouse') return
+      mouseOverTop = true
+      clearHideTimer()
+    }, input)
+    top.addEventListener('pointerleave', event => {
+      if (event.pointerType !== 'mouse') return
+      mouseOverTop = false
+      scheduleHide()
+    }, input)
+    top.addEventListener('focusin', () => {
+      focusInTop = true
+      clearHideTimer()
+    }, input)
+    top.addEventListener('focusout', event => {
+      if (event.relatedTarget instanceof Node && top.contains(event.relatedTarget)) return
+      focusInTop = false
+      scheduleHide()
+    }, input)
+    for (const menu of [hud.menu, toolsMenu]) {
+      menu.addEventListener('toggle', () => {
+        if (menu.open) clearHideTimer()
+        else scheduleHide()
+      }, input)
+    }
+
+    window.addEventListener('pointermove', event => {
+      if (event.pointerType !== 'mouse' || finePointer?.matches === false) return
+      const rect = viewportElement.getBoundingClientRect()
+      const x = event.clientX - rect.left
+      const y = event.clientY - rect.top
+      const inZone = x >= 0 && x <= rect.width && y >= 0 && y <= TOPBAR_HOTSPOT_PX
+      mouseInHotspot = inZone && event.buttons === 0
+      if (mouseInHotspot) setRevealed(true)
+      else scheduleHide()
+    }, input)
+    window.addEventListener('pointerout', event => {
+      if (event.pointerType !== 'mouse' || event.relatedTarget !== null) return
+      mouseInHotspot = false
+      scheduleHide()
+    }, input)
+
+    function tapDistance(event: PointerEvent, start: PointerEvent): number {
+      return Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY)
+    }
+
+    const touchInput = { signal, capture: true }
+    window.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'touch' && !event.isPrimary) tap = undefined
+    }, touchInput)
+    viewportElement.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'touch' && event.isPrimary) tap = event
+    }, touchInput)
+    viewportElement.addEventListener('pointermove', event => {
+      if (tap?.pointerId === event.pointerId && tapDistance(event, tap) > 10) tap = undefined
+    }, touchInput)
+    viewportElement.addEventListener('pointerup', event => {
+      if (tap?.pointerId !== event.pointerId) return
+      const start = tap
+      tap = undefined
+      if (event.timeStamp - start.timeStamp > 350 || tapDistance(event, start) > 10) return
+      const next = top.dataset.revealed !== 'true'
+      setRevealed(next)
+      if (next) scheduleHide()
+    }, touchInput)
+    viewportElement.addEventListener('pointercancel', event => {
+      if (tap?.pointerId === event.pointerId) tap = undefined
+    }, touchInput)
+
+    top.dataset.autoHide = 'true'
+    setRevealed(false)
+    return () => {
+      listeners.abort()
+      clearHideTimer()
+      delete top.dataset.autoHide
+      delete top.dataset.revealed
+    }
+  }
+
   const countdown = el('div', 'ui-countdown')
   const countdownStatus = el('div', 'ui-countdown__announce')
   countdownStatus.setAttribute('role', 'status')
@@ -933,12 +1054,26 @@ export function createUi(
     const atHome = view === 'HOME'
     const focused = document.activeElement
     root.dataset.cleanHud = String(hud.clean)
+    const topBarVisible = hud.isVisible('topBar')
+    const topBarAutoHide = !atHome && !hud.clean && !topBarVisible
+    root.dataset.topbar = topBarVisible ? 'visible' : 'hidden'
     for (const module of Object.keys(hudLayers) as (keyof typeof hudLayers)[]) {
       const layer = hudLayers[module]
       const visible = hud.isVisible(module)
       const inactiveCountdown = module === 'countdown' && (countdown.dataset.active !== 'true' || skip.hasAttribute('hidden'))
-      layer.hidden = module === 'drawer' ? hud.clean : !visible
-      layer.toggleAttribute('inert', !visible || inactiveCountdown || atHome && module !== 'backdrop')
+      if (module === 'topBar') {
+        layer.hidden = hud.clean
+        if (!topBarAutoHide) layer.toggleAttribute('inert', !visible || atHome)
+      } else {
+        layer.hidden = module === 'drawer' ? hud.clean : !visible
+        layer.toggleAttribute('inert', !visible || inactiveCountdown || atHome && module !== 'backdrop')
+      }
+    }
+    if (topBarAutoHide) {
+      stopTopBarAutoHide ??= startTopBarAutoHide()
+    } else {
+      stopTopBarAutoHide?.()
+      stopTopBarAutoHide = undefined
     }
 
     const cornerVisible = hud.isVisible('cornerOverlay')
@@ -969,13 +1104,14 @@ export function createUi(
     eventArc.setCollapsed(!arcOpen)
     if (atHome || !hud.isVisible('controlHud')) controlHud.setOpen(false)
 
-    if (top.hidden || atHome) {
+    if ((!topBarVisible && top.dataset.revealed !== 'true') || atHome) {
       hud.menu.open = false
       toolsMenu.open = false
     }
     if (!atHome && focused instanceof HTMLElement && root.contains(focused) &&
         (focused.closest('[inert]') || hud.clean && focused === launchPrompt)) {
-      const fallback = hud.clean || top.hidden ? viewportElement : drawer.contains(focused) ? drawerButton : hud.trigger
+      const fallback = hud.clean || (!topBarVisible && top.dataset.revealed !== 'true')
+        ? viewportElement : drawer.contains(focused) ? drawerButton : hud.trigger
       fallback.focus({ preventScroll: true })
     }
     if (drawerOpen && !atHome && !drawer.contains(focused) && drawerClose.getClientRects().length) {
@@ -1249,6 +1385,8 @@ export function createUi(
     monteCarloModal.dispose()
     stopCleanControls?.()
     stopCleanControls = undefined
+    stopTopBarAutoHide?.()
+    stopTopBarAutoHide = undefined
     hud.dispose()
     backdrop.dispose()
     readouts.dispose()

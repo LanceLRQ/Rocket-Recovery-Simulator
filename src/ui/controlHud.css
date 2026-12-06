@@ -1,13 +1,13 @@
 .ui-controlhud {
   position: absolute;
-  top: 64px;
+  top: var(--top-controls-top);
   right: calc(var(--hud-inset) + 18px);
   z-index: 22;
   display: flex;
   justify-content: flex-end;
   width: max-content;
   max-width: calc(100% - var(--hud-inset) - 36px);
-  transition: right 260ms var(--ease);
+  transition: top 220ms var(--ease), right 260ms var(--ease);
   pointer-events: none;
 }
 
@@ -15,7 +15,8 @@
 .ui-root .ui-controlhud [hidden] { display: none; }
 
 .ui-root .ui-controlhud__trigger {
-  padding: 6px 10px;
+  min-height: 28px;
+  padding: 5px 12px;
   gap: 6px;
   backdrop-filter: blur(12px);
 }

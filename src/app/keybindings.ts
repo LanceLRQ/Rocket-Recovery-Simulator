@@ -37,7 +37,7 @@ export const KEYBOARD_ACTIONS = {
   zoomOut: ['-', 'cyan', ['拉远', 'Zoom out']],
   toggleCleanView: ['H', 'steel', ['纯净画面', 'Clean View']],
   toggleTopBar: ['T', 'steel', ['顶部状态栏', 'Top Status Bar']],
-  toggleGuidance: ['G', 'steel', ['制导监测', 'Guidance Monitor']],
+  toggleGuidance: ['G', 'steel', ['制导遥测', 'Guidance Telemetry']],
   toggleControls: ['B', 'steel', ['播放与机位栏', 'Playback & Cameras']],
   toggleInstruments: ['S', 'steel', ['飞行进度与仪表', 'Mission Arc & Gauges']],
   toggleEngineering: ['E', 'steel', ['工程数据面板', 'Engineering Panel']],

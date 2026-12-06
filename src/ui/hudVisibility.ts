@@ -6,8 +6,8 @@ import { attachTooltip } from './tooltip'
 
 export const HUD_MODULES = [
   ['topBar', ['顶部状态栏', 'Top Status Bar'], 'toggleTopBar'],
-  ['leftTelemetry', ['制导监测', 'Guidance Monitor'], 'toggleGuidance'],
-  ['controlHud', ['快捷控制面板', 'Quick Controls'], null],
+  ['leftTelemetry', ['制导遥测', 'Guidance Telemetry'], 'toggleGuidance'],
+  ['controlHud', ['飞行控制', 'Flight Controls'], null],
   ['bottomControls', ['播放与机位栏', 'Playback & Cameras'], 'toggleControls'],
   ['eventArc', ['飞行进度与仪表', 'Mission Arc & Gauges'], 'toggleInstruments'],
   ['countdown', ['发射倒计时', 'Launch Countdown'], null],

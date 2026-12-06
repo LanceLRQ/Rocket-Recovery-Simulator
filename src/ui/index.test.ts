@@ -533,7 +533,7 @@ describe('HUD 显隐与快捷键', () => {
   ])('菜单可独立显隐 %s，且与对应快捷键同步', (module, selector, key) => {
     const { root, menu, check, press } = mountHud()
     const layer = root.querySelector<HTMLElement>(selector)!
-    const isHidden = () => module === 'drawer' ? layer.hasAttribute('inert') : layer.hidden
+    const isHidden = () => (module === 'drawer' || module === 'topBar') ? layer.hasAttribute('inert') : layer.hidden
     expect(menu.querySelector('summary svg')).not.toBeNull()
     expect(menu.querySelector('summary')?.getAttribute('aria-label')).toBe('HUD 显隐设置')
     menu.querySelector('summary')!.click()
@@ -624,14 +624,14 @@ describe('HUD 显隐与快捷键', () => {
       .map(selector => root.querySelector(selector)?.getAttribute('aria-label'))
     expect(clean.textContent).toBe('纯净画面(H)')
     expect(labels()).toEqual([
-      '顶部状态栏(T)', '制导监测(G)', '快捷控制面板', '播放与机位栏(B)', '飞行进度与仪表(S)',
+      '顶部状态栏(T)', '制导遥测(G)', '飞行控制', '播放与机位栏(B)', '飞行进度与仪表(S)',
       '发射倒计时', '工程数据面板(E)', '画面网格装饰', '极简角标', '飞行轨道线',
     ])
     expect(drawerLabels()).toEqual(['工程数据面板', '工程数据面板', '关闭数据面板'])
     setLocale('en')
     expect(clean.textContent).toBe('Clean View(H)')
     expect(labels()).toEqual([
-      'Top Status Bar(T)', 'Guidance Monitor(G)', 'Quick Controls', 'Playback & Cameras(B)', 'Mission Arc & Gauges(S)',
+      'Top Status Bar(T)', 'Guidance Telemetry(G)', 'Flight Controls', 'Playback & Cameras(B)', 'Mission Arc & Gauges(S)',
       'Launch Countdown', 'Engineering Panel(E)', 'Grid Overlay', 'Minimal Corner HUD', 'Flight Trajectory',
     ])
     expect(drawerLabels()).toEqual(['Engineering Panel', 'Engineering Panel', 'Close Engineering Panel'])
@@ -962,9 +962,14 @@ describe('HUD 显隐与快捷键', () => {
     press('g')
     press('s')
     check('topBar').click()
-    expect(top.hidden).toBe(true)
+    expect(root.dataset.topbar).toBe('hidden')
+    expect(top.dataset.autoHide).toBe('true')
+    expect(top.dataset.revealed).toBe('false')
+    expect(top.hasAttribute('inert')).toBe(true)
     press('h')
-    expect(top.hidden).toBe(false)
+    expect(root.dataset.topbar).toBe('visible')
+    expect(top.dataset.autoHide).toBeUndefined()
+    expect(top.hasAttribute('inert')).toBe(false)
     expect(check('leftTelemetry').checked).toBe(false)
     expect(root.querySelector<HTMLElement>('.ui-arcbar')?.hidden).toBe(true)
     expect(root.querySelector('.ui-drawer')?.hasAttribute('inert')).toBe(false)
@@ -976,6 +981,57 @@ describe('HUD 显隐与快捷键', () => {
     press('h')
     expect(top.hidden).toBe(false)
     expect(check('leftTelemetry').checked).toBe(false)
+  })
+
+  it('隐藏顶栏后支持桌面顶部热区滑出、移动端轻点视口呼出与定时收回', () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const { root, menu, check, ui } = mountHud()
+    const top = root.querySelector<HTMLElement>('.ui-top')!
+    vi.spyOn(ui.viewportElement, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, right: 1280, bottom: 720, width: 1280, height: 720, x: 0, y: 0, toJSON: () => ({}),
+    })
+
+    check('topBar').click()
+    expect(root.dataset.topbar).toBe('hidden')
+    expect(top.dataset.autoHide).toBe('true')
+    expect(top.dataset.revealed).toBe('false')
+    expect(top.hasAttribute('inert')).toBe(true)
+
+    // 桌面鼠标移入顶部热区呼出顶栏
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', clientX: 600, clientY: 20, buttons: 0 }))
+    expect(top.dataset.revealed).toBe('true')
+    expect(top.hasAttribute('inert')).toBe(false)
+
+    // 展开 HUD 菜单时不会自动收回
+    menu.querySelector('summary')!.click()
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', clientX: 600, clientY: 300, buttons: 0 }))
+    vi.advanceTimersByTime(4000)
+    expect(top.dataset.revealed).toBe('true')
+
+    // 关闭菜单且鼠标不在顶栏时，3 秒后自动收回
+    menu.open = false
+    menu.dispatchEvent(new Event('toggle'))
+    vi.advanceTimersByTime(2999)
+    expect(top.dataset.revealed).toBe('true')
+    vi.advanceTimersByTime(1)
+    expect(top.dataset.revealed).toBe('false')
+    expect(top.hasAttribute('inert')).toBe(true)
+
+    // 移动端轻点 3D 视口呼出顶栏，3 秒后自动收回
+    ui.viewportElement.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 1, clientX: 200, clientY: 300 }))
+    ui.viewportElement.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', isPrimary: true, pointerId: 1, clientX: 202, clientY: 301 }))
+    expect(top.dataset.revealed).toBe('true')
+    expect(top.hasAttribute('inert')).toBe(false)
+    vi.advanceTimersByTime(3000)
+    expect(top.dataset.revealed).toBe('false')
+    expect(top.hasAttribute('inert')).toBe(true)
+
+    // 再次轻点可切换显隐，且拖拽镜头不会误触
+    ui.viewportElement.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 2, clientX: 200, clientY: 300 }))
+    ui.viewportElement.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'touch', isPrimary: true, pointerId: 2, clientX: 260, clientY: 300 }))
+    ui.viewportElement.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', isPrimary: true, pointerId: 2, clientX: 260, clientY: 300 }))
+    expect(top.dataset.revealed).toBe('false')
   })
 
   it('HUD 复选框聚焦时，Esc 收起菜单并把焦点还给 HUD 入口', () => {
