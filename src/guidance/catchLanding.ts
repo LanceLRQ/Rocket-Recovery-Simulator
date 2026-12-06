@@ -23,9 +23,9 @@
  * 竖直始终优先：推力不够时先砍横向。
  */
 
-import type { DerivedState, GuidanceCommand, Vec3, VehicleState } from '@/types'
+import type { DerivedState, GuidanceCommand, Quat, Vec3, VehicleState } from '@/types'
 import { TOWER } from '@/core/constants'
-import { DEG, V, clamp } from '@/core/math'
+import { DEG, Q, V, clamp, smoothstep } from '@/core/math'
 import { engineThrust, vehicleSpec } from '@/vehicle/spec'
 import { attitudeFromEnuThrustDirection, type GuidanceContext } from './predictor'
 
@@ -120,12 +120,22 @@ function lateralCommand(error: Vec3, velocity: Vec3, brakeAccel: number, lowStag
   return V.scale(V.sub(desired, velocity), gain)
 }
 
-interface CatchBurnSnapshot { lowStage: boolean; coasting: boolean; avoidSide: number }
+const ROLL_ALIGNMENT_TIME_S = 8
+const NOSE = V.create(1)
+const BELLY = V.create(0, 0, 1)
+const NORTH = V.create(0, 1)
+
+interface CatchBurnSnapshot {
+  lowStage: boolean
+  coasting: boolean
+  avoidSide: number
+  rollAlignment?: { start: number; sign: number; offset: number }
+}
 
 export interface CatchBurnGuidance {
   exportSnapshot(): CatchBurnSnapshot
   restoreSnapshot(snap: CatchBurnSnapshot): void
-  compute(state: VehicleState, derived: DerivedState): GuidanceCommand
+  compute(state: VehicleState, derived: DerivedState, flip?: { up: Vec3; qEnd: Quat }): GuidanceCommand
 }
 
 export interface CatchBurnOptions {
@@ -153,6 +163,7 @@ export function createCatchBurnGuidance(ctx: GuidanceContext, options: CatchBurn
   let coasting = false
   /** 单台捕获避塔选侧锁存（±1），单次避让期间保持同侧避免跨越中线跳变 */
   let avoidSide = 0
+  let rollAlignment: CatchBurnSnapshot['rollAlignment']
   const towerCenterY = TOWER.faceToAxis + TOWER.width / 2
 
   /**
@@ -170,7 +181,7 @@ export function createCatchBurnGuidance(ctx: GuidanceContext, options: CatchBurn
     return required <= LOW_STAGE_TAKEOVER_FRACTION * lowMaxDecel
   }
 
-  function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
+  function computeBurn(state: VehicleState, derived: DerivedState): GuidanceCommand {
     const h = derived.terminalHeight
     const r = derived.enuPosition
     const v = derived.enuVelocity
@@ -363,12 +374,39 @@ export function createCatchBurnGuidance(ctx: GuidanceContext, options: CatchBurn
     }
   }
 
-  const exportSnapshot = () => ({ lowStage, coasting, avoidSide })
+  function compute(state: VehicleState, derived: DerivedState, flip?: { up: Vec3; qEnd: Quat }): GuidanceCommand {
+    const cmd = computeBurn(state, derived)
+    const nose = Q.rotate(cmd.qCmd, NOSE)
+    if (flip && (state.phase === 'LANDING_FLIP' || (!rollAlignment &&
+      (Math.hypot(derived.enuPosition.x, derived.enuPosition.y) > 25 ||
+        Math.hypot(derived.enuVelocity.x, derived.enuVelocity.y) > 8)))) {
+      // 飞船绕塔期间沿用翻转终姿态，优先把横向位置与速度收进末段走廊。
+      return { ...cmd, qCmd: Q.multiply(Q.fromVectors(flip.up, nose), flip.qEnd) }
+    }
+    if (state.phase !== 'LANDING_BURN') return cmd
+
+    const north = ctx.frames.enuVectorToEci(NORTH, ctx.targetSite, state.t)
+    const targetBelly = V.normalize(V.rejectFrom(north, nose))
+    const rollFromNorth = (belly: Vec3) => Math.atan2(V.dot(nose, V.cross(targetBelly, belly)), V.dot(targetBelly, belly))
+    if (!rollAlignment) {
+      // 将当前腹向平行运输到指令箭轴，只选择一次最近的导轨朝向。
+      const turn = Q.fromVectors(Q.rotate(state.q, NOSE), nose)
+      const angle = rollFromNorth(Q.rotate(turn, Q.rotate(state.q, BELLY)))
+      const sign = Math.abs(angle) <= Math.PI / 2 ? 1 : -1
+      rollAlignment = { start: state.t, sign, offset: sign === 1 ? angle : angle - Math.sign(angle) * Math.PI }
+    }
+    const { start, sign, offset } = rollAlignment
+    const remaining = 1 - smoothstep(0, ROLL_ALIGNMENT_TIME_S, state.t - start)
+    const roll = (sign === 1 ? 0 : Math.PI) + offset * remaining - rollFromNorth(Q.rotate(cmd.qCmd, BELLY))
+    return { ...cmd, qCmd: Q.multiply(Q.fromAxisAngle(nose, roll), cmd.qCmd) }
+  }
+
+  const exportSnapshot = () => ({ lowStage, coasting, avoidSide, rollAlignment })
   return {
     compute,
     exportSnapshot,
-    restoreSnapshot(snap: ReturnType<typeof exportSnapshot>) {
-      ;({ lowStage, coasting, avoidSide } = snap)
+    restoreSnapshot(snap: CatchBurnSnapshot) {
+      ;({ lowStage, coasting, avoidSide, rollAlignment } = snap)
     },
   }
 }

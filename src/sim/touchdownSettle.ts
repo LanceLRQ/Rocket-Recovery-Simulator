@@ -1,5 +1,5 @@
 import { EARTH, G0 } from '@/core/constants'
-import { DEG, Q, V } from '@/core/math'
+import { DEG, Q, V, clamp } from '@/core/math'
 import { surfaceElevationOf } from '@/core/sites'
 import { altitudeOf, eciToEnu, enuToEci, enuVectorToEci, localUp } from '@/physics'
 import type { DerivedState, FlightVerdict, GeodeticSite, Vec3, VehicleState } from '@/types'
@@ -103,11 +103,24 @@ export function createTouchdownSettle(
       const still = enginesOff && Math.abs(verticalSpeed - compressionSpeed) < 0.03
         && V.length(velocity) < 0.03 && Math.abs(tilt - restTilt) < 0.15 * DEG && V.length(spin) < 0.25 * DEG
       quietSince = still ? quietSince ?? elapsed : null
+      const minTime = crash ? 1.5 : 1.8
+      const quietDuration = crash ? 0.35 : 1
       const complete = enginesOff && (elapsed >= cap - EPSILON
-        || (elapsed >= (crash ? 1.5 : 1.8) - EPSILON && quietSince !== null
-          && elapsed - quietSince >= (crash ? 0.35 : 1) - EPSILON))
+        || (elapsed >= minTime - EPSILON && quietSince !== null && elapsed - quietSince >= quietDuration - EPSILON))
+      const restTime = quietSince === null ? cap : Math.min(cap, Math.max(minTime, quietSince + quietDuration))
+      // 支腿在停稳前的最后一段行程消掉残余姿态误差，姿态与角速度一起趋于静止。
+      const blendTime = 0.25
+      if (elapsed > restTime - blendTime) {
+        const rest = upright ? level : Q.multiply(Q.fromAxisAngle(hingeEci, restTilt), level)
+        const error = Q.error(attitude, rest)
+        const axis = V.normalize(error)
+        const angle = 2 * Math.atan2(V.length(error), error.w)
+        const u = clamp(1 - (restTime - elapsed) / blendTime, 0, 1)
+        const remaining = (1 - u) ** 2 * (1 + 2 * u)
+        attitude = u === 1 ? rest : Q.multiply(rest, Q.fromAxisAngle(axis, angle * remaining))
+        spin = V.add(V.scale(spin, remaining), V.scale(Q.rotate(rest, axis), -6 * u * (1 - u) * angle / blendTime))
+      }
       if (complete) {
-        attitude = upright ? level : Q.multiply(Q.fromAxisAngle(hingeEci, restTilt), level)
         compression = 0
         height = upright ? 0 : radius
         velocity = V.zero()

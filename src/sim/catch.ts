@@ -9,7 +9,7 @@
  * 闭合轴是东西向（x），"沿臂方向"取背离塔面（−y）为正。
  */
 
-import type { CatchMechanismState, CatchVerdict, DerivedState, VehicleState } from '@/types'
+import type { CatchMechanismState, CatchVerdict, DerivedState, VehicleState, Vec3 } from '@/types'
 import { DEG } from '@/core/math'
 import { CATCH_SETTLE_STROKE_M, CATCH_SETTLE_TIME_S, TOWER } from '@/core/constants'
 import { CATCH_PLANE_HEIGHT, armInnerHalfGap, catchSettleMotion, horizontalDistanceToTower } from '@/core/towerGeometry'
@@ -79,6 +79,8 @@ export interface CatchState {
   prevHeight: number
   /** 成功锁止后经过的缓冲时间 (s)。 */
   settleElapsed: number
+  /** 接触时相对导轨的残余姿态，用于滑车缓冲期间的角运动。 */
+  attitudeOffset?: { bellySign: number; axis: Vec3; angle: number }
 }
 
 export function createCatchState(spec?: VehicleSpec): CatchState {

@@ -27,6 +27,8 @@ export interface AllocationInput {
   bodyAirflow?: Vec3
   mach?: number
   flapActual?: [number, number, number, number]
+  /** 末段收拢时绕过力矩求解，仍按实际翼面行程计入气动力矩。 */
+  stowFlaps?: boolean
   /** 下一物理步时长，用真实作动速率回算已达成力矩。 */
   flapDt?: number
   /** 来自 control/attitude.ts 的角加速度指令 (rad/s²) */
@@ -182,10 +184,11 @@ export function allocateControl(input: AllocationInput): AllocationResult {
   if (input.spec.flaps && input.bodyAirflow && input.flapActual) {
     const body = starshipAero(input.spec, input.bodyAirflow, input.mach ?? 0, input.dynamicPressure,
       input.comOffset, input.flapActual).bodyMoment
-    const flaps = allocateFlaps(input.spec, V.sub(residual, body), input.bodyAirflow, input.mach ?? 0,
-      input.dynamicPressure, input.comOffset, input.flapActual, undefined, input.flapDt ?? 0)
+    const flap: NonNullable<AllocationResult['flap']> = input.stowFlaps ? [0, 0, 0, 0]
+      : allocateFlaps(input.spec, V.sub(residual, body), input.bodyAirflow, input.mach ?? 0,
+        input.dynamicPressure, input.comOffset, input.flapActual, undefined, input.flapDt ?? 0).angles
     // 指令在两个物理步间保持；目标可超出单步行程，已达成量只计实际能走到的角度。
-    const reached = updateFlaps(input.flapActual, flaps.angles, input.flapDt ?? 0, input.spec)
+    const reached = updateFlaps(input.flapActual, flap, input.flapDt ?? 0, input.spec)
     const achieved = starshipAero(input.spec, input.bodyAirflow, input.mach ?? 0,
       input.dynamicPressure, input.comOffset, reached).flapMoment
     residual = V.sub(V.sub(residual, body), achieved)
@@ -193,7 +196,7 @@ export function allocateControl(input: AllocationInput): AllocationResult {
     if (V.length(residual) > 1) saturated.push('flap_limit')
     if (rcs.saturated) saturated.push('rcs_limit')
     return { gimbalPitch: pitchResult.angle, gimbalYaw: yawResult.angle, gridfin: [0, 0, 0, 0],
-      flap: flaps.angles, rcsTorque: rcs.torque, rcsFiring: rcs.firing, saturated,
+      flap, rcsTorque: rcs.torque, rcsFiring: rcs.firing, saturated,
       achievedTorque: V.add(V.add(V.add(tvcAchieved, body), achieved), rcs.torque) }
   }
 

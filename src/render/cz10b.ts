@@ -280,9 +280,8 @@ export class CZ10BModel implements VehicleModel {
 
   update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, dt: number, net?: NetCatchMechanismState | null): void {
     enuToThreeVector3(derived.enuPosition, this.booster.position)
-    const frame = ATTACHED_PHASES.has(state.phase)
-      ? (derived.localEnuFrame ?? derived.targetEnuFrame)
-      : (derived.targetEnuFrame ?? derived.localEnuFrame)
+    // 发射台按当地铅垂布置，箭体全程使用连续随位置变化的当地 ENU。
+    const frame = derived.localEnuFrame ?? derived.targetEnuFrame
     if (frame) {
       enuFrameToThreeQuaternion(frame, this.booster.quaternion)
     } else {

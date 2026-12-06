@@ -256,11 +256,8 @@ export function createLandingFlip(ctx: GuidanceContext) {
           saturated: [], iterations: prediction.iterations, flipPrediction: prediction, reason: '三台海平面发动机五次翻转',
           reasonEn: 'Quintic flip with three sea-level engines' } }
     }
-    const cmd = catchBurn.compute(state, derived)
-    // 以翻转终姿态运输到推力方向，防止通用fromVectors参考带来额外滚转。
-    const thrustDirection = Q.rotate(cmd.qCmd, { x: 1, y: 0, z: 0 })
-    return { ...cmd, qCmd: Q.multiply(Q.fromVectors(flip.up, thrustDirection), flip.qEnd),
-      debug: { ...cmd.debug, flipPrediction: prediction } }
+    const cmd = catchBurn.compute(state, derived, flip)
+    return { ...cmd, debug: { ...cmd.debug, flipPrediction: prediction } }
   }
   const exportSnapshot = () => ({ prediction: structuredClone(prediction), nextSolve, started,
     flip: structuredClone(flip), catchBurn: catchBurn.exportSnapshot() })

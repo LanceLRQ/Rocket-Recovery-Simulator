@@ -182,6 +182,8 @@ export function createController(config: SimConfig): Controller {
       gains: config.gains,
       dynamicPressure: derived.dynamicPressure,
       maxAngularAccel: availableAngularAccel(spec, derived, cmd, config) + (belly ? bellyAuthority : 0),
+      rollAngularAccel: config.vehicle === 'STARSHIP' && cmd.phase === 'LANDING_BURN'
+        ? rcsMaxTorquePerAxis(spec) / derived.inertia.x : undefined,
       slewOmegaMax: slew?.omegaMax,
       slewLinearGain: slew?.linearGain,
     })
@@ -190,10 +192,14 @@ export function createController(config: SimConfig): Controller {
     // 展开要花 2 秒，期间偏角锁死。只看阶段会让分配层把力矩记作"栅格翼已达成"
     // 并从残差里扣掉，而栅格翼纹丝不动，控制力矩凭空丢失（D7）。
     const gridfinDeployed = GRIDFIN_DEPLOYED_PHASES.has(cmd.phase)
+    const stowFlaps = cmd.phase === 'CATCH' || (cmd.phase === 'LANDING_BURN' && derived.dynamicPressure < 500 &&
+      Math.hypot(derived.enuPosition.x, derived.enuPosition.y) < 15 &&
+      Math.hypot(derived.enuVelocity.x, derived.enuVelocity.y) < 5)
 
     const allocation = allocateControl({
       spec,
-      ...(spec.flaps ? { bodyAirflow: derived.bodyAirflow, mach: derived.mach, flapActual: actuator.flapActual, flapDt: TIMING.physicsDt } : {}),
+      ...(spec.flaps ? { bodyAirflow: derived.bodyAirflow, mach: derived.mach, flapActual: actuator.flapActual,
+        flapDt: TIMING.physicsDt, stowFlaps } : {}),
       angularAccelCmd: attitude.angularAccelCmd,
       comOffset: derived.comOffset,
       inertia: derived.inertia,

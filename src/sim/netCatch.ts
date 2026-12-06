@@ -34,6 +34,7 @@ export interface NetCatchState {
   dropSpeed: number
   pitchSpeed: number
   rollSpeed: number
+  swingAtContact?: { pitch: number; roll: number; pitchSpeed: number; rollSpeed: number }
 }
 
 export function createNetCatchState(): NetCatchState {
@@ -74,14 +75,18 @@ export function updateNetCatch(capture: NetCatchState, sample: NetCatchSample, s
     const elapsed = nextElapsed >= NET_GANTRY.settleDurationS - 1e-9 ? NET_GANTRY.settleDurationS : nextElapsed
     const step = elapsed - net.settleElapsed
     const [drop, dropSpeed] = dampedStep(net.hookDrop - NET_GANTRY.staticSagM, capture.dropSpeed, DROP_OMEGA, DROP_DAMPING, step)
-    const [pitch, pitchSpeed] = dampedStep(net.pendulumPitch, capture.pitchSpeed, PENDULUM_OMEGA, PENDULUM_DAMPING, step)
-    const [roll, rollSpeed] = dampedStep(net.pendulumRoll, capture.rollSpeed, PENDULUM_OMEGA, PENDULUM_DAMPING, step)
-    // 缓冲尾段的振幅衰减后锁定静平衡，避免冻结在最后一帧的残余速度上。
+    const swing = capture.swingAtContact!
+    const [pitch, pitchSpeed] = dampedStep(swing.pitch, swing.pitchSpeed, PENDULUM_OMEGA, PENDULUM_DAMPING, elapsed)
+    const [roll, rollSpeed] = dampedStep(swing.roll, swing.rollSpeed, PENDULUM_OMEGA, PENDULUM_DAMPING, elapsed)
+    // 最后一秒逐渐消掉摆角残余，静止锁定时摆角与角速度同时到零。
+    const u = clamp(elapsed - (NET_GANTRY.settleDurationS - 1), 0, 1)
+    const envelope = (1 - u) ** 2 * (1 + 2 * u)
+    const envelopeRate = -6 * u * (1 - u)
     const settled = elapsed === NET_GANTRY.settleDurationS
     const hookDrop = NET_GANTRY.staticSagM + (settled ? 0 : drop)
     capture.dropSpeed = settled ? 0 : dropSpeed
-    capture.pitchSpeed = settled ? 0 : pitchSpeed
-    capture.rollSpeed = settled ? 0 : rollSpeed
+    capture.pitchSpeed = settled ? 0 : pitchSpeed * envelope + pitch * envelopeRate
+    capture.rollSpeed = settled ? 0 : rollSpeed * envelope + roll * envelopeRate
     capture.mechanism = {
       ...net,
       stage: settled ? 'SUSPENDED' : 'DAMPING',
@@ -90,8 +95,8 @@ export function updateNetCatch(capture: NetCatchState, sample: NetCatchSample, s
       hookDrop,
       carriageDrop: 0.55 * hookDrop,
       tensionRatio: settled ? 1 : clamp((DROP_OMEGA ** 2 * hookDrop + 2 * DROP_DAMPING * DROP_OMEGA * Math.max(dropSpeed, 0)) / G0, 0, 1.5),
-      pendulumPitch: settled ? 0 : pitch,
-      pendulumRoll: settled ? 0 : roll,
+      pendulumPitch: pitch * envelope,
+      pendulumRoll: roll * envelope,
       settleElapsed: elapsed,
     }
     return
@@ -177,6 +182,8 @@ export function updateNetCatch(capture: NetCatchState, sample: NetCatchSample, s
   capture.rollSpeed = -velocity.y / (hookHeight * cosRoll)
   capture.pitchSpeed = (-velocity.x / hookHeight + Math.sin(pendulumPitch) * Math.sin(pendulumRoll) * capture.rollSpeed)
     / (Math.cos(pendulumPitch) * cosRoll)
+  capture.swingAtContact = { pitch: pendulumPitch, roll: pendulumRoll,
+    pitchSpeed: capture.pitchSpeed, rollSpeed: capture.rollSpeed }
   capture.mechanism = {
     ...capture.mechanism,
     stage: 'DAMPING',

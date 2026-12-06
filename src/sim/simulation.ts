@@ -44,7 +44,7 @@ import {
   siteEciVelocity,
 } from '@/physics'
 import { rk4Step, isStateFinite } from '@/core/integrator'
-import { EARTH, G0, TIMING } from '@/core/constants'
+import { CATCH_SETTLE_TIME_S, EARTH, G0, TIMING } from '@/core/constants'
 import { launchSiteFor, siteDatumEquals, surfaceElevationOf, targetSiteFor } from '@/core/sites'
 import { clamp, DEG, V, Q } from '@/core/math'
 import { catchSettleMotion, contactSurfaceHeight } from '@/core/towerGeometry'
@@ -455,18 +455,26 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
   function pinToCarriage(capture: CatchState): void {
     const t = state.t
     const height = pinnedBaseHeight(capture, vehicleSpec(cfg.vehicle))
-    // 两只承力垫须同时坐上导轨。夹臂约束闭合轴和姿态，沿臂方向保留接触位置。
+    // 夹臂约束闭合轴，沿臂方向保留接触位置。
     const position = V.create(0, -capture.atCatch!.offsets.alongArm, height)
     const r = enuToEci(position, targetSite, t)
     const up = enuVectorToEci(V.create(0, 0, 1), targetSite, t)
     const north = enuVectorToEci(V.create(0, 1, 0), targetSite, t)
-    const belly = Q.rotate(state.q, V.create(0, 0, 1))
-    const bellySign = V.dot(belly, north) >= 0 ? 1 : -1
+    const bellySign = capture.attitudeOffset?.bellySign ?? (V.dot(Q.rotate(state.q, V.create(0, 0, 1)), north) >= 0 ? 1 : -1)
     const upright = Q.fromVectors(V.create(1, 0, 0), up)
     const uprightBelly = Q.rotate(upright, V.create(0, 0, 1))
     const lockedBelly = V.scale(north, bellySign)
     const turn = Math.atan2(V.dot(up, V.cross(uprightBelly, lockedBelly)), V.dot(uprightBelly, lockedBelly))
-    const q = Q.multiply(Q.fromAxisAngle(up, turn), upright)
+    const locked = Q.multiply(Q.fromAxisAngle(up, turn), upright)
+    if (!capture.attitudeOffset) {
+      const error = Q.error(state.q, locked)
+      capture.attitudeOffset = { bellySign, axis: V.normalize(error), angle: 2 * Math.atan2(V.length(error), error.w) }
+    }
+    // 接触反力可改变角速度。保留接触姿态，让导轨在液压行程内收完残余角度。
+    const { axis, angle } = capture.attitudeOffset
+    const u = clamp(capture.settleElapsed / CATCH_SETTLE_TIME_S, 0, 1)
+    const q = u === 0 ? state.q : Q.multiply(locked, Q.fromAxisAngle(axis, angle * (1 - u) ** 2 * (1 + 2 * u)))
+    const angularVelocity = V.scale(Q.rotate(locked, axis), -6 * angle * u * (1 - u) / CATCH_SETTLE_TIME_S)
     const spin = V.create(0, 0, EARTH.rotationRate)
     const { verticalSpeed } = catchSettleMotion(capture.settleElapsed)
     state = {
@@ -474,16 +482,14 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       r,
       v: V.add(V.cross(spin, r), V.scale(up, verticalSpeed)),
       q,
-      w: Q.rotateInverse(q, spin),
+      w: Q.rotateInverse(q, V.add(spin, angularVelocity)),
     }
-    // 夹臂固连于塔架 ENU。直接用同一坐标给渲染，避免椭球当地垂线与塔轴的微小夹角。
     derived = {
       ...deriveState(state, actuator, cfg, targetSite),
       terminalHeight: height,
       enuPosition: position,
-      pitch: Math.PI / 2,
-      yaw: 0,
-      roll: bellySign === 1 ? 0 : Math.PI,
+      // 缓冲停稳时，仪表用导轨基准消除当地铅垂与塔轴的微小夹角。
+      ...(u === 1 ? { pitch: Math.PI / 2, yaw: 0, roll: bellySign === 1 ? 0 : Math.PI } : {}),
     }
   }
 
@@ -502,7 +508,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
   }
 
   function pinToNet(capture: NetCatchState): void {
-    const { netHeight, pendulumPitch, pendulumRoll } = capture.mechanism
+    const { netHeight, pendulumPitch, pendulumRoll, settleElapsed } = capture.mechanism
     const { pivot } = capture.contact!
     const t = state.t
     const hookHeight = vehicleSpec(cfg.vehicle).hooks!.height
@@ -525,7 +531,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     const currentAxis = Q.rotate(state.q, V.create(1, 0, 0))
     const swing = V.cross(currentAxis, newAxis)
     const correction = Q.normalize({ w: 1 + V.dot(currentAxis, newAxis), ...swing })
-    const q = Q.normalize(Q.multiply(correction, state.q))
+    const q = settleElapsed === 0 ? state.q : Q.normalize(Q.multiply(correction, state.q))
     const spin = V.create(0, 0, EARTH.rotationRate)
     const angularVelocity = enuVectorToEci(V.cross(axis, axisRate), targetSite, t)
     state = {

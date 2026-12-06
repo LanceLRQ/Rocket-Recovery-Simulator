@@ -36,6 +36,8 @@ export interface AttitudeControlInput {
    * 姿态误差在 10°~175° 之间反复振荡，翻转机动永远收敛不了。
    */
   maxAngularAccel: number
+  /** 独立限制纵轴滚转时，用滚转机构的力矩和纵轴惯量估算减速能力。 */
+  rollAngularAccel?: number
   /**
    * 本阶段改走"限速 + 减速曲线"机动律时的角速度上限 (rad/s)。不填则按阶段默认表
    * （`SLEW_PROFILE_OMEGA_MAX`）决定。
@@ -156,10 +158,20 @@ export function computeAttitudeTorque(input: AttitudeControlInput): AttitudeCont
     const axis = errorAngle > 1e-6 ? V.normalize(V.negate(errorAxisRaw)) : V.zero()
     // 减速曲线 ω = √(2·α·θ)：以可用减速度 α 从当前角速度刹到零，恰好走完剩余
     // 误差角 θ。α 取真实能力打折后的值，保证"能刹住"这个前提真的成立。
-    const decel = Math.max(input.maxAngularAccel * FLIP_DECEL_MARGIN, 1e-6)
-    let omegaAllowed = Math.min(omegaMax, Math.sqrt(2 * decel * errorAngle))
-    if (input.slewLinearGain !== undefined) omegaAllowed = Math.min(omegaAllowed, input.slewLinearGain * errorAngle)
-    const omegaDesired = V.scale(axis, omegaAllowed)
+    const allowedRate = (angle: number, maxAccel: number) => {
+      const decel = Math.max(maxAccel * FLIP_DECEL_MARGIN, 1e-6)
+      const limited = Math.min(omegaMax, Math.sqrt(2 * decel * angle))
+      return input.slewLinearGain === undefined ? limited : Math.min(limited, input.slewLinearGain * angle)
+    }
+    let omegaDesired = V.scale(axis, allowedRate(errorAngle, input.maxAngularAccel))
+    if (input.rollAngularAccel !== undefined) {
+      // 分开推力轴转动与绕轴滚转，避免大滚转误差吃掉横向制动的角速度余量。
+      const correction = Q.conjugate(qe)
+      const twist = Q.normalize({ w: correction.w, x: correction.x, y: 0, z: 0 })
+      const swing = Q.multiply(correction, Q.conjugate(twist))
+      const swingRate = V.scale(V.normalize(swing), allowedRate(Q.angle(swing), input.maxAngularAccel))
+      omegaDesired = { ...swingRate, x: Math.sign(twist.x) * allowedRate(Q.angle(twist), input.rollAngularAccel) }
+    }
     const angularAccelCmd = V.scale(V.sub(omegaDesired, input.omega), kd)
     const rateLimited = V.length(input.omega) >= omegaMax - 1e-6
     return { angularAccelCmd, errorAngle, rateLimited }
