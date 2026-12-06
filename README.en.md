@@ -9,6 +9,7 @@
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178C6.svg" />
   <img alt="Three.js" src="https://img.shields.io/badge/Three.js-WebGL2%20HDR-000000.svg" />
   <img alt="Zero Framework" src="https://img.shields.io/badge/Frontend-Zero%20Framework-2ea44f.svg" />
+  <a href="https://edgeone.ai"><img alt="Hosted on Tencent EdgeOne Makers" src="https://img.shields.io/badge/Hosted%20on-EdgeOne%20Makers-0052D9.svg" /></a>
 </p>
 
 <p align="center">
@@ -182,3 +183,4 @@ Contributions, issues, and technical discussions are welcome! Whether you want t
 - **Engineering Safety Disclaimer**: Intended for spaceflight education, algorithm demonstrations, and technical discussion. **All models are simplified approximations with no guarantee of accuracy or engineering suitability, and are not suitable for real aerospace engineering design, safety assessment, or operational decisions; the software is provided "AS IS" without warranty of any kind.**
 - **Trademarks & Liveries** belong to their respective owners. These include SpaceX and its vehicles, LandSpace and Zhuque-3, CASC, CALT, CHINAROCKET, Long March 10B, Linghangzhe, and Hainan Commercial Space Launch Site. The project has no official affiliation, authorization, sponsorship, or endorsement from those organizations. See [NOTICE.md](./NOTICE.md).
 - **Public Sources & Imagery** include LandSpace, Xinhua, People’s Daily, CCTV News, China Pictorial, Wikipedia, HuijiWiki’s Satellite Wiki, Weibo contributors @空天逐梦 and @卡尔达瓦里希, and Bilibili creator @云上天镜SpaceLens. See [NOTICE.md](./NOTICE.md) for source links.
+- **Hosting**: The primary live demo is hosted and accelerated by [Tencent EdgeOne Makers](https://edgeone.ai), with a fallback mirror on GitHub Pages.

@@ -9,6 +9,7 @@
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178C6.svg" />
   <img alt="Three.js" src="https://img.shields.io/badge/Three.js-WebGL2%20HDR-000000.svg" />
   <img alt="Zero Framework" src="https://img.shields.io/badge/Frontend-Zero%20Framework-2ea44f.svg" />
+  <a href="https://edgeone.ai"><img alt="Hosted on Tencent EdgeOne Makers" src="https://img.shields.io/badge/Hosted%20on-EdgeOne%20Makers-0052D9.svg" /></a>
 </p>
 
 <p align="center">
@@ -183,3 +184,4 @@ src/
 - **工程安全免责声明**：本项目定位为航天科普、算法演示与技术交流，**模型经大幅简化，不保证精度与工程适用性，不适用于任何真实航天工程设计、安全评估或决策；软件按“现状（AS IS）”提供，不附带任何担保**。
 - **商标与外观权属**归各自权利人，包括 SpaceX 及其载具、蓝箭航天及朱雀三号，以及 CASC、CALT、中国火箭（CHINAROCKET）、长征十号乙、“领航者”号和海南商业航天发射场。项目与上述机构不存在官方隶属、授权、赞助或背书关系。详见 [NOTICE.md](./NOTICE.md)。
 - **公开资料与影像致谢**包括蓝箭航天、新华社、人民日报、央视新闻、人民画报、维基百科、灰机卫星百科，以及微博 @空天逐梦、@卡尔达瓦里希 与 B站 @云上天镜SpaceLens。完整链接见 [NOTICE.md](./NOTICE.md)。
+- **在线托管致谢**：在线演示主站由 [Tencent EdgeOne Makers](https://edgeone.ai) 提供静态托管与全球边缘加速，备用镜像托管于 GitHub Pages。
