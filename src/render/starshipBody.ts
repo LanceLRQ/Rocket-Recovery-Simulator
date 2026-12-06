@@ -14,9 +14,11 @@
 import * as THREE from 'three'
 import type { EngineCount } from '@/types'
 import { SHIP_CATCH_PIN_HEIGHT } from '@/core/constants'
+import { smoothstep } from '@/core/math'
 import { vehicleSpec } from '@/vehicle/spec'
 import { axialFairingGeometry, catchHardpointGeometry, detailedNozzleGeometry, engineFlangesGeometry, heatShieldGeometry } from './rocketGeometry'
 import { mergeAll } from './structureGeometry'
+import { heatShieldEmission, REENTRY_IONIZATION_START, ReentryPlasma } from './reentryPlasma'
 import { engineMetalMaterial, hexTileTextures, stainlessSteelTextures, type SurfaceTextures } from './textures'
 import type { PlumeProfile } from './vehicleModel'
 
@@ -49,13 +51,13 @@ const FORWARD_FLAP = { y0: 43.3, y1: 49, spanRoot: 2.5, spanTip: 1.35, offset0: 
 const AFT_FLAP = { y0: 1.5, y1: 13.5, spanRoot: 4.6, spanTip: 3.8, offset0: 0.31, offset1: 0.31 }
 const FLAP_THICKNESS = 0.3
 
-/** 物理热流映射到辉光；5e4 W/m² 开始发光、3e5 饱和 [近似]。 */
+/** 物理热流映射到辉光：稀薄大气初辉后，沿原有 5e4–3e5 W/m² 区间升温。 */
 const HEAT_FLUX_START = 5e4
 const HEAT_FLUX_FULL = 3e5
 
 export function shipHeatingLevel(heatFlux: number): number {
-  const t = Math.min(1, Math.max(0, (heatFlux - HEAT_FLUX_START) / (HEAT_FLUX_FULL - HEAT_FLUX_START)))
-  return t * t * (3 - 2 * t)
+  const firstGlow = 0.006 * smoothstep(REENTRY_IONIZATION_START, HEAT_FLUX_START, heatFlux)
+  return THREE.MathUtils.lerp(firstGlow, 1, smoothstep(HEAT_FLUX_START, HEAT_FLUX_FULL, heatFlux))
 }
 
 /** 正切卵形鼻锥与球冠的半径，y 为箭体坐标。 */
@@ -101,43 +103,11 @@ export function stainlessMaterial(rings: number): { material: THREE.MeshPhysical
   return { material, textures: texturesOf(tex) }
 }
 
-const PLASMA_VERTEX_SHADER = /* glsl */ `
-#include <common>
-#include <logdepthbuf_pars_vertex>
-varying vec3 vViewNormal;
-varying vec3 vViewDir;
-varying float vAxial;
-void main() {
-  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-  vViewNormal = normalize(normalMatrix * normal);
-  vViewDir = normalize(-mvPosition.xyz);
-  vAxial = position.y / ${SHIP_LENGTH.toFixed(1)};
-  gl_Position = projectionMatrix * mvPosition;
-  #include <logdepthbuf_vertex>
-}
-`
-
-const PLASMA_FRAGMENT_SHADER = /* glsl */ `
-#include <common>
-#include <logdepthbuf_pars_fragment>
-uniform float uHeat;
-varying vec3 vViewNormal;
-varying vec3 vViewDir;
-varying float vAxial;
-void main() {
-  #include <logdepthbuf_fragment>
-  // 掠射边缘最亮（辉光壳是一层发光气体，边缘视线穿过的厚度最大）
-  float rim = max(1.0 - abs(dot(normalize(vViewNormal), normalize(vViewDir))), 1e-5);
-  float glow = pow(rim, 1.6) * uHeat;
-  // 鼻锥一端略偏白热
-  vec3 color = mix(vec3(2.4, 0.55, 0.32), vec3(3.2, 1.6, 1.1), smoothstep(0.75, 1.0, vAxial));
-  gl_FragColor = vec4(color * glow, 1.0);
-}
-`
-
 interface FlapRig {
   pivot: THREE.Object3D
   hingeAxis: THREE.Vector3
+  airDir: THREE.Vector3
+  emitter: THREE.Vector3
   /** +1 = 右侧（+X），-1 = 左侧 */
   side: 1 | -1
 }
@@ -153,6 +123,7 @@ interface EngineRig {
 export class StarshipBody {
   readonly group = new THREE.Group()
   readonly heatUniform = { value: 0 }
+  readonly reentry = new ReentryPlasma(this.group, SHIP_LENGTH, shipRadiusAt)
 
   private readonly ownedGeometries: THREE.BufferGeometry[] = []
   private readonly materials: THREE.Material[] = []
@@ -174,30 +145,12 @@ export class StarshipBody {
       roughness: 1,
       metalness: 0.05,
     })
-    const heat = this.heatUniform
-    tile.onBeforeCompile = (shader) => {
-      shader.uniforms.uHeat = heat
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float uHeat;')
-        .replace(
-          '#include <emissivemap_fragment>',
-          `#include <emissivemap_fragment>
-totalEmissiveRadiance += vec3(3.0, 0.95, 0.32) * uHeat * (0.75 + 0.5 * diffuseColor.r * 8.0);`,
-        )
-    }
+    heatShieldEmission(tile, this.heatUniform, this.reentry.flowDirLocal)
     const aftDome = new THREE.MeshStandardMaterial({ color: 0x1c1d20, roughness: 0.9 })
     const pinSteel = new THREE.MeshStandardMaterial({ color: 0x8a8e93, metalness: 0.85, roughness: 0.35 })
     const slMetal = engineMetalMaterial('raptor')
     const vacMetal = engineMetalMaterial('raptor-vac')
-    const plasma = new THREE.ShaderMaterial({
-      uniforms: { uHeat: heat },
-      vertexShader: PLASMA_VERTEX_SHADER,
-      fragmentShader: PLASMA_FRAGMENT_SHADER,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-    this.materials.push(steel.material, tile, aftDome, pinSteel, slMetal, vacMetal, plasma)
+    this.materials.push(steel.material, tile, aftDome, pinSteel, slMetal, vacMetal)
     this.textures.push(...steel.textures, ...texturesOf(tileTex))
     for (const { map } of [slMetal, vacMetal]) if (map) this.textures.push(map)
 
@@ -232,15 +185,6 @@ totalEmissiveRadiance += vec3(3.0, 0.95, 0.32) * uHeat * (0.75 + 0.5 * diffuseCo
       return new THREE.Vector3(r * Math.sin(a), y, -r * Math.cos(a))
     })
     this.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(doorEdge, true), 80, 0.022, 5, true), pinSteel, 'ship-payload-door')
-
-    // 等离子辉光壳：迎风半周外再包一层，略大 12%
-    const shellScale = 1.12
-    const shell = hull(WINDWARD_START)
-    shell.scale(shellScale, 1, shellScale)
-    shell.translate(0, -0.6, 0)
-    const shellMesh = this.add(shell, plasma, 'ship-plasma-shell')
-    shellMesh.renderOrder = 2
-    shellMesh.frustumCulled = false
 
     // ---- 尾部：发动机舱底板（按 6 台开孔）+ 喷管 ----
     const slAngles = [90, 210, 330].map((d) => (d * Math.PI) / 180)
@@ -347,7 +291,7 @@ totalEmissiveRadiance += vec3(3.0, 0.95, 0.32) * uHeat * (0.75 + 0.5 * diffuseCo
    * 一片襟翼：展开态（偏角 π/2）的平板在 X-Y 平面内沿 ±X 伸出；铰线沿箭体表面
    * （前襟翼随鼻锥倾斜），绕铰线转 (π/2 − δ) 收向背风面（−Z）。
    */
-  private buildFlap(spec: typeof FORWARD_FLAP, side: 1 | -1, material: THREE.Material): FlapRig {
+  private buildFlap(spec: typeof FORWARD_FLAP, side: 1 | -1, tile: THREE.MeshStandardMaterial): FlapRig {
     const root0 = new THREE.Vector3(side * (shipRadiusAt(spec.y0) + spec.offset0), spec.y0, 0)
     const root1 = new THREE.Vector3(side * (shipRadiusAt(spec.y1) + spec.offset1), spec.y1, 0)
     const pivot = new THREE.Object3D()
@@ -362,11 +306,19 @@ totalEmissiveRadiance += vec3(3.0, 0.95, 0.32) * uHeat * (0.75 + 0.5 * diffuseCo
     const geometry = new THREE.ExtrudeGeometry(shape, { depth: FLAP_THICKNESS, bevelEnabled: false })
     geometry.translate(0, 0, -FLAP_THICKNESS / 2)
     this.ownedGeometries.push(geometry)
+    const material = tile.clone()
+    const airDir = this.reentry.flowDirLocal.clone()
+    heatShieldEmission(material, this.heatUniform, airDir,
+      new THREE.Vector4(outline[0]!.x, outline[3]!.x, outline[0]!.y, outline[3]!.y))
+    this.materials.push(material)
     const mesh = new THREE.Mesh(geometry, material)
     mesh.name = 'ship-flap'
     pivot.add(mesh)
+    const root = local(root1).setZ(FLAP_THICKNESS / 2)
+    tip1.z = root.z
+    this.reentry.addFlapWake(pivot, root, tip1)
     const hingeAxis = new THREE.Vector3().subVectors(root1, root0).normalize()
-    return { pivot, hingeAxis, side }
+    return { pivot, hingeAxis, side, airDir, emitter: tip1.clone().lerp(root, 0.16) }
   }
 
   /** 4 片襟翼偏角 [前左, 前右, 后左, 后右]（rad），钳到 [0, π/2]。 */
@@ -376,6 +328,25 @@ totalEmissiveRadiance += vec3(3.0, 0.95, 0.32) * uHeat * (0.75 + 0.5 * diffuseCo
       // 右侧绕铰线正转把 +X 转向 −Z，左侧镜像
       this.flapQuaternion.setFromAxisAngle(flap.hingeAxis, flap.side * (Math.PI / 2 - delta))
       flap.pivot.quaternion.copy(this.flapQuaternion)
+      flap.pivot.updateMatrix()
+    })
+  }
+
+  updateFlapHeating(): void {
+    for (const flap of this.flaps) {
+      flap.airDir.copy(this.reentry.flowDirLocal).applyQuaternion(this.flapQuaternion.copy(flap.pivot.quaternion).conjugate())
+    }
+  }
+
+  getReentryEmitters(out: readonly THREE.Vector3[]): void {
+    this.group.updateWorldMatrix(true, false)
+    const noseY = SHIP_LENGTH - 1.8
+    const noseR = shipRadiusAt(noseY)
+    for (const [i, side] of [-1, 1].entries()) {
+      out[i]!.set(side * noseR * 0.64, noseY, noseR * 0.86).applyMatrix4(this.group.matrixWorld)
+    }
+    this.flaps.forEach((flap, i) => {
+      out[i + 2]!.copy(flap.emitter).applyMatrix4(flap.pivot.matrix).applyMatrix4(this.group.matrixWorld)
     })
   }
 
@@ -389,6 +360,7 @@ totalEmissiveRadiance += vec3(3.0, 0.95, 0.32) * uHeat * (0.75 + 0.5 * diffuseCo
   }
 
   dispose(): void {
+    this.reentry.dispose()
     for (const geometry of this.ownedGeometries) geometry.dispose()
     for (const material of this.materials) material.dispose()
     for (const texture of this.textures) texture.dispose()

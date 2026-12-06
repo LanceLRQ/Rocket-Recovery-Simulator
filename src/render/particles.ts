@@ -1,5 +1,5 @@
 /**
- * 粒子：起飞水汽云、上升尾迹烟、着陆扬尘/水汽、RCS 冷气与撞击特效。
+ * 粒子：起飞水汽云、上升尾迹烟、再入烧蚀、着陆扬尘/水汽、RCS 冷气与撞击特效。
  *
  * 单池、单 draw call：一个实例化四边形 + 每实例属性（位置/尺寸、颜色/透明度、
  * 旋转/种子），顶点着色器里做朝向相机的公告板。活粒子在数组前部紧密排列
@@ -59,6 +59,12 @@ export function createRandom(seed: number): () => number {
   }
 }
 
+export interface ReentryParticles {
+  intensity: number
+  downstream: THREE.Vector3
+  emitters: readonly THREE.Vector3[]
+}
+
 /** 每帧喂给粒子系统的场景状态（全部是 Three 世界坐标）。 */
 export interface ParticleContext {
   phase: Phase
@@ -81,6 +87,7 @@ export interface ParticleContext {
   targetGroundY: number
   /** 着陆面是驳船甲板（白色水汽）还是陆地（黄褐尘土） */
   seaLanding: boolean
+  reentry?: ReentryParticles
 }
 
 interface Emission {
@@ -101,6 +108,8 @@ interface Emission {
   buoyancy: number
   /** 速度指数衰减率 (1/s) */
   drag: number
+  reentryKind?: 1 | 2
+  age?: number
 }
 
 const PARTICLE_VERTEX_SHADER = /* glsl */ `
@@ -109,6 +118,7 @@ const PARTICLE_VERTEX_SHADER = /* glsl */ `
 attribute vec4 iPositionSize;
 attribute vec4 iColorAlpha;
 attribute vec2 iSpin;
+attribute vec4 iReentry;
 uniform vec3 uGlowPosition;
 uniform vec3 uGlowColor;
 uniform float uGlowStrength;
@@ -116,10 +126,12 @@ uniform float uAmbient;
 varying vec2 vUv;
 varying vec4 vColor;
 varying float vSeed;
+varying float vReentry;
 
 void main() {
   vUv = uv;
   vSeed = iSpin.y;
+  vReentry = iReentry.w;
   // 尾焰给附近的烟汽补光，强度随到箭底的距离指数衰减。
   float glow = uGlowStrength * exp(-distance(iPositionSize.xyz, uGlowPosition) / 35.0);
   vColor = vec4(iColorAlpha.rgb * uAmbient + uGlowColor * glow, iColorAlpha.a);
@@ -128,7 +140,19 @@ void main() {
   float c = cos(iSpin.x);
   float s = sin(iSpin.x);
   vec2 corner = vec2(c * position.x - s * position.y, s * position.x + c * position.y);
-  mvPosition.xy += corner * iPositionSize.w;
+  if (vReentry > 0.0) {
+    // 自发光粒子独立于烟尘的环境照度。火星沿视平面投影后的速度拉伸。
+    vColor = iColorAlpha;
+  }
+  if (vReentry == 1.0) {
+    vec2 velocity = (mat3(modelViewMatrix) * iReentry.xyz).xy;
+    float extension = length(velocity) * 0.036;
+    vec2 axis = extension > 0.01 ? normalize(velocity) : vec2(1.0, 0.0);
+    mvPosition.xy += axis * position.x * (iPositionSize.w + extension)
+      + vec2(-axis.y, axis.x) * position.y * iPositionSize.w;
+  } else {
+    mvPosition.xy += corner * iPositionSize.w;
+  }
   gl_Position = projectionMatrix * mvPosition;
   #include <logdepthbuf_vertex>
 }
@@ -141,15 +165,24 @@ uniform sampler2D uNoise;
 varying vec2 vUv;
 varying vec4 vColor;
 varying float vSeed;
+varying float vReentry;
 
 void main() {
   #include <logdepthbuf_fragment>
   vec2 p = vUv - 0.5;
+  if (vReentry == 1.0) {
+    float core = (1.0 - smoothstep(0.08, 0.5, abs(p.y)))
+      * smoothstep(0.0, 0.65, vUv.x) * (1.0 - smoothstep(0.84, 1.0, vUv.x));
+    vec3 hotTip = mix(vColor.rgb, vColor.rgb * vec3(1.25, 1.65, 2.2), smoothstep(0.65, 0.92, vUv.x));
+    gl_FragColor = vec4(hotTip, vColor.a * core);
+    return;
+  }
   // 团状外形：径向衰减被噪声揉出不规则的边缘
   float n = texture2D(uNoise, vUv * 0.6 + vSeed).g;
   float puff = 1.0 - smoothstep(0.12, 0.5, length(p) + (n - 0.5) * 0.28);
   // 伪光照：上半边亮、下半边暗，配合噪声给出体积感
   float shade = 0.72 + 0.35 * vUv.y + 0.25 * (n - 0.5);
+  if (vReentry == 2.0) shade = 1.0;
   float alpha = puff * vColor.a;
   if (alpha < 0.004) discard;
   gl_FragColor = vec4(vColor.rgb * shade, alpha);
@@ -165,6 +198,7 @@ export class ParticleSystem {
   private readonly positionSize: THREE.InstancedBufferAttribute
   private readonly colorAlpha: THREE.InstancedBufferAttribute
   private readonly spin: THREE.InstancedBufferAttribute
+  private readonly reentryShape: THREE.InstancedBufferAttribute
   private readonly instanceAttributes: readonly THREE.InstancedBufferAttribute[]
 
   // 每粒子状态（结构数组）
@@ -185,6 +219,8 @@ export class ParticleSystem {
   private readonly spinRate = new Float32Array(MAX_PARTICLES)
   private readonly followsRocket = new Uint8Array(MAX_PARTICLES)
   private readonly landingDust = new Uint8Array(MAX_PARTICLES)
+  private readonly reentryKind = new Uint8Array(MAX_PARTICLES)
+  private reentryActive = false
   private readonly rcsRight = new THREE.Vector3()
   private readonly rcsUp = new THREE.Vector3()
   private readonly lastRocketBase = new THREE.Vector3()
@@ -208,11 +244,13 @@ export class ParticleSystem {
     this.positionSize = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 4), 4)
     this.colorAlpha = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 4), 4)
     this.spin = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 2), 2)
-    this.instanceAttributes = [this.positionSize, this.colorAlpha, this.spin]
+    this.reentryShape = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 4), 4)
+    this.instanceAttributes = [this.positionSize, this.colorAlpha, this.spin, this.reentryShape]
     for (const attribute of this.instanceAttributes) attribute.setUsage(THREE.DynamicDrawUsage)
     this.geometry.setAttribute('iPositionSize', this.positionSize)
     this.geometry.setAttribute('iColorAlpha', this.colorAlpha)
     this.geometry.setAttribute('iSpin', this.spin)
+    this.geometry.setAttribute('iReentry', this.reentryShape)
     this.geometry.instanceCount = 0
 
     this.noise = tileableNoiseTexture({ size: 256, seed: 307 })
@@ -297,6 +335,7 @@ export class ParticleSystem {
 
   reset(): void {
     this.count = 0
+    this.reentryActive = false
     this.random = createRandom(0x5eed)
     this.carry.clear()
     this.geometry.instanceCount = 0
@@ -307,6 +346,16 @@ export class ParticleSystem {
 
   update(context: ParticleContext, impactTailOnly = false): void {
     const dt = context.dt
+    const endedReentry = this.reentryActive && !context.reentry
+    if (endedReentry) {
+      this.carry.delete('reentry')
+      let i = 0
+      while (i < this.count) {
+        if (this.reentryKind[i]) this.swapRemove(i)
+        else i++
+      }
+    }
+    this.reentryActive = context.reentry !== undefined
     if (dt > 0) {
       if (!impactTailOnly) this.emitAll(context)
       if (this.impactTailRemainingS > 0) this.impactTailRemainingS = Math.max(0, this.impactTailRemainingS - dt)
@@ -326,9 +375,10 @@ export class ParticleSystem {
           }
         }
       }
-      this.integrate(dt)
+      this.integrate(dt, impactTailOnly)
+      if (!impactTailOnly && context.reentry && context.reentry.intensity > 0) this.emitReentry(context.reentry, context.rocketBase, dt)
     }
-    if (dt > 0 || !this.lastRocketBase.equals(context.rocketBase)) this.upload(context.rocketBase)
+    if (dt > 0 || endedReentry || !this.lastRocketBase.equals(context.rocketBase)) this.upload(context.rocketBase)
     this.lastRocketBase.copy(context.rocketBase)
     const { uGlowPosition, uGlowColor, uGlowStrength } = this.material.uniforms
     if (this.impactGlowTimer > 0) {
@@ -500,6 +550,36 @@ export class ParticleSystem {
     }
   }
 
+  private emitReentry(source: ReentryParticles, base: THREE.Vector3, dt: number): void {
+    if (!source.emitters.length) return
+    this.emit('reentry', 220 * source.intensity, Math.min(dt, 0.22), () => {
+      const emitter = source.emitters[Math.floor(this.random() * source.emitters.length)]!
+      const spark = this.random() < 0.78
+      const tint = this.random()
+      const speed = spark ? 52 + 58 * this.random() : 28 + 24 * this.random()
+      const vx = source.downstream.x * speed + (this.random() - 0.5) * 11
+      const vy = source.downstream.y * speed + (this.random() - 0.5) * 11
+      const vz = source.downstream.z * speed + (this.random() - 0.5) * 11
+      const life = spark ? 0.28 + 0.36 * this.random() : 0.38 + 0.36 * this.random()
+      const age = this.random() * Math.min(dt, life * 0.85)
+      const size = spark ? 0.24 + 0.20 * this.random() : 0.34 + 0.36 * this.random()
+      // 在本帧内错开发射时刻，倍速下也能看到短寿命火星。
+      return {
+        x: emitter.x - base.x + vx * age + (this.random() - 0.5) * 0.6,
+        y: emitter.y - base.y + vy * age + (this.random() - 0.5) * 0.6,
+        z: emitter.z - base.z + vz * age + (this.random() - 0.5) * 0.6,
+        vx, vy, vz, life, age,
+        startSize: size, endSize: size * (spark ? 0.35 : 2.1),
+        r: spark ? 8.2 : 1.05 + 1.15 * tint,
+        g: spark ? 2.1 + 3.0 * tint : 0.22 + 0.26 * tint,
+        b: spark ? 0.32 + 0.95 * tint : 1.10 - 0.68 * tint,
+        alpha: spark ? 0.94 : 0.34,
+        buoyancy: 0, drag: spark ? 0.18 : 0.46,
+        reentryKind: spark ? 1 : 2,
+      }
+    }, true)
+  }
+
   /** 按速率 × dt 生成；小数部分累加到下一帧。池满时丢弃新粒子（老粒子先走完）。 */
   private emit(key: string, ratePerSecond: number, dt: number, make: () => Emission, followsRocket = false): void {
     const total = (this.carry.get(key) ?? 0) + ratePerSecond * dt
@@ -514,7 +594,7 @@ export class ParticleSystem {
       this.vx[i] = e.vx
       this.vy[i] = e.vy
       this.vz[i] = e.vz
-      this.age[i] = 0
+      this.age[i] = e.age ?? 0
       this.life[i] = e.life
       this.size0[i] = e.startSize
       this.size1[i] = e.endSize
@@ -526,14 +606,19 @@ export class ParticleSystem {
       this.drag[i] = e.drag
       this.followsRocket[i] = Number(followsRocket)
       this.landingDust[i] = Number(key === 'touchdown')
+      this.reentryKind[i] = e.reentryKind ?? 0
       this.spinRate[i] = (this.random() - 0.5) * 0.6
       this.spin.setXY(i, this.random() * Math.PI * 2, this.random())
     }
   }
 
-  private integrate(dt: number): void {
+  private integrate(dt: number, impactTailOnly: boolean): void {
     let i = 0
     while (i < this.count) {
+      if (impactTailOnly && this.reentryKind[i]) {
+        i++
+        continue
+      }
       this.age[i]! += dt
       if (this.age[i]! >= this.life[i]!) {
         this.swapRemove(i)
@@ -573,6 +658,7 @@ export class ParticleSystem {
     this.drag[i] = this.drag[last]!
     this.followsRocket[i] = this.followsRocket[last]!
     this.landingDust[i] = this.landingDust[last]!
+    this.reentryKind[i] = this.reentryKind[last]!
     this.spinRate[i] = this.spinRate[last]!
     this.spin.setXY(i, this.spin.getX(last), this.spin.getY(last))
   }
@@ -596,6 +682,7 @@ export class ParticleSystem {
         size,
       )
       this.colorAlpha.setXYZW(i, this.color[i * 3]!, this.color[i * 3 + 1]!, this.color[i * 3 + 2]!, this.alpha0[i]! * fade)
+      this.reentryShape.setXYZW(i, this.vx[i]!, this.vy[i]!, this.vz[i]!, this.reentryKind[i]!)
     }
     for (const attribute of this.instanceAttributes) {
       attribute.clearUpdateRanges()

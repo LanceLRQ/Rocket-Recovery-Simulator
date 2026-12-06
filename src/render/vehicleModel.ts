@@ -8,6 +8,7 @@
 
 import type * as THREE from 'three'
 import type { ActuatorState, DerivedState, EngineCount, NetCatchMechanismState, VehicleState } from '@/types'
+import type { ReentryParticles } from './particles'
 
 export type PlumePropellant = 'KEROSENE' | 'METHANE'
 
@@ -32,6 +33,8 @@ export interface VehicleModel {
   update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, dt: number, netCatchMechanism?: NetCatchMechanismState | null): void
   /** 重跑仿真时恢复初始装配状态 */
   reset(): void
+  rewindTo?(timeS: number): void
+  getReentryParticles?(): ReentryParticles | undefined
   /** 可选：切换再入熏黑涂装（默认关闭，保持出厂洁净涂装）。 */
   setSootEnabled?(enabled: boolean): void
   dispose(): void

@@ -508,6 +508,35 @@ describe('飞船模型', () => {
     const levels = [5e4, 1e5, 2e5, 4e5].map((flux) => shipHeatingLevel(flux))
     for (let i = 1; i < levels.length; i++) expect(levels[i]!).toBeGreaterThanOrEqual(levels[i - 1]!)
   })
+
+  it('瓦面、活动襟翼和等离子读同一个热态，关闭时恢复原有整船包围盒', () => {
+    const delta = Math.PI / 4
+    const actuator: ActuatorState = { ...s.actuator, flapActual: [delta, delta, delta, delta] }
+    model.update(s.state, s.derived, actuator, 0)
+    const bounds = new THREE.Box3().setFromObject(model.object)
+    const tiles = (model.object.getObjectByName('ship-tiles') as THREE.Mesh).material as THREE.MeshStandardMaterial
+    const steel = (model.object.getObjectByName('ship-steel') as THREE.Mesh).material as THREE.MeshPhysicalMaterial
+    const flaps = model.object.getObjectsByProperty('name', 'ship-flap') as THREE.Mesh[]
+    expect(tiles.onBeforeCompile).not.toBe(steel.onBeforeCompile)
+    expect(flaps.every(flap => (flap.material as THREE.Material).onBeforeCompile !== steel.onBeforeCompile)).toBe(true)
+
+    const entry = { ...s.derived, heatFlux: 3e5, mach: 16, dynamicPressure: 4500, altitude: 57_000 }
+    model.update(s.state, entry, actuator, 0)
+    expect(model.body.reentry.group.children.filter(mesh => mesh.visible)).toHaveLength(7)
+    expect(model.getReentryParticles()?.emitters).toHaveLength(6)
+    model.update(s.state, entry, { ...s.actuator, flapActual: [0, 0, 0, 0] }, 0)
+    const folded = model.getReentryParticles()!.emitters[2]!.clone()
+    model.update(s.state, entry, actuator, 0)
+    expect(model.getReentryParticles()!.emitters[2]!.distanceTo(folded)).toBeGreaterThan(0.4)
+
+    for (const heatFlux of [undefined, 0]) {
+      model.update(s.state, { ...entry, heatFlux }, actuator, 0)
+      expect(model.body.heatUniform.value).toBe(0)
+      expect(model.body.reentry.group.children.every(mesh => !mesh.visible)).toBe(true)
+      expect(model.getReentryParticles()).toBeUndefined()
+      expect(new THREE.Box3().setFromObject(model.object).equals(bounds)).toBe(true)
+    }
+  })
 })
 
 it.each([

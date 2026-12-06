@@ -452,6 +452,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     particleContext.altitude = derived.altitude
     particleContext.targetGroundY = localGroundY ?? world.touchdownGroundY
     particleContext.rcsFiring = actuator.rcsFiring
+    particleContext.reentry = setup.vehicle === 'STARSHIP' ? rocket.getReentryParticles?.() : undefined
     if (actuator.rcsFiring) {
       rocket.object.updateMatrixWorld()
       const mounts = rocket.getRcsMounts()
@@ -578,6 +579,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   function rewindTo(timeS: number): void {
     invalidateShadows()
     trail.truncateAfter(timeS)
+    rocket.rewindTo?.(timeS)
     plume.reset()
     particles.reset()
     lastT = null

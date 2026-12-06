@@ -27,6 +27,35 @@ function positions(system: ParticleSystem): number[] {
 }
 
 describe('ParticleSystem', () => {
+  it('再入火星和微粒向下游运动，冻结、撤销热态及重跑均复用原池', () => {
+    const system = new ParticleSystem()
+    const geom = system.object.geometry
+    const context = liftoffContext({
+      phase: 'HYPERSONIC_ENTRY', enginesFiring: 0, altitude: 60_000,
+      reentry: {
+        intensity: 1,
+        downstream: new THREE.Vector3(0, 0, -1),
+        emitters: [new THREE.Vector3(0, 20, 2), new THREE.Vector3(4, 25, 2)],
+      },
+    })
+    system.update({ ...context, dt: 0 })
+    expect(system.liveCount).toBe(0)
+    system.update(context)
+    expect(geom.instanceCount).toBeGreaterThan(0)
+    const initial = positions(system)
+    const shape = geom.getAttribute('iReentry')
+    expect(new Set(Array.from({ length: system.liveCount }, (_, i) => shape.getW(i)))).toEqual(new Set([1, 2]))
+    expect(Array.from({ length: system.liveCount }, (_, i) => shape.getZ(i)).every(v => v < 0)).toBe(true)
+    system.update({ ...context, dt: 0 })
+    expect(positions(system)).toEqual(initial)
+    system.update({ ...context, dt: 0, reentry: undefined })
+    expect(geom.instanceCount).toBe(0)
+    system.reset()
+    system.update(context)
+    expect(positions(system)).toEqual(initial)
+    system.dispose()
+  })
+
   it.each([['explosion', 118], ['splash', 75], ['hard', 40]] as const)('%s 撞击在原有实例池中产生可复现的粒子', (kind, count) => {
     const system = new ParticleSystem()
     const object = system.object
