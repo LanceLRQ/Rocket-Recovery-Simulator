@@ -134,10 +134,28 @@
 }
 .lobby-title {
   margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: #f4f7fc;
-  font: 700 clamp(27px, min(5vw, 6dvh), 78px)/0.97 var(--font-display);
-  letter-spacing: -0.025em;
-  text-wrap: balance;
+  font-family: var(--font-brand);
+  font-size: clamp(23px, min(4.1vw, 5.2dvh), 58px);
+  line-height: 1.02;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+.lobby-title__mark {
+  width: 0.94em;
+  height: 0.94em;
+  margin-inline-end: 0.28em;
+  flex: none;
+  filter: drop-shadow(0 2px 10px rgb(255 138 66 / 0.28));
+}
+.lobby-title__word { font-weight: 800; }
+.lobby-title__accent {
+  font-weight: 600;
+  color: #ff9a5c;
+  margin-inline-start: 0.1em;
 }
 .lobby-subtitle {
   margin: 7px 0 0;
@@ -946,7 +964,7 @@
 
 @media (max-width: 600px) {
   .lobby-masthead__identity { left: 0; right: 0; padding-inline: max(14px, var(--safe-left)) max(14px, var(--safe-right)); }
-  .lobby-title { font-size: clamp(20px, 5.8vw, 32px); }
+  .lobby-title { font-size: clamp(18px, 5vw, 28px); letter-spacing: 0.04em; }
   .lobby-subtitle { letter-spacing: 0.06em; }
   .lobby-site { font-size: 10px; }
   .lobby-dock {
@@ -980,7 +998,7 @@
     padding: 0;
     text-align: left;
   }
-  .lobby-title { font-size: clamp(16px, 2.4vw, 22px); text-wrap: wrap; }
+  .lobby-title { font-size: clamp(15px, 2.2vw, 21px); letter-spacing: 0.04em; }
   .lobby-subtitle { margin-top: 4px; letter-spacing: 0.06em; }
   .lobby-site { display: none; }
   .lobby-selection__controls { bottom: max(8px, var(--safe-bottom)); gap: 6px; }

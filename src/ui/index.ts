@@ -81,7 +81,9 @@ import {
 } from './icons'
 import { bindLocale, createLanguageToggle, el, refreshLocalized, setText } from './localizedDom'
 import { attachTooltip, hideTooltip } from './tooltip'
-// 本地自托管标题与工程等宽字体（仅拉取 latin 子集，零外网阻塞且离线保真）。
+// 本地自托管品牌、标题与工程等宽字体（仅拉取 latin 子集，零外网阻塞且离线保真）。
+import '@fontsource/orbitron/latin-600.css'
+import '@fontsource/orbitron/latin-800.css'
 import '@fontsource/chakra-petch/latin-500.css'
 import '@fontsource/chakra-petch/latin-600.css'
 import '@fontsource/chakra-petch/latin-700.css'

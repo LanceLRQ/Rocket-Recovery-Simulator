@@ -46,7 +46,24 @@
         transition: opacity 320ms ease;
       }
       #boot-loader.boot-loader--ready { opacity: 0; pointer-events: none; }
-      .boot-loader__title { font-size: clamp(20px, 3.4vw, 40px); font-weight: 750; letter-spacing: 0.08em; }
+      .boot-loader__title {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-family: "Orbitron", system-ui, sans-serif;
+        font-size: clamp(22px, 3.2vw, 40px);
+        line-height: 1.02;
+        letter-spacing: 0.05em;
+      }
+      .boot-loader__mark {
+        width: 0.94em;
+        height: 0.94em;
+        margin-inline-end: 0.28em;
+        flex: none;
+        filter: drop-shadow(0 2px 10px rgba(255, 138, 66, 0.28));
+      }
+      .boot-loader__word { font-weight: 800; color: #f4f7fc; }
+      .boot-loader__accent { font-weight: 600; color: #ff9a5c; margin-inline-start: 0.1em; }
       .boot-loader__pulse { width: min(260px, 62vw); height: 3px; overflow: hidden; background: #344152; }
       .boot-loader__pulse::before {
         display: block;
@@ -74,7 +91,14 @@
   <body>
     <div id="app"></div>
     <div id="boot-loader" data-stage="engine">
-      <div class="boot-loader__title">TOUCHDOWNLAB</div>
+      <div class="boot-loader__title">
+        <svg class="boot-loader__mark" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+          <polygon points="20,4 35,12.5 35,27.5 20,36 5,27.5 5,12.5" stroke="rgba(244,247,252,0.28)" stroke-width="1.4" />
+          <path d="M20 10 L24 23 L20 20.5 L16 23 Z" fill="#f4f7fc" />
+          <path d="M18 24.5 L20 31 L22 24.5 Z" fill="#ff9a5c" />
+        </svg>
+        <span class="boot-loader__word">Touchdown</span><span class="boot-loader__accent">Lab</span>
+      </div>
       <div class="boot-loader__status"><span lang="zh-CN">航天着陆实验室 · 航天器着陆与回收三维仿真系统</span><span lang="en">Spacecraft Landing &amp; Recovery Simulator</span></div>
       <div class="boot-loader__pulse" aria-hidden="true"></div>
       <div class="boot-loader__status" role="status" aria-atomic="true">

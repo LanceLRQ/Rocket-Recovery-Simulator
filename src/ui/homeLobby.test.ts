@@ -471,7 +471,7 @@ it('任务域 Tab 保留地球选择，双语切换刷新品牌、档案、剖�
   const { root, lobby, callbacks } = mount('F9_ASDS')
   const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
   const selected = () => tabs.find(tab => tab.getAttribute('aria-selected') === 'true')!
-  expect(root.querySelector('.lobby-title')?.textContent).toBe('TOUCHDOWNLAB')
+  expect(root.querySelector('.lobby-title')?.textContent).toBe('TouchdownLab')
   expect(root.querySelector('.lobby-subtitle')?.textContent).toBe('航天着陆实验室 · 航天器着陆与回收三维仿真系统')
   expect(selected().textContent).toBe('地球 · 火箭回收')
   expect(root.querySelector('.asteroid-lobby')).toBeNull()
