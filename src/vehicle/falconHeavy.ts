@@ -25,6 +25,7 @@ export const FALCON_HEAVY_LAYOUT = {
   upperStageMass: 111_500,
   payloadMass: 34_000,
   expendableCorePayloadMass: 46_000,
+  dualAsdsExpendablePayloadMass: 54_000,
   tripleAsdsPayloadMass: 42_000,
   refArea: 31.56,
   coreBucketThrottle: 0.80,
@@ -105,6 +106,26 @@ export function falconHeavyTripleAsdsConfig(): SimConfig {
     droneShipSite: SITES.fhTripleAsdsCoreShipSolved,
     sideDroneShipLeftSite: SITES.fhSideShipLeftSolved,
     sideDroneShipRightSite: SITES.fhSideShipRightSolved,
+    sideAscentPropellantReserve: 50_000,
+    sideEntryBurnAltitude: 92_000,
+    sideEntryTargetSpeed: 400,
+    sideEntryMaxBurnDuration: 50,
+  }
+}
+
+export function falconHeavyDualAsdsExpendableConfig(): SimConfig {
+  return {
+    ...falconHeavyTripleConfig(),
+    heavySideMode: 'ASDS',
+    heavyCoreMode: 'EXPENDABLE',
+    recoveryMode: 'ASDS',
+    dryMass: FALCON_HEAVY_LAYOUT.coreExpendableDryMass,
+    payloadMass: FALCON_HEAVY_LAYOUT.dualAsdsExpendablePayloadMass,
+    coreBucketThrottle: 0.72,
+    ascentPropellantReserve: 0,
+    droneShipSite: null,
+    sideDroneShipLeftSite: SITES.fhDualAsdsSideShipLeftSolved,
+    sideDroneShipRightSite: SITES.fhDualAsdsSideShipRightSolved,
     sideAscentPropellantReserve: 50_000,
     sideEntryBurnAltitude: 92_000,
     sideEntryTargetSpeed: 400,

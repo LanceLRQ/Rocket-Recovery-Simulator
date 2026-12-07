@@ -128,6 +128,21 @@ it('一次性芯级保留发射台和双陆坪，场景没有远海船或海面'
   expect(world.seaLanding).toBe(false)
 })
 
+it('双船一次性芯级场景以 ASOG 为参考，ASOG 和 JRTI 共用海面', () => {
+  const world = new WorldScenery({ vehicle: 'FALCON_HEAVY', recoveryMode: 'ASDS', heavySideMode: 'ASDS',
+    heavyCoreMode: 'EXPENDABLE', droneShipSite: null })
+  onTestFinished(() => world.dispose())
+  for (const name of ['lz1-complex', 'lz2-complex', 'ocisly-complex']) expect(world.object.getObjectByName(name)).toBeUndefined()
+  for (const [name, site] of [['asog-complex', SITES.fhDualAsdsSideShipLeftSolved],
+    ['jrti-complex', SITES.fhDualAsdsSideShipRightSolved]] as const) {
+    expect(world.object.getObjectByName(name)?.position).toEqual(expectedPosition(site))
+  }
+  expect(world.object.getObjectByName('side-offshore-sea')?.getObjectByName('sea-surface')).toBeDefined()
+  expect(world.object.getObjectsByProperty('name', 'sea-surface')).toHaveLength(1)
+  expect(world.landingPadPositions.core).toEqual(world.landingPadPositions.sideLeft)
+  expect(world.targetSurfaceY).toBe(world.landingPadPositions.sideLeft.y)
+})
+
 it('三船按各自站点和当地竖直方向安装，邻近侧船共用中点海面', () => {
   const world = new WorldScenery({ vehicle: 'FALCON_HEAVY', recoveryMode: 'ASDS', heavySideMode: 'ASDS', droneShipSite: null })
   onTestFinished(() => world.dispose())

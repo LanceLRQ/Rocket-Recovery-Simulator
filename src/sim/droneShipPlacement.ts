@@ -43,7 +43,7 @@
 
 import type { BoosterId, GeodeticSite, SimConfig } from '@/types'
 import { EARTH, SITES } from '@/core/constants'
-import { LINGHANGZHE_SEED } from '@/core/sites'
+import { heavySideShipSites, LINGHANGZHE_SEED } from '@/core/sites'
 import { createMultiVehicleSimulation } from './multiSimulation'
 import { createSimulation } from './simulation'
 
@@ -57,9 +57,9 @@ export interface DroneShipPlacementResult {
   sideLeftSite?: GeodeticSite
   sideRightSite?: GeodeticSite
   /**
-   * `site` 的残余落点偏移 (m)。
+   * 芯级或单船的残余落点偏移 (m)。双船任务返回两艘侧船中较大的偏移。
    *
-   * ⚠️ 与 `site` **配对**：拿 `site` 再跑一趟全流程，落点偏差就是这个数。这一点
+   * ⚠️ 与返回的站点**配对**：用这些站点再跑一趟全流程，落点偏差就是这个数。这一点
    * 曾经不成立——不收敛时返回的是"挪动前测得的残差"配"挪动后的站点"，两者不是
    * 一对，调用方据此判断解的好坏会被误导。
    */
@@ -115,17 +115,18 @@ export function offsetSite(base: GeodeticSite, eastM: number, northM: number, na
 
 type ShipSites = Pick<DroneShipPlacementResult, 'site' | 'sideLeftSite' | 'sideRightSite'>
 type ImpactOffset = { east: number; north: number; reachedTargetSurface: boolean }
-type ShipOffsets = { core: ImpactOffset; sideLeft?: ImpactOffset; sideRight?: ImpactOffset }
+type ShipOffsets = Partial<Record<BoosterId, ImpactOffset>>
 
 /** 同一趟飞行中按各船的 ENU 原点量取首次接触偏移，不计触地后的滑移。 */
 function impactOffsets(config: SimConfig, sites: ShipSites): ShipOffsets {
   const { site, sideLeftSite, sideRightSite } = sites
   if (config.vehicle === 'FALCON_HEAVY') {
+    const expendable = config.heavyCoreMode === 'EXPENDABLE'
     const sim = createMultiVehicleSimulation({
-      ...config, recoveryMode: 'ASDS', targetSite: undefined, droneShipSite: site,
+      ...config, recoveryMode: 'ASDS', targetSite: undefined, droneShipSite: expendable ? null : site,
       sideDroneShipLeftSite: sideLeftSite, sideDroneShipRightSite: sideRightSite,
     })
-    const ids: BoosterId[] = sideLeftSite ? ['core', 'sideLeft', 'sideRight'] : ['core']
+    const ids: BoosterId[] = expendable ? ['sideLeft', 'sideRight'] : sideLeftSite ? ['core', 'sideLeft', 'sideRight'] : ['core']
     for (let i = 0; i < MAX_STEPS && sim.stopReason === null; i++) {
       sim.step()
       if (!sim.coupled && ids.every(id => sim.boosters[id].state.phase === 'TOUCHDOWN' || sim.boosters[id].stopReason !== null)) break
@@ -137,7 +138,7 @@ function impactOffsets(config: SimConfig, sites: ShipSites): ShipOffsets {
       return { east: position.x, north: position.y, reachedTargetSurface: contact !== null }
     }
     return {
-      core: offset('core'),
+      ...(!expendable && { core: offset('core') }),
       ...(sideLeftSite && { sideLeft: offset('sideLeft'), sideRight: offset('sideRight') }),
     }
   }
@@ -194,27 +195,29 @@ export function solveDroneShipSite(
 ): DroneShipPlacementResult {
   if (config.vehicle === 'zhuque3') throw new Error('朱雀三号的回收目标是固定场坪')
   const heavy = config.vehicle === 'FALCON_HEAVY'
-  if (heavy && config.heavyCoreMode === 'EXPENDABLE') throw new Error('芯级按计划弃用，此任务没有海上回收驳船')
-  const tripleAsds = heavy && config.heavySideMode === 'ASDS'
+  const offshoreSides = heavy && config.heavySideMode === 'ASDS'
+  const dualAsdsExpendable = offshoreSides && config.heavyCoreMode === 'EXPENDABLE'
+  if (heavy && config.heavyCoreMode === 'EXPENDABLE' && !offshoreSides) throw new Error('芯级按计划弃用，此任务没有海上回收驳船')
   const netMission = config.vehicle === 'CZ10B'
   const tolerance = options.tolerance ?? (netMission ? 1 : 100)
   const maxIterations = options.maxIterations ?? 6
   const stallLimit = options.stallLimit ?? 2
-  const coreSeed = tripleAsds ? config.droneShipSite ?? SITES.fhTripleAsdsCoreShipSolved : SITES.fhDroneShipSolved
-  let sites: ShipSites = {
-    site: options.seed ?? (netMission ? LINGHANGZHE_SEED : heavy ? coreSeed : SITES.droneShip),
-    ...(tripleAsds && {
-      sideLeftSite: config.sideDroneShipLeftSite ?? SITES.fhSideShipLeftSolved,
-      sideRightSite: config.sideDroneShipRightSite ?? SITES.fhSideShipRightSolved,
-    }),
+  const coreSeed = offshoreSides ? config.droneShipSite ?? SITES.fhTripleAsdsCoreShipSolved : SITES.fhDroneShipSolved
+  const sideShips = offshoreSides ? heavySideShipSites(config) : undefined
+  const seed = options.seed ?? (netMission ? LINGHANGZHE_SEED : heavy ? coreSeed : SITES.droneShip)
+  let sites: ShipSites = { site: seed, ...sideShips }
+  if (dualAsdsExpendable && sideShips) {
+    const sideLeftSite = options.seed ?? sideShips.sideLeftSite
+    sites = { ...sideShips, site: sideLeftSite, sideLeftSite }
   }
 
   function align(offsets: ShipOffsets, threshold: number): ShipSites {
     const move = (site: GeodeticSite, offset: ImpactOffset) =>
       Math.hypot(offset.east, offset.north) > threshold ? offsetSite(site, offset.east, offset.north) : site
+    const sideLeftSite = sites.sideLeftSite && offsets.sideLeft && move(sites.sideLeftSite, offsets.sideLeft)
     return {
-      site: move(sites.site, offsets.core),
-      ...(sites.sideLeftSite && offsets.sideLeft && { sideLeftSite: move(sites.sideLeftSite, offsets.sideLeft) }),
+      site: offsets.core ? move(sites.site, offsets.core) : sideLeftSite!,
+      ...(sideLeftSite && { sideLeftSite }),
       ...(sites.sideRightSite && offsets.sideRight && { sideRightSite: move(sites.sideRightSite, offsets.sideRight) }),
     }
   }
@@ -231,19 +234,19 @@ export function solveDroneShipSite(
 
   let bestSites = sites
   let bestWorstResidual = Infinity
-  let bestCoreResidual = Infinity
+  let bestResidual = Infinity
   let sinceImprovement = 0
   let iterations = 0
   for (; iterations < maxIterations; iterations++) {
     const offsets = impactOffsets(config, sites)
-    const residual = Math.hypot(offsets.core.east, offsets.core.north)
     const measured: ImpactOffset[] = Object.values(offsets)
     const worst = Math.max(...measured.map(offset => Math.hypot(offset.east, offset.north)))
+    const residual = offsets.core ? Math.hypot(offsets.core.east, offsets.core.north) : worst
     options.onProgress?.(iterations + 1, worst)
     if (worst < bestWorstResidual) {
       bestSites = sites
       bestWorstResidual = worst
-      bestCoreResidual = residual
+      bestResidual = residual
       sinceImprovement = 0
     } else {
       sinceImprovement++
@@ -253,9 +256,9 @@ export function solveDroneShipSite(
       return { ...sites, residual, iterations, converged: true, stalled: false }
     }
     if (sinceImprovement >= stallLimit) {
-      return { ...bestSites, residual: bestCoreResidual, iterations, converged: false, stalled: true }
+      return { ...bestSites, residual: bestResidual, iterations, converged: false, stalled: true }
     }
     sites = align(offsets, 0)
   }
-  return { ...bestSites, residual: bestCoreResidual, iterations, converged: false, stalled: false }
+  return { ...bestSites, residual: bestResidual, iterations, converged: false, stalled: false }
 }

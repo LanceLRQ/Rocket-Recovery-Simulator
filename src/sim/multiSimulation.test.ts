@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { FH_WORLD_ORIGIN, SITES } from '@/core/constants'
+import { MISSION_MILESTONE_TIMES } from '@/core/missionMilestones'
 import { V } from '@/core/math'
 import { createInitialState, eciToEnu, siteEciPosition } from '@/physics'
 import { FALCON_HEAVY_LAYOUT, FALCON_HEAVY_SPEC, falconHeavyTripleConfig } from '@/vehicle/falconHeavy'
@@ -220,6 +221,46 @@ describe('重型猎鹰配置与多助推器仿真（P1）', () => {
     expect(placement.sideRightSite?.name).toBe('JRTI (solved)')
     expect(placement.site.name).toBe('OCISLY (solved)')
     expect(placement.residual).toBeCloseTo(nominal.multiOutcome!.core.targetMiss, 5)
+  }, 120_000)
+
+  it('双船按最大侧箭偏差布放，芯级耗尽滑行，回放至双侧停稳得到相同终局', () => {
+    const cfg = missionConfig('FH_DUAL_ASDS_EXPENDABLE')
+    expect(missionOf(cfg)).toBe('FH_DUAL_ASDS_EXPENDABLE')
+    expect(cfg).toMatchObject({ droneShipSite: null, dryMass: 25_500, payloadMass: 54_000, ascentPropellantReserve: 0 })
+    const placement = solveDroneShipSite(cfg)
+    expect(placement).toMatchObject({ converged: true, stalled: false, site: cfg.sideDroneShipLeftSite,
+      sideLeftSite: cfg.sideDroneShipLeftSite, sideRightSite: cfg.sideDroneShipRightSite })
+
+    const sim = createMultiVehicleSimulation({ ...cfg, sideDroneShipLeftSite: null, sideDroneShipRightSite: null })
+    sim.stepBy(230)
+    const { core, sideLeft, sideRight } = sim.boosters
+    expect(core.state).toMatchObject({ phase: 'COAST', mProp: 0 })
+    expect(core.actuator).toMatchObject({ enginesFiring: 0, gridfinDeployRatio: 0, legDeployRatio: 0 })
+    expect(core.telemetry.events().slice(-3).map(event => event.phase)).toEqual(['MECO', 'SEPARATION', 'COAST'])
+    expect(sideLeft.targetSite).toEqual(placement.sideLeftSite)
+    expect(sideRight.targetSite).toEqual(placement.sideRightSite)
+    const coast = core.state
+    sim.rewindTo(125)
+    sim.stepBy(105)
+    expect(sim.boosters.core.state).toEqual(coast)
+
+    sim.stepBy(800)
+    expect(sim.stopReason).toBe('TOUCHDOWN')
+    const outcome = sim.multiOutcome!
+    expect(outcome).toMatchObject({ core: { verdict: 'EXPENDED' }, sideLeft: { verdict: 'SUCCESS' }, sideRight: { verdict: 'SUCCESS' } })
+    expect(placement.residual).toBeCloseTo(Math.max(outcome.sideLeft.targetMiss, outcome.sideRight.targetMiss), 5)
+    const end = sim.boosters.core.state.t
+    expect(end).toBe(Math.max(sim.boosters.sideLeft.state.t, sim.boosters.sideRight.state.t))
+    const nominal = MISSION_MILESTONE_TIMES.FH_DUAL_ASDS_EXPENDABLE
+    for (const [phase, time] of Object.entries(nominal)) {
+      const id = ['MECO', 'SEPARATION', 'COAST'].includes(phase) ? 'core' : 'sideLeft'
+      const event = sim.boosters[id].telemetry.events().find(event => event.phase === phase)
+      expect(event?.t, phase).toBeCloseTo(time, 1)
+    }
+    sim.rewindTo(nominal.TOUCHDOWN)
+    sim.stepBy(10)
+    expect(sim.boosters.core.state.t).toBe(end)
+    expect(sim.multiOutcome).toEqual(outcome)
   }, 120_000)
 
   it('15 m/s 风扰工况下多体仿真全流程无数值发散且全部终止', () => {

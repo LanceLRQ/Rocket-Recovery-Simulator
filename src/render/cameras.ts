@@ -598,9 +598,13 @@ export function selectDirectorShot(input: DirectorStateInput): DirectorDecision 
   let secondary: FocusTarget = 'core'
   const sinceSeparation = separationTimeS === null ? Infinity : simTimeS - separationTimeS
   if (sinceSeparation < 0 || sinceSeparation >= 18) {
-    if (observing.length === 0) {
+    const bothOffshoreDown = input.coreExpendable && input.sideOffshore && sides.every(id => boosters[id].touchdownTimeS !== null)
+    if (observing.length === 0 || bothOffshoreDown) {
       styles.twin = 'TWIN_PAD'
-      if (!input.coreExpendable) {
+      if (input.coreExpendable && input.sideOffshore) {
+        primary = 'sideLeft'
+        secondary = 'sideRight'
+      } else if (!input.coreExpendable) {
         if (boosters.core.altitude < 1200) styles.core = 'PAD'
         primary = 'core'
         secondary = input.sideOffshore ? 'sideLeft' : 'twin'

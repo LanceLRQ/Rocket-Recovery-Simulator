@@ -67,6 +67,20 @@ describe('任务模块', () => {
     expect(status(other)).not.toContain('预置解')
   })
 
+  it('双船任务用 ASOG 作为回收原点，整备页只标记本构型的 ASOG 预置解', () => {
+    const cfg = missionConfig('FH_DUAL_ASDS_EXPENDABLE')
+    const preset = SITES.fhDualAsdsSideShipLeftSolved
+    for (const site of [null, preset, { ...preset, latitude: 29.2, elevation: 5 }]) {
+      const config = { ...cfg, sideDroneShipLeftSite: site }
+      const target = targetSiteFor(config)
+      expect(target).toMatchObject(site ?? preset)
+      if (site?.elevation) expect(target.surfaceElevation).toBe(0)
+      const field = missionLobbyModel(config).groups[0].fields.find(field => field.id === 'solveDroneShipSite')!
+      expect(field.display).toContain(target.latitude.toFixed(3))
+      expect(field.display.includes('预置解')).toBe(target.latitude === preset.latitude)
+    }
+  })
+
   it('长征十号乙的大厅解算以领航者号为目标，并按任务、环境和高级制导分组', () => {
     const { groups, recoveryHelp } = missionLobbyModel(missionConfig('CZ10B_NET_CATCH'))
     expect(groups.map(group => group.title)).toEqual(['任务与载具', '环境与扰动', '高级制导整定'])

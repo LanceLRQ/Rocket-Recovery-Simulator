@@ -1629,6 +1629,20 @@ describe('多助推器导播', () => {
     expect(selectDirectorShot(input)).toEqual({ main: twinPad, pip: coreChase })
   })
 
+  it('芯级弃用后双船收尾保持左侧 ASOG 主屏、右侧 JRTI 画中画', () => {
+    const input = { ...flight(), sideOffshore: true, coreExpendable: true, simTimeS: 135 }
+    input.boosters.sideLeft.touchdownTimeS = 120
+    input.boosters.sideRight.touchdownTimeS = 121
+    input.boosters.core.phase = 'COAST'
+    const left = { target: 'sideLeft', style: 'PAD' }
+    const right = { target: 'sideRight', style: 'PAD' }
+    input.boosters.sideRight.altitude = 0
+    for (const simTimeS of [122, 135]) {
+      expect(selectDirectorShot({ ...input, simTimeS })).toEqual({ main: left, pip: right })
+    }
+    expect(selectDirectorShot({ ...input, swapped: true })).toEqual({ main: right, pip: left })
+  })
+
   it('海上双船优先跟拍较低的在途侧箭，支持互换和手动选择，收尾切回芯级', () => {
     const input = { ...flight(), sideOffshore: true }
     const left = { target: 'sideLeft', style: 'PAD' }

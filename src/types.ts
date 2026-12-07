@@ -98,7 +98,7 @@ export type VehicleId = 'FALCON9' | 'FALCON_HEAVY' | 'SUPER_HEAVY' | 'STARSHIP' 
  * 任务 = 箭型 + 回收方式（docs/13 §4.1）。UI 只暴露这几个组合，默认配置见
  * `vehicle/missions.ts::missionConfig`。
  */
-export type MissionId = 'F9_RTLS' | 'F9_ASDS' | 'FH_TRIPLE' | 'FH_EXPENDABLE_CORE' | 'FH_TRIPLE_ASDS' | 'SH_CATCH' | 'SHIP_CATCH' | 'ZQ3_DOWNRANGE' | 'ZQ3_RTLS' | 'CZ10B_NET_CATCH'
+export type MissionId = 'F9_RTLS' | 'F9_ASDS' | 'FH_TRIPLE' | 'FH_EXPENDABLE_CORE' | 'FH_TRIPLE_ASDS' | 'FH_DUAL_ASDS_EXPENDABLE' | 'SH_CATCH' | 'SHIP_CATCH' | 'ZQ3_DOWNRANGE' | 'ZQ3_RTLS' | 'CZ10B_NET_CATCH'
 
 /**
  * 点火台数，0 表示关机。合法取值随箭型而定（`VehicleSpec.engineCounts`），

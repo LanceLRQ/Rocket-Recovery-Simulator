@@ -12,7 +12,7 @@ import * as THREE from 'three'
 import type { BoosterId, CatchMechanismState, GeodeticSite, HeavyCoreRecoveryMode, HeavySideRecoveryMode, NetCatchMechanismState, Phase, RecoveryMode, Site, VehicleId } from '@/types'
 import { NET_GANTRY } from '@/core/netGeometry'
 import { EARTH, FH_WORLD_ORIGIN, RECOVERY_GEOMETRY, SITES, TOWER } from '@/core/constants'
-import { JIUQUAN_RTLS_PAD, launchSiteFor, surfaceElevationOf, targetSiteFor } from '@/core/sites'
+import { heavySideShipSites, JIUQUAN_RTLS_PAD, launchSiteFor, surfaceElevationOf, targetSiteFor } from '@/core/sites'
 import { ZHUQUE3_SPEC } from '@/vehicle/zhuque3'
 import { preciseGeodeticOffsetEnu, enuToThreeVector3 } from './adapters'
 import { buildJiuquanLaunchComplex, buildLaunchComplex, LC96B_TRENCH_HALF_SCALE, type JiuquanLaunchComplex } from './launchComplex'
@@ -248,15 +248,19 @@ export class WorldScenery {
     const seaSides = heavy && config.heavySideMode === 'ASDS'
     const seaCore = heavy && config.heavyCoreMode !== 'EXPENDABLE'
     this.heavyLandingZones = heavy && !seaSides ? FH_LANDING_ZONES : []
+    const ships = heavySideShipSites(config)
+    const sideLeftSite = seaSides ? ships.sideLeftSite : SITES.landingZone
+    const sideRightSite = seaSides ? ships.sideRightSite : SITES.landingZone2
     const coreSite = seaCore
       ? config.droneShipSite ?? (seaSides ? SITES.fhTripleAsdsCoreShipSolved : SITES.fhDroneShipSolved)
-      : SITES.landingZone
+      : sideLeftSite
     this.landingPadPositions = heavy ? {
-      sideLeft: siteWorldPosition(origin, seaSides ? config.sideDroneShipLeftSite ?? SITES.fhSideShipLeftSolved : SITES.landingZone),
-      sideRight: siteWorldPosition(origin, seaSides ? config.sideDroneShipRightSite ?? SITES.fhSideShipRightSolved : SITES.landingZone2),
+      sideLeft: siteWorldPosition(origin, sideLeftSite),
+      sideRight: siteWorldPosition(origin, sideRightSite),
       core: siteWorldPosition(origin, coreSite),
     } : { core: singlePad, sideLeft: singlePad, sideRight: singlePad }
-    this.targetSurfaceY = this.landingPadPositions.core.y + (heavy && !seaCore ? surfaceElevationOf(coreSite) - coreSite.elevation : 0)
+    this.targetSurfaceY = seaSides && !seaCore ? this.landingPadPositions.sideLeft.y
+      : this.landingPadPositions.core.y + (heavy && !seaCore ? surfaceElevationOf(coreSite) - coreSite.elevation : 0)
     this.touchdownGroundY = starbase ? this.launchPadPosition.y + TOWER.mountTopHeight : this.targetSurfaceY
     this.landingPad = !heavy && !starbase && !this.netRecovery && (config.recoveryMode === 'RTLS' || target.padShape === 'square' || this.gobiLanding)
       ? { padShape: target.padShape ?? 'circle', padHalfSize: target.padHalfSize ?? RECOVERY_GEOMETRY.padRadiusM }

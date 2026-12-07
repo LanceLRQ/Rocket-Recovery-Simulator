@@ -208,7 +208,7 @@ it('整备栏切换剖面并按任务显示参数，重选时记住已选剖面'
   expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('F9_ASDS')
 })
 
-it('重型猎鹰按双侧与芯级选择任务，禁用未支持的组合并保留键盘焦点', () => {
+it('重型猎鹰按双侧与芯级选择任务，开放全部四种组合并保留键盘焦点', () => {
   const { root, callbacks, lobby } = mount('FH_TRIPLE')
   const row = root.querySelector<HTMLElement>('.lobby-profile')!
   const card = root.querySelector('[data-vehicle="FALCON_HEAVY"]')!.closest('.lobby-card')!
@@ -233,28 +233,20 @@ it('重型猎鹰按双侧与芯级选择任务，禁用未支持的组合并保�
     option(id).focus()
     option(id).click()
     expect(callbacks.onMissionChange).toHaveBeenLastCalledWith(mission)
+    expect(row.querySelector('button:disabled')).toBeNull()
     expect(document.activeElement).toBe(option(id))
     expect(summary.hasAttribute('data-current')).toBe(true)
-  }
-  const blocked = (id: string, title: string) => {
-    const choice = option(id)
-    expect([...row.querySelectorAll(':disabled')]).toEqual([choice])
-    expect(choice.getAttribute('aria-disabled')).toBe('true')
-    expect(choice.hasAttribute('data-tooltip')).toBe(true)
-    expect(choice.title).toBe(title)
-    callbacks.onMissionChange.mockClear()
-    choice.click()
-    expect(callbacks.onMissionChange).not.toHaveBeenCalled()
   }
   choose('core:EXPENDABLE', 'FH_EXPENDABLE_CORE')
   expect(picked()).toEqual(['side:RTLS', 'core:EXPENDABLE'])
   expect(solver()).toBeNull()
-  blocked('side:ASDS', '双侧海上 + 芯级弃用后续支持')
-  choose('core:ASDS', 'FH_TRIPLE')
-  choose('side:ASDS', 'FH_TRIPLE_ASDS')
+  choose('side:ASDS', 'FH_DUAL_ASDS_EXPENDABLE')
+  expect(picked()).toEqual(['side:ASDS', 'core:EXPENDABLE'])
+  expect(solver()).not.toBeNull()
+  choose('core:ASDS', 'FH_TRIPLE_ASDS')
   expect(picked()).toEqual(['side:ASDS', 'core:ASDS'])
   expect(solver()).not.toBeNull()
-  blocked('core:EXPENDABLE', '双侧海上 + 芯级弃用后续支持')
+  choose('core:EXPENDABLE', 'FH_DUAL_ASDS_EXPENDABLE')
 
   cleanups.push(resetLocaleForTests)
   setLocale('en')
@@ -264,9 +256,10 @@ it('重型猎鹰按双侧与芯级选择任务，禁用未支持的组合并保�
     .toEqual(['Sides', 'Core'])
   expect([...row.querySelectorAll('[data-heavy-option]')].map(node => node.textContent))
     .toEqual(['Land RTLS', 'Sea ASDS', 'Sea ASDS', 'Expendable'])
-  blocked('core:EXPENDABLE', 'Dual ASDS + Expendable Core coming soon')
+  expect(row.querySelector('button:disabled')).toBeNull()
   expect(card.outerHTML + row.outerHTML).not.toMatch(/\p{Script=Han}/u)
-  choose('side:RTLS', 'FH_TRIPLE')
+  choose('side:RTLS', 'FH_EXPENDABLE_CORE')
+  choose('core:ASDS', 'FH_TRIPLE')
   expect(row.querySelector('[data-heavy-option][title]')).toBeNull()
   click(root, '.lobby-back')
   click(root, '[data-vehicle="FALCON9"]')

@@ -141,6 +141,22 @@ export const MISSION_MILESTONE_TIMES = {
     LEG_DEPLOY: 587.11,
     TOUCHDOWN: 599.7,
   },
+  /** 无风双船：MECO、分离与滑行取芯级，翻转与各回收节点取最后触地的 ASOG 侧箭。 */
+  FH_DUAL_ASDS_EXPENDABLE: {
+    LIFTOFF: 0,
+    PITCH_KICK: 13.32,
+    GRAVITY_TURN: 21.43,
+    BECO: 128.60,
+    FLIP: 132.61,
+    MECO: 176.335,
+    SEPARATION: 180.345,
+    COAST: 180.35,
+    ENTRY_BURN: 480.045,
+    AERO_DESCENT: 524.035,
+    LANDING_BURN: 641.60,
+    LEG_DEPLOY: 644.87,
+    TOUCHDOWN: 656.34,
+  },
   /** 重型猎鹰三船全海上回收标称无风仿真（双侧 ASOG/JRTI + 芯级 OCISLY 三箭均判 SUCCESS）。 */
   FH_TRIPLE_ASDS: {
     LIFTOFF: 0,

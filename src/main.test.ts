@@ -980,6 +980,21 @@ it.each([
   expect(preview.applyConfigAsync).toHaveBeenLastCalledWith(expect.objectContaining({ droneShipSite: site }), expect.objectContaining({ signal: expect.any(AbortSignal) }))
 })
 
+it('双船布放回填两侧坐标并保留空芯级船位', async () => {
+  history.replaceState(null, '', '#home/FH_DUAL_ASDS_EXPENDABLE')
+  const sideLeftSite = { name: 'ASOG', latitude: 28.25, longitude: -72.5, elevation: 0 }
+  const sideRightSite = { ...sideLeftSite, name: 'JRTI', latitude: 28.32 }
+  worker.request.mockReturnValueOnce({ requestId: 41, promise: Promise.resolve({
+    site: sideLeftSite, sideLeftSite, sideRightSite, residual: 2, converged: true,
+  }) })
+  await start()
+  prepare()
+  get<HTMLButtonElement>('.lobby-solve').click()
+  await vi.waitFor(() => expect(preview.applyConfigAsync).toHaveBeenLastCalledWith(expect.objectContaining({
+    droneShipSite: null, sideDroneShipLeftSite: sideLeftSite, sideDroneShipRightSite: sideRightSite,
+  }), expect.objectContaining({ signal: expect.any(AbortSignal) })), { interval: 5 })
+})
+
 it('位置解算完成后场站重建失败，仍可以重新解算', async () => {
   history.replaceState(null, '', '#home/F9_ASDS')
   worker.request.mockReturnValueOnce({

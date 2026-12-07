@@ -688,7 +688,6 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
 
   function renderHeavySelector(mission: MissionId, focusedOption?: string): void {
     const { side, core } = heavyRecoveryForMission(mission)!
-    const unavailable: BilingualText = ['双侧海上 + 芯级弃用后续支持', 'Dual ASDS + Expendable Core coming soon']
     const land = ['陆地 RTLS', 'Land RTLS'] as const
     const sea = ['海上 ASDS', 'Sea ASDS'] as const
     const expendable = ['一次性弃用', 'Expendable'] as const
@@ -712,18 +711,12 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
       profileRow.append(group)
       for (const [mode, copy, pressed, nextMission] of options) {
         const choice = button('lobby-profile__choice', copy, () => {
-          if (stage === 'prepare' && nextMission) callbacks.onMissionChange(nextMission)
+          if (stage === 'prepare') callbacks.onMissionChange(nextMission)
         })
         choice.dataset.heavyOption = `${key}:${mode}`
         choice.setAttribute('aria-pressed', String(pressed))
-        choice.disabled = nextMission === undefined
-        if (choice.disabled) {
-          choice.setAttribute('aria-disabled', 'true')
-          attachTooltip(choice, unavailable)
-          bindLocale(choice, unavailable, 'title')
-        }
         group.append(choice)
-        if (choice.dataset.heavyOption === focusedOption && !choice.disabled) choice.focus({ preventScroll: true })
+        if (choice.dataset.heavyOption === focusedOption) choice.focus({ preventScroll: true })
       }
     }
   }

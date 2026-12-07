@@ -5,7 +5,7 @@
 import type { MissionId, SimConfig, VehicleId } from '@/types'
 import { MISSION_PROFILES } from '@/core/sites'
 import { defaultSimConfig } from './falcon9'
-import { falconHeavyExpendableCoreConfig, falconHeavyTripleAsdsConfig, falconHeavyTripleConfig } from './falconHeavy'
+import { falconHeavyDualAsdsExpendableConfig, falconHeavyExpendableCoreConfig, falconHeavyTripleAsdsConfig, falconHeavyTripleConfig } from './falconHeavy'
 import { starshipCatchConfig } from './starship'
 import { superHeavyCatchConfig } from './superHeavy'
 import { zhuque3Config } from './zhuque3'
@@ -23,6 +23,7 @@ const vehicleConfig: Record<VehicleId, (recoveryMode: SimConfig['recoveryMode'])
 
 /** 任务的整套默认配置。`F9_RTLS` 与 `defaultSimConfig()` 逐字段相同。 */
 export function missionConfig(mission: MissionId): SimConfig {
+  if (mission === 'FH_DUAL_ASDS_EXPENDABLE') return falconHeavyDualAsdsExpendableConfig()
   if (mission === 'FH_EXPENDABLE_CORE') return falconHeavyExpendableCoreConfig()
   if (mission === 'FH_TRIPLE_ASDS') return falconHeavyTripleAsdsConfig()
   const profile = MISSION_PROFILES[mission]
@@ -41,7 +42,7 @@ export function missionOf(config: Pick<SimConfig, 'vehicle' | 'recoveryMode' | '
     return 'SHIP_CATCH'
   }
   if (config.vehicle === 'FALCON_HEAVY') {
-    if (config.heavyCoreMode === 'EXPENDABLE') return 'FH_EXPENDABLE_CORE'
+    if (config.heavyCoreMode === 'EXPENDABLE') return config.heavySideMode === 'ASDS' ? 'FH_DUAL_ASDS_EXPENDABLE' : 'FH_EXPENDABLE_CORE'
     return config.heavySideMode === 'ASDS' ? 'FH_TRIPLE_ASDS' : 'FH_TRIPLE'
   }
   if (config.vehicle === 'SUPER_HEAVY') return 'SH_CATCH'

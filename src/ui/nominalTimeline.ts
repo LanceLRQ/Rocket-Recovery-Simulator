@@ -19,7 +19,7 @@
  */
 
 import { MISSION_PHASES } from '@/app/missionModules'
-import type { FlightEvent, Phase, RecoveryMode, VehicleId } from '@/types'
+import type { FlightEvent, MissionId, Phase, RecoveryMode, VehicleId } from '@/types'
 import { MISSION_MILESTONE_TIMES } from '@/core/missionMilestones'
 import { bi, NET_CATCH_LABEL, NET_CATCH_VERDICT_LABELS, NET_RECOVERY_BURN_LABEL, type BilingualText } from '@/i18n'
 import { missionOf } from '@/vehicle/missions'
@@ -158,14 +158,15 @@ export interface ArcNode {
  * 是不同的状态机路径，弧不该替一个剖面画出另一个剖面才会经过的节点。
  */
 export function mergeTimeline(events: readonly FlightEvent[], recoveryMode: RecoveryMode): Array<ArcNode & { t: number }>
-export function mergeTimeline(events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle: VehicleId | undefined): ArcNode[]
+export function mergeTimeline(events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle: VehicleId | undefined, profile?: MissionId): ArcNode[]
 export function mergeTimeline(
   events: readonly FlightEvent[],
   recoveryMode: RecoveryMode,
   vehicle?: VehicleId,
+  profile?: MissionId,
 ): ArcNode[] {
   const phases = arcPhasesFor(recoveryMode, vehicle)
-  const mission = missionOf({ vehicle: vehicle ?? (recoveryMode === 'TOWER_CATCH' ? 'SUPER_HEAVY' : recoveryMode === 'NET_CATCH' ? 'CZ10B' : 'FALCON9'), recoveryMode })
+  const mission = profile ?? missionOf({ vehicle: vehicle ?? (recoveryMode === 'TOWER_CATCH' ? 'SUPER_HEAVY' : recoveryMode === 'NET_CATCH' ? 'CZ10B' : 'FALCON9'), recoveryMode })
   const nominal: Partial<Record<ArcPhase, number>> = MISSION_MILESTONE_TIMES[mission]
   const actualByPhase = new Map<Phase, number>()
   let netLabel: BilingualText = NET_CATCH_LABEL

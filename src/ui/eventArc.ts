@@ -9,7 +9,7 @@
  * 上自动被拉开，不需要把标签分两层堆叠。
  */
 
-import type { FlightEvent, Phase, RecoveryMode, VehicleId } from '@/types'
+import type { FlightEvent, MissionId, Phase, RecoveryMode, VehicleId } from '@/types'
 import { bi, getLocale } from '@/i18n'
 import { bindLocale, el, refreshLocalized, setText } from './localizedDom'
 import { createIcon, X } from './icons'
@@ -25,7 +25,7 @@ import './eventArc.css'
 export interface EventArcPanel {
   element: HTMLElement
   /** 每帧调用。t 为任务时间 T+ (s) */
-  update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number): void
+  update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number, profile?: MissionId): void
   /** 折叠态下弧要停止自适应缩放（省算力），由外壳调用 */
   setCollapsed(collapsed: boolean): void
   readonly popoverOpen: boolean
@@ -494,6 +494,7 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
       ? bi('捕获时间待验证', 'Catch time pending') : '')
   }
 
+  let previousProfile: MissionId | undefined
   let previousEvents: readonly FlightEvent[] | undefined
   let eventCount = -1
   let locale = getLocale()
@@ -501,7 +502,7 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
   let times: number[] = []
   const byPhase = new Map<Phase, ArcNode>()
 
-  function update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number): void {
+  function update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number, profile?: MissionId): void {
     const missionChanged = recoveryMode !== currentRecoveryMode || vehicle !== currentVehicle
     if (missionChanged || t < currentTime || countdownRemainingS !== undefined) {
       closePopover()
@@ -512,8 +513,9 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
     element.classList.toggle('ui-arc--interactive', interactive)
     // 事件缓冲只追加，重置会换数组。标签和节点时刻只在事件、任务或语言变化时重算。
     const localeChanged = locale !== getLocale()
-    if (missionChanged || previousEvents !== events || eventCount !== events.length || localeChanged) {
-      arcNodes = mergeTimeline(events, recoveryMode, vehicle)
+    if (missionChanged || previousProfile !== profile || previousEvents !== events || eventCount !== events.length || localeChanged) {
+      arcNodes = mergeTimeline(events, recoveryMode, vehicle, profile)
+      previousProfile = profile
       times = arcNodes.flatMap(n => n.t === null ? [] : [n.t])
       byPhase.clear()
       for (const node of arcNodes) byPhase.set(node.phase, node)

@@ -19,6 +19,11 @@ function snapshot() {
 }
 
 describe('mergeTimeline', () => {
+  it('双船弃芯事件轴使用本剖面的标称着陆时间', () => {
+    const nodes = mergeTimeline([], 'ASDS', 'FALCON_HEAVY', 'FH_DUAL_ASDS_EXPENDABLE')
+    expect(nodes.find(node => node.phase === 'TOUCHDOWN')).toMatchObject({ actual: false, t: 656.34 })
+  })
+
   it.each([
     ['F9_RTLS', '起飞 主机关机 返场点火 自由滑行 再入点火 气动下降 着陆点火 触地', 'LIFTOFF|MECO|BOOSTBACK|COAST|ENTRY|AERO|LANDING|TOUCHDOWN'],
     ['F9_ASDS', '起飞 主机关机 自由滑行 再入点火 气动下降 着陆点火 触地', 'LIFTOFF|MECO|COAST|ENTRY|AERO|LANDING|TOUCHDOWN'],

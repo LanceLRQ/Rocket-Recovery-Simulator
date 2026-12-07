@@ -39,6 +39,7 @@ export const MISSION_PROFILES: Readonly<Record<MissionId, Pick<SimConfig, 'vehic
   F9_ASDS: { vehicle: 'FALCON9', recoveryMode: 'ASDS' },
   FH_TRIPLE: { vehicle: 'FALCON_HEAVY', recoveryMode: 'ASDS' },
   FH_EXPENDABLE_CORE: { vehicle: 'FALCON_HEAVY', recoveryMode: 'RTLS' },
+  FH_DUAL_ASDS_EXPENDABLE: { vehicle: 'FALCON_HEAVY', recoveryMode: 'ASDS' },
   FH_TRIPLE_ASDS: { vehicle: 'FALCON_HEAVY', recoveryMode: 'ASDS' },
   SH_CATCH: { vehicle: 'SUPER_HEAVY', recoveryMode: 'TOWER_CATCH' },
   SHIP_CATCH: { vehicle: 'STARSHIP', recoveryMode: 'TOWER_CATCH' },
@@ -62,8 +63,18 @@ export function launchSiteFor(config: Pick<SimConfig, 'vehicle' | 'launchSite'> 
   return profile.launchSite ?? VEHICLE_SITES[profile.vehicle].launch
 }
 
+type HeavyShipConfig = Pick<SimConfig, 'heavyCoreMode' | 'sideDroneShipLeftSite' | 'sideDroneShipRightSite'>
+
+export function heavySideShipSites(config: HeavyShipConfig) {
+  const expendable = config.heavyCoreMode === 'EXPENDABLE'
+  return {
+    sideLeftSite: config.sideDroneShipLeftSite ?? (expendable ? SITES.fhDualAsdsSideShipLeftSolved : SITES.fhSideShipLeftSolved),
+    sideRightSite: config.sideDroneShipRightSite ?? (expendable ? SITES.fhDualAsdsSideShipRightSolved : SITES.fhSideShipRightSolved),
+  }
+}
+
 /** 回收目标为 ENU 原点。任务可覆盖固定站点，ASDS 也可按当次弹道布放。 */
-export function targetSiteFor(config: Pick<SimConfig, 'vehicle' | 'recoveryMode' | 'targetSite' | 'droneShipSite'>): GeodeticSite & Partial<Pick<Site, 'biome' | 'padShape' | 'padHalfSize'>> {
+export function targetSiteFor(config: Pick<SimConfig, 'vehicle' | 'recoveryMode' | 'targetSite' | 'droneShipSite' | 'heavySideMode'> & HeavyShipConfig): GeodeticSite & Partial<Pick<Site, 'biome' | 'padShape' | 'padHalfSize'>> {
   if (config.vehicle === 'CZ10B' && config.recoveryMode === 'NET_CATCH' && config.droneShipSite) {
     const ship = config.droneShipSite
     return {
@@ -71,9 +82,11 @@ export function targetSiteFor(config: Pick<SimConfig, 'vehicle' | 'recoveryMode'
       elevation: ship.elevation, surfaceElevation: ship.elevation,
     }
   }
-  if (config.targetSite) return config.targetSite
-  if ((config.vehicle === 'FALCON9' || config.vehicle === 'FALCON_HEAVY') && config.recoveryMode === 'ASDS' && config.droneShipSite) {
-    const ship = config.droneShipSite
+  const dualAsds = config.vehicle === 'FALCON_HEAVY' && config.heavySideMode === 'ASDS' && config.heavyCoreMode === 'EXPENDABLE'
+  if (!dualAsds && config.targetSite) return config.targetSite
+  const falconAsds = (config.vehicle === 'FALCON9' || config.vehicle === 'FALCON_HEAVY') && config.recoveryMode === 'ASDS'
+  const ship: GeodeticSite | null = dualAsds ? heavySideShipSites(config).sideLeftSite : falconAsds ? config.droneShipSite : null
+  if (ship) {
     // 布放接口原先只移动驳船 ENU 原点，甲板按海平面标定。显式接触面或目标站点可以覆盖。
     return ship.elevation === 0 || ship.surfaceElevation !== undefined
       ? ship : { ...ship, surfaceElevation: 0, legacyPredictionDatum: true }

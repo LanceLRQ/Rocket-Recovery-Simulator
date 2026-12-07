@@ -150,6 +150,25 @@ export const SITES = {
     padShape: 'ship',
     padHalfSize: RECOVERY_GEOMETRY.deckWidthM / 2,
   },
+  /** 双侧海上回收、芯级弃用构型的标称无风船位。 */
+  fhDualAsdsSideShipLeftSolved: {
+    name: 'ASOG (solved)',
+    latitude: 28.24364433741961,
+    longitude: -73.23464187369422,
+    elevation: 0,
+    biome: 'coastal',
+    padShape: 'ship',
+    padHalfSize: RECOVERY_GEOMETRY.deckWidthM / 2,
+  },
+  fhDualAsdsSideShipRightSolved: {
+    name: 'JRTI (solved)',
+    latitude: 28.313463316026763,
+    longitude: -73.267599181856,
+    elevation: 0,
+    biome: 'coastal',
+    padShape: 'ship',
+    padHalfSize: RECOVERY_GEOMETRY.deckWidthM / 2,
+  },
   fhTripleAsdsCoreShipSolved: {
     name: 'OCISLY (solved)',
     latitude: 27.925_913_107_515_7,

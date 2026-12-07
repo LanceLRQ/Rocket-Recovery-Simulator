@@ -25,6 +25,7 @@ const DIRECTIONS: readonly BilingualText[] = [
 const heavyProfiles = [
   { mission: 'FH_TRIPLE', side: 'RTLS', core: 'ASDS' },
   { mission: 'FH_EXPENDABLE_CORE', side: 'RTLS', core: 'EXPENDABLE' },
+  { mission: 'FH_DUAL_ASDS_EXPENDABLE', side: 'ASDS', core: 'EXPENDABLE' },
   { mission: 'FH_TRIPLE_ASDS', side: 'ASDS', core: 'ASDS' },
 ] as const satisfies readonly { mission: MissionId; side: HeavySideRecoveryMode; core: HeavyCoreRecoveryMode }[]
 
@@ -33,7 +34,7 @@ export function heavyRecoveryForMission(mission: MissionId) {
 }
 
 export function heavyMissionForRecovery(side: HeavySideRecoveryMode, core: HeavyCoreRecoveryMode) {
-  return heavyProfiles.find(profile => profile.side === side && profile.core === core)?.mission
+  return heavyProfiles.find(profile => profile.side === side && profile.core === core)!.mission
 }
 
 interface MissionProfile {
@@ -140,6 +141,7 @@ export const MISSION_PHASES = {
   F9_ASDS: DOWNRANGE_SEQUENCE,
   FH_TRIPLE: [...HEAVY_ASCENT, 'FLIP', ...LEG_RECOVERY_PHASES],
   FH_EXPENDABLE_CORE: [...HEAVY_ASCENT, 'FLIP', 'BOOSTBACK', ...LEG_RECOVERY_PHASES],
+  FH_DUAL_ASDS_EXPENDABLE: [...HEAVY_ASCENT, 'FLIP', ...LEG_RECOVERY_PHASES],
   FH_TRIPLE_ASDS: [...HEAVY_ASCENT, 'FLIP', ...LEG_RECOVERY_PHASES],
   ZQ3_DOWNRANGE: DOWNRANGE_SEQUENCE,
   CZ10B_NET_CATCH: [...ASCENT_PHASES, 'SEPARATION', 'FLIP', 'COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH'],
@@ -270,6 +272,12 @@ export const MISSION_MODULES = {
         recovery: ['双侧返场', 'Dual RTLS'], target: ['卡纳维拉尔角 LZ-1 / LZ-2', 'Cape Canaveral LZ-1 / LZ-2'],
       },
       {
+        id: 'FH_DUAL_ASDS_EXPENDABLE', label: ['双侧海上回收，芯级弃用', 'Dual ASDS, Expendable Core'],
+        recovery: ['双侧驳船回收', 'Dual Drone Ship Landings'],
+        target: ['大西洋双驳船 ASOG / JRTI（芯级一次性）', 'Atlantic Drone Ships ASOG / JRTI (Expendable Core)'],
+        extraFields: ['solveDroneShipSite'],
+      },
+      {
         id: 'FH_TRIPLE_ASDS', label: ['三箭海上回收', 'Triple ASDS'],
         recovery: ['三艘驳船回收', 'Three Drone Ship Landings'],
         target: ['双侧 ASOG / JRTI，芯级 OCISLY', 'Sides ASOG / JRTI, core OCISLY'],
@@ -365,12 +373,13 @@ const ENTRY_FIELDS = {
 } as const
 
 function describeDroneSite(config: SimConfig): string {
-  const preset = config.vehicle === 'CZ10B'
+  const dualAsds = missionOf(config) === 'FH_DUAL_ASDS_EXPENDABLE'
+  const preset = dualAsds ? SITES.fhDualAsdsSideShipLeftSolved : config.vehicle === 'CZ10B'
     ? LINGHANGZHE_SOLVED
     : config.vehicle === 'FALCON_HEAVY'
       ? (config.heavySideMode === 'ASDS' ? SITES.fhTripleAsdsCoreShipSolved : SITES.fhDroneShipSolved)
       : SITES.droneShipSolved
-  const site = config.droneShipSite ?? (config.vehicle === 'CZ10B' ? preset : null)
+  const site = dualAsds ? config.sideDroneShipLeftSite ?? preset : config.droneShipSite ?? (config.vehicle === 'CZ10B' ? preset : null)
   if (!site) return bi('固定默认位置', 'Fixed Default Position')
   const isDefault = site.latitude === preset.latitude && site.longitude === preset.longitude
   return `${site.latitude.toFixed(3)}°, ${site.longitude.toFixed(3)}°${isDefault ? bi(' · 预置解', ' · Preset solution') : ''}`

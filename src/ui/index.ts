@@ -1383,7 +1383,8 @@ export function createUi(
       flightTimeS: snapshot.state.t,
     })
 
-    const sequence: readonly Phase[] = MISSION_PHASES[missionOf(snapshot.config)]
+    const mission = missionOf(snapshot.config)
+    const sequence: readonly Phase[] = MISSION_PHASES[mission]
     const idx = sequence.indexOf(snapshot.state.phase)
     setText(phaseNumber, `${idx >= 0 ? idx + 1 : '—'}/${sequence.length}`)
 
@@ -1403,7 +1404,8 @@ export function createUi(
     readouts.update(snapshot.state, snapshot.derived, snapshot.command, snapshot.telemetry)
     flightInstruments.update(snapshot.config.vehicle, snapshot.derived, snapshot.actuator, multi)
     if (!cornerHud.element.hidden || leavingHeavy) cornerHud.update(snapshot)
-    eventArc.update(snapshot.state.t, snapshot.telemetry.events(), snapshot.config.recoveryMode, snapshot.config.vehicle, snapshot.countdownRemainingS)
+    eventArc.update(snapshot.state.t, snapshot.telemetry.events(), snapshot.config.recoveryMode, snapshot.config.vehicle, snapshot.countdownRemainingS,
+      mission === 'FH_DUAL_ASDS_EXPENDABLE' ? mission : undefined)
     drawerPanel.update(snapshot)
     decisionLogModal.update(snapshot.telemetry.allDecisions())
   }

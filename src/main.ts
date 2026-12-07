@@ -265,12 +265,12 @@ async function runPlacement<T extends LobbySolver>(action: T, apply: (result: Wo
 
 function solvePlacement(action: LobbySolver): void {
   if (action === 'solveDroneShipSite') {
-    const heavyShip = config.vehicle === 'FALCON_HEAVY' && config.heavyCoreMode !== 'EXPENDABLE'
+    const heavyShip = config.vehicle === 'FALCON_HEAVY' && (config.heavyCoreMode !== 'EXPENDABLE' || config.heavySideMode === 'ASDS')
     if (!((config.vehicle === 'FALCON9' || heavyShip) && config.recoveryMode === 'ASDS')
       && !(config.vehicle === 'CZ10B' && config.recoveryMode === 'NET_CATCH')) return
     void runPlacement(action, result => {
       const next = {
-        ...config, droneShipSite: result.site,
+        ...config, droneShipSite: config.vehicle === 'FALCON_HEAVY' && config.heavyCoreMode === 'EXPENDABLE' ? null : result.site,
         ...(result.sideLeftSite && { sideDroneShipLeftSite: result.sideLeftSite }),
         ...(result.sideRightSite && { sideDroneShipRightSite: result.sideRightSite }),
       }

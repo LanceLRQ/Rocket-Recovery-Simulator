@@ -35,7 +35,7 @@ import type {
 import { EARTH, FH_WORLD_ORIGIN, G0, SITES, TIMING } from '@/core/constants'
 import { clamp, DEG, lerp, Q, V } from '@/core/math'
 import { isStateFinite, rk4Step } from '@/core/integrator'
-import { launchSiteFor, siteDatumEquals, surfaceElevationOf, targetSiteFor } from '@/core/sites'
+import { heavySideShipSites, launchSiteFor, siteDatumEquals, surfaceElevationOf, targetSiteFor } from '@/core/sites'
 import {
   aerodynamics,
   airRelativeVelocity,
@@ -282,6 +282,7 @@ function buildBoosterConfigs(cfg: SimConfig): Record<BoosterId, SimConfig> {
   }
   const offshoreSides = (cfg.heavySideMode ?? 'RTLS') === 'ASDS'
   const expendable = (cfg.heavyCoreMode ?? 'ASDS') === 'EXPENDABLE'
+  const { sideLeftSite, sideRightSite } = heavySideShipSites(cfg)
   const side: SimConfig = {
     ...base,
     recoveryMode: offshoreSides ? 'ASDS' : 'RTLS',
@@ -296,12 +297,12 @@ function buildBoosterConfigs(cfg: SimConfig): Record<BoosterId, SimConfig> {
     sideLeft: {
       ...side,
       targetSite: offshoreSides ? undefined : SITES.landingZone,
-      droneShipSite: offshoreSides ? cfg.sideDroneShipLeftSite ?? SITES.fhSideShipLeftSolved : null,
+      droneShipSite: offshoreSides ? sideLeftSite : null,
     },
     sideRight: {
       ...side,
       targetSite: offshoreSides ? undefined : SITES.landingZone2,
-      droneShipSite: offshoreSides ? cfg.sideDroneShipRightSite ?? SITES.fhSideShipRightSolved : null,
+      droneShipSite: offshoreSides ? sideRightSite : null,
     },
     core: {
       ...base,
@@ -468,7 +469,12 @@ function createBoosterRuntime(params: {
     return state.mProp <= reserve
   }
   function entryBurnComplete(): boolean {
-    return command.phase === 'ENTRY_BURN' && command.throttle === 0
+    if (command.phase !== 'ENTRY_BURN') return false
+    // 双船弃芯剖面的侧箭在 40 km 参考面上方就可能耗尽下降速度。
+    // 继续逆推会转为爬升，达到这一边界时改由气动下降接管。
+    const descentArrested = id !== 'core' && cfg.heavySideMode === 'ASDS' && cfg.heavyCoreMode === 'EXPENDABLE'
+      && derived.verticalSpeed >= 0
+    return command.throttle === 0 || descentArrested
   }
 
   const stateMachine = createStateMachine(cfg, {
@@ -1038,6 +1044,9 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
   }
 
   function recordKeyframe(): void {
+    // 双船收尾时接地缓冲器仍在积分，从首次接触前的关键帧重演可保留原始触地速度和判决。
+    if (cfg.heavySideMode === 'ASDS' && cfg.heavyCoreMode === 'EXPENDABLE' && !coupled
+      && (runtimes!.sideLeft.snapshot.state.phase === 'TOUCHDOWN' || runtimes!.sideRight.snapshot.state.phase === 'TOUCHDOWN')) return
     if (keyframes.at(-1)?.tick === tick) keyframes.pop()
     keyframes.push(captureKeyframe())
     if (keyframes.length > MAX_KEYFRAMES) keyframes.splice(1, 1)
