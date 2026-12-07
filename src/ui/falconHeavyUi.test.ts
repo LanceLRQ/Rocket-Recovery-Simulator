@@ -235,3 +235,22 @@ it('切换任务后，焦点条、画面徽标与结果列同步场址，弃用�
   expect(button('.ui-booster-bar [data-target="sideLeft"]').title).toContain('左 · ASOG')
   expect(button('.ui-booster-bar [data-target="sideRight"]').textContent).toContain('右 · JRTI')
 })
+
+it('重型猎鹰禁用顶栏打靶入口，发动机焦点场址与事件弧随 4 种构型同步', () => {
+  const { host, ui, multi, snapshot, show } = flight()
+  const mcButton = [...host.querySelectorAll<HTMLButtonElement>('.ui-top__tools-options button')]
+    .find(node => node.textContent === '打靶')!
+  expect(mcButton.disabled).toBe(true)
+
+  show({ ...multi, coupled: false, focusTarget: 'core', coreMode: 'EXPENDABLE', sideMode: 'RTLS' })
+  expect(host.querySelector('.ui-heavy-engine-focus')?.textContent).toBe('芯 · 一次性')
+  show({ ...multi, coupled: false, focusTarget: 'sideLeft', coreMode: 'ASDS', sideMode: 'ASDS' })
+  expect(host.querySelector('.ui-heavy-engine-focus')?.textContent).toBe('左 · ASOG')
+
+  ui.applyConfig(missionConfig('F9_RTLS'))
+  expect(mcButton.disabled).toBe(false)
+  ui.applyConfig(missionConfig('FH_EXPENDABLE_CORE'))
+  expect(mcButton.disabled).toBe(true)
+  ui.update({ ...snapshot, config: missionConfig('FH_EXPENDABLE_CORE'), multiBooster: { ...multi, coreMode: 'EXPENDABLE', sideMode: 'RTLS' } })
+  expect(host.querySelector('.ui-arc')?.innerHTML).toContain('返场点火')
+})

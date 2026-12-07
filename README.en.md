@@ -30,7 +30,7 @@
   </tr>
 </table>
 
-A browser-based **6-DOF physics simulation and 3D visualization system for reusable rocket recovery**. It covers **5 vehicles and 7 recovery missions** across Falcon 9 Block 5, Super Heavy, Starship, Zhuque-3 (ZQ-3), and Long March 10B (CZ-10B).
+A browser-based **6-DOF physics simulation and 3D visualization system for reusable rocket recovery**. It covers **6 vehicles and 11 mission profiles** across Falcon 9 Block 5, Falcon Heavy (4 multi-booster recovery profiles), Super Heavy, Starship, Zhuque-3 (ZQ-3), and Long March 10B (CZ-10B).
 
 **It is about closed-loop guidance, not scripted animation.** Every trajectory is integrated in real time with 6-DOF variable-mass rigid-body dynamics, multi-phase closed-loop guidance and attitude control, actuator rate/saturation limits, and a live decision log that exposes *why* the guidance computer commands every maneuver at every cycle—zero scripts, zero keyframes.
 
@@ -64,11 +64,12 @@ pnpm preview      # Preview production build
 
 <table>
   <tr>
-    <td align="center" width="20%"><img src="./src/assets/vehicles/falcon9.svg" alt="Falcon 9 Block 5" height="92" /><br /><sub><strong>Falcon 9</strong><br />Kerolox · RTLS / ASDS</sub></td>
-    <td align="center" width="20%"><img src="./src/assets/vehicles/super-heavy.svg" alt="Super Heavy" height="92" /><br /><sub><strong>Super Heavy</strong><br />Methalox · Tower Catch</sub></td>
-    <td align="center" width="20%"><img src="./src/assets/vehicles/starship.svg" alt="Starship" height="92" /><br /><sub><strong>Starship</strong><br />Methalox · Entry Catch</sub></td>
-    <td align="center" width="20%"><img src="./src/assets/vehicles/zhuque3.svg" alt="Zhuque-3" height="92" /><br /><sub><strong>Zhuque-3</strong><br />Methalox · RTLS / Land</sub></td>
-    <td align="center" width="20%"><img src="./src/assets/vehicles/cz10b.svg" alt="Long March 10B" height="92" /><br /><sub><strong>Long March 10B</strong><br />Kerolox · Net Capture</sub></td>
+    <td align="center" width="16.6%"><img src="./src/assets/vehicles/falcon9.svg" alt="Falcon 9 Block 5" height="92" /><br /><sub><strong>Falcon 9</strong><br />Kerolox · RTLS / ASDS</sub></td>
+    <td align="center" width="16.6%"><img src="./src/assets/vehicles/falcon-heavy.svg" alt="Falcon Heavy" height="92" /><br /><sub><strong>Falcon Heavy</strong><br />27-Engine · Multi-Profile</sub></td>
+    <td align="center" width="16.6%"><img src="./src/assets/vehicles/super-heavy.svg" alt="Super Heavy" height="92" /><br /><sub><strong>Super Heavy</strong><br />Methalox · Tower Catch</sub></td>
+    <td align="center" width="16.6%"><img src="./src/assets/vehicles/starship.svg" alt="Starship" height="92" /><br /><sub><strong>Starship</strong><br />Methalox · Entry Catch</sub></td>
+    <td align="center" width="16.6%"><img src="./src/assets/vehicles/zhuque3.svg" alt="Zhuque-3" height="92" /><br /><sub><strong>Zhuque-3</strong><br />Methalox · RTLS / Land</sub></td>
+    <td align="center" width="16.6%"><img src="./src/assets/vehicles/cz10b.svg" alt="Long March 10B" height="92" /><br /><sub><strong>Long March 10B</strong><br />Kerolox · Net Capture</sub></td>
   </tr>
 </table>
 
@@ -76,6 +77,10 @@ pnpm preview      # Preview production build
 |---|---|---|---|---|
 | **Falcon 9 Block 5** | `F9_RTLS` | LC-39A | Return to Launch Site (LZ-1) | 9× Merlin 1D, titanium grid fins, folding carbon-fiber landing legs, hoverslam landing |
 | **Falcon 9 Block 5** | `F9_ASDS` | LC-39A | Autonomous Spaceport Drone Ship | Downrange ocean recovery, automated barge placement, animated ocean waves & deck touchdown |
+| **Falcon Heavy** | `FH_TRIPLE` | LC-39A | Dual Side RTLS (LZ-1 / LZ-2) + Core ASDS (OCISLY) | 27× Merlin 1D coupled ascent, center-core throttle bucket, 3 independent 6-DOF closed-loop recoveries, natural staggered twin landings & double sonic booms |
+| **Falcon Heavy** | `FH_EXPENDABLE_CORE` | LC-39A | Dual Side RTLS (LZ-1 / LZ-2) + Expendable Core | Higher-payload profile (46 t); stripped expendable center core burns to depletion while both side boosters land at LZ-1 / LZ-2 |
+| **Falcon Heavy** | `FH_TRIPLE_ASDS` | LC-39A | Triple Offshore ASDS (ASOG / OCISLY / JRTI) | Three-barge curvature-aligned Atlantic placement solver with independent offshore landings for all three cores |
+| **Falcon Heavy** | `FH_DUAL_ASDS_EXPENDABLE` | LC-39A | Dual Side ASDS (ASOG / JRTI) + Expendable Core | Maximum-payload profile (54 t); dual-barge placement solver, dedicated deck camera + PiP framing, and planned expendable core |
 | **Super Heavy** | `SH_CATCH` | Starbase Pad | Mechazilla Tower Catch | 33× Raptor (3/10/20 rings), V-truss hot-stage ring, serrated grid fins, chopstick catch criteria |
 | **Starship** | `SHIP_CATCH` | Entry Interface (EI) | Reentry → Belly Flop → Flip → Tower Catch | 3× RVac + 3× Raptor SL, 4 aero flaps, heat-flux/g-load monitoring, single-tower arm catch |
 | **Zhuque-3 (ZQ-3)** | `ZQ3_RTLS` | Jiuquan LC-96B | Return to Launch Site (Jiuquan Pad) | 9× TQ-12A methalox engines, stainless-steel hull, grid fins, faceted folding landing legs |
@@ -96,7 +101,7 @@ pnpm preview      # Preview production build
   - **Entry**: 1D bisection for target entry velocity with peak dynamic-pressure protection (plus heating, g-load, and L/D flap trim for Starship)
   - **Aero Descent**: Grid-fin / aero-flap trim feedforward and lateral miss-distance correction
   - **Powered Descent & Capture** uses ZEM/ZEV optimal guidance and online ignition bisection, with touchdown, tower-arm catch, or net-catch criteria for each mission.
-- **Monte Carlo Dispersion & Telemetry Export**: Batch dispersion sweeps (wind, dry mass, thrust, entry dispersion) with landing scatter statistics and JSON/CSV telemetry export.
+- **Multi-Worker Monte Carlo Dispersion & Telemetry Export**: Parallel Web Worker pool batch dispersion sweeps (wind, dry mass, thrust, entry dispersion) for all 5 single-booster vehicles with bitwise-identical seeded aggregation, landing scatter statistics, and JSON/CSV telemetry export (multi-booster Falcon Heavy Monte Carlo is not yet enabled).
 
 ### 2. 100% Procedural Three.js 3D Visualization
 
@@ -106,7 +111,7 @@ pnpm preview      # Preview production build
   - Vehicle-specific grid fins, folding/deploying A-frame landing legs with telescoping struts, Merlin 1D / Raptor engine clusters, hot-stage ring, chines, heat-shield tiles, and aero flap hinge covers
   - Long March 10B has a seven-engine layout. Four hooks latch onto the cinching cable grid during recovery, and a second-order spring–damper model drives the animation as the suspended booster settles.
   - The Long March 10B and Zhuque-3 specifications support additional vehicle variants with different fairing and stack dimensions.
-- **WebGL2 + HDR Post-Processing & Procedural Audio** includes MSAA, 4-mip Dual-Kawase Bloom, AgX tone mapping, on-demand tracking shadows, single-pass 3-layer cumulus clouds, propellant-coded methalox blue / kerolox yellow plumes with logarithmic high-altitude vacuum expansion, launch/impact particles, ocean wave normals, and synthesized engine roar, double sonic booms, and landing/impact transients. Supports live day/night lighting, High Quality / Balanced rendering, and **7 flight camera modes** (Chase / Onboard / Pad / Orbit / Split / Tower or Recovery Platform / Entry).
+- **WebGL2 + HDR Post-Processing & Procedural Audio** includes MSAA, 4-mip Dual-Kawase Bloom, AgX tone mapping, on-demand tracking shadows, single-pass 3-layer cumulus clouds, propellant-coded methalox blue / kerolox yellow plumes with logarithmic high-altitude vacuum expansion, launch/impact particles, ocean wave normals, and synthesized engine roar, double sonic booms, and multi-booster spatial audio. Supports live day/night lighting, High Quality / Balanced rendering, and **10 flight camera modes** (7 standard modes: Chase / Onboard / Pad / Orbit / Split / Tower or Recovery Platform / Entry, plus 3 Falcon Heavy modes: Director + PiP / Twin Pad / Tri-Split).
 
 ### 3. Aerospace Broadcast UI (Bilingual ZH / EN)
 
@@ -116,7 +121,8 @@ pnpm preview      # Preview production build
   - **Guidance**: Impact/ZEM radar, `t_go`, ZEM/ZEV, ignition margin, side-by-side pitch/AoA gauges, dynamic pressure `q`, Mach number, and control surfaces, with a header shortcut to the full decision log
   - **Charts**: Altitude profile, speed–altitude suicide-burn boundary, throttle history, and dynamic pressure (plus reentry heat flux and g-load for Starship), with compact bottom JSON/CSV telemetry exports
   - **Settings**: Timeline alarms, camera mode, render quality, night lighting, camera shake, sooty livery toggle, and engine audio volume
-- **Tools Menu & Frosted-Glass Modals**: The top-bar Tools menu gathers three dedicated frosted-glass modals—**Parameters**, **Monte Carlo** (two-column scatter & statistics with background worker persistence and single-run replay), and **Decision Log** (active-phase filters, saturated-only toggle, keyword search, and `L` shortcut)—plus one-click live switches for **Day/Night Lighting** and **High Quality / Balanced** (which globally disables CSS backdrop blur for smoother performance). The interface switches seamlessly between Chinese and English with self-hosted offline fonts.
+- **HUD Layers & Custom Keybindings**: The top-bar Layers menu controls every overlay (with left-side Flight Controls (`F`) and right-side Guidance Telemetry (`G`) hidden by default for a clean 3D view; Guidance Telemetry automatically shifts below the Director PiP when active), alongside Clean View (`H`) and rebindable keyboard / Xbox gamepad controls inside the Guide modal.
+- **Tools Menu & Frosted-Glass Modals**: The top-bar Tools menu gathers three dedicated frosted-glass modals—**Parameters**, **Monte Carlo** (parallel worker-pool scatter & statistics with background persistence and single-run replay), and **Decision Log** (active-phase filters, saturated-only toggle, keyword search, and `L` shortcut)—plus one-click live switches for **Day/Night Lighting** and **High Quality / Balanced** (which globally disables CSS backdrop blur for smoother performance). The interface switches seamlessly between Chinese and English with self-hosted offline fonts.
 
 ---
 
@@ -137,7 +143,7 @@ src/
 └── app/        Application bootstrap, routing & state coordination
 ```
 
-`src/` contains **152 TypeScript source files (~43.1k lines) and 111 test files (~26.4k lines)**. The project uses `strict` mode and has no frontend framework dependencies.
+`src/` contains **161 TypeScript source files (~48.8k lines) and 117 test files (~29.0k lines)**. The project uses `strict` mode and has no frontend framework dependencies.
 
 ---
 
@@ -150,6 +156,7 @@ src/
   - [docs/06-open-issues.md](./docs/06-open-issues.md): Engineering lessons learned and known boundaries
   - [docs/12-render-modernization.md](./docs/12-render-modernization.md): Rendering pipeline and HDR visual design
   - [docs/13-starship-tower-catch.md](./docs/13-starship-tower-catch.md): Super Heavy & Starship tower catch modeling and verification
+  - [docs/15-falcon-heavy-multi-booster.md](./docs/15-falcon-heavy-multi-booster.md): Falcon Heavy multi-booster recovery, multi-barge solver & broadcast director design
 
 ---
 

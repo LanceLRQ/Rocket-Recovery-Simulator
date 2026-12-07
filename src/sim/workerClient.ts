@@ -70,6 +70,9 @@ export class WorkerClient {
           event.preventDefault()
           fail(new Error(event.message || '仿真 Worker 执行失败'))
         }
+        worker.onmessageerror = () => {
+          fail(new Error('仿真 Worker 执行失败'))
+        }
       }
 
       if (workers.length && batch && samples) {

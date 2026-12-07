@@ -8,7 +8,7 @@ export type ViewLocation =
   | { view: AppView; mission: MissionId; explicitMission: true }
 
 export const HOME_VEHICLE_DEFAULT_MISSIONS = [
-  'CZ10B_NET_CATCH', 'ZQ3_DOWNRANGE', 'F9_RTLS', 'SH_CATCH', 'SHIP_CATCH',
+  'CZ10B_NET_CATCH', 'ZQ3_DOWNRANGE', 'F9_RTLS', 'FH_TRIPLE', 'SH_CATCH', 'SHIP_CATCH',
 ] as const satisfies readonly MissionId[]
 
 const LAST_HOME_MISSION = 'rrs:lastHomeMission'
@@ -23,6 +23,7 @@ export function pickRandomHomeMission(storage?: HomeStorage | null, rng = Math.r
   try { last = storage?.getItem(LAST_HOME_MISSION) } catch { /* Use the full pool if storage is unavailable. */ }
   if (last === 'F9_ASDS') last = 'F9_RTLS'
   if (last === 'ZQ3_RTLS') last = 'ZQ3_DOWNRANGE'
+  if (last === 'FH_EXPENDABLE_CORE' || last === 'FH_TRIPLE_ASDS' || last === 'FH_DUAL_ASDS_EXPENDABLE') last = 'FH_TRIPLE'
   const candidates = HOME_VEHICLE_DEFAULT_MISSIONS.filter(mission => mission !== last)
   const mission = candidates[Math.floor(rng() * candidates.length)]!
   rememberHomeMission(storage, mission)

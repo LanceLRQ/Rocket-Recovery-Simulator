@@ -5,7 +5,8 @@ import { G0 } from '@/core/constants'
 import { clamp } from '@/core/math'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import { rcsMaxTorquePerAxis, type VehicleSpec } from '@/vehicle/spec'
-import { el, formatDegrees, formatNumber, HEAVY_CORES, section } from './panels'
+import { el, formatDegrees, formatNumber, section } from './panels'
+import { boosterLabelsFor } from './boosterBar'
 import { bindLocale, refreshLocalized } from './localizedDom'
 import { createHeavyEngineBank } from './flightInstruments'
 import type { UiSnapshot } from './index'
@@ -283,10 +284,11 @@ export function createEngineDiagramPanel() {
       }
       firing = heavyBank.update(multi.boosters)
       displayed = 27
-      if (focusedCore.dataset.booster !== focus) {
-        const { label, site } = HEAVY_CORES.find(core => core.id === focus)!
-        bindLocale(focusedCore, [`${label[0]} · ${site}`, `${label[1]} · ${site}`])
-        focusedCore.dataset.booster = focus
+      const coreLabel = boosterLabelsFor(multi)[focus]
+      const coreKey = `${focus}:${coreLabel[0]}`
+      if (focusedCore.dataset.booster !== coreKey) {
+        bindLocale(focusedCore, coreLabel)
+        focusedCore.dataset.booster = coreKey
       }
       if (!focusedCore.parentNode) {
         refreshLocalized(focusedCore)

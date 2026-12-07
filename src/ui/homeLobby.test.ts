@@ -444,3 +444,19 @@ it('剖面加载保护发射操作，Escape 退回灯箱，恢复默认沿用当
   expect(root.dataset.stage).toBe('select')
   expect(document.activeElement).toBe(root.querySelector('.lobby-select'))
 })
+
+it('重型猎鹰整备页禁用蒙特卡洛打靶，切回单箭后恢复可用', () => {
+  const { root, callbacks, lobby } = mount('FH_TRIPLE')
+  click(root, '.lobby-select')
+  const mc = root.querySelector<HTMLButtonElement>('.lobby-monte-carlo')!
+  expect(mc.disabled).toBe(true)
+  mc.click()
+  expect(callbacks.onMonteCarlo).not.toHaveBeenCalled()
+  lobby.setLoading(false)
+  expect(mc.disabled).toBe(true)
+
+  lobby.update(missionLobbyModel(missionConfig('F9_RTLS')))
+  expect(mc.disabled).toBe(false)
+  mc.click()
+  expect(callbacks.onMonteCarlo).toHaveBeenCalledOnce()
+})

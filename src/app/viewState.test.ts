@@ -33,9 +33,9 @@ describe('首屏随机火箭', () => {
     expect(pickRandomHomeMission(storage, () => 0)).toBe('CZ10B_NET_CATCH')
   })
 
-  it('均匀的随机区间覆盖五种默认任务', () => {
-    expect(HOME_VEHICLE_DEFAULT_MISSIONS).toEqual(['CZ10B_NET_CATCH', 'ZQ3_DOWNRANGE', 'F9_RTLS', 'SH_CATCH', 'SHIP_CATCH'])
-    expect(Array.from({ length: 5 }, (_, i) => pickRandomHomeMission(null, () => (i + 0.5) / 5)))
+  it('均匀的随机区间覆盖六种默认任务', () => {
+    expect(HOME_VEHICLE_DEFAULT_MISSIONS).toEqual(['CZ10B_NET_CATCH', 'ZQ3_DOWNRANGE', 'F9_RTLS', 'FH_TRIPLE', 'SH_CATCH', 'SHIP_CATCH'])
+    expect(Array.from({ length: 6 }, (_, i) => pickRandomHomeMission(null, () => (i + 0.5) / 6)))
       .toEqual(HOME_VEHICLE_DEFAULT_MISSIONS)
   })
 

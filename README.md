@@ -30,7 +30,7 @@
   </tr>
 </table>
 
-运行在浏览器中的**可复用火箭回收全流程 6-DOF 物理仿真与三维可视化系统**。支持 **5 款载具、7 个回收任务**，覆盖猎鹰 9 号（Falcon 9 Block 5）、超重助推器（Super Heavy）、星舰飞船（Starship）、朱雀三号（Zhuque-3 / ZQ-3）和长征十号乙（CZ-10B）。
+运行在浏览器中的**可复用火箭回收全流程 6-DOF 物理仿真与三维可视化系统**。支持 **6 款载具、11 个任务剖面**，覆盖猎鹰 9 号（Falcon 9 Block 5）、重型猎鹰（Falcon Heavy 四构型三箭协同回收）、超重助推器（Super Heavy）、星舰飞船（Starship）、朱雀三号（Zhuque-3 / ZQ-3）和长征十号乙（CZ-10B）。
 
 **核心不是动画，是闭环算法**——完整六自由度变质量刚体动力学、多段闭环制导与姿态控制、真实执行机构延迟与饱和约束，以及**把制导每个周期的在线决策过程实时摊开给你看**。全程无脚本、无预设关键帧：箭体在哪里、姿态是多少、何时点火、烧多少推进剂，全部由物理积分与闭环制导实时求解。
 
@@ -64,11 +64,12 @@ pnpm preview      # 预览生产构建产物
 
 <table>
   <tr>
-    <td align="center" width="20%"><img src="./src/assets/vehicles/falcon9.svg" alt="猎鹰 9 号" height="92" /><br /><sub><strong>猎鹰 9 号</strong><br />液氧煤油 · 陆地/海船</sub></td>
-    <td align="center" width="20%"><img src="./src/assets/vehicles/super-heavy.svg" alt="超重助推器" height="92" /><br /><sub><strong>超重助推器</strong><br />液氧甲烷 · 塔臂捕获</sub></td>
-    <td align="center" width="20%"><img src="./src/assets/vehicles/starship.svg" alt="星舰飞船" height="92" /><br /><sub><strong>星舰飞船</strong><br />液氧甲烷 · 再入捕获</sub></td>
-    <td align="center" width="20%"><img src="./src/assets/vehicles/zhuque3.svg" alt="朱雀三号" height="92" /><br /><sub><strong>朱雀三号</strong><br />液氧甲烷 · 返场/下程</sub></td>
-    <td align="center" width="20%"><img src="./src/assets/vehicles/cz10b.svg" alt="长征十号乙" height="92" /><br /><sub><strong>长征十号乙</strong><br />液氧煤油 · 海上网捕</sub></td>
+    <td align="center" width="16.6%"><img src="./src/assets/vehicles/falcon9.svg" alt="猎鹰 9 号" height="92" /><br /><sub><strong>猎鹰 9 号</strong><br />液氧煤油 · 陆地/海船</sub></td>
+    <td align="center" width="16.6%"><img src="./src/assets/vehicles/falcon-heavy.svg" alt="重型猎鹰" height="92" /><br /><sub><strong>重型猎鹰</strong><br />27 机三芯 · 多任务剖面</sub></td>
+    <td align="center" width="16.6%"><img src="./src/assets/vehicles/super-heavy.svg" alt="超重助推器" height="92" /><br /><sub><strong>超重助推器</strong><br />液氧甲烷 · 塔臂捕获</sub></td>
+    <td align="center" width="16.6%"><img src="./src/assets/vehicles/starship.svg" alt="星舰飞船" height="92" /><br /><sub><strong>星舰飞船</strong><br />液氧甲烷 · 再入捕获</sub></td>
+    <td align="center" width="16.6%"><img src="./src/assets/vehicles/zhuque3.svg" alt="朱雀三号" height="92" /><br /><sub><strong>朱雀三号</strong><br />液氧甲烷 · 返场/下程</sub></td>
+    <td align="center" width="16.6%"><img src="./src/assets/vehicles/cz10b.svg" alt="长征十号乙" height="92" /><br /><sub><strong>长征十号乙</strong><br />液氧煤油 · 海上网捕</sub></td>
   </tr>
 </table>
 
@@ -76,6 +77,10 @@ pnpm preview      # 预览生产构建产物
 |---|---|---|---|---|
 | **猎鹰 9 号 Block 5**<br>Falcon 9 | `F9_RTLS` | LC-39A | 陆地返场（LZ-1） | 9 台梅林 1D、四片钛合金栅格舵、折叠式碳纤维着陆腿、hoverslam 着陆 |
 | **猎鹰 9 号 Block 5**<br>Falcon 9 | `F9_ASDS` | LC-39A | 海上无人回收船（ASDS） | 下程海面回收、在线船位布放、波浪海面与驳船甲板着陆 |
+| **重型猎鹰**<br>Falcon Heavy | `FH_TRIPLE` | LC-39A | 双侧返场（LZ-1 / LZ-2）+ 芯级海上（OCISLY） | 27 台梅林 1D 捆绑上升、芯级主动降节流、三体独立 6-DOF 闭环、自然错峰双着陆与双连音爆 |
+| **重型猎鹰**<br>Falcon Heavy | `FH_EXPENDABLE_CORE` | LC-39A | 双侧返场（LZ-1 / LZ-2）+ 芯级一次性弃用 | 高载荷剖面（46 t），芯级无栅格翼/着陆腿且推至燃料耗尽被动滑行，双侧精准返场 |
+| **重型猎鹰**<br>Falcon Heavy | `FH_TRIPLE_ASDS` | LC-39A | 三箭全海上回收（ASOG / OCISLY / JRTI） | 三艘无人回收船同场解算与曲率贴合海面，三箭分赴大西洋不同下程驳船着陆 |
+| **重型猎鹰**<br>Falcon Heavy | `FH_DUAL_ASDS_EXPENDABLE` | LC-39A | 双侧海上（ASOG / JRTI）+ 芯级一次性弃用 | 最大载荷剖面（54 t），双侧海上双船解算与独立甲板导播，芯级按计划弃用 |
 | **超重助推器**<br>Super Heavy | `SH_CATCH` | Starbase 发射台 | 发射塔机械臂“筷子”捕获 | 33 台猛禽发动机（3/10/20 编组）、热分离环、锯齿栅格舵、塔臂捕获判据 |
 | **星舰飞船**<br>Starship | `SHIP_CATCH` | 再入接口（EI） | 再入 → 腹部下落 → 翻转 → 塔臂捕获 | 3 台真空猛禽 + 3 台海平面猛禽、四片气动襟翼、热流/过载监控、单台塔臂捕获 |
 | **朱雀三号**<br>Zhuque-3 (ZQ-3) | `ZQ3_RTLS` | 酒泉 LC-96B | 陆地返场（酒泉返场坪） | 9 台天鹊-12A 液氧甲烷发动机、不锈钢箭体、四片栅格舵、倒 U 形切口着陆支架 |
@@ -96,7 +101,7 @@ pnpm preview      # 预览生产构建产物
   - **再入段**：一维二分反解燃烧时长 + 峰值动压保护（星舰含再入热流、过载与 L/D 气动控制）
   - **气动下降段**：栅格舵 / 气动襟翼配平前馈 + 落点误差横向修正
   - **动力下降与捕获段**采用 ZEM/ZEV 最优能量制导与在线二分点火，按任务判定触地、塔臂捕获或网系捕获。
-- **蒙特卡洛散布分析与数据导出**：支持批量参数扰动测试（风场、干重、推力、再入散布等），统计落点分布、成功率与失败归因，并支持导出单次运行遥测数据。
+- **多 Worker 蒙特卡洛散布分析与数据导出**：支持 5 款单箭任务的批量参数扰动并行打靶（多 Worker 线程池流式汇总，与串行同种子逐位一致），统计落点分布、成功率与失败归因，并支持导出单次运行遥测数据（重型猎鹰多体蒙特卡洛暂未开放）。
 
 ### 2. 纯程序化 Three.js 三维可视化
 
@@ -107,7 +112,7 @@ pnpm preview      # 预览生产构建产物
   - 猎鹰 9 号 9 台梅林 1D、超重 33 台猛禽与热分离环/导流脊、星舰 6 台猛禽与隔热瓦/襟翼铰链罩
   - 长征十号乙采用七机布局。回收时，动态井字拦阻索收紧，四个挂钩锁扣，二阶弹簧-阻尼模型驱动悬吊缓冲动画。
   - 长征十号乙与朱雀三号在底层规格中预留构型变体，可扩展整流罩与全栈尺寸。
-- **WebGL2 + HDR 后期渲染与程序化声学**包括 MSAA、四级 Dual-Kawase Bloom、AgX 色调映射、按需追焦阴影、单遍三层积云、按推进剂区分的甲烷蓝/煤油黄尾焰与高空对数扩散羽流、起飞水汽/撞击粒子、海浪法线，以及实时程序化发动机轰鸣、双响音爆与触地/撞击音效。支持昼夜光照热切换、高画质/流畅优先切换与 **7 种飞行机位**（跟随 / 箭载 / 地面 / 环绕 / 分屏 / 塔顶或回收平台 / 再入）。
+- **WebGL2 + HDR 后期渲染与程序化声学**包括 MSAA、四级 Dual-Kawase Bloom、AgX 色调映射、按需追焦阴影、单遍三层积云、按推进剂区分的甲烷蓝/煤油黄尾焰与高空对数扩散羽流、起飞水汽/撞击粒子、海浪法线，以及实时程序化发动机轰鸣、双响音爆与多箭空间音效。支持昼夜光照热切换、高画质/流畅优先切换与 **10 种飞行机位**（通用 7 机位：跟随 / 箭载 / 地面 / 环绕 / 分屏 / 塔顶或回收平台 / 再入，以及重型猎鹰专属：智能导播+画中画 / 双坪广角 / 三路分屏）。
 
 ### 3. 航天直播风交互界面（中英双语）
 
@@ -117,7 +122,8 @@ pnpm preview      # 预览生产构建产物
   - **制导算法**：落点/ZEM 雷达、`t_go`、ZEM/ZEV 与点火余量、俯仰/攻角双标尺、动压 `q`/马赫数与气动面，并在标题栏提供全量决策日志快捷入口
   - **飞行图表**：高度剖面、速度-高度 suicide burn 边界、节流历史与动压曲线（星舰含再入热流与过载），底部支持 JSON / CSV 遥测导出
   - **运行设置**：时间线闹钟管理，以及相机、渲染画质、昼夜光照、镜头微震、熏黑涂装与发动机音效控制
-- **工具菜单与独立磨砂弹层**：顶栏「工具」菜单收口了**参数摘要**、**蒙特卡洛打靶**（双栏散点统计、后台保活与单发复现）和**全量决策日志**（动态阶段筛选、仅看饱和、关键字搜索与 `L` 快捷键）三个独立磨砂弹层，并内置**昼夜光照**与**高画质 / 流畅优先**单击热切换；切至「流畅优先」会自动全局关闭磨砂玻璃模糊以降低渲染开销。界面支持中英文即时切换，字体本地自托管离线可用。
+- **图层控制与可自定义快捷键**：顶栏「图层」菜单统一管理各 HUD 叠层显隐（默认隐藏左侧「飞行控制 (`F`)」与右侧「制导遥测 (`G`)」以保持 3D 画面纯净，导播画中画出现时制导遥测自动顺移至其下方），支持 `H` 纯净画面录屏，以及操作指南内的键盘组合键与 Xbox 手柄动态改键。
+- **工具菜单与独立磨砂弹层**：顶栏「工具」菜单收口了**参数摘要**、**蒙特卡洛打靶**（多 Worker 并行双栏散点统计、后台保活与单发复现）和**全量决策日志**（动态阶段筛选、仅看饱和、关键字搜索与 `L` 快捷键）三个独立磨砂弹层，并内置**昼夜光照**与**高画质 / 流畅优先**单击热切换；切至「流畅优先」会自动全局关闭磨砂玻璃模糊以降低渲染开销。界面支持中英文即时切换，字体本地自托管离线可用。
 
 ---
 
@@ -138,7 +144,7 @@ src/
 └── app/        应用装配、路由与状态协调
 ```
 
-`src/` 下有 **152 个 TypeScript 源文件（约 43.1k 行）和 111 个测试文件（约 26.4k 行）**，启用 `strict` 模式，零前端框架依赖。
+`src/` 下有 **161 个 TypeScript 源文件（约 48.8k 行）和 117 个测试文件（约 29.0k 行）**，启用 `strict` 模式，零前端框架依赖。
 
 ---
 
@@ -151,6 +157,7 @@ src/
   - [docs/06-open-issues.md](./docs/06-open-issues.md)：工程踩坑记录与已知边界追踪
   - [docs/12-render-modernization.md](./docs/12-render-modernization.md)：渲染管线与 HDR 视觉设计
   - [docs/13-starship-tower-catch.md](./docs/13-starship-tower-catch.md)：超重助推器与星舰塔臂捕获建模与验收
+  - [docs/15-falcon-heavy-multi-booster.md](./docs/15-falcon-heavy-multi-booster.md)：重型猎鹰三箭协同回收、多船解算与多视口导播方案
 
 ---
 

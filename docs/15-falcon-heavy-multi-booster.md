@@ -1,6 +1,6 @@
 # 15 · 重型猎鹰（Falcon Heavy）多助推器回收模拟方案
 
-> 状态：**实施中**（2026-12-07 确认，分支 `feat/falcon-heavy`）。
+> 状态：**已完成**（2026-12-07 确认，分支 `feat/falcon-heavy`，覆盖 4 种任务剖面）。
 >
 > 已定取舍（用户确认）：
 > 1. **首发构型**：经典三箭全回收——左助推器 RTLS (`LZ-1`) + 右助推器 RTLS (`LZ-2`) + 中心芯级 ASDS（远海驳船）。架构预留后续扩展构型（双侧 RTLS + 芯级弃用、三箭全海上 ASDS 等）。
@@ -9,7 +9,7 @@
 > 4. **双侧着陆节奏**：通过真实物理/分离时机微差实现约 **0.8–1.2 s** 自然错峰着陆 + 双连音爆，不作假、全程 6-DOF 闭环。
 > 5. **中心芯级定位**：默认标称配置三箭全部 `SUCCESS` 软着陆，同时保留中心芯级真实的高速再入（~2.8–3.0 km/s）与远海（~750–967 km）低容错挑战特性。
 > 6. **镜头体系**：全面支持 `DIRECTOR`（智能导播 + 画中画 PiP）、`TWIN_PAD`（双坪地面广角）、`TRI_SPLIT`（三路分屏，含「1 主 + 2 副」与「三等宽竖栏」双子布局切换）、单屏经典机位 + 焦点切换。`TRI_SPLIT` 经性能门禁保护：仅在高画质（`high`）+ 宽屏（`>= 1024px`）开放，切换低画质或窄屏时自动回退至受支持机位。
-> 7. **并行计算**：实时三箭仿真走主线程多体编排 + 相位交错调度（`tick % 20 === 0 / 7 / 14`）；离线蒙特卡洛升级为 **多 Worker 线程池并行**（同时加速全部 6 款火箭）。
+> 7. **并行计算**：实时三箭仿真走主线程多体编排 + 相位交错调度（`tick % 20 === 0 / 7 / 14`）；离线蒙特卡洛升级为 **多 Worker 线程池并行**（加速全部 5 款单箭任务；重型猎鹰多体蒙特卡洛暂未开放，后续另立专题实现）。
 >
 > 本地调研资料见 `docs/references-zh/falcon-heavy-research-notes.md`（已加入 `.gitignore`，不随仓库分发）。数据可信度标记沿用 `docs/README.md`：**[官方] [遥测] [估算] [近似]**。
 
@@ -20,7 +20,7 @@
 1. **既有 5 款箭型逐位无回归**：`F9_RTLS`、`F9_ASDS`、`SH_CATCH`、`SHIP_CATCH`、`ZQ3_DOWNRANGE`、`ZQ3_RTLS`、`CZ10B_NET_CATCH` 的仿真与单测（尤其 `src/sim/golden.test.ts`）必须 100% 保持原样通过。
 2. **依赖矩阵不动**（`docs/04 §8`）：`render/` 只依赖 `core/` 与 `types`；`guidance/` 与 `control/` 不依赖 `physics/`；状态机不反向依赖 `guidance/`。
 3. **Node 单测友好**：程序化贴图仅用 `DataTexture`，伪随机统一确定性 PRNG，无 `Math.random()` 污染仿真与粒子。
-4. **帧率与画质门禁**：真实 Chrome 生产构建下 `DIRECTOR`+PiP `1× ≥ 60 fps`、`4× ≥ 30 fps`；`TRI_SPLIT` 在 `high` 画质 + 宽屏下开放，切到 `standard` 画质或窄屏自动强制回退。
+4. **帧率与画质门禁**：真实 Chrome 生产构建下 `DIRECTOR`+PiP `1× ≥ 60 fps`、`4× ≥ 30 fps`；`TRI_SPLIT` 在 `high` 画质 + 宽屏下开放，切到 `balanced` 画质或窄屏自动强制回退。
 
 ---
 
@@ -32,10 +32,10 @@
 | 直径 / 中心距 | Ø 3.66 m | Ø 3.66 m | 中心距 **4.27 m**（外壁净距 0.61 m） | [官方/推算] |
 | 干质量 | 25,600 kg | **27,800 kg**（强化结构） | 一级总干重 79,000 kg | [估算] |
 | 主推进剂 | 411,000 kg | 411,000 kg | 一级总推进剂 1,233,000 kg | [估算] |
-| 上面级 + 载荷 | — | 二级 111,500 kg + 载荷 **7,000 kg** | 起飞总质量 ~1,430,500 kg | [官方/估算] |
+| 上面级 + 载荷 | — | 二级 111,500 kg + 载荷 **34,000 kg**（经典三回收，其余构型见 §8） | 起飞总质量 ~1,457,500 kg | [官方/估算] |
 | 发动机 | 9 × Merlin 1D | 9 × Merlin 1D | 27 × Merlin 1D（海平面 22,815 kN） | [官方] |
-| 气动 / 执行机构 | 复用 `FALCON9_SPEC` 气动表、4 钛合金栅格翼、4 着陆腿、RCS | 同左 | 捆绑参考面积 `3 × 10.52 = 31.56 m²` | [估算/近似] |
-| 中心芯级降节流 | — | 默认 `coreBucketThrottle = 0.50`（范围 `0.40–0.70`） | T+25 s → T+40 s 平滑降至设定值，BECO 后拉满 100% | [遥测/近似] |
+| 气动 / 执行机构 | 复用 `FALCON9_SPEC` 气动表、4 钛合金栅格翼、4 着陆腿、RCS | 同左（弃芯构型移除栅格翼与着陆腿） | 捆绑参考面积 `3 × 10.52 = 31.56 m²` | [估算/近似] |
+| 中心芯级降节流 | — | 默认 `coreBucketThrottle = 0.80`（弃芯构型 `0.72`） | T+25 s → T+40 s 平滑降至设定值，BECO 后拉满 100% | [遥测/近似] |
 | 气动推杆分离脉冲 | 横向 `Δv = ±3.0 m/s`，外偏 `ω = ±3.5 °/s` | 反冲微动守恒 | 右侧解锁微差 `+0.25 s` 以产生自然着陆错峰 | [近似] |
 
 ### 2.1 新增站点（`src/core/constants.ts` & `src/core/sites.ts`）
@@ -51,7 +51,7 @@
 
 - 升级 `src/sim/workerClient.ts` 与 `src/sim/monteCarlo.ts`：
   - `WorkerClient` 支持针对 `runMonteCarlo` 启用 **WorkerPool**，并发数 `Math.min(samples, Math.max(2, (navigator.hardwareConcurrency || 4) - 1), 8)`。
-  - `simWorker.ts` 支持 `runMonteCarloChunk`（执行指定索引列表 `indices: number[]`），每完成一发立即流式上报 `MonteCarloRunResult`。
+  - `simWorker.ts` 支持 `runMonteCarloSlice`（执行给定样本切片），每完成一发立即流式上报 `MonteCarloRunResult`。
   - 主线程按原始 `index` 聚合排序，**保证与单线程版本同种子逐位一致**；取消时一次性 `terminate()` 全部 Worker；无 Worker 环境自动降级单线程。
 
 ### 3.2 实时多体编排（P1 · `src/sim/multiSimulation.ts`）
@@ -108,7 +108,7 @@
 ### 5.3 多视口 GPU 保护与画质门禁
 
 - `ViewportComposer` 支持轻量化副视口配置（PiP 与 `TRI_SPLIT` 副格关 Bloom、降为 `2× MSAA`）。
-- `TRI_SPLIT` 门禁：`renderQuality === 'high'` 且视口宽度 `>= 1024 px`。当画质切至 `standard` 或窗口变窄 `< 1024 px` 时强制回退至 `DIRECTOR`（移动端窄屏 `< 768 px` 收起 PiP 回落至单屏 `CHASE`）。
+- `TRI_SPLIT` 门禁：`renderQuality === 'high'` 且视口宽度 `>= 1024 px`。当画质切至 `balanced` 或窗口变窄 `< 1024 px` 时强制回退至 `DIRECTOR`（移动端窄屏 `< 768 px` 收起 PiP 回落至单屏 `CHASE`）。
 
 ---
 

@@ -176,8 +176,14 @@ async function switchScene(next: SimConfig, apply: () => void): Promise<void> {
   prefetchNeighbors()
 }
 
+function offshoreSitesEqual(a: SimConfig, b: SimConfig): boolean {
+  return siteDatumEquals(a.droneShipSite, b.droneShipSite)
+    && siteDatumEquals(a.sideDroneShipLeftSite, b.sideDroneShipLeftSite)
+    && siteDatumEquals(a.sideDroneShipRightSite, b.sideDroneShipRightSite)
+}
+
 function updateLobbyDraft(next: SimConfig): void {
-  if (siteDatumEquals(next.droneShipSite, config.droneShipSite)) {
+  if (offshoreSitesEqual(next, config)) {
     renderer.applyConfig(next)
     updateDraft(next)
   } else {
@@ -197,7 +203,7 @@ function enterHome(mission: MissionId, onEnter?: () => void): void {
     rememberHomeMission(homeStorage, mission)
     onEnter?.()
   }
-  if (mission === missionOf(config) && siteDatumEquals(next.droneShipSite, config.droneShipSite)) {
+  if (mission === missionOf(config) && offshoreSitesEqual(next, config)) {
     cancelSceneSwitch()
     apply()
   } else void switchScene(next, apply)
@@ -417,6 +423,9 @@ const ui = createUi(app, config, {
   monteCarlo: {
     run(settings, onProgress) {
       const request = { ...settings, baseConfig: structuredClone(simulation.config) }
+      if (request.baseConfig.vehicle === 'FALCON_HEAVY') {
+        return { requestId: 0, promise: Promise.reject(new Error('重型猎鹰多体蒙特卡洛暂未开放')), request }
+      }
       const job = workerClient.request('runMonteCarlo', request, onProgress)
       batchRequestId = job.requestId
       const promise = job.promise.finally(() => {
@@ -434,7 +443,7 @@ const ui = createUi(app, config, {
         enterSimulation(false, false)
         writeHash()
       }
-      if (missionOf(next) === missionOf(config) && siteDatumEquals(config.droneShipSite, next.droneShipSite)) {
+      if (missionOf(next) === missionOf(config) && offshoreSitesEqual(config, next)) {
         if (sceneSwitch) cancelSceneSwitch()
         renderer.applyConfig(next)
         apply()
@@ -713,7 +722,7 @@ function frame(nowMs: number): void {
         if (!audioPlaying) continue
         const pose = renderer.getAudioListenerPose(id)
         if (!pose) continue
-        if (crossed && !paused && countdownRemainingS === undefined) {
+        if (crossed && !paused && countdownRemainingS === undefined && activeConfig.timeScale <= 2) {
           rocketAudio.triggerSonicBoom(V.distance(pose.cameraPosition, pose.nozzlePosition))
         }
         const active = simulation.boosters[id].stopReason === null

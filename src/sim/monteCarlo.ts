@@ -169,9 +169,12 @@ const SLICE_MS = 16
 export type MonteCarloSample = Pick<MonteCarloRunResult,
   'index' | 'seed' | 'windSpeed' | 'windDirectionDeg' | 'dryMassKg' | 'initialPropellantMassKg'>
 
+export const HEAVY_MONTE_CARLO_UNSUPPORTED = '重型猎鹰多体蒙特卡洛暂未开放'
+
 // 按原串行顺序消费批次种子，每发扰动只使用该发的独立随机流。
 export function* generateMonteCarloSamples(request: MonteCarloRequest): Generator<MonteCarloSample> {
   const { baseConfig, samples, seed, dispersion } = request
+  if (baseConfig.vehicle === 'FALCON_HEAVY') throw new Error(HEAVY_MONTE_CARLO_UNSUPPORTED)
   if (!Number.isSafeInteger(samples) || samples < 1) throw new RangeError('样本数必须为正整数')
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new RangeError('随机种子必须为无符号 32 位整数')
   if (Object.values(dispersion).some(value => !Number.isFinite(value) || value < 0)) {
@@ -198,6 +201,7 @@ export async function runMonteCarloSlice(
   onRun: (run: MonteCarloRunResult) => void,
   shouldCancel?: () => boolean,
 ): Promise<void> {
+  if (baseConfig.vehicle === 'FALCON_HEAVY') throw new Error(HEAVY_MONTE_CARLO_UNSUPPORTED)
   let deadline = shouldCancel ? performance.now() + SLICE_MS : 0
   for (const sample of samples) {
     if (shouldCancel?.()) break

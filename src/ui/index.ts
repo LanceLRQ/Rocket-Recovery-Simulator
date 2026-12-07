@@ -423,7 +423,11 @@ export function createUi(
   monteCarloButton.append(createIcon(Crosshair, { size: 14 }), el('span', undefined, ['打靶', 'Monte Carlo']))
   monteCarloButton.setAttribute('aria-haspopup', 'dialog')
   monteCarloButton.setAttribute('aria-controls', monteCarloModal.element.id)
+  attachTooltip(monteCarloButton, () => currentConfig.vehicle === 'FALCON_HEAVY'
+    ? bi('重型猎鹰多体蒙特卡洛暂未开放', 'Multi-booster Monte Carlo is not yet available for Falcon Heavy')
+    : bi('蒙特卡洛打靶', 'Monte Carlo'))
   monteCarloButton.addEventListener('click', () => {
+    if (currentConfig.vehicle === 'FALCON_HEAVY') return
     dismissTools()
     monteCarloModal.open()
   })
@@ -1398,7 +1402,7 @@ export function createUi(
     flightInstruments.update(snapshot.config.vehicle, snapshot.derived, snapshot.actuator, multi)
     if (!cornerHud.element.hidden || leavingHeavy) cornerHud.update(snapshot)
     eventArc.update(snapshot.state.t, snapshot.telemetry.events(), snapshot.config.recoveryMode, snapshot.config.vehicle, snapshot.countdownRemainingS,
-      mission === 'FH_DUAL_ASDS_EXPENDABLE' ? mission : undefined)
+      snapshot.config.vehicle === 'FALCON_HEAVY' ? mission : undefined)
     drawerPanel.update(snapshot)
     decisionLogModal.update(snapshot.telemetry.allDecisions())
   }
@@ -1479,6 +1483,9 @@ export function createUi(
     cameraBar.setRecoveryMode(config.recoveryMode)
     controlHud.setRecoveryMode(config.recoveryMode)
     drawerPanel.applyConfig(config)
+    const heavy = config.vehicle === 'FALCON_HEAVY'
+    monteCarloButton.disabled = heavy
+    if (heavy && monteCarloModal.element.open) monteCarloModal.dismiss()
     monteCarloModal.setVehicle(config.vehicle)
   }
 

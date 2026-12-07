@@ -7,6 +7,8 @@ const ENGLISH_WORKER_ERRORS = new Map([
   ['样本数必须为正整数', 'Sample count must be a positive integer'],
   ['随机种子必须为无符号 32 位整数', 'Random seed must be an unsigned 32-bit integer'],
   ['σ 必须为非负有限数值', 'σ must be a finite, non-negative number'],
+  ['重型猎鹰多体蒙特卡洛暂未开放', 'Multi-booster Monte Carlo is not yet available for Falcon Heavy'],
+  ['芯级按计划弃用，此任务没有海上回收驳船', 'Core stage is expended as planned; this mission has no offshore drone ship'],
 ])
 
 export function workerErrorText(error: unknown, fallback: BilingualText): BilingualText {

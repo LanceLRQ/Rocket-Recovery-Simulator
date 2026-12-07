@@ -151,4 +151,9 @@ describe('蒙特卡洛打靶', () => {
     expect(trailing).toBe('')
     expect(JSON.parse(buildMonteCarloJson(result))).toEqual(result)
   })
+
+  it('重型猎鹰任务直接拒绝单箭蒙特卡洛仿真', async () => {
+    const heavy = { ...request, baseConfig: missionConfig('FH_TRIPLE') }
+    await expect(runMonteCarloBatch(heavy)).rejects.toThrow('重型猎鹰多体蒙特卡洛暂未开放')
+  })
 })

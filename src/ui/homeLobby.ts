@@ -310,11 +310,13 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   launch.append(createIcon(Rocket, { size: 16 }), el('span', undefined, ['启动模拟 · LAUNCH', 'LAUNCH']))
   attachTooltip(launch, ['启动模拟', 'Launch Simulation'])
   const monteCarlo = button('lobby-monte-carlo ui-button--with-icon', '', () => {
-    if (!loading && stage === 'prepare') callbacks.onMonteCarlo()
+    if (!loading && stage === 'prepare' && currentModel.vehicle !== 'FALCON_HEAVY') callbacks.onMonteCarlo()
   })
   monteCarlo.setAttribute('aria-haspopup', 'dialog')
   monteCarlo.append(createIcon(Crosshair, { size: 15 }), el('span', undefined, ['蒙特卡洛打靶', 'Monte Carlo']))
-  attachTooltip(monteCarlo, ['蒙特卡洛打靶', 'Monte Carlo'])
+  attachTooltip(monteCarlo, () => currentModel.vehicle === 'FALCON_HEAVY'
+    ? bi('重型猎鹰多体蒙特卡洛暂未开放', 'Multi-booster Monte Carlo is not yet available for Falcon Heavy')
+    : bi('蒙特卡洛打靶', 'Monte Carlo'))
   const setupLoading = el('span', 'lobby-actions__loading')
   setupLoading.append(createIcon(Loader2, { size: 14, className: 'lobby-spinner' }), el('span', undefined, ['加载 3D 模型…', 'Loading 3D…']))
   actions.append(setupLoading, launch, monteCarlo)
@@ -531,10 +533,12 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     selectSpinner.hidden = !busy
     selectBusyLabel.hidden = !busy
     setupLoading.hidden = !busy
-    for (const action of [select, launch, monteCarlo]) {
+    for (const action of [select, launch]) {
       action.disabled = busy
       action.setAttribute('aria-busy', String(busy))
     }
+    monteCarlo.disabled = busy || currentModel.vehicle === 'FALCON_HEAVY'
+    monteCarlo.setAttribute('aria-busy', String(busy))
     reset.disabled = busy
     scroll.toggleAttribute('inert', busy)
     notice.hidden = !error
@@ -800,6 +804,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
       }
     }
     if (missionChanged || localeOnly) refreshMissionCopy?.(next)
+    monteCarlo.disabled = loading || next.vehicle === 'FALCON_HEAVY'
     landingCoordinates.textContent = next.targetSite ? siteCoordinates(next.targetSite.latitude, next.targetSite.longitude) : ''
     for (const group of nextGroups) for (const field of group.fields) fieldSync.get(field.id)?.(field, localeOnly)
   }
