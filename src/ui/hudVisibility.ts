@@ -7,7 +7,7 @@ import { attachTooltip } from './tooltip'
 export const HUD_MODULES = [
   ['topBar', ['顶部状态栏', 'Top Status Bar'], 'toggleTopBar'],
   ['leftTelemetry', ['制导遥测', 'Guidance Telemetry'], 'toggleGuidance'],
-  ['controlHud', ['飞行控制', 'Flight Controls'], null],
+  ['controlHud', ['飞行控制', 'Flight Controls'], 'toggleControlHud'],
   ['bottomControls', ['播放与机位栏', 'Playback & Cameras'], 'toggleControls'],
   ['eventArc', ['飞行进度与仪表', 'Mission Arc & Gauges'], 'toggleInstruments'],
   ['countdown', ['发射倒计时', 'Launch Countdown'], null],
@@ -46,7 +46,8 @@ export function createHudVisibility(drawerOpen: boolean, onChange: () => void, b
     const check = document.createElement('input')
     check.type = 'checkbox'
     check.name = module
-    check.checked = module !== 'backdrop' && module !== 'cornerOverlay' && (module !== 'drawer' || drawerOpen)
+    check.checked = module !== 'backdrop' && module !== 'cornerOverlay' && module !== 'leftTelemetry' &&
+      module !== 'controlHud' && (module !== 'drawer' || drawerOpen)
     check.addEventListener('change', () => {
       if (module === 'cornerOverlay') cornerTouchedByUser = true
       onChange()

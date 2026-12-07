@@ -18,6 +18,24 @@ afterEach(() => {
 })
 
 describe('飞行控制 HUD', () => {
+  it('仅渲染面板，关闭按钮通知外部更新打开状态', () => {
+    const onClose = vi.fn()
+    const hud = createControlHud({ onStep: vi.fn(), onReset: vi.fn(), onRewindTo: vi.fn(), onCameraChange: vi.fn() }, onClose)
+    document.body.append(hud.element)
+    const panel = hud.element.querySelector<HTMLElement>('.ui-controlhud__panel')!
+    const close = panel.querySelector<HTMLButtonElement>('.ui-controlhud__close')!
+    expect([...hud.element.children]).toEqual([panel])
+    expect(panel.hidden).toBe(true)
+    hud.setOpen(true)
+    expect(panel.hidden).toBe(false)
+    expect(document.activeElement).toBe(close)
+    expect(onClose).not.toHaveBeenCalled()
+    close.click()
+    expect(onClose).toHaveBeenCalledOnce()
+    hud.setOpen(false)
+    expect(panel.hidden).toBe(true)
+  })
+
   it('快捷回退按当前时间计算，超过当前时刻归零，倒计时与发射前禁用', () => {
     const { hud, callbacks } = mount()
     const status = { phase: 'LIFTOFF', vehicle: 'FALCON9', paused: false, countingDown: false, stopped: false } as const
@@ -85,7 +103,5 @@ describe('飞行控制 HUD', () => {
     hud.refreshLocale()
     expect(hud.element.textContent).toContain('EI+02:00')
     expect(buttons[5]!.textContent).toBe('Recovery Platform(6)')
-    hud.element.querySelector<HTMLButtonElement>('.ui-controlhud__close')!.click()
-    expect(hud.open).toBe(false)
   })
 })

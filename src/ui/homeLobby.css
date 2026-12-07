@@ -203,7 +203,14 @@
 .lobby-card[data-wrap] { transition-property: opacity, border-color; }
 .lobby-card[data-offset='-1'], .lobby-card[data-offset='1'] { --card-scale: 0.85; z-index: 1; opacity: 0.74; }
 .lobby-card[data-offset='-2'], .lobby-card[data-offset='2'] { --card-scale: 0.72; z-index: 0; opacity: 0.42; }
-.lobby-card:focus-within, .lobby-card:hover { opacity: 1; border-color: #a2b5cb; }
+.lobby-card[data-hidden='true'] {
+  --card-scale: 0.6;
+  z-index: -1;
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+.lobby-card:not([data-hidden='true']):is(:focus-within, :hover) { opacity: 1; border-color: #a2b5cb; }
 .lobby-card[data-offset='0'] {
   border-color: #ff9a61;
   background: linear-gradient(145deg, rgb(49 38 43 / 0.94), rgb(17 20 29 / 0.98));

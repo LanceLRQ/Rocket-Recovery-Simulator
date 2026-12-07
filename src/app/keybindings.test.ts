@@ -14,7 +14,7 @@ it('保留完整的键盘和 Xbox 默认预设', () => {
       nextCamera: 'C', prevCamera: 'Shift+C', cameraChase: '1', cameraOnboard: '2', cameraPad: '3',
       cameraOrbit: '4', cameraSplit: '5', cameraTower: '6', cameraEntry: '7', resetView: '0', resetViewAlt: 'Home',
       viewLeft: 'ArrowLeft', viewRight: 'ArrowRight', viewUp: 'ArrowUp', viewDown: 'ArrowDown', zoomIn: '+', zoomOut: '-',
-      toggleCleanView: 'H', toggleTopBar: 'T', toggleGuidance: 'G', toggleControls: 'B', toggleInstruments: 'S',
+      toggleCleanView: 'H', toggleTopBar: 'T', toggleGuidance: 'G', toggleControlHud: 'F', toggleControls: 'B', toggleInstruments: 'S',
       toggleEngineering: 'E', toggleNightMode: null, toggleQuality: null, toggleMute: 'M', toggleDecisionLog: 'L',
       toggleHelp: 'F1', toggleHelpAlt: '?',
     },
@@ -55,6 +55,17 @@ it('冲突改绑解绑原动作，保存、重建和分别恢复两种默认预�
   expect(restored.current.xbox.Y).toBe('rewind15s')
   restored.reset('xbox')
   expect(createKeybindings().current.xbox.Y).toBe('none')
+})
+
+it.each([['F7', 'F'], ['F', null]])('旧版键位保留已有的 %s 绑定，并为飞行控制补充 %s', (savedChord, controlChord) => {
+  const { keyboard: { toggleControlHud: _, ...keyboard }, xbox } = createKeybindings().current
+  localStorage.setItem(KEYBINDINGS_STORAGE_KEY, JSON.stringify({
+    keyboard: { ...keyboard, toggleHelp: savedChord }, xbox: { ...xbox, Y: 'rewind15s' },
+  }))
+  const restored = createKeybindings().current
+  expect(restored.keyboard.toggleHelp).toBe(savedChord)
+  expect(restored.keyboard.toggleControlHud).toBe(controlChord)
+  expect(restored.xbox.Y).toBe('rewind15s')
 })
 
 it('损坏、非法或相互冲突的存储值回退到默认配置', () => {

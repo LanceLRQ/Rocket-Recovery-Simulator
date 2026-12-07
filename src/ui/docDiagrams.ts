@@ -412,15 +412,15 @@ export function createHudOverviewDiagram(): HTMLElement {
     hot?: boolean
   }[] = [
     { box: [20, 19, 760, 62], name: ['顶栏', 'Top Bar'], details: [
-      ['返回大厅 · 阶段计数 · 工具 · HUD 显隐 · 语言 · 说明书 · 指南',
-        'Lobby · Phase count · Tools · HUD visibility · Language · Specs · Guide'],
+      ['返回大厅 · 阶段计数 · 工具 · 图层 · 语言 · 说明书 · 指南',
+        'Lobby · Phase count · Tools · Layers · Language · Specs · Guide'],
     ] },
-    { box: [20, 99, 228, 119], name: ['制导遥测', 'Guidance'], details: [
-      ['左侧浮层', 'Left overlay'], ['姿态、制导与飞行读数', 'Attitude & flight readouts'],
-    ] },
-    { box: [329, 99, 451, 122], hot: true, name: ['飞行控制 HUD', 'Flight Controls HUD'], details: [
-      ['单步 · 重跑 · 单向进度回退', 'Step · Reset · Backward-only rewind'],
+    { box: [20, 99, 451, 122], hot: true, name: ['飞行控制', 'Flight Controls'], details: [
+      ['图层 / F · 单步 · 重跑 · 单向进度回退', 'Layers / F · Step · Reset · Backward-only rewind'],
       cameras(0, 4), cameras(4, 7),
+    ] },
+    { box: [552, 99, 228, 119], name: ['制导遥测', 'Guidance'], details: [
+      ['图层 / G', 'Layers / G'], ['姿态、制导与飞行读数', 'Attitude & flight readouts'],
     ] },
     { box: [562, 230, 218, 91], name: ['工程观测', 'Engineering'], details: [
       ['动力 · 制导', 'Propulsion · Guidance'], ['图表 · 运行设置', 'Charts · Settings'],

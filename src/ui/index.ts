@@ -59,7 +59,6 @@ import {
   Activity,
   ArrowLeft,
   ChevronDown,
-  ChevronRight,
   ChevronUp,
   createIcon,
   Crosshair,
@@ -803,41 +802,33 @@ export function createUi(
   })
   root.append(launchPrompt)
 
-  // ---- 左浮层：制导四项 + 剖面 sparkline（C） ----
-  const overlayLeft = el('div', 'ui-overlay-left')
-  root.appendChild(overlayLeft)
-
+  // ---- 制导遥测：制导四项 + 剖面 sparkline ----
+  const overlayLeft = el('section', 'ui-overlay-left')
+  overlayLeft.id = 'ui-guidance-telemetry'
+  const guidanceHeader = el('header', 'ui-overlay-left__header')
+  const guidanceTitle = el('h2', undefined, ['制导遥测', 'Guidance'])
+  guidanceTitle.id = 'ui-guidance-telemetry-title'
+  overlayLeft.setAttribute('aria-labelledby', guidanceTitle.id)
+  const guidanceClose = el('button', 'ui-button ui-button--icon-only ui-overlay-left__close')
+  guidanceClose.type = 'button'
+  guidanceClose.append(createIcon(X, { size: 14 }))
+  const guidanceCloseLabel = ['关闭制导遥测', 'Close guidance telemetry'] as const
+  bindLocale(guidanceClose, guidanceCloseLabel, 'aria-label')
+  guidanceClose.addEventListener('click', () => hud.setVisible('leftTelemetry', false))
+  guidanceHeader.append(guidanceTitle, guidanceClose)
   const readouts = createReadouts()
-  const leftToggle = el('button', 'ui-button ui-button--with-icon ui-overlay-left__toggle')
-  leftToggle.type = 'button'
-  const leftLabel = el('span', undefined, ['制导遥测', 'Guidance'])
-  const leftClosedIcon = createIcon(ChevronRight, { size: 14 })
-  const leftOpenIcon = createIcon(ChevronDown, { size: 14 })
-  leftToggle.append(leftLabel, leftClosedIcon)
-  readouts.leftElement.id = 'ui-guidance-telemetry'
-  leftToggle.setAttribute('aria-controls', readouts.leftElement.id)
+  overlayLeft.append(guidanceHeader, readouts.leftElement)
+  root.append(overlayLeft)
+
   const mobileGuidance = el('button', 'ui-button ui-button--with-icon ui-top__mobile-guidance')
   mobileGuidance.type = 'button'
   mobileGuidance.append(createIcon(Activity, { size: 14 }), el('span', undefined, ['制导遥测', 'Guidance Telemetry']))
-  mobileGuidance.setAttribute('aria-controls', readouts.leftElement.id)
+  mobileGuidance.setAttribute('aria-controls', overlayLeft.id)
   toolsOptions.insertBefore(mobileGuidance, monteCarloButton)
   mobileGuidance.addEventListener('click', () => {
-    const show = !hud.isVisible('leftTelemetry') || readouts.leftElement.hidden
-    setLeftCollapsed(!show)
-    if (show) hud.setVisible('leftTelemetry', true)
+    hud.setVisible('leftTelemetry', !hud.isVisible('leftTelemetry'))
     dismissTools()
   })
-  function setLeftCollapsed(collapsed: boolean): void {
-    overlayLeft.dataset.collapsed = String(collapsed)
-    leftToggle.setAttribute('aria-expanded', String(!collapsed))
-    const icon = collapsed ? leftClosedIcon : leftOpenIcon
-    if (leftToggle.lastElementChild !== icon) leftToggle.replaceChild(icon, leftToggle.lastElementChild!)
-    readouts.leftElement.hidden = collapsed
-    mobileGuidance.setAttribute('aria-expanded', String(!collapsed && hud.isVisible('leftTelemetry')))
-  }
-  leftToggle.addEventListener('click', () => setLeftCollapsed(!readouts.leftElement.hidden))
-  setLeftCollapsed(true)
-  overlayLeft.append(leftToggle, readouts.leftElement)
 
   // ---- 底部广播区：控制轨道和遥测带 ----
   const broadcast = el('div', 'ui-broadcast-footer')
@@ -852,8 +843,7 @@ export function createUi(
 
   function toggleControlHud(): void {
     if (view === 'HOME' || hud.clean) return
-    if (!hud.isVisible('controlHud')) hud.setVisible('controlHud', true)
-    controlHud.setOpen(!controlHud.open)
+    hud.setVisible('controlHud', !hud.isVisible('controlHud'))
   }
 
   const controlBar = createControlBar(callbacks)
@@ -864,9 +854,7 @@ export function createUi(
     onRewindTo: callbacks.onRewindTo,
     onCameraChange: selectCameraMode,
     onTriSplitLayoutChange: callbacks.onTriSplitLayoutChange,
-  }, open => {
-    cameraBar.setHudOpen(open)
-  })
+  }, () => hud.setVisible('controlHud', false))
   root.append(controlHud.element)
   let boosterBar: ReturnType<typeof createBoosterBar> | undefined
   let viewportOverlay: ReturnType<typeof createViewportOverlay> | undefined
@@ -1139,16 +1127,21 @@ export function createUi(
     root.dataset.arc = arcOpen ? 'open' : 'closed'
     drawerButton.setAttribute('aria-pressed', String(drawerOpen))
     instrumentsToggle.disabled = !arcOpen
-    mobileGuidance.setAttribute('aria-expanded', String(hud.isVisible('leftTelemetry') && !readouts.leftElement.hidden))
+    const guidanceOpen = !atHome && hud.isVisible('leftTelemetry')
+    readouts.leftElement.hidden = !guidanceOpen
+    mobileGuidance.setAttribute('aria-expanded', String(guidanceOpen))
     drawerPanel.setOpen(drawerOpen && !atHome)
     eventArc.setCollapsed(!arcOpen)
-    if (atHome || !hud.isVisible('controlHud')) controlHud.setOpen(false)
+    const controlOpen = !atHome && hud.isVisible('controlHud')
+    controlHud.setOpen(controlOpen)
+    cameraBar.setHudOpen(controlOpen)
 
     if ((!topBarVisible && top.dataset.revealed !== 'true') || atHome) {
       hud.menu.open = false
       toolsMenu.open = false
     }
     if (!atHome && focused instanceof HTMLElement && root.contains(focused) &&
+        (document.activeElement === focused || document.activeElement === document.body) &&
         (focused.closest('[inert]') || hud.clean && focused === launchPrompt)) {
       const fallback = hud.clean || (!topBarVisible && top.dataset.revealed !== 'true')
         ? viewportElement : drawer.contains(focused) ? drawerButton : hud.trigger
@@ -1209,7 +1202,7 @@ export function createUi(
     if (view === 'HOME') return home?.overlayOpen ? home.dismissOverlay : undefined
     const menu = menus.find(item => item.open)
     if (menu) return () => dismissMenu(menu)
-    if (controlHud.open) return () => controlHud.setOpen(false)
+    if (controlHud.open) return () => hud.setVisible('controlHud', false)
   }
 
   function toggleHelp(): void {
@@ -1271,8 +1264,8 @@ export function createUi(
       if (summaryDialog.open) dismissSummary()
       else if (!decisionLogModal.isOpen()) {
         const menu = menus.find(item => item.open)
-        if (menu) dismissMenu(menu)
-        else if (controlHud.open) controlHud.setOpen(false)
+        if (controlHud.open) hud.setVisible('controlHud', false)
+        else if (menu) dismissMenu(menu)
         else return
       } else return
       event.preventDefault()
@@ -1414,11 +1407,12 @@ export function createUi(
     [drawerButton, 'toggleEngineering', ['工程数据面板', 'Engineering Panel']],
     [drawerClose, 'toggleEngineering', ['关闭数据面板', 'Close Engineering Panel']],
     [audioButton, 'toggleMute', audioLabel],
-    [leftToggle, 'toggleGuidance', ['展开或收起左侧制导遥测', 'Toggle Left Guidance Telemetry']],
+    [guidanceClose, 'toggleGuidance', guidanceCloseLabel],
     [decisionLogButton, 'toggleDecisionLog', ['算法决策日志', 'Guidance Decision Log']],
   ] as const
 
   function updateShortcutHints(): void {
+    cameraBar.setHudShortcut(bindings.current.keyboard.toggleControlHud)
     for (const [element, action, label] of shortcutHints) {
       const chord = bindings.current.keyboard[action]
       if (chord) element.setAttribute('aria-keyshortcuts', ariaChord(chord))

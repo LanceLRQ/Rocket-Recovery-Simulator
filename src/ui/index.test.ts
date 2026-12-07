@@ -13,6 +13,7 @@ import type {
   VehicleState,
 } from '@/types'
 import { resetLocaleForTests } from '@/i18n'
+import { createKeybindings } from '@/app/keybindings'
 import { computeMonteCarloSummary, type MonteCarloProgress, type MonteCarloResult, type MonteCarloRunResult } from '@/sim/monteCarlo'
 import type { DecisionEntry, TelemetryView } from '@/sim/telemetry'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
@@ -525,7 +526,6 @@ describe('HUD 显隐与快捷键', () => {
   }
 
   it.each([
-    ['leftTelemetry', '.ui-overlay-left', 'g'],
     ['bottomControls', '.ui-overlay-bottom', 'B'],
     ['eventArc', '.ui-arcbar', 's'],
     ['drawer', '.ui-drawer', 'E'],
@@ -542,7 +542,7 @@ describe('HUD 显隐与快捷键', () => {
     check(module).click()
     expect(isHidden()).toBe(true)
     expect(check(module).checked).toBe(false)
-    expect(menu.querySelectorAll('input:checked')).toHaveLength(7)
+    expect(menu.querySelectorAll('input:checked')).toHaveLength(5)
     press(key)
     expect(isHidden()).toBe(false)
     expect(check(module).checked).toBe(true)
@@ -624,14 +624,14 @@ describe('HUD 显隐与快捷键', () => {
       .map(selector => root.querySelector(selector)?.getAttribute('aria-label'))
     expect(clean.textContent).toBe('纯净画面(H)')
     expect(labels()).toEqual([
-      '顶部状态栏(T)', '制导遥测(G)', '飞行控制', '播放与机位栏(B)', '飞行进度与仪表(S)',
+      '顶部状态栏(T)', '制导遥测(G)', '飞行控制(F)', '播放与机位栏(B)', '飞行进度与仪表(S)',
       '发射倒计时', '工程数据面板(E)', '画面网格装饰', '极简角标', '飞行轨道线',
     ])
     expect(drawerLabels()).toEqual(['工程数据面板', '工程数据面板', '关闭数据面板'])
     setLocale('en')
     expect(clean.textContent).toBe('Clean View(H)')
     expect(labels()).toEqual([
-      'Top Status Bar(T)', 'Guidance Telemetry(G)', 'Flight Controls', 'Playback & Cameras(B)', 'Mission Arc & Gauges(S)',
+      'Top Status Bar(T)', 'Guidance Telemetry(G)', 'Flight Controls(F)', 'Playback & Cameras(B)', 'Mission Arc & Gauges(S)',
       'Launch Countdown', 'Engineering Panel(E)', 'Grid Overlay', 'Minimal Corner HUD', 'Flight Trajectory',
     ])
     expect(drawerLabels()).toEqual(['Engineering Panel', 'Engineering Panel', 'Close Engineering Panel'])
@@ -943,11 +943,11 @@ describe('HUD 显隐与快捷键', () => {
     vi.advanceTimersByTime(2500)
     expect(hint.dataset.visible).toBe('false')
     press('h')
-    expect(check('leftTelemetry').checked).toBe(false)
+    expect(check('leftTelemetry').checked).toBe(true)
     expect(check('drawer').checked).toBe(false)
     expect(check('backdrop').checked).toBe(true)
     expect(check('eventArc').checked).toBe(true)
-    expect(root.querySelector<HTMLElement>('.ui-overlay-left')?.hidden).toBe(true)
+    expect(root.querySelector<HTMLElement>('.ui-overlay-left')?.hidden).toBe(false)
     expect(root.querySelector('.ui-drawer')?.hasAttribute('inert')).toBe(true)
     expect(root.querySelector<HTMLElement>('.ui-backdrop')?.hidden).toBe(false)
     expect(root.querySelector<HTMLElement>('.ui-top')?.hidden).toBe(false)
@@ -970,7 +970,7 @@ describe('HUD 显隐与快捷键', () => {
     expect(root.dataset.topbar).toBe('visible')
     expect(top.dataset.autoHide).toBeUndefined()
     expect(top.hasAttribute('inert')).toBe(false)
-    expect(check('leftTelemetry').checked).toBe(false)
+    expect(check('leftTelemetry').checked).toBe(true)
     expect(root.querySelector<HTMLElement>('.ui-arcbar')?.hidden).toBe(true)
     expect(root.querySelector('.ui-drawer')?.hasAttribute('inert')).toBe(false)
 
@@ -980,7 +980,7 @@ describe('HUD 显隐与快捷键', () => {
     expect(menu.open).toBe(false)
     press('h')
     expect(top.hidden).toBe(false)
-    expect(check('leftTelemetry').checked).toBe(false)
+    expect(check('leftTelemetry').checked).toBe(true)
   })
 
   it('隐藏顶栏后支持桌面顶部热区滑出、移动端轻点视口呼出与定时收回', () => {
@@ -1065,30 +1065,57 @@ describe('HUD 显隐与快捷键', () => {
     expect(document.activeElement).toBe(trigger)
   })
 
-  it('制导遥测默认折叠，展开与 G 键显隐分别保留状态', () => {
-    const { root, press, ui } = mountHud()
+  it('制导遥测默认隐藏，图层、G 键、移动工具和关闭按钮共用显隐状态', () => {
+    const { root, check, press, ui } = mountHud()
     const left = root.querySelector<HTMLElement>('.ui-overlay-left')!
-    const toggle = left.querySelector<HTMLButtonElement>('.ui-overlay-left__toggle')!
     const readouts = left.querySelector<HTMLElement>('.ui-readouts-left')!
-    expect(left.dataset.collapsed).toBe('true')
-    expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    expect(readouts.hidden).toBe(true)
+    const visible = check('leftTelemetry')
+    const close = left.querySelector<HTMLButtonElement>('.ui-overlay-left__close')!
+    const mobile = root.querySelector<HTMLButtonElement>('.ui-top__mobile-guidance')!
+    expect(root.querySelector('.ui-overlay-left__toggle')).toBeNull()
+    expect(visible.checked).toBe(false)
+    expect(left.hidden).toBe(true)
+    expect(mobile.getAttribute('aria-expanded')).toBe('false')
+    expect(close.getAttribute('aria-label')).toBe('关闭制导遥测')
+    expect(close.getAttribute('aria-keyshortcuts')).toBe('G')
+
+    visible.click()
+    expect(left.hidden).toBe(false)
+    expect(readouts.hidden).toBe(false)
     ui.update(makeSnapshot({ command: { ...makeCommand(), debug: { ...FAKE_DEBUG, tGo: 12 } } }))
     expect(readouts.querySelector('.ui-guidance__value')?.textContent).toBe('12.0')
-
-    toggle.click()
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(readouts.hidden).toBe(false)
     expect(readouts.querySelectorAll('canvas')).toHaveLength(3)
     press('g')
     expect(left.hidden).toBe(true)
+    expect(visible.checked).toBe(false)
     press('g')
     expect(left.hidden).toBe(false)
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(readouts.hidden).toBe(false)
+    close.click()
+    expect(left.hidden).toBe(true)
+    expect(visible.checked).toBe(false)
+    mobile.click()
+    expect(left.hidden).toBe(false)
+    expect(readouts.hidden).toBe(false)
+    expect(visible.checked).toBe(true)
+    expect(mobile.getAttribute('aria-expanded')).toBe('true')
+    mobile.click()
+    expect(left.hidden).toBe(true)
+    expect(visible.checked).toBe(false)
+  })
 
-    toggle.click()
-    expect(left.dataset.collapsed).toBe('true')
-    expect(readouts.hidden).toBe(true)
+  it('飞行控制锚定左侧，制导遥测锚定右侧并在导播画中画出现时顺移到下方', () => {
+    const uiCss = readFileSync('src/ui/ui.css', 'utf8')
+    const controlCss = readFileSync('src/ui/controlHud.css', 'utf8')
+    const controlBlock = controlCss.match(/\.ui-controlhud\s*\{([^}]*)}/s)?.[1] ?? ''
+    const guidanceBlock = uiCss.match(/\.ui-overlay-left\s*\{([^}]*)}/s)?.[1] ?? ''
+    expect(controlBlock).toContain('left: max(18px, var(--safe-left))')
+    expect(controlBlock).not.toContain('right:')
+    expect(guidanceBlock).toContain('position: absolute')
+    expect(guidanceBlock).toContain('top: var(--top-controls-top)')
+    expect(guidanceBlock).toContain('right: max(calc(var(--hud-inset) + 16px), var(--safe-right))')
+    expect(uiCss).toMatch(/\.ui-root:has\(\.ui-viewport-slot\[data-role='pip'\]\)\s+\.ui-overlay-left\s*\{\s*top:\s*calc\(var\(--fh-pip-bottom,\s*var\(--top-controls-top\)\)\s*\+\s*10px\);/s)
+    expect(uiCss).not.toMatch(/\.ui-root:has\(\.ui-viewport-slot\[data-role='pip'\]\)\s+\.ui-controlhud/)
   })
 
   it('底部转播带包含两翼仪表与中间事件轴，由 S 键统一显隐', () => {
@@ -1117,8 +1144,8 @@ describe('HUD 显隐与快捷键', () => {
     const field = root.appendChild(document.createElement(tag))
     field.focus()
     expect(document.activeElement).toBe(field)
-    for (const key of ['h', 'G', 'b', 'S', 'e', 'T', 'r', 'L', 'c', '4']) press(key)
-    expect(menu.querySelectorAll('input:checked')).toHaveLength(8)
+    for (const key of ['h', 'G', 'F', 'b', 'S', 'e', 'T', 'r', 'L', 'c', '4']) press(key)
+    expect(menu.querySelectorAll('input:checked')).toHaveLength(6)
     expect(root.querySelector<HTMLElement>('.ui-top')?.hidden).toBe(false)
     expect(root.querySelector('.ui-decisionlog-modal--open')).toBeNull()
     expect(callbacks.onReset).not.toHaveBeenCalled()
@@ -1228,45 +1255,68 @@ describe('createUi', () => {
     ui.dispose()
   })
 
-  it('底栏保留单一飞行控制开关，倍速可独立展开，HUD 图层可单独显隐', () => {
+  it('飞行控制默认隐藏，图层、F 键、底栏、关闭按钮和 Esc 共用显隐状态', () => {
     const container = document.body.appendChild(document.createElement('div'))
-    const ui = createUi(container, defaultSimConfig(), makeCallbacks())
-    onTestFinished(() => { ui.dispose(); container.remove() })
+    const bindings = createKeybindings()
+    const ui = createUi(container, defaultSimConfig(), makeCallbacks(), undefined, 'high', bindings)
+    onTestFinished(() => { ui.dispose(); container.remove(); localStorage.clear() })
     const layer = container.querySelector<HTMLElement>('.ui-controlhud')!
     const panel = layer.querySelector<HTMLElement>('.ui-controlhud__panel')!
+    const close = panel.querySelector<HTMLButtonElement>('.ui-controlhud__close')!
+    const visible = container.querySelector<HTMLInputElement>('input[name="controlHud"]')!
     const toggle = (name: string) => container.querySelector<HTMLButtonElement>(`[data-group-toggle="${name}"]`)!
     const expanded = (name: string) => toggle(name).getAttribute('aria-expanded')
-    expect(panel.hidden).toBe(true)
+    const press = (key: string, flags?: KeyboardEventInit) => window.dispatchEvent(new KeyboardEvent('keydown', { key, ...flags }))
+    const expectOpen = (open: boolean) => {
+      expect(visible.checked).toBe(open)
+      expect(layer.hidden).toBe(!open)
+      expect(panel.hidden).toBe(!open)
+      expect(expanded('camera')).toBe(String(open))
+    }
+    expectOpen(false)
+    expect(container.querySelector('.ui-controlhud__trigger')).toBeNull()
     expect(container.querySelector('[data-group-toggle="playback"]')).toBeNull()
+    expect(toggle('camera').getAttribute('aria-keyshortcuts')).toBe('F')
+
+    visible.click()
+    expectOpen(true)
+    close.click()
+    expectOpen(false)
+    press('f')
+    expectOpen(true)
+    press('f', { repeat: true })
+    expectOpen(true)
+    press('Escape')
+    expectOpen(false)
 
     toggle('scales').click()
     expect(expanded('scales')).toBe('true')
+    toggle('camera').focus()
     toggle('camera').click()
-    expect(panel.hidden).toBe(false)
-    expect(expanded('camera')).toBe('true')
+    expectOpen(true)
+    expect(document.activeElement).toBe(close)
     expect(expanded('scales')).toBe('true')
-    toggle('camera').click()
+    press('f')
+    expectOpen(false)
+    expect(document.activeElement).toBe(toggle('camera'))
+
+    bindings.setKeyboard('toggleControlHud', 'Ctrl+K')
+    expect(toggle('camera').getAttribute('aria-keyshortcuts')).toBe('Control+K')
+    expect(visible.getAttribute('aria-keyshortcuts')).toBe('Control+K')
+    press('f')
+    expectOpen(false)
+    press('k', { ctrlKey: true })
+    expectOpen(true)
+    press('h')
+    expect(layer.hidden).toBe(true)
     expect(panel.hidden).toBe(true)
     expect(expanded('camera')).toBe('false')
-
-    layer.querySelector<HTMLButtonElement>('.ui-controlhud__trigger')!.click()
-    expect(panel.hidden).toBe(false)
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    expect(panel.hidden).toBe(true)
-
-    const visible = container.querySelector<HTMLInputElement>('input[name="controlHud"]')!
-    visible.click()
-    expect(layer.hidden).toBe(true)
-    toggle('camera').click()
-    expect(visible.checked).toBe(true)
-    expect(panel.hidden).toBe(false)
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h' }))
-    expect(layer.hidden).toBe(true)
-    expect(panel.hidden).toBe(true)
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h' }))
-    expect(layer.hidden).toBe(false)
+    press('h')
+    expectOpen(true)
     ui.setView('HOME')
     expect(layer.hasAttribute('inert')).toBe(true)
+    expect(panel.hidden).toBe(true)
+    expect(expanded('camera')).toBe('false')
   })
 
   it('FPS 在收到帧率前隐藏，收到帧率后显示在顶栏', () => {

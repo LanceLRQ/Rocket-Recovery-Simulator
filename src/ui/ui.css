@@ -734,38 +734,46 @@ body {
 }
 
 /* ============================================================
-   左浮层（C：制导四项 + 剖面 sparkline）
+   制导遥测（右侧悬浮，导播模式下让位给右上画中画）
    ============================================================ */
 
 .ui-overlay-left {
-  grid-area: 2 / 1;
-  align-self: start;
-  justify-self: start;
-  position: relative;
+  position: absolute;
+  top: var(--top-controls-top);
+  right: max(calc(var(--hud-inset) + 16px), var(--safe-right));
   z-index: 15;
-  margin: 10px 0 0 24px;
+  width: 210px;
+  background: rgba(8, 10, 14, 0.76);
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  transition: top 220ms var(--ease), right 260ms var(--ease);
   pointer-events: none;
-}
-
-.ui-root[data-topbar='hidden'] .ui-overlay-left {
-  margin-top: max(10px, var(--safe-top));
 }
 
 .ui-root[data-topbar='hidden'] .ui-countdown {
   top: calc(max(10px, var(--safe-top)) + 2px);
 }
 
-.ui-overlay-left__toggle {
-  min-height: 28px;
+.ui-overlay-left__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 4px 12px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.ui-overlay-left__header h2 {
+  margin: 0;
+  color: var(--ink);
+  font: 700 13px/1.2 var(--font-display);
+}
+
+.ui-overlay-left__close {
   pointer-events: auto;
 }
 
 .ui-overlay-left .ui-readouts-left {
-  width: 210px;
-  margin-top: 4px;
   padding: 10px 12px;
-  background: rgba(8, 10, 14, 0.76);
-  border: 1px solid var(--hair);
 }
 
 /* ---- 广播按钮 ---- */
@@ -1155,7 +1163,7 @@ body {
     height: 40px;
     border-radius: 8px;
   }
-  .ui-overlay-left { margin-left: max(8px, var(--safe-left)); }
+  .ui-overlay-left { right: max(8px, var(--safe-right)); }
   .ui-broadcast-footer {
     gap: 6px;
     padding: 0 max(10px, var(--safe-right)) max(10px, var(--safe-bottom)) max(10px, var(--safe-left));
@@ -1194,7 +1202,6 @@ body {
 }
 
 @media (max-width: 767px), (max-height: 460px) and (orientation: landscape) {
-  .ui-root :is(.ui-overlay-left__toggle, .ui-controlhud__trigger) { display: none; }
   .ui-root .ui-top__tools-options .ui-top__mobile-guidance { display: inline-flex; }
 
   .ui-overlay-bottom {
@@ -1482,16 +1489,17 @@ body {
 .ui-root:has(.ui-booster-bar:not([hidden])) .ui-alarm-toast {
   inset-block-start: calc(100% + 58px);
 }
-.ui-root:has(.ui-viewport-slot[data-top-edge='true']) .ui-overlay-left { margin-top: 90px; }
-
 @media (min-width: 768px) {
   .ui-root[data-view='SIMULATION']:has(.ui-booster-bar) .ui-viewport { right: var(--hud-inset); }
   .ui-root:has(.ui-viewport-slot[data-role='pip']) .ui-booster-bar {
     left: calc((100% - var(--hud-inset)) * 0.42);
     max-width: calc((100% - var(--hud-inset)) * 0.54);
   }
-  .ui-root:has(.ui-viewport-slot[data-role='pip']) .ui-controlhud {
-    top: calc(var(--fh-pip-bottom) + 10px);
+  .ui-root:has(.ui-viewport-slot[data-top-edge='true']) :is(.ui-overlay-left, .ui-controlhud) {
+    top: 144px;
+  }
+  .ui-root:has(.ui-viewport-slot[data-role='pip']) .ui-overlay-left {
+    top: calc(var(--fh-pip-bottom, var(--top-controls-top)) + 10px);
   }
 }
 @media (max-width: 767px) {

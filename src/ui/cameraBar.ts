@@ -3,6 +3,7 @@
  */
 
 import type { CameraMode } from '@/render'
+import { ariaChord } from '@/app/keybindings'
 import { bi, type BilingualText } from '@/i18n'
 import type { RecoveryMode, TriSplitLayout } from '@/types'
 import { createIcon, SlidersHorizontal } from './icons'
@@ -17,6 +18,7 @@ export interface CameraBarPanel {
   setMode(mode: CameraMode): void
   setRecoveryMode(mode: RecoveryMode): void
   setHudOpen(open: boolean): void
+  setHudShortcut(chord: string | null): void
   setHeavyCameraState(state: HeavyCameraState | null): void
 }
 
@@ -148,18 +150,24 @@ export function createCameraBar(
   bindLocale(toggle, toggleLabel, 'aria-label')
   let activeCamera: CameraMode = 'CHASE'
   let recoveryMode: RecoveryMode = 'RTLS'
-  attachTooltip(toggle, () => {
+  function hudTooltip(): string {
     const camera = CAMERA_BUTTONS.find(({ mode }) => mode === activeCamera)
     if (!camera || buttons.has(activeCamera)) return bi(...toggleLabel)
     const label = activeCamera === 'TOWER' && recoveryMode === 'NET_CATCH' ? NET_PLATFORM_CAMERA_LABEL : camera.label
     return bi(`当前机位：${label[0]}(${camera.hint}) · 打开飞行控制`, `Current camera: ${label[1]}(${camera.hint}) · Open flight controls`)
-  }, { placement: 'top' })
+  }
   toggle.addEventListener('click', () => onToggleExpand?.())
   element.appendChild(toggle)
   const heavy = createHeavyCameraControls(element, onSelect, onTriSplitLayoutChange, toggle)
 
   function setHudOpen(open: boolean): void {
     toggle.setAttribute('aria-expanded', String(open))
+  }
+
+  function setHudShortcut(chord: string | null): void {
+    if (chord) toggle.setAttribute('aria-keyshortcuts', ariaChord(chord))
+    else toggle.removeAttribute('aria-keyshortcuts')
+    attachTooltip(toggle, hudTooltip, { placement: 'top', shortcut: chord ?? undefined })
   }
 
   function setMode(mode: CameraMode): void {
@@ -169,9 +177,10 @@ export function createCameraBar(
     for (const [m, button] of buttons) button.setAttribute('aria-pressed', String(m === mode))
   }
 
+  setHudShortcut(null)
   setMode('CHASE')
   return {
-    element, setMode, setRecoveryMode(mode: RecoveryMode) { recoveryMode = mode }, setHudOpen,
+    element, setMode, setRecoveryMode(mode: RecoveryMode) { recoveryMode = mode }, setHudOpen, setHudShortcut,
     setHeavyCameraState: heavy.setHeavyCameraState,
   }
 }

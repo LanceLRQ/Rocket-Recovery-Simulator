@@ -4,7 +4,7 @@ import type { CameraMode } from '@/render'
 import type { Phase, RecoveryMode, VehicleId } from '@/types'
 import { CAMERA_BUTTONS, createHeavyCameraControls, NET_PLATFORM_CAMERA_HINT, NET_PLATFORM_CAMERA_LABEL } from './cameraBar'
 import { STEP_SECONDS } from './controlBar'
-import { ChevronLeft, createIcon, Rewind, RotateCcw, SlidersHorizontal, StepForward, X } from './icons'
+import { createIcon, Rewind, RotateCcw, SlidersHorizontal, StepForward, X } from './icons'
 import type { UiCallbacks } from './index'
 import { bindLocale, el, refreshLocalized, setText } from './localizedDom'
 import { phaseLabel } from './panels'
@@ -32,18 +32,14 @@ function parseRewindTime(value: string): number {
 
 export function createControlHud(
   callbacks: Pick<UiCallbacks, 'onStep' | 'onReset' | 'onRewindTo' | 'onCameraChange' | 'onTriSplitLayoutChange'>,
-  onOpenChange?: (open: boolean) => void,
+  onClose?: () => void,
 ) {
   const element = el('aside', 'ui-controlhud')
-  const label: BilingualText = ['飞行控制', 'Controls']
+  const label: BilingualText = ['飞行控制', 'Flight Controls']
   bindLocale(element, label, 'aria-label')
-  const trigger = el('button', 'ui-button ui-button--with-icon ui-controlhud__trigger')
-  trigger.type = 'button'
-  trigger.append(createIcon(ChevronLeft, { size: 14 }), el('span', undefined, label))
-  attachTooltip(trigger, ['打开飞行控制面板', 'Open flight controls'])
   const panel = el('div', 'ui-controlhud__panel')
   panel.id = 'ui-flight-controls'
-  trigger.setAttribute('aria-controls', panel.id)
+  panel.hidden = true
   const header = el('header', 'ui-controlhud__header')
   const title = el('h2')
   title.append(createIcon(SlidersHorizontal), el('span', undefined, label))
@@ -54,27 +50,21 @@ export function createControlHud(
   attachTooltip(close, ['关闭飞行控制', 'Close flight controls'], { shortcut: 'Esc' })
   header.append(title, close)
   panel.append(header)
-  element.append(trigger, panel)
+  element.append(panel)
 
   let returnFocus: HTMLElement | undefined
   function setOpen(open: boolean): void {
-    if (trigger.getAttribute('aria-expanded') === String(open)) return
-    trigger.setAttribute('aria-expanded', String(open))
+    if (panel.hidden === !open) return
     panel.hidden = !open
-    trigger.hidden = open
     if (open) {
       const focused = document.activeElement
       returnFocus = focused instanceof HTMLElement ? focused : undefined
       close.focus({ preventScroll: true })
     } else if (element.contains(document.activeElement) || document.activeElement === document.body) {
-      ;(returnFocus ?? trigger).focus({ preventScroll: true })
+      returnFocus?.focus({ preventScroll: true })
     }
-    onOpenChange?.(open)
   }
-  trigger.setAttribute('aria-expanded', 'false')
-  panel.hidden = true
-  trigger.addEventListener('click', () => setOpen(true))
-  close.addEventListener('click', () => setOpen(false))
+  close.addEventListener('click', () => onClose?.())
 
   const playback = el('section', 'ui-controlhud__section')
   const summary = el('div', 'ui-controlhud__summary')

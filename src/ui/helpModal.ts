@@ -100,7 +100,7 @@ export function createHelpModal(bindings: KeybindingStore) {
   for (const [key, copy] of [
     ['Shift', ['按住使视角旋转与缩放速度翻倍。', 'Hold to double rotation and zoom speed.']],
     ['← / →', ['在大厅切换火箭。缩放兼容小键盘 + / -。', 'Select a rocket in the lobby. Zoom supports numpad + / -.']],
-    ['Esc', ['取消录制，关闭指南、菜单或飞行控制 HUD，或从大厅整备返回选箭。', 'Cancel recording, close the guide, menu or Flight Controls HUD, or exit lobby setup.']],
+    ['Esc', ['取消录制，关闭指南、菜单或飞行控制，或从大厅整备返回选箭。', 'Cancel recording, close the guide, menu or Flight Controls, or exit lobby setup.']],
   ] as const) {
     const term = el('dt')
     term.append(el('kbd', undefined, key))
@@ -295,7 +295,7 @@ export function createHelpModal(bindings: KeybindingStore) {
     advanced.innerHTML = `
         <h3>${bi('进阶功能', 'Advanced Features')}</h3>
         <h4>${bi('进度回退', 'Rewind')}</h4>
-        <p>${bi('点击底部任务事件弧上任意已飞位置，在气泡中确认回退。也可打开右上角「飞行控制 HUD」，使用预设键、输入回退秒数，或指定时刻（秒数或 mm:ss）。', 'Click any flown position on the bottom Event Arc and confirm in the popover. You can also open the Flight Controls HUD in the upper right and use a preset, enter a number of seconds to rewind, or specify a target time in seconds or mm:ss.')}</p>
+        <p>${bi('点击底部任务事件弧上任意已飞位置，在气泡中确认回退。也可从「图层」打开「飞行控制」（默认快捷键 F），使用预设、输入回退秒数，或指定时刻（秒数或 mm:ss）。', 'Click any flown position on the bottom Event Arc and confirm in the popover. You can also open Flight Controls from Layers (default shortcut F) and use a preset, enter a number of seconds to rewind, or specify a target time in seconds or mm:ss.')}</p>
         <p class="ui-help-modal__rewind-presets">${REWIND_PRESETS.map(seconds => `<kbd>-${seconds}s</kbd>`).join('')}</p>
         <p>${bi('回退只能到更早的时刻，操作后自动暂停。继续播放时，后续轨迹将实时重新演算。', 'Rewind moves strictly to an earlier time and automatically pauses the flight. Resuming recalculates the remaining trajectory in real time.')}</p>
         <h4>${bi('倍速与时间线闹钟', 'Playback Speed & Timeline Alarms')}</h4>

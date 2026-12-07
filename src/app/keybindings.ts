@@ -38,6 +38,7 @@ export const KEYBOARD_ACTIONS = {
   toggleCleanView: ['H', 'steel', ['纯净画面', 'Clean View']],
   toggleTopBar: ['T', 'steel', ['顶部状态栏', 'Top Status Bar']],
   toggleGuidance: ['G', 'steel', ['制导遥测', 'Guidance Telemetry']],
+  toggleControlHud: ['F', 'steel', ['飞行控制', 'Flight Controls']],
   toggleControls: ['B', 'steel', ['播放与机位栏', 'Playback & Cameras']],
   toggleInstruments: ['S', 'steel', ['飞行进度与仪表', 'Mission Arc & Gauges']],
   toggleEngineering: ['E', 'steel', ['工程数据面板', 'Engineering Panel']],
@@ -192,9 +193,12 @@ function validate(value: unknown): Keybindings | undefined {
   if (!isRecord(value)) return
   const { keyboard, xbox } = value
   if (!isRecord(keyboard) || !isRecord(xbox) || Object.keys(value).length !== 2 ||
-    Object.keys(keyboard).length !== KEYBOARD_ACTION_IDS.length || Object.keys(xbox).length !== XBOX_BUTTON_IDS.length) return
+    Object.keys(xbox).length !== XBOX_BUTTON_IDS.length) return
+  const legacyKeyboard = !Object.hasOwn(keyboard, 'toggleControlHud')
+  if (Object.keys(keyboard).length !== KEYBOARD_ACTION_IDS.length - (legacyKeyboard ? 1 : 0)) return
   const seen = new Set<string>()
   for (const action of KEYBOARD_ACTION_IDS) {
+    if (legacyKeyboard && action === 'toggleControlHud') continue
     const chord = keyboard[action]
     if (chord === null) continue
     if (!isChord(chord) || seen.has(chord)) return
@@ -204,7 +208,11 @@ function validate(value: unknown): Keybindings | undefined {
     const action = xbox[button]
     if (typeof action !== 'string' || !Object.hasOwn(XBOX_ACTIONS, action)) return
   }
-  return { keyboard: keyboard as Keybindings['keyboard'], xbox: xbox as Keybindings['xbox'] }
+  const controlHudDefault = KEYBOARD_ACTIONS.toggleControlHud[0]
+  const shortcuts = legacyKeyboard
+    ? { ...keyboard, toggleControlHud: seen.has(controlHudDefault) ? null : controlHudDefault }
+    : keyboard
+  return { keyboard: shortcuts as Keybindings['keyboard'], xbox: xbox as Keybindings['xbox'] }
 }
 
 export function createKeybindings() {

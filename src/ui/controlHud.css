@@ -1,25 +1,18 @@
 .ui-controlhud {
   position: absolute;
   top: var(--top-controls-top);
-  right: calc(var(--hud-inset) + 18px);
+  left: max(18px, var(--safe-left));
   z-index: 22;
   display: flex;
-  justify-content: flex-end;
+  justify-content: flex-start;
   width: max-content;
   max-width: calc(100% - var(--hud-inset) - 36px);
-  transition: top 220ms var(--ease), right 260ms var(--ease);
+  transition: top 220ms var(--ease);
   pointer-events: none;
 }
 
 .ui-controlhud > * { pointer-events: auto; }
 .ui-root .ui-controlhud [hidden] { display: none; }
-
-.ui-root .ui-controlhud__trigger {
-  min-height: 28px;
-  padding: 5px 12px;
-  gap: 6px;
-  backdrop-filter: blur(12px);
-}
 
 .ui-controlhud__panel {
   width: min(324px, 100%);

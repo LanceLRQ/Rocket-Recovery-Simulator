@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { resetLocaleForTests, setLocale } from '@/i18n'
@@ -149,6 +150,44 @@ it('默认是灯箱，按钮、键盘和侧卡按最短偏移循环切箭', () =
   root.append(modal)
   press('ArrowRight')
   expect(active()).toBe('FALCON9')
+})
+
+it('六张卡片左右循环时，仅隐藏偏移为 −3 的卡片并清除恢复可见卡片的隐藏属性', () => {
+  const style = document.createElement('style')
+  style.textContent = readFileSync('src/ui/homeLobby.css', 'utf8')
+  document.head.append(style)
+  cleanups.push(() => style.remove())
+  const { root } = mount('CZ10B_NET_CATCH')
+  const cards = [...root.querySelectorAll<HTMLElement>('.lobby-card')]
+  expect(cards).toHaveLength(6)
+  const opposite = () => {
+    const card = root.querySelector<HTMLElement>('.lobby-card[data-offset="-3"]')!
+    expect(card.dataset.hidden).toBe('true')
+    expect(card.getAttribute('aria-hidden')).toBe('true')
+    expect(card.hasAttribute('inert')).toBe(true)
+    const computed = getComputedStyle(card)
+    expect(computed.getPropertyValue('--card-scale')).toBe('0.6')
+    expect(computed.zIndex).toBe('-1')
+    expect(computed.opacity).toBe('0')
+    expect(computed.pointerEvents).toBe('none')
+    expect(computed.visibility).toBe('hidden')
+    for (const visible of cards.filter(item => item !== card)) {
+      expect(visible.dataset.hidden).toBeUndefined()
+      expect(visible.hasAttribute('aria-hidden')).toBe(false)
+      expect(visible.hasAttribute('inert')).toBe(false)
+      expect(getComputedStyle(visible).visibility).toBe('visible')
+    }
+    return card
+  }
+  const initial = opposite()
+  click(root, '.lobby-prev')
+  expect(opposite()).not.toBe(initial)
+  expect(initial.dataset.offset).toBe('-2')
+  click(root, '.lobby-next')
+  expect(opposite()).toBe(initial)
+  click(root, '.lobby-next')
+  expect(opposite()).not.toBe(initial)
+  expect(initial.dataset.offset).toBe('2')
 })
 
 it('横向触屏滑动和触控板滚动可切换，纵向滚动不切换', () => {

@@ -499,6 +499,15 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
       card.toggleAttribute('data-wrap', Math.abs(previousOffset - offset) > middle)
       card.style.setProperty('--offset', String(offset))
       card.dataset.offset = String(offset)
+      const hidden = Math.abs(offset) > 2
+      card.toggleAttribute('inert', hidden)
+      if (hidden) {
+        card.dataset.hidden = 'true'
+        card.setAttribute('aria-hidden', 'true')
+      } else {
+        delete card.dataset.hidden
+        card.removeAttribute('aria-hidden')
+      }
       item.setAttribute('aria-pressed', String(offset === 0))
       if (offset === 0) dot.setAttribute('aria-current', 'true')
       else dot.removeAttribute('aria-current')

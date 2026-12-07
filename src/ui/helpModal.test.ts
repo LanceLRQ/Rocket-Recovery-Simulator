@@ -344,17 +344,17 @@ it('界面导览标注六个区域，并随进度回退说明即时切换语言'
   const overview = dialog.querySelector('.ui-help-modal__overview svg[role="img"]')
   const labels = () => [...overview!.querySelectorAll('text')].map(text => text.textContent).join(' ')
   expect(overview).not.toBeNull()
-  for (const label of ['顶栏', '制导遥测', '飞行控制', '工程观测', '底栏控制', '任务事件弧', '单步']) {
+  for (const label of ['顶栏', '制导遥测', '飞行控制', '工程观测', '底栏控制', '任务事件弧', '单步', '图层 / G', '图层 / F']) {
     expect(labels()).toContain(label)
   }
-  for (const copy of ['选择此火箭', '进度回退', '-5s', '-60s', 'mm:ss', '自动暂停', '重新演算']) {
+  for (const copy of ['选择此火箭', '进度回退', '从「图层」打开「飞行控制」', '-5s', '-60s', 'mm:ss', '自动暂停', '重新演算']) {
     expect(dialog.textContent).toContain(copy)
   }
   dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
-  for (const label of ['Top Bar', 'Guidance', 'Flight Controls', 'Engineering', 'Bottom Controls', 'Event Arc', 'Entry', 'Step']) {
+  for (const label of ['Top Bar', 'Guidance', 'Flight Controls', 'Engineering', 'Bottom Controls', 'Event Arc', 'Entry', 'Step', 'Layers / G', 'Layers / F']) {
     expect(labels()).toContain(label)
   }
-  expect(dialog.textContent).toContain('Rewind')
+  expect(dialog.textContent).toContain('open Flight Controls from Layers')
   expect(dialog.textContent).not.toMatch(/\p{Script=Han}/u)
   expect(overview!.getAttribute('aria-label')).not.toMatch(/\p{Script=Han}/u)
   dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
@@ -399,7 +399,9 @@ it('快捷键说明补全 M、L、Esc 和手柄 Y 的中英文用途', () => {
   const y = dialog.querySelector<HTMLSelectElement>('[data-bind-xbox="Y"]')!
   expect(shortcut('toggleMute')).toBe('静音 / 恢复声音 · M')
   expect(shortcut('toggleDecisionLog')).toBe('打开 / 关闭决策日志 · L')
-  for (const name of ['指南', '菜单', '飞行控制 HUD', '大厅整备']) expect(escape()).toContain(name)
+  expect(shortcut('toggleControlHud')).toBe('飞行控制 · F')
+  expect(shortcut('toggleGuidance')).toBe('制导遥测 · G')
+  for (const name of ['指南', '菜单', '飞行控制', '大厅整备']) expect(escape()).toContain(name)
   expect(y.value).toBe('none')
   expect(y.selectedOptions[0]?.textContent).toBe('未绑定')
 
@@ -407,6 +409,8 @@ it('快捷键说明补全 M、L、Esc 和手柄 Y 的中英文用途', () => {
 
   expect(shortcut('toggleMute')).toBe('Mute / unmute · M')
   expect(shortcut('toggleDecisionLog')).toBe('Toggle Decision Log · L')
+  expect(shortcut('toggleControlHud')).toBe('Flight Controls · F')
+  expect(shortcut('toggleGuidance')).toBe('Guidance Telemetry · G')
   expect(escape()).toContain('lobby setup')
   expect(y.selectedOptions[0]?.textContent).toBe('Unbound')
 })
