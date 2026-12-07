@@ -156,6 +156,7 @@
 .tw2-hud .tw2-control-rail .ui-button--icon-only { min-width: 31px; }
 .tw2-rates { position: relative; }
 .tw2-rates summary { display: inline-flex; align-items: center; gap: 4px; list-style: none; cursor: pointer; }
+.tw2-rates summary[data-active='true'] { border-color: var(--brand); background: rgb(56 160 255 / .21); color: var(--ink); }
 .tw2-rates summary::-webkit-details-marker { display: none; }
 .tw2-rates[open] > summary svg { transform: rotate(180deg); }
 .tw2-rates__more {

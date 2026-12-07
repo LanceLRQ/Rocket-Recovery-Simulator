@@ -12,10 +12,11 @@ type CompareFrame = RehearsalFrame | ReturnType<typeof findClosestRehearsalFrame
 const SIZE = 256
 const SEEK_INTERVAL_MS = 80
 
-export function createAsteroidCompareDock(id: string) {
+export function createAsteroidCompareDock(id: string, defaultOpen = true) {
   const store = createHo3FootageStore()
   const element = el('details', 'tw2-pip tw2-compare-dock')
   element.id = id
+  element.open = defaultOpen
   const summary = el('summary', 'tw2-pip__summary')
   summary.append(el('span', undefined, ['实拍与模型对照', 'Camera & model comparison']), createIcon(ChevronDown, { size: 13 }))
   const body = el('div', 'tw2-compare-dock__body')
@@ -59,28 +60,24 @@ export function createAsteroidCompareDock(id: string) {
   const opacityValue = el('span')
   opacityValue.setAttribute('aria-hidden', 'true')
   opacityControl.append(opacity, opacityValue)
-  controls.append(modes, opacityControl)
-  opacity.addEventListener('input', updateOpacity)
-
-  const storage = el('div', 'tw2-compare-dock__storage')
-  const progress = el('progress')
+  const progress = el('progress', 'tw2-compare-dock__progress')
   bindLocale(progress, ['实拍分包加载进度', 'Reference footage loading progress'], 'aria-label')
-  const statusText = el('p', 'tw2-compare-dock__status')
-  statusText.setAttribute('role', 'status')
   const picker = el('input')
   picker.type = 'file'
   picker.accept = 'video/mp4,.mp4'
   picker.hidden = true
   const clear = button(['清除缓存', 'Clear cache'], () => void clearCache(), Trash2, true)
   const importVideo = button(['导入本地 MP4', 'Import local MP4'], () => picker.click(), Video, true)
-  const builtIn = button(['切回内置 256px 影像', 'Switch to built-in 256px footage'], () => useBuiltIn())
+  const builtIn = button(['内置影像', 'Built-in'], () => useBuiltIn())
+  bindLocale(builtIn, ['切回内置 256px 影像', 'Switch to built-in 256px footage'], 'title')
   const actions = el('div', 'tw2-compare-dock__actions')
-  actions.append(clear, importVideo, picker, builtIn)
-  storage.append(statusText, progress, actions)
-  body.append(controls, views, storage, el('small', 'tw2-compare-dock__credit', [
-    '影像来源：国家航天局（CNSA）/ 国防科工局',
-    'Footage source: CNSA / SASTIND',
-  ]))
+  actions.append(builtIn, importVideo, clear, picker)
+  controls.append(modes, opacityControl, actions)
+  opacity.addEventListener('input', updateOpacity)
+
+  const footer = el('small', 'tw2-compare-dock__credit')
+  footer.setAttribute('role', 'status')
+  body.append(controls, views, progress, footer)
   element.append(summary, body)
 
   let layered = false
@@ -100,7 +97,6 @@ export function createAsteroidCompareDock(id: string) {
   let lastVideoTime = -1
   let seekTimer: ReturnType<typeof setTimeout> | undefined
   let status: Ho3FootageStatus
-  const mb = (bytes: number) => (bytes / 1024 ** 2).toFixed(1)
 
   function updateOpacity() {
     camera.style.opacity = layered ? String(opacity.valueAsNumber / 100) : '1'
@@ -124,7 +120,7 @@ export function createAsteroidCompareDock(id: string) {
   }
 
   function renderStatus() {
-    const { state, activeChunkId, cachedBytes, loadedBytes, totalBytes, offlineReady, localVideoName } = status
+    const { state, cachedBytes, loadedBytes, totalBytes, localVideoName } = status
     progress.hidden = state !== 'loading' || clearing || !!localVideoName
     if (!progress.hidden) {
       if (totalBytes) {
@@ -136,25 +132,15 @@ export function createAsteroidCompareDock(id: string) {
     importVideo.disabled = clearing
     builtIn.hidden = !localVideoName
     frameMeta.hidden = !!localVideoName
-    let message = ''
+    let message: string
     if (localProblem) message = bi(...localProblem)
     else if (localVideoName) message = bi(`本地 MP4 · ${localVideoName}`, `Local MP4 · ${localVideoName}`)
-    else if (clearing) message = bi('正在清除缓存', 'Clearing cache')
-    else if (state === 'unavailable') message = bi('未检测到内置实拍包，可继续使用 3D 模型对照或拖入本地官方 MP4。',
-      'Built-in footage is unavailable. Continue with the 3D model or drop a local official MP4.')
-    else if (state === 'error') message = bi('实拍影像加载失败，可重新展开对照栏或导入本地 MP4。',
-      'Footage could not load. Reopen the comparison or import a local MP4.')
-    else if (state === 'loading') {
-      const phase = activeChunkId === 'final' ? bi('终末段', 'Final') : activeChunkId?.replace(/m$/, ' m')
-      const amount = totalBytes ? ` · ${mb(loadedBytes)} / ${mb(totalBytes)} MB` : ''
-      message = phase ? bi(`加载 ${phase} 分包${amount}`, `Loading ${phase} pack${amount}`)
-        : bi('加载实拍索引', 'Loading footage index')
-    } else if (offlineReady) message = bi(`已缓存 ${mb(cachedBytes)} MB · 离线可用`, `Cached ${mb(cachedBytes)} MB · Available offline`)
-    else if (cachedBytes) message = bi(`已缓存 ${mb(cachedBytes)} / ${mb(totalBytes)} MB`, `Cached ${mb(cachedBytes)} / ${mb(totalBytes)} MB`)
-    else if (loadedBytes) message = bi(`当前会话已载入 ${mb(loadedBytes)} MB`, `Loaded ${mb(loadedBytes)} MB for this session`)
-    else if (cleared) message = bi('缓存已清除，切帧可重新加载。', 'Cache cleared. Change frames to load footage again.')
-    setText(statusText, message)
-    statusText.hidden = !message
+    else if (clearing) message = bi('正在清除缓存…', 'Clearing cache…')
+    else if (state === 'unavailable') message = bi('未检测到内置实拍包，可拖入本地 MP4', 'Built-in footage unavailable; drop a local MP4')
+    else if (state === 'error') message = bi('实拍影像加载失败，可导入本地 MP4', 'Footage failed to load; import a local MP4')
+    else if (cleared) message = bi('缓存已清除 · 切帧可重新加载', 'Cache cleared · Change frames to reload')
+    else message = bi('影像来源：国家航天局（CNSA）/ 国防科工局', 'Footage source: CNSA / SASTIND')
+    setText(footer, message)
   }
 
   function renderMetadata() {

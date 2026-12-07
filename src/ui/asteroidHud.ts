@@ -31,6 +31,10 @@ import './asteroidHud.css'
 export type { AsteroidHudCallbacks } from './asteroidUi'
 
 const SPEEDS = [0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512] as const
+const PINNED_SPEEDS: Partial<Record<AsteroidProfileId, readonly number[]>> = {
+  TW2_REHEARSAL_300M: [1, 4, 16, 64, 256],
+  TW2_REHEARSAL_REPLAY: [1, 4, 16, 64, 512],
+}
 const CAM_ACTIONS: readonly KeyboardAction[] = ['cameraChase', 'cameraOnboard', 'cameraPad', 'cameraOrbit', 'cameraSplit', 'cameraTower']
 let nextId = 0
 
@@ -145,6 +149,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   let frame: AsteroidTrajectoryFrame = 'INERTIAL'
   let lastProfile: AsteroidProfileId | undefined
   let availableSpeeds: readonly number[] = SPEEDS.slice(0, 6)
+  let pinnedSpeeds: readonly number[] = availableSpeeds
   let collapsed = false
   const guides: AsteroidGuideVisibility = { trajectory: true, los: true, sun: true, momentum: true, axes: true, site: true }
   const visibility = createHudVisibility(false, renderVisibility, bindings)
@@ -159,7 +164,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   hudOptions.append(guidesLabel)
   guidesCheck.onchange = () => setGuides(guidesCheck.checked)
   const narrow = window.matchMedia?.('(max-width: 720px), (max-height: 540px)').matches ?? false
-  const compare = createAsteroidCompareDock(id + '-compare')
+  const compare = createAsteroidCompareDock(id + '-compare', !narrow)
   const tumble = createAsteroidTumbleInset(id + '-tumble', !narrow)
   const legend = createAsteroidGuidesLegend(id + '-legend', (guide, enabled) => {
     if (guide === 'trajectory') visibility.setVisible('trajectory', enabled)
@@ -648,14 +653,17 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     play.disabled = Boolean(outcome)
     if (config.profile !== lastProfile) {
       lastProfile = config.profile
-      if (replay) compare.element.open = true
+      if (replay && !narrow) compare.element.open = true
       compareToggle.setAttribute('aria-pressed', String(compare.element.open && !compare.element.hidden))
       availableSpeeds = replay ? SPEEDS.slice(1) : SPEEDS.slice(0, config.profile === 'TW2_SAMPLING' ? 6 : -1)
+      pinnedSpeeds = PINNED_SPEEDS[config.profile] ?? availableSpeeds
       speedSelect.replaceChildren(...availableSpeeds.map(rate => new Option(`${rate}×`, String(rate))))
-      const buttons = speedButtons.filter((_, i) => availableSpeeds.includes(SPEEDS[i]!))
-      quickRates.replaceChildren(...buttons.slice(0, 6))
-      moreRates.replaceChildren(...buttons.slice(6))
-      speedMenu.hidden = availableSpeeds.length === 6
+      const quickButtons = pinnedSpeeds.map(rate => speedButtons[SPEEDS.indexOf(rate as typeof SPEEDS[number])]!)
+      const extraButtons = availableSpeeds.filter(rate => !pinnedSpeeds.includes(rate))
+        .map(rate => speedButtons[SPEEDS.indexOf(rate as typeof SPEEDS[number])]!)
+      quickRates.replaceChildren(...quickButtons)
+      moreRates.replaceChildren(...extraButtons)
+      speedMenu.hidden = extraButtons.length === 0
       batch.disabled = replay
       bindLocale(batch, replay ? ['复盘使用固定反演轨迹，蒙特卡洛仅用于物理仿真', 'Replay uses a fixed trajectory. Monte Carlo is available in physics simulations.']
         : ['蒙特卡洛打靶', 'Monte Carlo'], 'title')
@@ -678,7 +686,9 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       }
       speedSelect.value = rate
     }
-    setText(speedReadout, rate + '×')
+    const inMore = !pinnedSpeeds.includes(config.timeScale)
+    setText(speedReadout, inMore ? rate + '×' : bi('更多', 'More'))
+    speedSummary.dataset.active = String(inMore)
     speedButtons.forEach((b, i) => {
       const selected = String(SPEEDS[i] === config.timeScale)
       if (b.getAttribute('aria-pressed') !== selected) b.setAttribute('aria-pressed', selected)

@@ -61,6 +61,10 @@ describe('天问二号任务 HUD', () => {
     expect(callbacks.onSeek).toHaveBeenLastCalledWith(4500)
     expect([...element.querySelectorAll<HTMLOptionElement>('[data-speed] option')].map(option => option.value))
       .toEqual(['1', '2', '4', '8', '16', '32', '64', '128', '256', '512'])
+    expect([...element.querySelectorAll('.tw2-rates__quick button')].map(button => button.textContent))
+      .toEqual(['1×', '4×', '16×', '64×', '512×'])
+    expect([...element.querySelectorAll('.tw2-rates__more button')].map(button => button.textContent))
+      .toEqual(['2×', '8×', '32×', '128×', '256×'])
     expect([...element.querySelectorAll('button')].find(button => button.textContent === '蒙特卡洛打靶')?.disabled).toBe(true)
     element.querySelector<HTMLButtonElement>('.ui-top__drawer')!.click()
     click('飞行图表')
@@ -73,21 +77,19 @@ describe('天问二号任务 HUD', () => {
     hud.dispose()
   })
 
-  it('左侧对照栏不因右侧抽屉隐藏，右侧图例避让抽屉，底栏进度在左仪表在右且无授权文案', () => {
-    const { element, callbacks, hud, click } = mount()
+  it('左侧对照栏默认展开且不因右侧抽屉隐藏，右侧图例避让抽屉，底栏进度在左仪表在右且无授权文案', () => {
+    const { element, callbacks, hud } = mount()
     const dock = element.querySelector<HTMLDetailsElement>('.tw2-compare-dock')!
     const legend = element.querySelector<HTMLDetailsElement>('.tw2-guides-legend')!
     const drawerButton = element.querySelector<HTMLButtonElement>('.ui-top__drawer')!
     const stripChildren = [...element.querySelector('.tw2-broadcast-strip')!.children]
     expect(stripChildren[0]!.classList.contains('tw2-event-arc')).toBe(true)
     expect(stripChildren[1]!.classList.contains('tw2-instrument-block')).toBe(true)
-    expect(dock.open).toBe(false)
-    expect(fetch).not.toHaveBeenCalled()
-    click('实拍与模型对照')
+    expect(dock.open).toBe(true)
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/manifest.json'), expect.anything())
     expect(dock.textContent).toContain('参考匹配 · REF')
     expect(dock.textContent).toContain('国家航天局（CNSA）')
-    expect(dock.textContent).not.toMatch(/GPL|授权|许可/i)
+    expect(dock.textContent).not.toMatch(/GPL|授权|许可|MB|离线可用/i)
     legend.querySelector<HTMLInputElement>('input[name="sun"]')!.click()
     expect(callbacks.onGuideVisibility).toHaveBeenCalledWith({ sun: false })
     expect(legend.querySelector<HTMLInputElement>('input[name="los"]')!.checked).toBe(true)
@@ -130,9 +132,13 @@ describe('天问二号任务 HUD', () => {
     const { element, click, hud, replay, update } = mount('TW2_REHEARSAL_REPLAY')
     const dock = element.querySelector<HTMLDetailsElement>('.tw2-compare-dock')!
     const camera = dock.querySelector<HTMLCanvasElement>('[aria-label="相机画面"]')!
+    expect(dock.open).toBe(false)
+    expect(fetch).not.toHaveBeenCalled()
+    click('实拍与模型对照')
     expect(dock.open).toBe(true)
     await vi.waitFor(() => expect(pen.drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 256, 256))
-    expect(dock.textContent).toContain('离线可用')
+    expect(dock.textContent).toContain('影像来源：国家航天局（CNSA）')
+    expect(dock.textContent).not.toContain('MB')
     expect(fetch.mock.calls.map(([url]) => url.split('/').pop())).toEqual(['manifest.json', `${filename}?v=1234567890abcdef`])
     replay!.seekTo(getHo3RehearsalFrames()[1]!.t)
     const draws = pen.drawImage.mock.calls.length
@@ -158,7 +164,7 @@ describe('天问二号任务 HUD', () => {
     await vi.waitFor(() => expect(clear).toHaveBeenCalledWith('touchdownlab-ho3-footage-v1'))
     expect(bitmap.close).toHaveBeenCalledOnce()
     expect(nextBitmap.close).toHaveBeenCalledOnce()
-    expect(dock.textContent).not.toContain('离线可用')
+    expect(dock.textContent).toContain('缓存已清除')
     hud.dispose()
   })
 
@@ -192,7 +198,7 @@ describe('天问二号任务 HUD', () => {
     replay!.seekTo(13310)
     update()
     expect(video.currentTime).toBeCloseTo(replay!.rehearsal.frameIndex / 547 * 10)
-    click('切回内置 256px 影像')
+    click('内置影像')
     expect(revokeUrl).toHaveBeenCalledWith('blob:official-a')
 
     const dropped = new File(['official'], '采样作业.mp4', { type: 'video/mp4' })
@@ -231,7 +237,6 @@ describe('天问二号任务 HUD', () => {
     vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
     const src = vi.spyOn(HTMLMediaElement.prototype, 'src', 'set')
     const { click, element, hud, sim, update } = mount()
-    click('实拍与模型对照')
     const picker = element.querySelector<HTMLInputElement>('.tw2-compare-dock input[type="file"]')!
     Object.defineProperty(picker, 'files', { value: [new File(['official'], '接触采样.mp4')] })
     picker.dispatchEvent(new Event('change'))
@@ -327,6 +332,10 @@ describe('天问二号任务 HUD', () => {
     expect(callbacks.onMonteCarlo).toHaveBeenCalledOnce()
     const rate = element.querySelector<HTMLSelectElement>('[data-speed]')!
     expect([...rate.options].map(o => Number(o.value))).toEqual([0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256])
+    expect([...element.querySelectorAll('.tw2-rates__quick button')].map(button => button.textContent))
+      .toEqual(['1×', '4×', '16×', '64×', '256×'])
+    expect([...element.querySelectorAll('.tw2-rates__more button')].map(button => button.textContent))
+      .toEqual(['0.5×', '2×', '8×', '32×', '128×'])
     rate.value = '128'
     rate.dispatchEvent(new Event('change'))
     expect(callbacks.onConfigChange).toHaveBeenCalledWith({ timeScale: 128 })
