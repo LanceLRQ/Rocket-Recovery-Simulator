@@ -13,12 +13,14 @@ export interface AlarmCallbacks {
   restore(): void
 }
 
-const TIME_ERROR = ['请输入分:秒或非负秒数，例如 2:09 或 129。', 'Enter minutes:seconds or non-negative seconds, such as 2:09 or 129.'] as const
+const TIME_ERROR = ['请输入时:分:秒、分:秒或非负秒数，例如 2:09 或 129。', 'Enter h:m:s, min:sec, or non-negative seconds, such as 2:09 or 129.'] as const
 
 function formatAlarmTime(timeS: number): string {
-  const minutes = String(Math.floor(timeS / 60)).padStart(2, '0')
-  const seconds = String(Math.floor(timeS % 60)).padStart(2, '0')
-  return `T+${minutes}:${seconds}`
+  const total = Math.floor(timeS)
+  const hours = Math.floor(total / 3600)
+  const minutes = String(Math.floor((total % 3600) / 60)).padStart(2, '0')
+  const seconds = String(total % 60).padStart(2, '0')
+  return hours > 0 ? `T+${String(hours).padStart(2, '0')}:${minutes}:${seconds}` : `T+${minutes}:${seconds}`
 }
 
 export function createAlarmPanel(callbacks?: AlarmCallbacks) {
@@ -59,9 +61,11 @@ export function createAlarmPanel(callbacks?: AlarmCallbacks) {
   time.addEventListener('input', () => time.setCustomValidity(''))
   form.addEventListener('submit', (event) => {
     event.preventDefault()
-    const value = time.value.trim().replace('：', ':')
+    const value = time.value.trim().replaceAll('：', ':')
+    const triple = /^(\d+):([0-5]?\d):([0-5]?\d(?:\.\d+)?)$/.exec(value)
     const pair = /^(\d+):([0-5]?\d(?:\.\d+)?)$/.exec(value)
-    const seconds = pair ? Number(pair[1]) * 60 + Number(pair[2])
+    const seconds = triple ? Number(triple[1]) * 3600 + Number(triple[2]) * 60 + Number(triple[3])
+      : pair ? Number(pair[1]) * 60 + Number(pair[2])
       : /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : NaN
     time.setCustomValidity(Number.isFinite(seconds) ? '' : bi(...TIME_ERROR))
     if (!time.reportValidity() || !callbacks) return

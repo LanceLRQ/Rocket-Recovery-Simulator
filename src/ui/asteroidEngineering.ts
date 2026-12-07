@@ -3,6 +3,8 @@ import { bi } from '@/i18n'
 import { defaultAsteroidSimConfig, TIANWEN2_SPEC } from '@/vehicle/tianwen2'
 import { formatClock } from '@/core/missionClock'
 import type { AsteroidFlightEvent, AsteroidSimConfig } from '@/core/asteroid/types'
+import type { TimelineAlarm } from '@/sim/alarmClock'
+import { createAlarmPanel } from './alarmPanel'
 import { createAsteroidCharts } from './asteroidCharts'
 import { createAsteroidExportButtons } from './asteroidDecisionLogModal'
 import { createAsteroidParamEditor } from './asteroidParamEditor'
@@ -77,7 +79,7 @@ function createThrusterLayout() {
   } }
 }
 
-export function createAsteroidEngineering(id: string, callbacks: Pick<AsteroidHudCallbacks, 'onConfigChange'>,
+export function createAsteroidEngineering(id: string, callbacks: Pick<AsteroidHudCallbacks, 'onConfigChange' | 'alarms'>,
   getFlight: () => AsteroidFlight | undefined, onClose: () => void, openLog: (trigger: HTMLElement) => void,
   resetTuning: (trigger: HTMLElement) => void, view: HTMLElement) {
   const element = el('aside', 'ui-drawer tw2-drawer')
@@ -175,14 +177,17 @@ export function createAsteroidEngineering(id: string, callbacks: Pick<AsteroidHu
   const count = el('output')
   exportCard.append(el('h3', undefined, ['飞行遥测导出', 'Flight telemetry export']), count, createAsteroidExportButtons(getFlight))
   panes[2]!.append(charts.element, exportCard)
+  const alarmsPanel = createAlarmPanel(callbacks.alarms)
   const editor = createAsteroidParamEditor(defaultAsteroidSimConfig(), callbacks.onConfigChange, id + '-tuning')
   const tuning = asteroidButton(['复位重跑', 'Reset and rerun'], () => resetTuning(tuning))
   tuning.setAttribute('aria-haspopup', 'dialog')
-  panes[3]!.append(editor.element, tuning, el('h3', undefined, ['视图设置', 'View settings']), view)
+  panes[3]!.append(alarmsPanel.element, editor.element, tuning, el('h3', undefined, ['视图设置', 'View settings']), view)
   let editorConfig: AsteroidSimConfig | undefined
   let lastEvent: AsteroidFlightEvent | undefined
+  let latestAlarms: readonly Readonly<TimelineAlarm>[] = []
 
-  function update(force = false) {
+  function update(force = false, alarms?: readonly Readonly<TimelineAlarm>[]) {
+    if (alarms) latestAlarms = alarms
     const flight = getFlight()
     if (element.hidden || !flight) return
     const { state, actuator, derived, command, config, telemetry } = flight
@@ -218,11 +223,14 @@ export function createAsteroidEngineering(id: string, callbacks: Pick<AsteroidHu
       const samples = telemetry.samples(), events = telemetry.events()
       charts.update(samples, events, config, force)
       setText(count, bi(`采样 ${samples.length} · 决策 ${events.length}`, `Samples ${samples.length} · Decisions ${events.length}`))
-    } else if (force || config !== editorConfig) {
-      editor.element.hidden = tuning.hidden = config.profile === 'TW2_REHEARSAL_REPLAY'
-      if (!tuning.hidden) editor.update(config)
-      editorConfig = config
+    } else {
+      alarmsPanel.update(latestAlarms, state.t)
+      if (force || config !== editorConfig) {
+        editor.element.hidden = tuning.hidden = config.profile === 'TW2_REHEARSAL_REPLAY'
+        if (!tuning.hidden) editor.update(config)
+        editorConfig = config
+      }
     }
   }
-  return { element, update }
+  return { element, update, refreshLocale: () => alarmsPanel.refreshLocale() }
 }

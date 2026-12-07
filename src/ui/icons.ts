@@ -26,6 +26,7 @@ export {
   Loader2,
   Maximize2,
   Moon,
+  PanelLeft,
   PanelRight,
   PanelRightClose,
   PanelRightOpen,

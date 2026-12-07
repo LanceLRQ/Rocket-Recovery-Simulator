@@ -41,8 +41,11 @@ it('接受分:秒和秒数，拒绝无效时间且不更改节点列表', () => 
   }
   submit('2:09', '  观察  ')
   submit('36.5')
-  expect(callbacks.add.mock.calls).toEqual([[129, '观察'], [36.5, '']])
+  submit('1:00:56', '长程节点')
+  expect(callbacks.add.mock.calls).toEqual([[129, '观察'], [36.5, ''], [3656, '长程节点']])
   for (const value of ['2:60', '2:', '-3', '1e4', 'Infinity', '']) submit(value)
-  expect(callbacks.add).toHaveBeenCalledTimes(2)
+  expect(callbacks.add).toHaveBeenCalledTimes(3)
   expect(time.validity.customError).toBe(true)
+  panel.update([{ id: 'h', timeS: 3656, label: '长程节点', enabled: true, triggered: false }], 0)
+  expect(panel.element.textContent).toContain('T+01:00:56')
 })

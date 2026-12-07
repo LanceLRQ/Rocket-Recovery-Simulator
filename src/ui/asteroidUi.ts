@@ -4,6 +4,7 @@ import { formatClock } from '@/core/missionClock'
 import type { AsteroidCameraMode, AsteroidGuideVisibility, AsteroidTrajectoryFrame, getNavCameraHudTelemetry } from '@/render/asteroid'
 import type { AsteroidFlightSession } from '@/sim/asteroidSimulation'
 import type { BilingualText } from '@/i18n'
+import type { AlarmCallbacks } from './alarmPanel'
 import { createIcon } from './icons'
 import { bindLocale, el } from './localizedDom'
 
@@ -29,6 +30,7 @@ export interface AsteroidHudCallbacks {
   onMonteCarlo(): void
   onToggleQuality(): void
   onDisclaimer(trigger: HTMLElement): void
+  alarms?: AlarmCallbacks
 }
 
 export const ASTEROID_PHASES: Record<AsteroidPhase, BilingualText> = {

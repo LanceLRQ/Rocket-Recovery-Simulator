@@ -13,7 +13,7 @@ type Row = readonly [label: BilingualText, value: BilingualText | string, eviden
 const SOURCES = [
   ['https://www.cnsa.gov.cn/n6758823/n6758838/c10820602/content.html', ['国家航天局 · 首次采样通报（2026-12-05）', 'CNSA · First sampling report (2026-12-05)']],
   ['https://link.springer.com/article/10.1007/s11214-026-01268-9', ['Zhang 等 · 天问二号任务（2026）', 'Zhang et al. · Tianwen-2 mission (2026)']],
-  ['https://github.com/exoplanet5/tianwen-2', ['exoplanet5 · 影像、形状与翻滚重建（MIT）', 'exoplanet5 · Imagery, shape and tumble reconstruction (MIT)']],
+  ['https://github.com/exoplanet5/tianwen-2', ['exoplanet5 · 影像、形状与翻滚重建', 'exoplanet5 · Imagery, shape and tumble reconstruction']],
 ] as const
 
 export function createAsteroidSpecModal() {

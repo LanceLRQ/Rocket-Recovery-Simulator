@@ -88,4 +88,20 @@ describe('AlarmClock', () => {
     expect(presets).toContainEqual(expect.objectContaining({ timeS, label, enabled: true, triggered: false }))
     expect(clock.checkAlarmTrigger(timeS - 2.1, timeS - 2, 8)?.label).toBe(label)
   })
+
+  it('支持自定义任务预设、高倍速预截断时刻与跳转边界不重触发', () => {
+    const clock = new AlarmClock()
+    clock.presetAlarms([
+      { timeS: 40, label: '下降至 100 m', labelEn: 'Descend to 100 m' },
+      { timeS: 3656, label: '300→100 m 下降', labelEn: 'Descent 0.10 m/s' },
+    ])
+    expect(clock.nextTriggerStopTime(0, 35, 64)).toBeNull()
+    expect(clock.nextTriggerStopTime(35, 60, 256)).toBe(38)
+    expect(clock.nextTriggerStopTime(38.5, 50, 64)).toBe(38.5)
+    expect(clock.nextTriggerStopTime(35, 60, 1)).toBeNull()
+
+    clock.resetTriggeredAfter(3656, false)
+    expect(clock.nextTriggerStopTime(3656, 3700, 64)).toBeNull()
+    expect(clock.checkAlarmTrigger(3656, 3660, 64)).toBeNull()
+  })
 })

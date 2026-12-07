@@ -136,8 +136,24 @@ describe('深空控制器', () => {
     expect(controller.model.object.visible).toBe(true)
     expect(controller.world.asteroid.quaternion.angleTo(new THREE.Quaternion())).toBe(0)
 
-    controller.renderTumbleInset(canvas, frame.asteroidQ, { azimuth: 0.6, elevation: 0.2 })
+    // 物理仿真中星体按采样面法向调姿偏离小行星质心时，对照小窗仍保持光学指向质心。
+    const offAxisState: ProbeState = {
+      ...state,
+      r: { x: 142.255, y: -138.638, z: 221.403 },
+      q: Q.fromAxisAngle({ x: 1, y: 0, z: 0 }, 1.2),
+    }
+    controller.model.update(offAxisState, derived, actuator)
+    renderer.render.mockImplementationOnce((_root: THREE.Scene, camera: THREE.PerspectiveCamera) => {
+      const toOrigin = new THREE.Vector3().sub(camera.position).normalize()
+      const forward = camera.getWorldDirection(new THREE.Vector3())
+      expect(forward.dot(toOrigin)).toBeGreaterThan(0.999999)
+      expect(Math.abs(camera.up.dot(forward))).toBeLessThan(1e-6)
+    })
+    controller.renderModelView(canvas, { state: offAxisState, useReconstructedPose: false })
     expect(renderer.render).toHaveBeenCalledTimes(2)
+
+    controller.renderTumbleInset(canvas, frame.asteroidQ, { azimuth: 0.6, elevation: 0.2 })
+    expect(renderer.render).toHaveBeenCalledTimes(3)
     expect([...targets].map(target => target.width)).toEqual([256, 160])
     const disposals = [...targets].map(target => vi.fn().mockImplementation(() => expect(target.width).toBeGreaterThan(0)))
     ;[...targets].forEach((target, i) => target.addEventListener('dispose', disposals[i]!))

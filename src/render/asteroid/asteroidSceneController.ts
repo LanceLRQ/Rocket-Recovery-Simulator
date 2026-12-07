@@ -42,6 +42,10 @@ interface OffscreenView {
   image?: ImageData
 }
 
+const ORIGIN = new Vector3()
+const WORLD_UP = new Vector3(0, 1, 0)
+const FALLBACK_UP = new Vector3(1, 0, 0)
+
 function createOffscreenView(size: number): OffscreenView {
   return { target: new WebGLRenderTarget(size, size, { colorSpace: SRGBColorSpace }), pixels: new Uint8Array(size * size * 4) }
 }
@@ -144,14 +148,35 @@ export class AsteroidSceneController {
     if (previous?.canvas === canvas && previous.frame === frame && (frame ||
         (V.lengthSq(V.sub(previous.state.r, state.r)) < Math.max(0.002, V.length(state.r) * 0.00025) ** 2 &&
           !attitudeChanged(previous.state.q, state.q) && !attitudeChanged(previous.state.asteroidQ, state.asteroidQ)))) return
-    if (previous?.canvas === canvas && !frame && time - previous.time < MODEL_INTERVAL_MS) return
+    if (previous?.canvas === canvas && !frame && !previous.frame && time - previous.time < MODEL_INTERVAL_MS) return
     if (!canvas.isConnected || !canvas.getClientRects().length) return
     const drawing = canvas.getContext('2d')
     if (!drawing) return
-    const { position, target, up } = frame ? getRehearsalCameraPose(frame) : this.model.getNavCameraPose()
+    let position: Vector3, target: Vector3, up: Vector3
+    if (frame) {
+      ({ position, target, up } = getRehearsalCameraPose(frame))
+    } else {
+      // 物理仿真远近场中星体按采样法向调姿，窄视场对照小窗保持光学跟踪指向小行星质心。
+      this.model.object.updateMatrixWorld()
+      const nav = this.model.getNavCameraPose()
+      position = nav.position
+      target = ORIGIN
+      const los = target.clone().sub(position)
+      if (los.lengthSq() > 1e-8) {
+        los.normalize()
+        up = nav.up.clone().addScaledVector(los, -nav.up.dot(los))
+        if (up.lengthSq() < 1e-6) up.copy(WORLD_UP).addScaledVector(los, -WORLD_UP.dot(los))
+        if (up.lengthSq() < 1e-6) up.copy(FALLBACK_UP).addScaledVector(los, -FALLBACK_UP.dot(los))
+        up.normalize()
+      } else {
+        target = nav.target
+        up = nav.up
+      }
+    }
     this.modelCamera.position.copy(position)
     this.modelCamera.up.copy(up)
     this.modelCamera.lookAt(target)
+    this.modelCamera.updateMatrixWorld()
     this.drawOffscreen(this.modelView ??= createOffscreenView(MODEL_SIZE), canvas, drawing, this.modelCamera,
       frame ? Q.normalize(frame.asteroidQ) : state.asteroidQ, false)
     this.lastModelReadTick = this.offscreenTick

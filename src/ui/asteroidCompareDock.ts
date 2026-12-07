@@ -78,8 +78,8 @@ export function createAsteroidCompareDock(id: string) {
   actions.append(clear, importVideo, picker, builtIn)
   storage.append(statusText, progress, actions)
   body.append(controls, views, storage, el('small', 'tw2-compare-dock__credit', [
-    '来源：国家航天局（CNSA）公开影像 · 科普对照（非 GPL）',
-    'Source: CNSA public footage · Educational comparison (non-GPL)',
+    '影像来源：国家航天局（CNSA）/ 国防科工局',
+    'Footage source: CNSA / SASTIND',
   ]))
   element.append(summary, body)
 

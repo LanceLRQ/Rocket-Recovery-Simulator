@@ -38,10 +38,29 @@
 }
 .tw2-top .ui-top__tools-options .tw2-actions { display: grid; }
 
+.tw2-hud .ui-alarm-toast {
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  max-width: min(520px, calc(100% - 24px));
+  text-align: center;
+}
+@media (min-width: 721px) {
+  .tw2-hud:has(.tw2-compare-dock[open]:not([hidden])) .ui-alarm-toast {
+    inset-inline-start: calc(max(16px, var(--safe-left)) + var(--tw2-side-width, max(258px, var(--tw2-pip-size))) + 12px);
+    transform: none;
+    max-width: calc(100% - max(16px, var(--safe-left)) - var(--tw2-side-width, max(258px, var(--tw2-pip-size))) - 180px);
+    text-align: start;
+  }
+  .tw2-hud[data-drawer='open']:has(.tw2-compare-dock[open]:not([hidden])) .ui-alarm-toast {
+    max-width: calc(100% - max(16px, var(--safe-left)) - var(--tw2-side-width, max(258px, var(--tw2-pip-size))) - var(--tw2-drawer-width) - 24px);
+  }
+}
 .tw2-guides-legend {
   position: absolute;
   top: var(--top-controls-top);
-  left: max(16px, var(--safe-left));
+  right: max(16px, var(--safe-right));
+  left: auto;
   width: max-content;
   max-width: min(46vw, 212px);
 }
@@ -69,7 +88,8 @@
   height: 2px;
   background: linear-gradient(90deg, #58bfff 50%, #4572a2 50%);
 }
-.tw2-hud:has(.tw2-flight-control:not([hidden]), .tw2-guidance:not([hidden])) .tw2-guides-legend { visibility: hidden; }
+.tw2-hud:has(.tw2-flight-control:not([hidden]), .tw2-guidance:not([hidden])) .tw2-side-panels { visibility: hidden; pointer-events: none; }
+.tw2-hud[data-drawer='open'] .tw2-guides-legend { visibility: hidden; pointer-events: none; }
 
 .tw2-hud .tw2-guidance {
   left: max(16px, var(--safe-left));
@@ -259,7 +279,7 @@
 .tw2-hud .tw2-broadcast-strip {
   display: grid;
   grid-template: none;
-  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
   align-items: end;
   gap: clamp(16px, 3vw, 48px);
 }
@@ -267,6 +287,7 @@
 .tw2-instrument-block {
   display: flex;
   align-items: end;
+  justify-self: end;
   gap: clamp(12px, 2vw, 28px);
   min-width: 0;
 }
@@ -419,7 +440,7 @@
   text-shadow: 0 1px 3px #100;
 }
 .tw2-hud[data-drawer='open'] .tw2-nav__telemetry { right: calc(var(--tw2-drawer-width) + 16px); }
-.tw2-hud:has(.tw2-side-panels:not([hidden])) .tw2-nav__telemetry { right: calc(max(16px, var(--safe-right)) + var(--tw2-side-width, var(--tw2-pip-size)) + 10px); }
+.tw2-hud:not([data-drawer='open']):has(.tw2-guides-legend:not([hidden])) .tw2-nav__telemetry { right: calc(max(16px, var(--safe-right)) + 224px); }
 .tw2-nav__cross { position: absolute; left: 50%; top: 50%; }
 .tw2-nav__cross::before, .tw2-nav__cross::after { content: ''; position: absolute; background: rgb(255 220 218 / .48); }
 .tw2-nav__cross::before { width: 28px; height: 1px; left: -14px; }
@@ -485,7 +506,7 @@
   .tw2-hud .tw2-broadcast-strip { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .tw2-hud .tw2-event-arc { grid-row: 1; max-width: 420px; }
   .tw2-hud .tw2-rehearsal-timeline { grid-row: 1; }
-  .tw2-guides-legend { left: max(8px, var(--safe-left)); }
+  .tw2-guides-legend { right: max(8px, var(--safe-right)); left: auto; }
   .tw2-hud .tw2-instrument-block { justify-content: space-between; --broadcast-dial: 43px; }
   .tw2-hud .tw2-instrument-block .tw2-main-readings { flex: 1; }
   .tw2-hud .tw2-instrument-block .tw2-main-readings .tw2-reading { min-width: 0; }
@@ -499,7 +520,7 @@
   .tw2-hud .tw2-rates__quick, .tw2-hud .tw2-rates { display: none; }
   .tw2-hud .tw2-speed { position: static; width: auto; height: auto; opacity: 1; clip-path: none; }
   .tw2-hud[data-drawer='open'] .tw2-drawer { width: 100%; bottom: 0; }
-  .tw2-hud[data-drawer='open'] :is(.tw2-bottom, .tw2-flight-control, .tw2-guidance, .tw2-result) { visibility: hidden; }
+  .tw2-hud[data-drawer='open'] :is(.tw2-bottom, .tw2-flight-control, .tw2-guidance, .tw2-result, .tw2-side-panels) { visibility: hidden; }
   .tw2-hud:has(.tw2-flight-control:not([hidden])) .tw2-guidance { width: min(210px, calc(37% - 10px)); }
   .tw2-hud:has(.tw2-guidance:not([hidden])) .tw2-flight-control { max-width: calc(63% - 8px); }
 }
@@ -515,7 +536,7 @@
   .tw2-hud .tw2-top { display: flex; }
   .tw2-hud .tw2-top__mission { display: flex; }
   .tw2-hud .tw2-top .tw2-title { margin-left: 0; }
-  .tw2-hud .tw2-broadcast-strip { grid-template-columns: auto minmax(0, 1fr); align-items: end; gap: 8px; }
+  .tw2-hud .tw2-broadcast-strip { grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
   .tw2-hud .tw2-event-arc, .tw2-hud .tw2-rehearsal-timeline { grid-row: auto; }
   .tw2-hud .tw2-instrument-block { --broadcast-dial: 42px; }
   .tw2-hud .tw2-dial__readout { display: none; }

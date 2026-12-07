@@ -6,12 +6,12 @@
 }
 .tw2-side-panels {
   position: absolute;
-  inset: var(--top-controls-top) max(16px, var(--safe-right)) calc(var(--tw2-footer) + 10px) auto;
+  inset: var(--top-controls-top) auto calc(var(--tw2-footer) + 10px) max(16px, var(--safe-left));
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 8px;
-  width: var(--tw2-side-width, var(--tw2-pip-size));
+  width: var(--tw2-side-width, max(258px, var(--tw2-pip-size)));
   min-height: 34px;
   overflow: auto;
   scrollbar-width: thin;
@@ -101,9 +101,9 @@
     max-width: min(100%, var(--tw2-pip-size));
     margin-inline: auto;
   }
-  .tw2-tumble-inset { width: max(226px, min(100%, calc(var(--tw2-pip-size) + 116px))); }
+  .tw2-tumble-inset { width: max(258px, min(100%, calc(var(--tw2-pip-size) + 116px))); }
 }
 @media (max-width: 720px) {
   .tw2-hud { --tw2-pip-size: clamp(112px, 35vw, 162px); }
-  .tw2-side-panels { right: max(8px, var(--safe-right)); }
+  .tw2-side-panels { left: max(8px, var(--safe-left)); right: auto; }
 }

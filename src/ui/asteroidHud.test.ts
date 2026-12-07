@@ -49,6 +49,9 @@ describe('天问二号任务 HUD', () => {
   it('复盘剖面即时跳段和拖动，显示 UTC、反演帧、512 倍速及全部遥测导出', () => {
     const { element, callbacks, click, hud } = mount('TW2_REHEARSAL_REPLAY')
     expect(element.querySelector('.tw2-rehearsal-timeline time')?.textContent).toContain('08:57:02')
+    const stripChildren = [...element.querySelector('.tw2-broadcast-strip')!.children]
+    expect(stripChildren.indexOf(element.querySelector('.tw2-rehearsal-timeline')!))
+      .toBeLessThan(stripChildren.indexOf(element.querySelector('.tw2-instrument-block')!))
     expect(element.querySelector('.tw2-compare-dock')?.textContent).toContain('实拍帧 #001')
     click('终末下降')
     expect(callbacks.onSeek).toHaveBeenLastCalledWith(13310)
@@ -70,23 +73,30 @@ describe('天问二号任务 HUD', () => {
     hud.dispose()
   })
 
-  it('对照栏避让工程抽屉，图例逐项切换且随纯净画面隐藏', () => {
+  it('左侧对照栏不因右侧抽屉隐藏，右侧图例避让抽屉，底栏进度在左仪表在右且无授权文案', () => {
     const { element, callbacks, hud, click } = mount()
     const dock = element.querySelector<HTMLDetailsElement>('.tw2-compare-dock')!
     const legend = element.querySelector<HTMLDetailsElement>('.tw2-guides-legend')!
     const drawerButton = element.querySelector<HTMLButtonElement>('.ui-top__drawer')!
+    const stripChildren = [...element.querySelector('.tw2-broadcast-strip')!.children]
+    expect(stripChildren[0]!.classList.contains('tw2-event-arc')).toBe(true)
+    expect(stripChildren[1]!.classList.contains('tw2-instrument-block')).toBe(true)
     expect(dock.open).toBe(false)
     expect(fetch).not.toHaveBeenCalled()
     click('实拍与模型对照')
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/manifest.json'), expect.anything())
     expect(dock.textContent).toContain('参考匹配 · REF')
+    expect(dock.textContent).toContain('国家航天局（CNSA）')
+    expect(dock.textContent).not.toMatch(/GPL|授权|许可/i)
     legend.querySelector<HTMLInputElement>('input[name="sun"]')!.click()
     expect(callbacks.onGuideVisibility).toHaveBeenCalledWith({ sun: false })
     expect(legend.querySelector<HTMLInputElement>('input[name="los"]')!.checked).toBe(true)
     drawerButton.click()
-    expect(dock.hidden).toBe(true)
+    expect(dock.hidden).toBe(false)
+    expect(legend.hidden).toBe(true)
     drawerButton.click()
     expect(dock.hidden).toBe(false)
+    expect(legend.hidden).toBe(false)
     hud.handleShortcut('toggleCleanView')
     expect(legend.hidden).toBe(true)
     expect(dock.hidden).toBe(true)
@@ -94,6 +104,7 @@ describe('天问二号任务 HUD', () => {
     setLocale('en')
     expect(legend.hidden).toBe(false)
     expect(dock.textContent).toContain('Current simulated navigation view')
+    expect(dock.textContent).not.toMatch(/GPL|license/i)
     hud.dispose()
   })
 
@@ -447,6 +458,28 @@ describe('天问二号任务 HUD', () => {
     expect(callbacks.onHome).toHaveBeenCalledOnce()
     update()
     expect(result.hidden).toBe(true)
+    hud.dispose()
+  })
+
+  it('运行设置渲染时间线闹钟面板并展示触发提示条', () => {
+    const alarms = { add: vi.fn(), toggle: vi.fn(), remove: vi.fn(), restore: vi.fn() }
+    const sim = createAsteroidSimulation(defaultAsteroidSimConfig('TW2_REHEARSAL_300M'))
+    const hud = createAsteroidHud({
+      onHome: vi.fn(), onTogglePause: vi.fn(), onStep: vi.fn(), onRestart: vi.fn(), onRewind: vi.fn(),
+      onCameraChange: vi.fn(), onResetView: vi.fn(), onConfigChange: vi.fn(), onTrajectoryFrame: vi.fn(), onGuidesVisible: vi.fn(),
+      onToggleQuality: vi.fn(), onDisclaimer: vi.fn(), onTrajectoryVisible: vi.fn(), onNavFilter: vi.fn(), onMonteCarlo: vi.fn(),
+      onSeek: vi.fn(), onGuideVisibility: vi.fn(), alarms,
+    })
+    document.body.append(hud.element)
+    hud.update(sim, 60, getNavCameraHudTelemetry(sim.state, sim.derived), undefined,
+      [{ id: '1', timeS: 40, label: '下降至 100 m', labelEn: 'Descend to 100 m', enabled: true, triggered: false }],
+      ['到达闹钟节点：下降至 100 m（已自动降回 1×）', 'Alarm reached: Descend to 100 m (speed returned to 1×)'])
+    hud.element.querySelector<HTMLButtonElement>('.ui-top__drawer')!.click()
+    hud.element.querySelectorAll<HTMLButtonElement>('.tw2-drawer [role="tab"]')[3]!.click()
+    expect(hud.element.querySelector('.ui-alarm')?.textContent).toContain('下降至 100 m')
+    expect(hud.element.querySelector('.ui-alarm-toast')?.textContent).toContain('已自动降回 1×')
+    hud.element.querySelector<HTMLInputElement>('.ui-alarm__toggle')!.click()
+    expect(alarms.toggle).toHaveBeenCalledWith('1')
     hud.dispose()
   })
 })

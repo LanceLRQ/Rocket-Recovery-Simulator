@@ -11,6 +11,12 @@ export interface TimelineAlarm {
   triggered: boolean
 }
 
+export interface AlarmPreset {
+  readonly timeS: number
+  readonly label: string
+  readonly labelEn?: string
+}
+
 const PRESET_LABELS: Partial<Record<Phase, BilingualText>> = {
   MECO: ['主机关机', 'Main Engine Cutoff'],
   HOT_STAGING: ['热分离', 'Hot Staging'],
@@ -53,24 +59,47 @@ export class AlarmClock {
     for (const alarm of this.entries) alarm.triggered = false
   }
 
-  resetTriggeredAfter(timeS: number): void {
-    this.rewindBoundaryS = timeS
+  resetTriggeredAfter(timeS: number, includeBoundary = true): void {
+    this.rewindBoundaryS = includeBoundary ? timeS : undefined
+    const threshold = includeBoundary ? timeS - 1e-9 : timeS + 1e-9
     for (const alarm of this.entries) {
-      if (alarm.timeS >= timeS - 1e-9) alarm.triggered = false
+      if (alarm.timeS >= threshold) alarm.triggered = false
     }
+  }
+
+  /** 用一组任务预设节点替换当前闹钟。 */
+  presetAlarms(presets: readonly AlarmPreset[]): readonly TimelineAlarm[] {
+    this.entries.length = 0
+    this.rewindBoundaryS = undefined
+    for (const preset of presets) this.addAlarm(preset.timeS, preset.label, preset.labelEn)
+    return this.alarms
   }
 
   /** 切换任务时，用新任务的标称节点替换当前闹钟。 */
   presetAlarmsForMission(mission: MissionId): readonly TimelineAlarm[] {
-    this.entries.length = 0
     const times: Partial<Record<Phase, number>> = MISSION_MILESTONE_TIMES[mission]
+    const presets: AlarmPreset[] = []
     for (const phase of PHASES) {
       const timeS = times[phase]
       const label = mission === 'CZ10B_NET_CATCH' && phase === 'CATCH' ? NET_CATCH_LABEL
         : mission === 'CZ10B_NET_CATCH' && phase === 'LANDING_BURN' ? NET_RECOVERY_BURN_LABEL : PRESET_LABELS[phase]
-      if (timeS !== undefined && label !== undefined) this.addAlarm(timeS, ...label)
+      if (timeS !== undefined && label !== undefined) presets.push({ timeS, label: label[0], labelEn: label[1] })
     }
-    return this.alarms
+    return this.presetAlarms(presets)
+  }
+
+  /** 高倍速快进前查询本帧内首个应降速的触发时刻，防止单帧跨过目标节点。 */
+  nextTriggerStopTime(prevTimeS: number, maxTimeS: number, timeScale: number, leadSeconds = 2): number | null {
+    if (!(timeScale > 1) || !(maxTimeS > prevTimeS)) return null
+    for (const alarm of this.entries) {
+      const stopAt = Math.max(prevTimeS, alarm.timeS - leadSeconds)
+      if (stopAt > maxTimeS) break
+      const upcoming = prevTimeS < alarm.timeS
+        || (prevTimeS === 0 && alarm.timeS === 0)
+        || (prevTimeS === this.rewindBoundaryS && Math.abs(prevTimeS - alarm.timeS) <= 1e-9)
+      if (alarm.enabled && !alarm.triggered && upcoming) return stopAt
+    }
+    return null
   }
 
   checkAlarmTrigger(prevTimeS: number, currentTimeS: number, timeScale: number, leadSeconds = 2): TimelineAlarm | null {
