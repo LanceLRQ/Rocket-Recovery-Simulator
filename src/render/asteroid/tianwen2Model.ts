@@ -67,6 +67,12 @@ export class Tianwen2Model {
     this.buildBus(gold, silver, aluminium, graphite, white)
     this.buildArrays(aluminium, graphite)
     this.buildJets(graphite, aluminium)
+    // 星载近距采样照明 LED（短程平方反比衰减，不投阴影）：避免采样臂进入探测器自身投影区时全黑不可辨。
+    const samplerLamp = new THREE.PointLight(0xf3f7ff, 2.8, 7.5, 2)
+    samplerLamp.name = 'sampler-led-lamp'
+    samplerLamp.position.set(0.55, -1.05, 0.35)
+    samplerLamp.castShadow = false
+    this.object.add(samplerLamp)
 
     const sleeve = (parent: THREE.Group, name: string, r: number, length: number, y: number, material: THREE.Material) =>
       part(parent, name, new THREE.CylinderGeometry(r, r, length, 18), material, 0, y, 0)

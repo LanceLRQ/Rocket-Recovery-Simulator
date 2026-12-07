@@ -1,3 +1,13 @@
 .asteroid-param-editor .lobby-field { grid-template-columns: minmax(0, 1fr) auto 4ch; }
 .asteroid-param-editor .lobby-field--toggle { grid-template-columns: minmax(0, 1fr) auto; }
-.asteroid-param-editor .lobby-field input[type='number'] { width: 7ch; }
+.asteroid-param-editor .lobby-field input[type='number'] {
+  width: 8.5ch;
+  text-align: right;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.asteroid-param-editor .lobby-field input[type='number']::-webkit-inner-spin-button,
+.asteroid-param-editor .lobby-field input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}

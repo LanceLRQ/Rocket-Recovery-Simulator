@@ -39,7 +39,7 @@ describe('深空控制器', () => {
     const controller = new AsteroidSceneController(context, pipeline)
     expect(context.setLightingProfile).toHaveBeenCalledWith('DEEP_SPACE', {
       sunDirection: aciToThreeVec3(HO3_PHYSICAL.sunDirectionInertial), sunIntensity: 3.8,
-      fillIntensity: 0.025, environmentIntensity: 0.035,
+      fillIntensity: 0.11, environmentIntensity: 0.08,
     })
     controller.setQuality('balanced')
     expect(pipeline.setQuality).toHaveBeenCalledWith('balanced')

@@ -55,7 +55,7 @@ export class AsteroidSceneController {
     this.cameras = new AsteroidCameraRig(this.model, context.renderer.domElement)
     context.setLightingProfile('DEEP_SPACE', {
       sunDirection: aciToThreeVec3(HO3_PHYSICAL.sunDirectionInertial),
-      sunIntensity: 3.8, fillIntensity: 0.025, environmentIntensity: 0.035,
+      sunIntensity: 3.8, fillIntensity: 0.11, environmentIntensity: 0.08,
     })
     context.shadowRig.setConfig({
       halfExtentMinM: 4, halfExtentMaxM: 45, lightDistanceM: 120, cameraNearM: 0.5, cameraFarM: 320,

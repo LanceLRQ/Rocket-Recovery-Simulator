@@ -56,25 +56,36 @@ function reliefTextures(key: string, rgb: readonly number[], strength: number,
 }
 
 export function createRegolithDetailTextures() {
-  return reliefTextures('ho3-regolith', [255, 255, 255], 2.1, (u, v) => {
-    const period = 19
-    const x = u * period, y = v * period
+  const voronoi = (u: number, v: number, period: number, seed: number) => {
+    const x = ((u % 1) + 1) % 1 * period
+    const y = ((v % 1) + 1) % 1 * period
     const cx = Math.floor(x), cy = Math.floor(y)
     let first = Infinity, second = Infinity, clast = 0
     for (let j = cy - 1; j <= cy + 1; j++) for (let i = cx - 1; i <= cx + 1; i++) {
       const ix = (i + period) % period, iy = (j + period) % period
-      const dx = x - (i + 0.18 + 0.64 * hash2(ix, iy, 17))
-      const dy = y - (j + 0.18 + 0.64 * hash2(ix, iy, 39))
+      const dx = x - (i + 0.12 + 0.76 * hash2(ix, iy, seed))
+      const dy = y - (j + 0.12 + 0.76 * hash2(ix, iy, seed + 23))
       const d = dx * dx + dy * dy
       if (d < first) {
         second = first
         first = d
-        clast = hash2(ix, iy, 53)
+        clast = hash2(ix, iy, seed + 47)
       } else second = Math.min(second, d)
     }
-    const ridge = Math.min(1, (second - first) * 7)
-    const grit = tileableFbm(u, v, 48, 3, 90)
-    return [ridge * (0.18 + 0.32 * clast) + 0.42 * grit, 0.45 + 0.28 * clast + 0.14 * grit + 0.15 * ridge]
+    return { ridge: Math.min(1, (second - first) * 5.2), clast }
+  }
+  return reliefTextures('ho3-regolith', [255, 255, 255], 1.75, (u, v) => {
+    // 域扭曲打散单一周期胞壁，叠加双尺度角砾与多层高频碎屑 fBm，消除近景重复蜂窝感。
+    const wx = (tileableValueNoise(u * 7, v * 7, 7, 31) - 0.5) * 0.09
+    const wy = (tileableValueNoise(u * 7, v * 7, 7, 67) - 0.5) * 0.09
+    const coarse = voronoi(u + wx, v + wy, 11, 17)
+    const fine = voronoi(u - 0.5 * wy, v + 0.5 * wx, 23, 83)
+    const fbmMid = tileableFbm(u, v, 16, 4, 141)
+    const fbmFine = tileableFbm(u, v, 48, 3, 277)
+    const micro = hash2(Math.floor(u * SIZE), Math.floor(v * SIZE), 419)
+    const height = 0.22 * coarse.ridge * (0.4 + 0.6 * coarse.clast) + 0.14 * fine.ridge + 0.36 * fbmMid + 0.28 * fbmFine
+    const shade = 0.44 + 0.12 * coarse.clast + 0.08 * fine.clast + 0.20 * fbmMid + 0.11 * fbmFine + 0.05 * micro
+    return [height, shade]
   })
 }
 

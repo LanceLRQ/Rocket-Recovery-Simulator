@@ -193,12 +193,19 @@ export class AsteroidCameraRig {
     this.model.object.getWorldPosition(this.focus)
     const camera = this.main.camera
     // 竖屏卡片的水平视场更窄，留出完整翼展，并让小行星留在背后的视锥中。
+    // 宽屏下略拉远并将构图中心微向左移，避免左侧大厅档案卡遮挡太阳翼，同时给小行星右缘留白。
     const aspect = Math.min(1, camera.aspect)
-    const distance = Math.max(20, 0.56 * TIANWEN2_SPEC.solarArraySpanM / (aspect * Math.tan(fullFov * Math.PI / 360)))
-    const azimuth = (0.38 + 0.12 * Math.sin(this.showcaseTime * 0.16)) * aspect
-    this.offset.setFromSphericalCoords(distance, Math.PI / 2 - 0.22, azimuth)
+    const wide = camera.aspect > 1.05
+    const distance = Math.max(wide ? 26 : 20, 0.56 * TIANWEN2_SPEC.solarArraySpanM / (aspect * Math.tan(fullFov * Math.PI / 360)))
+    const azimuth = (wide ? 0.30 : 0.38) * aspect + 0.10 * Math.sin(this.showcaseTime * 0.16) * aspect
+    this.offset.setFromSphericalCoords(distance, Math.PI / 2 - 0.20, azimuth)
     camera.position.copy(this.focus).add(this.offset)
     camera.up.set(0, 1, 0)
+    if (wide) {
+      // 沿视图左向微偏观察目标，使航天器与小行星整体落于大厅右侧开阔画幅。
+      this.focus.x -= 4.2
+      this.focus.y -= 0.4
+    }
     camera.lookAt(this.focus)
     camera.updateMatrixWorld()
   }
