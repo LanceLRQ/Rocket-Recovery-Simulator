@@ -5,6 +5,8 @@ import {
   buildMonteCarloCsv,
   buildMonteCarloJson,
   computeMonteCarloSummary,
+  generateMonteCarloSamples,
+  runMonteCarloSlice,
   monteCarloRunConfig,
   runMonteCarloBatch,
   type MonteCarloRequest,
@@ -71,6 +73,27 @@ describe('蒙特卡洛打靶', () => {
         expect(shot.initialPropellantMassKg).toBeLessThanOrEqual(20000)
       }
     }
+  })
+
+  it('保留原串行种子和扰动序列，切片可逆序执行并在两发之间取消', { timeout: 30_000 }, async () => {
+    const ship = missionConfig('SHIP_CATCH')
+    const config = {
+      ...request, samples: 3, baseConfig: {
+        ...ship, initialPropellantMass: 16000,
+        entryInterface: { ...ship.entryInterface!, altitude: 150, speed: 80, flightPathAngle: -1 },
+      },
+    }
+    const serial = await runMonteCarloBatch(config)
+    expect(serial.runs.map(({ seed, windSpeed, windDirectionDeg, dryMassKg, initialPropellantMassKg }) =>
+      [seed, windSpeed, windDirectionDeg, dryMassKg, initialPropellantMassKg])).toStrictEqual([
+      [2581720956, 0, 75, 120923.70449876365, 16790.186431380836],
+      [1925393290, 1.8285624673656014, 75, 121745.69805825563, 15780.692993616762],
+      [3661312704, 0, 75, 121075.18576862756, 15839.100571317844],
+    ])
+    const samples = [...generateMonteCarloSamples(config)].reverse()
+    const runs: MonteCarloRunResult[] = []
+    await runMonteCarloSlice(config.baseConfig, samples, run => runs.push(run), () => runs.length === 2)
+    expect(runs).toStrictEqual([serial.runs[2], serial.runs[1]])
   })
 
   it('收到进度即可取消，保留已完成的单发', { timeout: 15_000 }, async () => {

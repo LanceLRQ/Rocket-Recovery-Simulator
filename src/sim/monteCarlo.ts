@@ -166,25 +166,21 @@ export function monteCarloRunConfig(baseConfig: SimConfig, run: Pick<MonteCarloR
 const MAX_FLIGHT_SECONDS = 2000
 const SLICE_MS = 16
 
-export async function runMonteCarloBatch(
-  request: MonteCarloRequest,
-  options: MonteCarloOptions = {},
-): Promise<MonteCarloResult> {
-  const { baseConfig, samples, seed, dispersion } = structuredClone(request)
+export type MonteCarloSample = Pick<MonteCarloRunResult,
+  'index' | 'seed' | 'windSpeed' | 'windDirectionDeg' | 'dryMassKg' | 'initialPropellantMassKg'>
+
+// 按原串行顺序消费批次种子，每发扰动只使用该发的独立随机流。
+export function* generateMonteCarloSamples(request: MonteCarloRequest): Generator<MonteCarloSample> {
+  const { baseConfig, samples, seed, dispersion } = request
   if (!Number.isSafeInteger(samples) || samples < 1) throw new RangeError('样本数必须为正整数')
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new RangeError('随机种子必须为无符号 32 位整数')
   if (Object.values(dispersion).some(value => !Number.isFinite(value) || value < 0)) {
     throw new RangeError('σ 必须为非负有限数值')
   }
 
-  const { onProgress, shouldCancel } = options
   const nextSeed = mulberry32(seed)
   const capacity = vehicleSpec(baseConfig.vehicle).propellantMass
-  const runs: MonteCarloRunResult[] = []
-  let summary = computeMonteCarloSummary(runs)
-  let deadline = shouldCancel ? performance.now() + SLICE_MS : 0
-
-  for (let index = 1; index <= samples && !shouldCancel?.(); index++) {
+  for (let index = 1; index <= samples; index++) {
     const runSeed = nextSeed()
     const random = mulberry32(runSeed)
     const windSpeed = clamp((baseConfig.windEnabled ? baseConfig.windSpeed : 0) + gaussian(random) * dispersion.windSpeedSigmaMs, 0, 60)
@@ -192,7 +188,21 @@ export async function runMonteCarloBatch(
     const initialPropellantMassKg = baseConfig.vehicle === 'STARSHIP'
       ? clamp((baseConfig.initialPropellantMass ?? capacity) * (1 + gaussian(random) * (dispersion.propellantSigmaPct / 100)), 0, capacity)
       : capacity
-    const simulation = createSimulation(monteCarloRunConfig(baseConfig, { windSpeed, dryMassKg, initialPropellantMassKg }))
+    yield { index, seed: runSeed, windSpeed, windDirectionDeg: SURFACE_WIND_HEADING_DEG, dryMassKg, initialPropellantMassKg }
+  }
+}
+
+export async function runMonteCarloSlice(
+  baseConfig: SimConfig,
+  samples: Iterable<MonteCarloSample>,
+  onRun: (run: MonteCarloRunResult) => void,
+  shouldCancel?: () => boolean,
+): Promise<void> {
+  let deadline = shouldCancel ? performance.now() + SLICE_MS : 0
+  for (const sample of samples) {
+    if (shouldCancel?.()) break
+    const { index, seed, windSpeed, windDirectionDeg, dryMassKg, initialPropellantMassKg } = sample
+    const simulation = createSimulation(monteCarloRunConfig(baseConfig, sample))
 
     for (let elapsed = 0; elapsed < MAX_FLIGHT_SECONDS && simulation.stopReason === null; elapsed++) {
       simulation.stepBy(1)
@@ -214,7 +224,7 @@ export async function runMonteCarloBatch(
     const eastErrorM = outcome?.catchOffset?.closing ?? contact.x
     const northErrorM = outcome?.catchOffset ? -outcome.catchOffset.alongArm : contact.y
     const latestRun: MonteCarloRunResult = {
-      index, seed: runSeed, stopReason,
+      index, seed, stopReason,
       verdict: outcome?.verdict ?? (stopReason === 'TOUCHDOWN' || stopReason === 'CATCH' ? 'FAILED' : stopReason),
       eastErrorM, northErrorM, radialErrorM: Math.hypot(eastErrorM, northErrorM),
       verticalSpeed: outcome?.verticalSpeed ?? derived.verticalSpeed,
@@ -224,13 +234,26 @@ export async function runMonteCarloBatch(
         Number.isFinite(state.mProp) ? state.mProp : telemetry.latest()?.state.mProp ?? initialPropellantMassKg
       ),
       flightTimeS: state.t,
-      windSpeed, windDirectionDeg: SURFACE_WIND_HEADING_DEG, dryMassKg, initialPropellantMassKg,
+      windSpeed, windDirectionDeg, dryMassKg, initialPropellantMassKg,
     }
+    onRun(latestRun)
+  }
+}
+
+export async function runMonteCarloBatch(
+  request: MonteCarloRequest,
+  options: MonteCarloOptions = {},
+): Promise<MonteCarloResult> {
+  const { baseConfig, samples, seed, dispersion } = structuredClone(request)
+  const batch = { baseConfig, samples, seed, dispersion }
+  const runs: MonteCarloRunResult[] = []
+  let summary = computeMonteCarloSummary(runs)
+  await runMonteCarloSlice(baseConfig, generateMonteCarloSamples(batch), latestRun => {
     runs.push(latestRun)
     summary = computeMonteCarloSummary(runs)
-    onProgress?.({ completed: runs.length, total: samples, latestRun, summary })
-  }
-  return { meta: { baseConfig, samples, seed, dispersion, cancelled: runs.length < samples }, summary, runs }
+    options.onProgress?.({ completed: runs.length, total: samples, latestRun, summary })
+  }, options.shouldCancel)
+  return { meta: { ...batch, cancelled: runs.length < samples }, summary, runs }
 }
 
 const RUN_COLUMNS = [

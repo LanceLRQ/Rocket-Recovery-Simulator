@@ -1,7 +1,7 @@
 import type { SimConfig } from '@/types'
 import { solveDroneShipSite, type DroneShipPlacementResult } from './droneShipPlacement'
 import { solveEntryInterface, type EntryPlacementResult } from './entryInterfacePlacement'
-import { runMonteCarloBatch, type MonteCarloProgress, type MonteCarloRequest, type MonteCarloResult } from './monteCarlo'
+import { runMonteCarloBatch, type MonteCarloProgress, type MonteCarloRequest, type MonteCarloResult, type MonteCarloRunResult, type MonteCarloSample } from './monteCarlo'
 
 interface WorkerResults {
   solveDroneShipSite: DroneShipPlacementResult
@@ -29,10 +29,15 @@ export type WorkerProgress<T extends WorkerTask> = (...args: WorkerProgressArgs[
 
 export type WorkerRequest = {
   [T in WorkerTask]: { requestId: number; type: T; config: WorkerInput<T> }
-}[WorkerTask]
+}[WorkerTask] | {
+  requestId: number
+  type: 'runMonteCarloSlice'
+  config: { baseConfig: SimConfig; samples: MonteCarloSample[] }
+}
 
 export type WorkerReply = { requestId: number } & (
   | { type: 'progress'; iteration: number; residual: number }
+  | { type: 'monteCarloRun'; run: MonteCarloRunResult }
   | { type: 'monteCarloProgress'; progress: MonteCarloProgress }
   | { type: 'result'; result: WorkerResult<WorkerTask> }
   | { type: 'error'; message: string }

@@ -1,9 +1,12 @@
+import { computeMonteCarloSummary, generateMonteCarloSamples, type MonteCarloRequest, type MonteCarloRunResult } from './monteCarlo'
 import type { WorkerInput, WorkerProgress, WorkerReply, WorkerRequest, WorkerResult, WorkerTask } from './workerTasks'
 
 export class WorkerClient {
   private nextRequestId = 0
   private readonly pending = new Map<number, () => void>()
   private disposed = false
+
+  constructor(private readonly options: { maxConcurrency?: number } = {}) {}
 
   request<T extends WorkerTask>(
     type: T,
@@ -18,24 +21,33 @@ export class WorkerClient {
         return
       }
 
-      // 每件任务独占 Worker，取消时可以打断同步解算，其他请求可继续执行。
-      let worker: Worker | undefined
+      const workers: Worker[] = []
+      const monteCarlo = type === 'runMonteCarlo' ? config as MonteCarloRequest : undefined
+      const batch = typeof Worker !== 'undefined' && monteCarlo && monteCarlo.samples > 1
+        ? structuredClone(monteCarlo) : undefined
+      const samples = batch && [...generateMonteCarloSamples(batch)]
       if (typeof Worker !== 'undefined') {
+        const limit = this.options.maxConcurrency ?? Math.max(2, (globalThis.navigator?.hardwareConcurrency ?? 4) - 1)
+        const count = batch ? Math.min(batch.samples, Math.max(1, Math.floor(limit)), 8) : 1
         try {
-          worker = new Worker(new URL('./simWorker.ts', import.meta.url), { type: 'module' })
+          for (let i = 0; i < count; i++) {
+            workers.push(new Worker(new URL('./simWorker.ts', import.meta.url), { type: 'module' }))
+          }
         } catch {
-          // 构造不可用时走与无 Worker 环境相同的本地分支。
+          // 部分构造失败也整批降级，此时尚未派发任何样本。
+          for (const worker of workers) worker.terminate()
+          workers.length = 0
         }
       }
 
       const abort = new AbortController()
       const finish = () => {
         if (!this.pending.delete(requestId)) return false
-        worker?.terminate()
+        for (const worker of workers) worker.terminate()
         return true
       }
-      const succeed = (result: WorkerResult<T>) => {
-        if (finish()) resolve(result)
+      const succeed = (result: WorkerResult<WorkerTask>) => {
+        if (finish()) resolve(result as WorkerResult<T>)
       }
       const fail = (error: unknown) => {
         if (finish()) reject(error)
@@ -46,7 +58,58 @@ export class WorkerClient {
         fail(error)
       })
 
-      if (worker) {
+      const post = (worker: Worker, message: WorkerRequest) => {
+        try {
+          worker.postMessage(message)
+        } catch (error) {
+          fail(error)
+        }
+      }
+      for (const worker of workers) {
+        worker.onerror = event => {
+          event.preventDefault()
+          fail(new Error(event.message || '仿真 Worker 执行失败'))
+        }
+      }
+
+      if (workers.length && batch && samples) {
+        const runs: MonteCarloRunResult[] = []
+        let next = 0
+        const dispatch = (worker: Worker) => {
+          if (next >= samples.length || !this.pending.has(requestId)) return
+          const sample = samples[next++]!
+          post(worker, { requestId, type: 'runMonteCarloSlice', config: { baseConfig: batch.baseConfig, samples: [sample] } })
+        }
+        const notify = onProgress as WorkerProgress<'runMonteCarlo'> | undefined
+        for (const worker of workers) {
+          worker.onmessage = ({ data }: MessageEvent<WorkerReply>) => {
+            if (data.requestId !== requestId || !this.pending.has(requestId)) return
+            if (data.type === 'error') {
+              fail(new Error(data.message))
+              return
+            }
+            if (data.type !== 'monteCarloRun') return
+            runs.push(data.run)
+            // 协方差和均值含浮点累加，按原索引汇总才能与串行逐位一致。
+            runs.sort((a, b) => a.index - b.index)
+            const summary = computeMonteCarloSummary(runs)
+            const completed = runs.length
+            try {
+              notify?.({ completed, total: batch.samples, latestRun: data.run, summary })
+            } catch (error) {
+              fail(error)
+              return
+            }
+            if (completed === batch.samples) {
+              succeed({ meta: { ...batch, cancelled: false }, runs, summary })
+            } else {
+              dispatch(worker)
+            }
+          }
+          dispatch(worker)
+        }
+      } else if (workers.length) {
+        const [worker] = workers
         worker.onmessage = ({ data }: MessageEvent<WorkerReply>) => {
           if (data.requestId !== requestId || !this.pending.has(requestId)) return
           switch (data.type) {
@@ -63,22 +126,14 @@ export class WorkerClient {
               }
               break
             case 'result':
-              succeed(data.result as WorkerResult<T>)
+              succeed(data.result)
               break
             case 'error':
               fail(new Error(data.message))
               break
           }
         }
-        worker.onerror = event => {
-          event.preventDefault()
-          fail(new Error(event.message || '仿真 Worker 执行失败'))
-        }
-        try {
-          worker.postMessage({ requestId, type, config } as WorkerRequest)
-        } catch (error) {
-          fail(error)
-        }
+        post(worker, { requestId, type, config } as WorkerRequest)
       } else {
         void import('./workerTasks').then(({ workerTasks }) => {
           abort.signal.throwIfAborted()
