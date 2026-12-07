@@ -192,6 +192,14 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   }
   const steelEnvironment = (vehicle: RenderVehicle) => vehicle === 'zhuque3' ? sceneContext.steelEnvironment() : undefined
   let rocket = createVehicleModel(setup.vehicle, steelEnvironment(setup.vehicle), config.variantId)
+  function syncCoreHardware(config: SimConfig): boolean {
+    const expendable = config.heavyCoreMode === 'EXPENDABLE'
+    if (!isFalconHeavy(rocket) || rocket.isCoreExpendable() === expendable) return false
+    rocket.setCoreExpendable(expendable)
+    invalidateShadows()
+    return true
+  }
+  syncCoreHardware(config)
   const corePlume = (model: VehicleModel) => new PlumeSystem(isFalconHeavy(model) ? model.boosters.core : model)
   let plume = corePlume(rocket)
   const makeWorld = (config: SimConfig, { site, vehicle }: RenderSetup) =>
@@ -694,7 +702,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
       context.dt = tail ? Math.min(wallDt, TIMING.maxFrameTime) : effectsDt
       context.launchPad.copy(world.launchPadPosition)
       context.landingPad = world.landingPadPositions[id]
-      context.seaLanding = id === 'core'
+      context.seaLanding = id === 'core' ? world.seaLanding : appliedConfig.heavySideMode === 'ASDS'
       updateParticlePose(context, rocket.boosters[id], input.state, input.derived, input.actuator, world.surfaceHeightAt(base.x, base.z))
       contexts.push(context)
       const target = multiTargets[id]
@@ -715,6 +723,8 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
 
     focusId = focus === 'twin' ? 'sideLeft' : focus
     cameraRig.updateMulti(Math.min(TIMING.maxFrameTime, Math.max(0, wallDt)), {
+      coreExpendable: appliedConfig.heavyCoreMode === 'EXPENDABLE',
+      sideOffshore: appliedConfig.heavySideMode === 'ASDS',
       coupled, focusTarget: focus, simTimeS: t, separationTimeS, landingPadPositions: world.landingPadPositions, boosters: multiTargets,
     })
     const main = cameraRig.getActiveCameras()[0].slotInfo?.boosterId ?? focus
@@ -797,6 +807,11 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     const worldChanged = nextSetup.site !== setup.site
       || (nextSetup.site !== 'STARBASE' && nextSetup.vehicle !== setup.vehicle)
       || next.recoveryMode !== appliedConfig.recoveryMode
+      || (nextSetup.vehicle === 'FALCON_HEAVY' && (
+        next.heavySideMode !== appliedConfig.heavySideMode || next.heavyCoreMode !== appliedConfig.heavyCoreMode
+        || !siteDatumEquals(next.sideDroneShipLeftSite, appliedConfig.sideDroneShipLeftSite)
+        || !siteDatumEquals(next.sideDroneShipRightSite, appliedConfig.sideDroneShipRightSite)
+      ))
       || !siteDatumEquals(next.droneShipSite, appliedConfig.droneShipSite)
       || !siteDatumEquals(next.launchSite, appliedConfig.launchSite)
       || !siteDatumEquals(next.targetSite, appliedConfig.targetSite)
@@ -864,6 +879,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     }
     focusId = 'core'
     cameraRig.updateLandingPadAnchor(new THREE.Vector3())
+    syncCoreHardware(nextConfig)
     setup = nextSetup
     appliedConfig = nextConfig
     configureSiteCameras(nextConfig.recoveryMode)
@@ -896,6 +912,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     const nextSetup = setupFor(nextConfig)
     const { modelChanged, worldChanged } = configChanges(nextConfig, nextSetup)
     if (!modelChanged && !worldChanged) {
+      syncCoreHardware(nextConfig)
       setCameraMode(cameraRig.getMode())
       return
     }
@@ -924,8 +941,9 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     const { modelChanged, worldChanged } = configChanges(nextConfig, nextSetup)
     if (signal?.aborted) return { applied: false }
     if (!modelChanged && !worldChanged) {
+      const applied = syncCoreHardware(nextConfig)
       setCameraMode(cameraRig.getMode())
-      return { applied: false }
+      return { applied }
     }
 
     const next: PendingScene = {}

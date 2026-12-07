@@ -41,7 +41,7 @@
  * 残差沿轨迹不单调，最后一次未必最好。
  */
 
-import type { GeodeticSite, SimConfig } from '@/types'
+import type { BoosterId, GeodeticSite, SimConfig } from '@/types'
 import { EARTH, SITES } from '@/core/constants'
 import { LINGHANGZHE_SEED } from '@/core/sites'
 import { createMultiVehicleSimulation } from './multiSimulation'
@@ -54,6 +54,8 @@ const MAX_STEPS = 400_000
 
 export interface DroneShipPlacementResult {
   site: GeodeticSite
+  sideLeftSite?: GeodeticSite
+  sideRightSite?: GeodeticSite
   /**
    * `site` 的残余落点偏移 (m)。
    *
@@ -63,7 +65,7 @@ export interface DroneShipPlacementResult {
    */
   residual: number
   iterations: number
-  /** 是否在迭代上限内收敛到 tolerance 以内 */
+  /** 所有参与布放的船都在闭环仿真中到达接触面，且落点偏差小于 tolerance。 */
   converged: boolean
   /**
    * 是否因**残差不再改善**而提前停止（已触到地板，见 `solveDroneShipSite` 的说明）。
@@ -75,6 +77,7 @@ export interface DroneShipPlacementResult {
 }
 
 export interface DroneShipPlacementOptions {
+  /** 多船任务报告本轮最大的落点偏差。 */
   onProgress?: (iteration: number, residualM: number) => void
   /** 收敛判据 (m)，驳船着陆默认 100，网捕默认 1 且须成功锁扣。 */
   tolerance?: number
@@ -110,19 +113,32 @@ export function offsetSite(base: GeodeticSite, eastM: number, northM: number, na
   }
 }
 
-/** 用给定驳船站点跑至接触面，返回相对站点的 ENU 偏移 (m)。 */
-function impactOffset(config: SimConfig, site: GeodeticSite) {
+type ShipSites = Pick<DroneShipPlacementResult, 'site' | 'sideLeftSite' | 'sideRightSite'>
+type ImpactOffset = { east: number; north: number; reachedTargetSurface: boolean }
+type ShipOffsets = { core: ImpactOffset; sideLeft?: ImpactOffset; sideRight?: ImpactOffset }
+
+/** 同一趟飞行中按各船的 ENU 原点量取首次接触偏移，不计触地后的滑移。 */
+function impactOffsets(config: SimConfig, sites: ShipSites): ShipOffsets {
+  const { site, sideLeftSite, sideRightSite } = sites
   if (config.vehicle === 'FALCON_HEAVY') {
-    const sim = createMultiVehicleSimulation({ ...config, recoveryMode: 'ASDS', droneShipSite: site })
+    const sim = createMultiVehicleSimulation({
+      ...config, recoveryMode: 'ASDS', targetSite: undefined, droneShipSite: site,
+      sideDroneShipLeftSite: sideLeftSite, sideDroneShipRightSite: sideRightSite,
+    })
+    const ids: BoosterId[] = sideLeftSite ? ['core', 'sideLeft', 'sideRight'] : ['core']
     for (let i = 0; i < MAX_STEPS && sim.stopReason === null; i++) {
       sim.step()
-      if (!sim.coupled && (sim.boosters.core.state.phase === 'TOUCHDOWN' || sim.boosters.core.stopReason !== null)) break
+      if (!sim.coupled && ids.every(id => sim.boosters[id].state.phase === 'TOUCHDOWN' || sim.boosters[id].stopReason !== null)) break
     }
-    const core = sim.boosters.core
+    const offset = (id: BoosterId): ImpactOffset => {
+      const booster = sim.boosters[id]
+      const contact = booster.touchdownPosition
+      const position = contact ?? booster.derived.enuPosition
+      return { east: position.x, north: position.y, reachedTargetSurface: contact !== null }
+    }
     return {
-      east: core.derived.enuPosition.x,
-      north: core.derived.enuPosition.y,
-      reachedTargetSurface: core.state.phase === 'TOUCHDOWN',
+      core: offset('core'),
+      ...(sideLeftSite && { sideLeft: offset('sideLeft'), sideRight: offset('sideRight') }),
     }
   }
   const recoveryMode = config.vehicle === 'CZ10B' ? 'NET_CATCH' : 'ASDS'
@@ -134,9 +150,11 @@ function impactOffset(config: SimConfig, site: GeodeticSite) {
       || sim.netCatchMechanism?.stage === 'FAILED'))) break
   }
   return {
-    east: sim.derived.enuPosition.x,
-    north: sim.derived.enuPosition.y,
-    reachedTargetSurface: recoveryMode === 'ASDS' || sim.state.phase === 'CATCH',
+    core: {
+      east: sim.derived.enuPosition.x,
+      north: sim.derived.enuPosition.y,
+      reachedTargetSurface: recoveryMode === 'ASDS' || sim.state.phase === 'CATCH',
+    },
   }
 }
 
@@ -175,54 +193,69 @@ export function solveDroneShipSite(
   options: DroneShipPlacementOptions = {},
 ): DroneShipPlacementResult {
   if (config.vehicle === 'zhuque3') throw new Error('朱雀三号的回收目标是固定场坪')
+  const heavy = config.vehicle === 'FALCON_HEAVY'
+  if (heavy && config.heavyCoreMode === 'EXPENDABLE') throw new Error('芯级按计划弃用，此任务没有海上回收驳船')
+  const tripleAsds = heavy && config.heavySideMode === 'ASDS'
   const netMission = config.vehicle === 'CZ10B'
   const tolerance = options.tolerance ?? (netMission ? 1 : 100)
   const maxIterations = options.maxIterations ?? 6
   const stallLimit = options.stallLimit ?? 2
-  let site: GeodeticSite = options.seed ?? (netMission ? LINGHANGZHE_SEED : config.vehicle === 'FALCON_HEAVY' ? SITES.fhDroneShipSolved : SITES.droneShip)
+  const coreSeed = tripleAsds ? config.droneShipSite ?? SITES.fhTripleAsdsCoreShipSolved : SITES.fhDroneShipSolved
+  let sites: ShipSites = {
+    site: options.seed ?? (netMission ? LINGHANGZHE_SEED : heavy ? coreSeed : SITES.droneShip),
+    ...(tripleAsds && {
+      sideLeftSite: config.sideDroneShipLeftSite ?? SITES.fhSideShipLeftSolved,
+      sideRightSite: config.sideDroneShipRightSite ?? SITES.fhSideShipRightSolved,
+    }),
+  }
 
-  // 重型猎鹰芯级高速再入段气动滑翔能力可达数公里，若起点偏离自然零升力弹道数公里，
-  // 闭环仍可能靠大攻角滑翔够到驳船但末段横速超限。先跑一趟零升力开环对齐自然走廊，
-  // 再进闭环验证，能同时消除大尺度失配与着陆点火横速偏高问题。
-  if (config.vehicle === 'FALCON_HEAVY') {
-    const openCfg: SimConfig = { ...config, gains: { ...config.gains, aeroKp: 0, aeroKd: 0 } }
-    const openOffset = impactOffset(openCfg, site)
-    if (Math.hypot(openOffset.east, openOffset.north) > 500) {
-      site = offsetSite(site, openOffset.east, openOffset.north)
+  function align(offsets: ShipOffsets, threshold: number): ShipSites {
+    const move = (site: GeodeticSite, offset: ImpactOffset) =>
+      Math.hypot(offset.east, offset.north) > threshold ? offsetSite(site, offset.east, offset.north) : site
+    return {
+      site: move(sites.site, offsets.core),
+      ...(sites.sideLeftSite && offsets.sideLeft && { sideLeftSite: move(sites.sideLeftSite, offsets.sideLeft) }),
+      ...(sites.sideRightSite && offsets.sideRight && { sideRightSite: move(sites.sideRightSite, offsets.sideRight) }),
     }
   }
 
-  // 全程最优而非最后一次：残差沿轨迹**不单调**，迭代越多不代表站点越好。
-  let bestSite = site
-  let bestResidual = Number.POSITIVE_INFINITY
+  if (heavy) {
+    const openCfg = { ...config, gains: { ...config.gains, aeroKp: 0, aeroKd: 0 } }
+    for (let hop = 0; hop < 2; hop++) {
+      const openOffsets = impactOffsets(openCfg, sites)
+      const worstOpen = Math.max(...Object.values(openOffsets).map(o => Math.hypot(o.east, o.north)))
+      if (worstOpen <= 500) break
+      sites = align(openOffsets, 500)
+    }
+  }
+
+  let bestSites = sites
+  let bestWorstResidual = Infinity
+  let bestCoreResidual = Infinity
   let sinceImprovement = 0
   let iterations = 0
-
   for (; iterations < maxIterations; iterations++) {
-    const offset = impactOffset(config, site)
-    const residual = Math.hypot(offset.east, offset.north)
-    options.onProgress?.(iterations + 1, residual)
-
-    if (residual < bestResidual) {
-      bestSite = site
-      bestResidual = residual
+    const offsets = impactOffsets(config, sites)
+    const residual = Math.hypot(offsets.core.east, offsets.core.north)
+    const measured: ImpactOffset[] = Object.values(offsets)
+    const worst = Math.max(...measured.map(offset => Math.hypot(offset.east, offset.north)))
+    options.onProgress?.(iterations + 1, worst)
+    if (worst < bestWorstResidual) {
+      bestSites = sites
+      bestWorstResidual = worst
+      bestCoreResidual = residual
       sinceImprovement = 0
     } else {
       sinceImprovement++
     }
 
-    // 达标即停。这一支返回的是**当前**站点而非历史最优：当前站点已经满足调用方
-    // 提出的容差，交一个更早的、残差更小但仍在同一量级的站点没有意义。
-    if (offset.reachedTargetSurface && residual < tolerance) {
-      return { site, residual, iterations, converged: true, stalled: false }
+    if (worst < tolerance && measured.every(offset => offset.reachedTargetSurface)) {
+      return { ...sites, residual, iterations, converged: true, stalled: false }
     }
-
     if (sinceImprovement >= stallLimit) {
-      return { site: bestSite, residual: bestResidual, iterations, converged: false, stalled: true }
+      return { ...bestSites, residual: bestCoreResidual, iterations, converged: false, stalled: true }
     }
-
-    site = offsetSite(site, offset.east, offset.north)
+    sites = align(offsets, 0)
   }
-
-  return { site: bestSite, residual: bestResidual, iterations, converged: false, stalled: false }
+  return { ...bestSites, residual: bestCoreResidual, iterations, converged: false, stalled: false }
 }

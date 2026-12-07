@@ -1110,3 +1110,47 @@ it('长征十号乙渲染帧接收仿真的网系快照', async () => {
   await start()
   expect(renderFrame()[4]).toMatchObject({ stage: 'STANDBY', cinchRatio: 0, hookDrop: 0 })
 })
+
+it.each([
+  ['SUCCESS', 'SUCCESS', 'touchdown'],
+  ['SUCCESS', 'HARD_LANDING', 'hard'],
+  ['CRASH', 'HARD_LANDING', 'explosion'],
+] as const)('一次性芯级任务等待回收完毕，侧箭 %s / %s 触发一次 %s', async (left, right, cue) => {
+  history.replaceState(null, '', '#sim/FH_EXPENDABLE_CORE')
+  const sessions = await import('@/sim/multiSimulation')
+  const sim = sessions.createMultiVehicleSimulation(missionConfig('FH_EXPENDABLE_CORE'))
+  vi.spyOn(sessions, 'createFlightSession').mockReturnValue(sim)
+  const core: FlightOutcome = { verdict: 'EXPENDED', verticalSpeed: 0, horizontalSpeed: 0,
+    targetMiss: 0, tiltAngle: 0, propellantRemaining: 0 }
+  vi.spyOn(sim, 'outcome', 'get').mockReturnValue(core)
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  await import('./main')
+  renderFrame()
+  await vi.waitFor(() => expect(preview.renderMulti).toHaveBeenCalled(), { interval: 5 })
+  expect(audio.triggerImpact).not.toHaveBeenCalled()
+  vi.spyOn(sim, 'multiOutcome', 'get').mockReturnValue({ core,
+    sideLeft: { ...core, verdict: left }, sideRight: { ...core, verdict: right } })
+  renderFrame()
+  renderFrame()
+  expect(audio.triggerImpact).toHaveBeenCalledExactlyOnceWith(cue, 120)
+})
+
+it('一次性芯级任务仅为两枚侧箭播放下降音爆', async () => {
+  history.replaceState(null, '', '#sim/FH_EXPENDABLE_CORE')
+  const sessions = await import('@/sim/multiSimulation')
+  const sim = sessions.createMultiVehicleSimulation(missionConfig('FH_EXPENDABLE_CORE'))
+  vi.spyOn(sessions, 'createFlightSession').mockReturnValue(sim)
+  const descent = { ...sim.derived, altitude: 6000, verticalSpeed: -60, mach: 1.08 }
+  for (const booster of Object.values(sim.boosters)) vi.spyOn(booster, 'derived', 'get').mockReturnValue(descent)
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  preview.getAudioListenerPose.mockImplementation(id => ({ ...listener, cameraPosition: {
+    x: id === 'core' ? 100 : id === 'sideLeft' ? 200 : 300, y: 0, z: 0 } }))
+  await import('./main')
+  renderFrame()
+  await vi.waitFor(() => expect(preview.renderMulti).toHaveBeenCalled(), { interval: 5 })
+  sim.setPaused(false)
+  renderFrame()
+  descent.mach = 0.98
+  renderFrame(100)
+  expect(audio.triggerSonicBoom.mock.calls).toEqual([[200], [300]])
+})

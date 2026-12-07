@@ -38,6 +38,8 @@ export const MISSION_PROFILES: Readonly<Record<MissionId, Pick<SimConfig, 'vehic
   F9_RTLS: { vehicle: 'FALCON9', recoveryMode: 'RTLS' },
   F9_ASDS: { vehicle: 'FALCON9', recoveryMode: 'ASDS' },
   FH_TRIPLE: { vehicle: 'FALCON_HEAVY', recoveryMode: 'ASDS' },
+  FH_EXPENDABLE_CORE: { vehicle: 'FALCON_HEAVY', recoveryMode: 'RTLS' },
+  FH_TRIPLE_ASDS: { vehicle: 'FALCON_HEAVY', recoveryMode: 'ASDS' },
   SH_CATCH: { vehicle: 'SUPER_HEAVY', recoveryMode: 'TOWER_CATCH' },
   SHIP_CATCH: { vehicle: 'STARSHIP', recoveryMode: 'TOWER_CATCH' },
   ZQ3_DOWNRANGE: { vehicle: 'zhuque3', recoveryMode: 'ASDS', launchSite: JIUQUAN_LC96B, targetSite: MINQIN_LP },

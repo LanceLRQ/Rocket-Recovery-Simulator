@@ -1616,6 +1616,79 @@ describe('多助推器导播', () => {
     }
   })
 
+  it('一次性芯级仅在动力飞行时优先，双侧回收后主屏驻留双坪', () => {
+    const input = { ...flight(), coreExpendable: true }
+    expect(selectDirectorShot({ ...input, coupled: true })).toEqual({ main: coreChase, pip: null })
+    expect(selectDirectorShot(input)).toEqual({ main: coreChase, pip: twinChase })
+    input.boosters.core.phase = 'COAST'
+    expect(selectDirectorShot(input)).toEqual({ main: twinChase, pip: coreChase })
+    input.boosters.sideRight.phase = 'LANDING_BURN'
+    expect(selectDirectorShot(input)).toEqual({ main: twinPad, pip: coreChase })
+    input.boosters.sideLeft.touchdownTimeS = input.boosters.sideRight.touchdownTimeS = 100
+    input.boosters.core.altitude = 0
+    expect(selectDirectorShot(input)).toEqual({ main: twinPad, pip: coreChase })
+  })
+
+  it('海上双船优先跟拍较低的在途侧箭，支持互换和手动选择，收尾切回芯级', () => {
+    const input = { ...flight(), sideOffshore: true }
+    const left = { target: 'sideLeft', style: 'PAD' }
+    const right = { target: 'sideRight', style: 'PAD' }
+    input.boosters.sideLeft.altitude = input.boosters.sideRight.altitude = 7900
+    expect(selectDirectorShot(input)).toEqual({ main: left, pip: right })
+    input.boosters.sideRight.altitude = 500
+    expect(selectDirectorShot(input)).toEqual({ main: right, pip: left })
+    expect(selectDirectorShot({ ...input, swapped: true })).toEqual({ main: left, pip: right })
+    expect(selectDirectorShot({ ...input, swapped: true, manualMain: 'sideRight' })).toEqual({ main: right, pip: left })
+    expect(selectDirectorShot({ ...input, manualMain: 'core' }).main).toEqual(coreChase)
+    Object.assign(input.boosters.sideRight, { altitude: 0, touchdownTimeS: 119 })
+    expect(selectDirectorShot(input)).toEqual({ main: left, pip: right })
+    input.boosters.sideLeft.touchdownTimeS = 121
+    input.simTimeS = 132
+    expect(selectDirectorShot(input)).toEqual({ main: coreChase, pip: left })
+    input.boosters.core.altitude = 1199
+    expect(selectDirectorShot(input)).toEqual({ main: { target: 'core', style: 'PAD' }, pip: left })
+  })
+
+  it('海上近景机位分别锚定自己的船，手动双坪按船距后退并保住两船画幅', () => {
+    const pads = { core: new THREE.Vector3(60000, -280, 0), sideLeft: new THREE.Vector3(9000, -50, 0),
+      sideRight: new THREE.Vector3(18700, -50, 0) }
+    const pose = computeTwinPadCameraPose(pads.sideLeft, pads.sideRight)
+    expect(pose.position.clone().sub(pose.midpoint).setY(0).length()).toBeCloseTo(6305)
+    const surface = (x: number, z: number) => -(x * x + z * z) / 12_742_000
+    const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), pads.core, surface)
+    const state = flight()
+    const target = (id: keyof typeof pads) => ({ ...state.boosters[id], altitude: 100,
+      ...makeCameraTarget({ position: pads[id].clone().add(new THREE.Vector3(0, 100, 0)) }) })
+    rig.resize(1200, 800)
+    rig.setMode('DIRECTOR')
+    rig.updateMulti(1/60, { ...state, sideOffshore: true, focusTarget: 'core', landingPadPositions: pads,
+      boosters: { sideLeft: target('sideLeft'), sideRight: target('sideRight'), core: target('core') } })
+    for (const [i, id] of (['sideLeft', 'sideRight'] as const).entries()) {
+      const { camera, slotInfo } = rig.getActiveCameras()[i]
+      expect(slotInfo?.boosterId).toBe(id)
+      const { x, y, z } = camera.position
+      expect(Math.hypot(x - pads[id].x, z - pads[id].z)).toBeCloseTo(200)
+      expect(y).toBeGreaterThan(surface(x, z))
+      expect(camera.fov).toBe(18)
+    }
+    rig.swapDirectorPip()
+    expect(rig.getActiveCameras().map(view => [view.slotInfo?.boosterId, view.camera.fov])).toEqual([['sideRight', 18], ['sideLeft', 18]])
+    rig.setDirectorManualMain('twin')
+    rig.swapDirectorPip()
+    const swappedTwin = rig.getActiveCameras()[1]
+    expect(swappedTwin.slotInfo?.boosterId).toBe('twin')
+    expect(swappedTwin.camera.position.distanceTo(computeTwinPadCameraPose(pads.sideLeft, pads.sideRight, surface).position)).toBeCloseTo(0)
+    rig.setMode('TWIN_PAD')
+    const { camera } = rig.getActiveCameras()[0]
+    camera.updateMatrixWorld()
+    for (const pad of [pads.sideLeft, pads.sideRight]) {
+      const edge = Math.abs(pad.clone().project(camera).x)
+      expect(edge).toBeGreaterThan(0.5)
+      expect(edge).toBeLessThan(1)
+    }
+    rig.dispose()
+  })
+
   it('两种分屏对奇偶尺寸均无重叠或空隙，PiP 保留右侧和顶部净距', () => {
     for (const width of [1024, 1025, 1367]) for (const height of [720, 721]) {
       for (const layout of ['hero-two', 'triple-col'] as const) {

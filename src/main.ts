@@ -265,10 +265,15 @@ async function runPlacement<T extends LobbySolver>(action: T, apply: (result: Wo
 
 function solvePlacement(action: LobbySolver): void {
   if (action === 'solveDroneShipSite') {
-    if (!(config.vehicle === 'FALCON9' && config.recoveryMode === 'ASDS')
+    const heavyShip = config.vehicle === 'FALCON_HEAVY' && config.heavyCoreMode !== 'EXPENDABLE'
+    if (!((config.vehicle === 'FALCON9' || heavyShip) && config.recoveryMode === 'ASDS')
       && !(config.vehicle === 'CZ10B' && config.recoveryMode === 'NET_CATCH')) return
     void runPlacement(action, result => {
-      const next = { ...config, droneShipSite: result.site }
+      const next = {
+        ...config, droneShipSite: result.site,
+        ...(result.sideLeftSite && { sideDroneShipLeftSite: result.sideLeftSite }),
+        ...(result.sideRightSite && { sideDroneShipRightSite: result.sideRightSite }),
+      }
       const coordinates = `${result.site.latitude.toFixed(3)}°, ${result.site.longitude.toFixed(3)}°`
       const [zh, en] = result.converged ? ['已收敛', 'Converged'] : result.stalled
         ? ['已达残差地板', 'Residual floor reached'] : ['未收敛，已应用最优位置', 'Best location applied without convergence']
@@ -277,7 +282,10 @@ function solvePlacement(action: LobbySolver): void {
         updateDraft(next)
         ui.setSolveStatus({ busy: false, message: [`${coordinates} · ${zh} ${distance}`, `${coordinates} · ${en} ${distance}`] })
       }
-      if (siteDatumEquals(next.droneShipSite, config.droneShipSite)) apply()
+      const unchanged = siteDatumEquals(next.droneShipSite, config.droneShipSite)
+        && siteDatumEquals(next.sideDroneShipLeftSite, config.sideDroneShipLeftSite)
+        && siteDatumEquals(next.sideDroneShipRightSite, config.sideDroneShipRightSite)
+      if (unchanged) apply()
       else {
         ui.setSolveStatus(null)
         void switchScene(next, apply)
@@ -653,6 +661,7 @@ function frame(nowMs: number): void {
         outcome: boosters[id].outcome, touchdownTimeS: touchdownTimeS ?? null }
     }
     multiBooster = { coupled, focusTarget, multiOutcome: simulation.multiOutcome,
+      sideMode: activeConfig.heavySideMode, coreMode: activeConfig.heavyCoreMode,
       boosters: { sideLeft: boosterStatus('sideLeft'), core: boosterStatus('core'), sideRight: boosterStatus('sideRight') },
       viewportSlots: renderer.getActiveViewportSlots(), triSplitLayout: renderer.getTriSplitLayout(),
       triSplitSupported: renderer.isTriSplitSupported() }
@@ -666,7 +675,18 @@ function frame(nowMs: number): void {
     const pressure = atmosphereAt(derived.altitude, activeConfig.atmosphereDensityScale).pressure
     const { enginesFiring, throttleActual, rcsFiring } = renderedActuator
     const { dynamicPressure, mach } = derived
-    const newOutcome = outcomeFeedbackTriggered ? null : outcome
+    const expendableCore = multiBooster?.coreMode === 'EXPENDABLE'
+    let newOutcome = outcomeFeedbackTriggered ? null : outcome
+    if (expendableCore && !outcomeFeedbackTriggered) {
+      const results = multiBooster?.multiOutcome
+      newOutcome = null
+      if (results) {
+        const sides = [results.sideLeft, results.sideRight]
+        newOutcome = sides.find(side => side.verdict === 'CRASH' || side.verdict === 'TIPPED_OVER')
+          ?? sides.find(side => side.verdict !== 'SUCCESS' && side.verdict !== 'HARD_LANDING')
+          ?? sides.find(side => side.verdict === 'HARD_LANDING') ?? results.sideLeft
+      }
+    }
     const audioAllowed = !document.hidden && !countdownPaused
     let playSonicBoom = false
     if (!multiInputs && !paused && stopReason === null && countdownRemainingS === undefined) {
@@ -689,7 +709,7 @@ function frame(nowMs: number): void {
       const sources: RocketAudioFrame[] = []
       for (const id of ['core', 'sideLeft', 'sideRight'] as const) {
         const input = multiInputs[id]
-        const crossed = boosterBooms.sample(id, input.state.t, input.derived)
+        const crossed = !(expendableCore && id === 'core') && boosterBooms.sample(id, input.state.t, input.derived)
         if (!audioPlaying) continue
         const pose = renderer.getAudioListenerPose(id)
         if (!pose) continue
@@ -725,6 +745,8 @@ function frame(nowMs: number): void {
       if (newOutcome) {
         outcomeFeedbackTriggered = true
         switch (newOutcome.verdict) {
+          case 'EXPENDED':
+            break
           case 'CRASH':
           case 'TIPPED_OVER':
           case 'TOWER_STRIKE': {

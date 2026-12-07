@@ -280,39 +280,39 @@ function buildBoosterConfigs(cfg: SimConfig): Record<BoosterId, SimConfig> {
     vehicle: 'FALCON9',
     launchSite: launchSiteFor(cfg),
   }
+  const offshoreSides = (cfg.heavySideMode ?? 'RTLS') === 'ASDS'
+  const expendable = (cfg.heavyCoreMode ?? 'ASDS') === 'EXPENDABLE'
+  const side: SimConfig = {
+    ...base,
+    recoveryMode: offshoreSides ? 'ASDS' : 'RTLS',
+    dryMass: FALCON_HEAVY_LAYOUT.sideDryMass,
+    landingEngineCount: 1,
+    ascentPropellantReserve: offshoreSides ? cfg.sideAscentPropellantReserve : undefined,
+    entryBurnAltitude: offshoreSides ? cfg.sideEntryBurnAltitude : undefined,
+    entryTargetSpeed: offshoreSides ? cfg.sideEntryTargetSpeed : undefined,
+    entryMaxBurnDuration: offshoreSides ? cfg.sideEntryMaxBurnDuration : cfg.entryMaxBurnDuration,
+  }
   return {
     sideLeft: {
-      ...base,
-      recoveryMode: 'RTLS',
-      dryMass: FALCON_HEAVY_LAYOUT.sideDryMass,
-      landingEngineCount: 1,
-      entryBurnAltitude: undefined,
-      entryTargetSpeed: undefined,
-      ascentPropellantReserve: undefined,
-      targetSite: SITES.landingZone,
-      droneShipSite: null,
+      ...side,
+      targetSite: offshoreSides ? undefined : SITES.landingZone,
+      droneShipSite: offshoreSides ? cfg.sideDroneShipLeftSite ?? SITES.fhSideShipLeftSolved : null,
     },
     sideRight: {
-      ...base,
-      recoveryMode: 'RTLS',
-      dryMass: FALCON_HEAVY_LAYOUT.sideDryMass,
-      landingEngineCount: 1,
-      entryBurnAltitude: undefined,
-      entryTargetSpeed: undefined,
-      ascentPropellantReserve: undefined,
-      targetSite: SITES.landingZone2,
-      droneShipSite: null,
+      ...side,
+      targetSite: offshoreSides ? undefined : SITES.landingZone2,
+      droneShipSite: offshoreSides ? cfg.sideDroneShipRightSite ?? SITES.fhSideShipRightSolved : null,
     },
     core: {
       ...base,
-      recoveryMode: 'ASDS',
+      recoveryMode: expendable ? 'RTLS' : 'ASDS',
       dryMass: cfg.dryMass,
-      ascentPropellantReserve: cfg.ascentPropellantReserve ?? 60_000,
+      ascentPropellantReserve: expendable ? 0 : cfg.ascentPropellantReserve ?? 60_000,
       entryBurnAltitude: cfg.entryBurnAltitude ?? 109_500,
       entryTargetSpeed: cfg.entryTargetSpeed ?? 390,
       entryMaxBurnDuration: cfg.entryMaxBurnDuration ?? 65,
       targetSite: undefined,
-      droneShipSite: coreSite,
+      droneShipSite: expendable ? null : coreSite,
     },
   }
 }
@@ -353,6 +353,7 @@ interface BoosterRuntime {
   exportSnapshot(): BoosterRuntimeSnapshot
   restoreSnapshot(snap: BoosterRuntimeSnapshot): void
   resetInterpolation(): void
+  finalizeAsExpended(): void
 }
 
 function computePredictedPath(
@@ -420,8 +421,9 @@ function createBoosterRuntime(params: {
   telemetry: ReturnType<typeof createTelemetryStore>
   phaseOffset: number
   flipDelayS?: number
+  expendable?: boolean
 }): BoosterRuntime {
-  const { id, telemetry, phaseOffset } = params
+  const { id, telemetry, phaseOffset, expendable } = params
   let cfg = params.config
   const launchSite = launchSiteFor(cfg)
   const targetSite = targetSiteFor(cfg)
@@ -450,13 +452,13 @@ function createBoosterRuntime(params: {
   const renderFrom = { state, derived, alpha: 0 }
 
   function shouldIgniteLanding(): boolean {
-    return ignitionLatched
+    return !expendable && ignitionLatched
   }
   function mecoPropellantBudget(): number {
-    return computeMecoPropellantBudget(derived, ctx).budget
+    return expendable ? 0 : computeMecoPropellantBudget(derived, ctx).budget
   }
   function shouldTriggerEntryBurn(): boolean {
-    return triggerEntryBurn(derived, ctx)
+    return !expendable && triggerEntryBurn(derived, ctx)
   }
   function boostbackConverged(): boolean {
     if (command.phase === 'BOOSTBACK' && command.throttle === 0) return true
@@ -486,7 +488,7 @@ function createBoosterRuntime(params: {
   }
 
   function buildOutcome(): FlightOutcome {
-    const touchdown = evaluateTouchdown(vehicleSpec(cfg.vehicle), state, derived, targetSite)
+    const touchdown = expendable ? 'EXPENDED' : evaluateTouchdown(vehicleSpec(cfg.vehicle), state, derived, targetSite)
     return {
       verdict: touchdown,
       verticalSpeed: derived.verticalSpeed,
@@ -495,6 +497,11 @@ function createBoosterRuntime(params: {
       tiltAngle: tiltAngleOf(state),
       propellantRemaining: state.mProp,
     }
+  }
+
+  function finalizeAsExpended(): void {
+    outcome = buildOutcome()
+    stopReason = 'TOUCHDOWN'
   }
 
   function enginesOff(): boolean {
@@ -534,7 +541,8 @@ function createBoosterRuntime(params: {
 
     const terminalApproach =
       (state.phase === 'LANDING_BURN' || state.phase === 'LEG_DEPLOY') && derived.terminalHeight < TERMINAL_GUIDANCE_ALTITUDE
-    if ((tick + phaseOffset) % GUIDANCE_STEP_INTERVAL === 0 || terminalApproach) {
+    const passiveCoast = expendable && state.phase === 'COAST'
+    if (!passiveCoast && ((tick + phaseOffset) % GUIDANCE_STEP_INTERVAL === 0 || terminalApproach)) {
       command = guidance.compute(state, derived)
       telemetry.pushDecision(
         formatDecision(state.t, state.phase, command.debug, command.throttle, command.engineCount, cfg.vehicle),
@@ -550,8 +558,9 @@ function createBoosterRuntime(params: {
       ignitionLatched = true
     }
 
-    if (tick % CONTROL_STEP_INTERVAL === 0) {
+    if (!passiveCoast && tick % CONTROL_STEP_INTERVAL === 0) {
       actuatorCmd = controller.compute(state, derived, command, actuator)
+      if (expendable) actuatorCmd.deployGridfins = false
     }
 
     actuator = updateActuator(actuator, actuatorCmd, TIMING.physicsDt, cfg, state.mRcs)
@@ -576,6 +585,20 @@ function createBoosterRuntime(params: {
       const result = stateMachine.update(state, derived)
       nextPhase = result.phase
       events = result.events
+      if (expendable && nextPhase === 'FLIP') {
+        nextPhase = 'COAST'
+        events = events.map(event => ({ ...event, phase: 'COAST', label: 'Passive Coast' }))
+        command = {
+          phase: 'COAST', qCmd: state.q, aCmd: V.zero(), throttle: 0, engineCount: 0,
+          debug: { ...command.debug, reason: '芯级按计划无动力滑行', reasonEn: 'Expendable core coasting' },
+        }
+        actuatorCmd = {
+          throttle: 0, engineCount: 0, gimbalPitch: 0, gimbalYaw: 0, gridfin: [0, 0, 0, 0],
+          deployGridfins: false, deployLegs: false, rcsTorque: V.zero(),
+        }
+      } else if (expendable && nextPhase === 'TOUCHDOWN') {
+        events = events.map(event => ({ ...event, label: 'Touchdown - EXPENDED' }))
+      }
     }
 
     if (nextPhase === 'TOUCHDOWN') {
@@ -597,6 +620,10 @@ function createBoosterRuntime(params: {
     }
 
     if (state.phase === 'TOUCHDOWN') {
+      if (expendable) {
+        finalizeAsExpended()
+        return
+      }
       pendingTouchdownOutcome = buildOutcome()
       const spec = vehicleSpec(cfg.vehicle)
       const surface = surfaceElevationOf(targetSite)
@@ -633,6 +660,7 @@ function createBoosterRuntime(params: {
     targetSite,
     telemetry,
     snapshot,
+    finalizeAsExpended,
     updateConfig(nextConfig: SimConfig) {
       cfg = nextConfig
       rebuildAlgorithms()
@@ -728,7 +756,7 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
   let sideBudgetCtx: GuidanceContext = {
     env: sideBudgetEnv,
     config: boosterConfigs.sideLeft,
-    targetSite: SITES.landingZone,
+    targetSite: targetSiteFor(boosterConfigs.sideLeft),
     frames: createGuidanceFrames(),
   }
 
@@ -954,14 +982,14 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
     }
   }
 
-  /** 用单侧助推器质量与 LZ-1 目标口径在线评估 BECO 回收推进剂预算。 */
+  /** 用单侧助推器质量与左侧回收目标口径在线评估 BECO 回收推进剂预算。 */
   function sideBoosterBecoBudget(): number {
     const groundVelocityEci = airRelativeVelocity(coupledState.r, coupledState.v, V.zero())
     const sideDerived: DerivedState = {
       ...coupledDerived,
       mass: FALCON_HEAVY_LAYOUT.sideDryMass + sideLeftProp,
-      enuPosition: eciToEnu(coupledState.r, SITES.landingZone, coupledState.t),
-      enuVelocity: eciVectorToEnu(groundVelocityEci, SITES.landingZone, coupledState.t),
+      enuPosition: eciToEnu(coupledState.r, sideBudgetCtx.targetSite, coupledState.t),
+      enuVelocity: eciVectorToEnu(groundVelocityEci, sideBudgetCtx.targetSite, coupledState.t),
     }
     return computeMecoPropellantBudget(sideDerived, sideBudgetCtx).budget * SIDE_BECO_BUDGET_FACTOR
   }
@@ -1025,7 +1053,7 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
     sideBudgetCtx = {
       env: sideBudgetEnv,
       config: boosterConfigs.sideLeft,
-      targetSite: SITES.landingZone,
+      targetSite: targetSiteFor(boosterConfigs.sideLeft),
       frames: createGuidanceFrames(),
     }
     coupledPrediction = undefined
@@ -1093,6 +1121,7 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
       core: createBoosterRuntime({
         id: 'core',
         config: boosterConfigs.core,
+        expendable: cfg.heavyCoreMode === 'EXPENDABLE',
         initialState: coreState,
         initialActuator: { ...coupledActuators.core },
         telemetry: telemetries.core,
@@ -1324,7 +1353,7 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
     sideLeftProp = FALCON_HEAVY_LAYOUT.propellantPerBooster
     sideRightProp = FALCON_HEAVY_LAYOUT.propellantPerBooster
 
-    coupledState = createInitialState({ ...cfg, vehicle: 'FALCON9', recoveryMode: 'ASDS' })
+    coupledState = createInitialState(boosterConfigs.core)
     coupledState = { ...coupledState, mProp: coreProp }
     coupledActuators = {
       sideLeft: createActuatorState(FALCON9_SPEC),
@@ -1383,6 +1412,12 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
     r.core.step(tick)
     r.sideRight.step(tick)
 
+    if (cfg.heavyCoreMode === 'EXPENDABLE' && r.core.snapshot.stopReason === null
+      && r.core.snapshot.state.phase === 'COAST'
+      && r.sideLeft.snapshot.stopReason !== null && r.sideRight.snapshot.stopReason !== null) {
+      r.core.finalizeAsExpended()
+    }
+
     const allStopped = BOOSTER_IDS.every(id => r[id].snapshot.stopReason !== null)
     if (allStopped) {
       const outcomes: Partial<Record<BoosterId, FlightOutcome>> = {}
@@ -1394,6 +1429,8 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
         if (snap.stopReason === 'FAILED') anyFailed = true
         if (snap.outcome) {
           outcomes[id] = snap.outcome
+          if (cfg.heavyCoreMode === 'EXPENDABLE' && id !== 'core'
+            && snap.outcome.verdict !== 'SUCCESS' && snap.outcome.verdict !== 'HARD_LANDING') anyFailed = true
         } else {
           outcomes[id] = {
             verdict: 'CRASH',
@@ -1473,6 +1510,7 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
           core: createBoosterRuntime({
             id: 'core',
             config: boosterConfigs.core,
+            expendable: cfg.heavyCoreMode === 'EXPENDABLE',
             initialState: kf.boostersData.core.state,
             initialActuator: kf.boostersData.core.actuator,
             telemetry: telemetries.core,
@@ -1540,10 +1578,9 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
   }
 
   function makeCoupledBoosterSnapshot(id: BoosterId): BoosterSnapshot {
-    const targetSite = id === 'sideLeft' ? SITES.landingZone : id === 'sideRight' ? SITES.landingZone2 : coreTargetSite
     return {
       id,
-      targetSite,
+      get targetSite() { return id === 'core' ? coreTargetSite : targetSiteFor(boosterConfigs[id]) },
       telemetry: telemetries[id],
       get state() {
         const mProp = id === 'core' ? coreProp : id === 'sideLeft' ? sideLeftProp : sideRightProp
@@ -1646,6 +1683,10 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
     updateConfig(patch: Partial<SimConfig>) {
       const merged: SimConfig = { ...cfg, ...patch }
       if (merged.vehicle !== cfg.vehicle || merged.recoveryMode !== cfg.recoveryMode
+        || (merged.heavyCoreMode ?? 'ASDS') !== (cfg.heavyCoreMode ?? 'ASDS')
+        || (merged.heavySideMode ?? 'RTLS') !== (cfg.heavySideMode ?? 'RTLS')
+        || !siteDatumEquals(merged.sideDroneShipLeftSite, cfg.sideDroneShipLeftSite)
+        || !siteDatumEquals(merged.sideDroneShipRightSite, cfg.sideDroneShipRightSite)
         || !siteDatumEquals(launchSite, launchSiteFor(merged))
         || !siteDatumEquals(coreTargetSite, targetSiteFor(merged))) {
         initFlight(merged)

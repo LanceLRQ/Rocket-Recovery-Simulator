@@ -126,6 +126,37 @@ export const MISSION_MILESTONE_TIMES = {
     LANDING_BURN: 513.255,
     CATCH: 538.95,
   },
+  /** 重型猎鹰芯级一次性构型标称无风仿真（双侧 LZ-1/LZ-2 均判 SUCCESS，芯级按计划弃用 EXPENDED）。 */
+  FH_EXPENDABLE_CORE: {
+    LIFTOFF: 0,
+    PITCH_KICK: 13.23,
+    GRAVITY_TURN: 22.72,
+    BECO: 123.7,
+    MECO: 175.13,
+    SEPARATION: 179.14,
+    COAST: 179.15,
+    ENTRY_BURN: 515.11,
+    AERO_DESCENT: 529.5,
+    LANDING_BURN: 578.38,
+    LEG_DEPLOY: 587.11,
+    TOUCHDOWN: 599.7,
+  },
+  /** 重型猎鹰三船全海上回收标称无风仿真（双侧 ASOG/JRTI + 芯级 OCISLY 三箭均判 SUCCESS）。 */
+  FH_TRIPLE_ASDS: {
+    LIFTOFF: 0,
+    PITCH_KICK: 13.21,
+    GRAVITY_TURN: 21.37,
+    BECO: 129.7,
+    MECO: 142.8,
+    SEPARATION: 146.81,
+    FLIP: 146.81,
+    COAST: 166.05,
+    ENTRY_BURN: 586.72,
+    AERO_DESCENT: 645.96,
+    LANDING_BURN: 732.98,
+    LEG_DEPLOY: 738.81,
+    TOUCHDOWN: 751.48,
+  },
   /** 重型猎鹰三箭全回收标称无风仿真（双侧 LZ-1/LZ-2 + 芯级 OCISLY 均判 SUCCESS）。 */
   FH_TRIPLE: {
     LIFTOFF: 0,

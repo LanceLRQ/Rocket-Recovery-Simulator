@@ -17,6 +17,8 @@ import type {
   FlightOutcome,
   FocusTarget,
   GuidanceCommand,
+  HeavyCoreRecoveryMode,
+  HeavySideRecoveryMode,
   MissionId,
   MultiFlightOutcome,
   Phase,
@@ -90,6 +92,8 @@ import './ui.css'
 /** 装配层每帧传给 UI 的展示快照。 */
 export interface UiSnapshot {
   multiBooster?: {
+    readonly sideMode?: HeavySideRecoveryMode
+    readonly coreMode?: HeavyCoreRecoveryMode
     readonly coupled: boolean
     readonly focusTarget: FocusTarget
     readonly boosters: Readonly<Record<BoosterId, {

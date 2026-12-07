@@ -101,7 +101,7 @@ function percentile(sorted: readonly number[], p: number): number | null {
 
 export function computeMonteCarloSummary(runs: readonly MonteCarloRunResult[]): MonteCarloSummary {
   const verdictCounts: MonteCarloSummary['verdictCounts'] = {
-    SUCCESS: 0, CAUGHT: 0, HARD_LANDING: 0, HARD_CATCH: 0, TIPPED_OVER: 0, CRASH: 0,
+    EXPENDED: 0, SUCCESS: 0, CAUGHT: 0, HARD_LANDING: 0, HARD_CATCH: 0, TIPPED_OVER: 0, CRASH: 0,
     MISSED_TARGET: 0, MISSED_ARMS: 0, ARM_STRIKE: 0, TOWER_STRIKE: 0, OUT_OF_FUEL: 0,
     FAILED: 0, NUMERICAL: 0, TIMEOUT: 0,
   }

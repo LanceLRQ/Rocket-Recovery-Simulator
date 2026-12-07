@@ -3,7 +3,7 @@ import { FH_WORLD_ORIGIN, SITES } from '@/core/constants'
 import { V } from '@/core/math'
 import { createInitialState, eciToEnu, siteEciPosition } from '@/physics'
 import { FALCON_HEAVY_LAYOUT, FALCON_HEAVY_SPEC, falconHeavyTripleConfig } from '@/vehicle/falconHeavy'
-import { missionConfig, missionOf } from '@/vehicle/missions'
+import { defaultConfig, missionConfig, missionOf } from '@/vehicle/missions'
 import { vehicleSpec } from '@/vehicle/spec'
 import { boosterWorldPose } from './boosterWorldPose'
 import { solveDroneShipSite } from './droneShipPlacement'
@@ -19,6 +19,7 @@ describe('重型猎鹰配置与多助推器仿真（P1）', () => {
   it('注册 FALCON_HEAVY / FH_TRIPLE 规格、27 台发动机与任务默认配置', () => {
     const config = missionConfig('FH_TRIPLE')
     expect(config).toEqual(falconHeavyTripleConfig())
+    expect(defaultConfig('FALCON_HEAVY')).toEqual(config)
     expect(missionOf(config)).toBe('FH_TRIPLE')
     expect(vehicleSpec('FALCON_HEAVY')).toBe(FALCON_HEAVY_SPEC)
     expect(FALCON_HEAVY_SPEC.engine.count).toBe(27)
@@ -176,6 +177,50 @@ describe('重型猎鹰配置与多助推器仿真（P1）', () => {
     expect(result.converged).toBe(true)
     expect(result.residual).toBeLessThan(50)
   }, 60_000)
+
+  it('芯级耗尽后被动滑行，回放一致，双侧停稳时按计划弃用', () => {
+    const cfg = missionConfig('FH_EXPENDABLE_CORE')
+    expect(missionOf(cfg)).toBe('FH_EXPENDABLE_CORE')
+    expect(() => solveDroneShipSite(cfg)).toThrow(/没有海上回收驳船/)
+    const sim = createMultiVehicleSimulation(cfg)
+    sim.stepBy(230)
+    const core = sim.boosters.core
+    expect(core.state).toMatchObject({ phase: 'COAST', mProp: 0 })
+    expect(core.actuator).toMatchObject({ enginesFiring: 0, rcsFiring: false, gridfinDeployRatio: 0, legDeployRatio: 0 })
+    expect(core.telemetry.events().slice(-3).map(event => event.phase)).toEqual(['MECO', 'SEPARATION', 'COAST'])
+    const coastState = core.state
+    sim.rewindTo(150)
+    sim.stepBy(80)
+    expect(core.state).toEqual(coastState)
+
+    sim.stepBy(1200)
+    expect(sim.stopReason).toBe('TOUCHDOWN')
+    expect(sim.multiOutcome).toMatchObject({
+      core: { verdict: 'EXPENDED' }, sideLeft: { verdict: 'SUCCESS' }, sideRight: { verdict: 'SUCCESS' },
+    })
+    expect(core.state.phase).toBe('COAST')
+    expect(core.state.t).toBe(Math.max(sim.boosters.sideLeft.state.t, sim.boosters.sideRight.state.t))
+  }, 60_000)
+
+  it('三船布放标称无风三箭均判 SUCCESS，且解算器与闭环复飞一致', () => {
+    const cfg = missionConfig('FH_TRIPLE_ASDS')
+    expect(missionOf(cfg)).toBe('FH_TRIPLE_ASDS')
+    const nominal = createMultiVehicleSimulation(cfg)
+    nominal.stepBy(1500)
+    expect(nominal.stopReason).toBe('TOUCHDOWN')
+    expect(nominal.multiOutcome).toMatchObject({
+      core: { verdict: 'SUCCESS' },
+      sideLeft: { verdict: 'SUCCESS' },
+      sideRight: { verdict: 'SUCCESS' },
+    })
+
+    const placement = solveDroneShipSite(cfg)
+    expect(placement.converged).toBe(true)
+    expect(placement.sideLeftSite?.name).toBe('ASOG (solved)')
+    expect(placement.sideRightSite?.name).toBe('JRTI (solved)')
+    expect(placement.site.name).toBe('OCISLY (solved)')
+    expect(placement.residual).toBeCloseTo(nominal.multiOutcome!.core.targetMiss, 5)
+  }, 120_000)
 
   it('15 m/s 风扰工况下多体仿真全流程无数值发散且全部终止', () => {
     const sim = createMultiVehicleSimulation({

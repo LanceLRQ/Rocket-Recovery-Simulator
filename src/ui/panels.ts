@@ -137,6 +137,7 @@ export const PHASE_COLORS: Record<Phase, string> = {
 }
 
 export const VERDICT_LABELS: Record<FlightVerdict, BilingualText> = {
+  EXPENDED: ['按计划弃用', 'Expended'],
   SUCCESS: ['成功着陆', 'Successful Landing'],
   HARD_LANDING: ['硬着陆', 'Hard Landing'],
   CRASH: ['坠毁', 'Crash'],
@@ -287,13 +288,15 @@ function createHeavyResult() {
   bindLocale(table, ['三箭着陆结果', 'Booster landing results'], 'aria-label')
   const header = table.createTHead().insertRow()
   header.append(el('th', undefined, ['着陆点', 'Landing site']))
-  for (const { id, label, site } of HEAVY_CORES) {
+  const sites = HEAVY_CORES.map(({ id, label, site }) => {
     const th = el('th')
     th.scope = 'col'
     th.dataset.booster = id
-    th.append(el('span', undefined, label), el('small', undefined, site))
+    const subheader = el('small', undefined, site)
+    th.append(el('span', undefined, label), subheader)
     header.append(th)
-  }
+    return subheader
+  })
   const body = table.createTBody()
   const fields = [
     ['verdict', ['判决', 'Verdict']], ['targetMiss', ['落点偏差', 'Landing error']],
@@ -311,9 +314,13 @@ function createHeavyResult() {
   element.append(table, summary)
 
   function update(multi: NonNullable<UiSnapshot['multiBooster']>, outcomes: NonNullable<typeof multi.multiOutcome>) {
+    const recoveries = HEAVY_CORES.filter(({ id }) => outcomes[id].verdict !== 'EXPENDED').length
     let successes = 0
     let severity = 'success'
-    HEAVY_CORES.forEach(({ id }, column) => {
+    HEAVY_CORES.forEach(({ id, site }, column) => {
+      const landingSite = id === 'core' && multi.coreMode === 'EXPENDABLE' ? bi('一次性弃用', 'Expendable')
+        : id !== 'core' && multi.sideMode === 'ASDS' ? (id === 'sideLeft' ? 'ASOG' : 'JRTI') : site
+      setText(sites[column], landingSite)
       const outcome = outcomes[id]
       const cell = rows[0][column]
       if (cell.dataset.verdict !== outcome.verdict) {
@@ -321,20 +328,25 @@ function createHeavyResult() {
         cell.dataset.verdict = outcome.verdict
       }
       if (outcome.verdict === 'SUCCESS') successes++
-      else if (outcome.verdict !== 'HARD_LANDING') severity = 'fail'
-      else if (severity === 'success') severity = 'hard'
+      else if (outcome.verdict === 'HARD_LANDING') {
+        if (severity === 'success') severity = 'hard'
+      } else if (outcome.verdict !== 'EXPENDED') severity = 'fail'
       const touchdown = multi.boosters[id].touchdownTimeS
       const values = [
         `${formatNumber(outcome.targetMiss, 1)} m`, `${formatNumber(outcome.verticalSpeed, 1)} m/s`,
         `${formatDegrees(outcome.tiltAngle, 1)}°`, `${formatNumber(outcome.propellantRemaining / 1000, 2)} t`,
         touchdown === null ? PLACEHOLDER : `T+${formatNumber(touchdown, 2)} s`,
       ]
-      values.forEach((value, index) => setText(rows[index + 1][column], value))
+      values.forEach((value, index) => {
+        const key = fields[index + 1][0]
+        const show = outcome.verdict !== 'EXPENDED' || key === 'propellantRemaining'
+        setText(rows[index + 1][column], show ? value : PLACEHOLDER)
+      })
     })
     const left = multi.boosters.sideLeft.touchdownTimeS
     const right = multi.boosters.sideRight.touchdownTimeS
     setText(stagger, left === null || right === null ? PLACEHOLDER : `${formatNumber(Math.abs(right - left), 2)} s`)
-    setText(rate, `${successes}/3 · ${formatNumber(successes * 100 / 3, successes % 3 ? 1 : 0)}%`)
+    setText(rate, `${successes}/${recoveries} · ${formatNumber(successes * 100 / recoveries, successes % recoveries ? 1 : 0)}%`)
     return severity
   }
   return { element, update }
@@ -426,11 +438,12 @@ export function createStatusBar(actions?: StatusBarActions): StatusBarPanel {
       const severity = heavyResult.update(multi, multi.multiOutcome)
       verdictBanner.className = `ui-verdict ui-verdict--multi ui-verdict--${severity}`
       verdictBanner.style.display = ''
-      setText(verdictTitle, bi('三箭回收结果', 'Falcon Heavy recovery'))
+      setText(verdictTitle, multi.coreMode === 'EXPENDABLE' ? bi('重型猎鹰任务结果', 'Falcon Heavy Mission Result')
+        : bi('三箭回收结果', 'Falcon Heavy recovery'))
     } else if (outcome) {
       if (heavyResult?.element.parentNode) heavyResult.element.replaceWith(verdictDetail)
       const { verdict, catchOffset: offset } = outcome
-      const severity = verdict === 'SUCCESS' || verdict === 'CAUGHT' ? 'success'
+      const severity = verdict === 'EXPENDED' ? 'neutral' : verdict === 'SUCCESS' || verdict === 'CAUGHT' ? 'success'
         : verdict === 'HARD_LANDING' || verdict === 'HARD_CATCH' ? 'hard' : 'fail'
       verdictBanner.style.display = ''
       verdictBanner.className = `ui-verdict ui-verdict--${severity}`

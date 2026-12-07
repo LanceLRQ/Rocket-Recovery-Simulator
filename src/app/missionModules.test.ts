@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { SITES } from '@/core/constants'
 import { targetSiteFor } from '@/core/sites'
 import { MISSIONS, missionConfig } from '@/vehicle/missions'
 import { MISSION_MODULES, missionLobbyModel } from './missionModules'
@@ -53,6 +54,17 @@ describe('任务模块', () => {
       .groups[0]?.fields.find(field => field.id === 'solveDroneShipSite')?.display
     expect(status(null)).toBe('固定默认位置')
     expect(status(config.droneShipSite)).toContain('预置解')
+  })
+
+  it.each([
+    ['FH_TRIPLE', SITES.fhDroneShipSolved, SITES.fhTripleAsdsCoreShipSolved],
+    ['FH_TRIPLE_ASDS', SITES.fhTripleAsdsCoreShipSolved, SITES.fhDroneShipSolved],
+  ] as const)('%s 只标记本任务的芯级驳船预置解', (mission, preset, other) => {
+    const config = missionConfig(mission)
+    const status = (site: typeof config.droneShipSite) => missionLobbyModel({ ...config, droneShipSite: site })
+      .groups[0].fields.find(field => field.id === 'solveDroneShipSite')!.display
+    expect(status(preset)).toContain(' · 预置解')
+    expect(status(other)).not.toContain('预置解')
   })
 
   it('长征十号乙的大厅解算以领航者号为目标，并按任务、环境和高级制导分组', () => {

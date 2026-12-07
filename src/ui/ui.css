@@ -1439,6 +1439,7 @@ body {
   vertical-align: middle;
 }
 .ui-booster-bar__button[data-tone='firing'] { --signal: #9ccfff; }
+.ui-booster-bar__button[data-tone='expended'] { --signal: var(--ink-3); }
 .ui-booster-bar__button[data-tone='success'] { --signal: var(--ok); }
 .ui-booster-bar__button[data-tone='warning'] { --signal: var(--warn); }
 

@@ -4,7 +4,7 @@ import { HAINAN_LC2, JIUQUAN_LC96B, LINGHANGZHE_SOLVED, targetSiteFor } from '@/
 import { bi, NET_CATCH_MISSION_LABEL, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
 import type { CameraMode } from '@/render'
 import { defaultCountdownDurationS, formatCountdownClock, parseCountdownInput } from '@/sim/launchCountdown'
-import type { MissionId, Phase, SimConfig, VehicleId } from '@/types'
+import type { HeavyCoreRecoveryMode, HeavySideRecoveryMode, MissionId, Phase, SimConfig, VehicleId } from '@/types'
 import { missionOf } from '@/vehicle/missions'
 import { vehicleSpec } from '@/vehicle/spec'
 import { parameterHelp, type ParameterId } from './paramHelp'
@@ -22,6 +22,20 @@ const DIRECTIONS: readonly BilingualText[] = [
   ['北', 'N'], ['东北', 'NE'], ['东', 'E'], ['东南', 'SE'], ['南', 'S'], ['西南', 'SW'], ['西', 'W'], ['西北', 'NW'],
 ]
 
+const heavyProfiles = [
+  { mission: 'FH_TRIPLE', side: 'RTLS', core: 'ASDS' },
+  { mission: 'FH_EXPENDABLE_CORE', side: 'RTLS', core: 'EXPENDABLE' },
+  { mission: 'FH_TRIPLE_ASDS', side: 'ASDS', core: 'ASDS' },
+] as const satisfies readonly { mission: MissionId; side: HeavySideRecoveryMode; core: HeavyCoreRecoveryMode }[]
+
+export function heavyRecoveryForMission(mission: MissionId) {
+  return heavyProfiles.find(profile => profile.mission === mission)
+}
+
+export function heavyMissionForRecovery(side: HeavySideRecoveryMode, core: HeavyCoreRecoveryMode) {
+  return heavyProfiles.find(profile => profile.side === side && profile.core === core)?.mission
+}
+
 interface MissionProfile {
   id: MissionId
   label: string
@@ -36,6 +50,7 @@ interface MissionModule {
   vehicle: VehicleId
   title: string
   titleCopy: BilingualText
+  cardSummaryPill?: string
   code: string
   site: { name: string; nameCopy: BilingualText; latitude: number; longitude: number; description: string }
   profiles: readonly MissionProfile[]
@@ -47,7 +62,8 @@ interface MissionModule {
   defaultCamera: Exclude<CameraMode, 'SHOWCASE'>
 }
 
-type MissionDefinition = Omit<MissionModule, 'titleCopy' | 'specs' | 'badge' | 'site' | 'profiles' | 'parameterGroups'> & {
+type MissionDefinition = Omit<MissionModule, 'titleCopy' | 'cardSummaryPill' | 'specs' | 'badge' | 'site' | 'profiles' | 'parameterGroups'> & {
+  cardSummaryPill?: BilingualText
   site: Omit<MissionModule['site'], 'name' | 'nameCopy' | 'description'> & { name: BilingualText; description: BilingualText }
   profiles: readonly (Omit<MissionProfile, 'label' | 'cardLabel' | 'recovery' | 'recoveryCopy' | 'target'> & {
     label: BilingualText; cardLabel?: BilingualText; recovery: BilingualText; target: BilingualText
@@ -69,7 +85,7 @@ const PUBLISHED_SPECS = {
 } as const
 
 function makeModule<V extends VehicleId>(
-  { title, site, profiles, parameterGroups, ...metadata }: MissionDefinition & { vehicle: V },
+  { title, cardSummaryPill, site, profiles, parameterGroups, ...metadata }: MissionDefinition & { vehicle: V },
   engines: BilingualText,
   propellant: BilingualText,
 ): MissionModule & { published: (typeof PUBLISHED_SPECS)[V] } {
@@ -81,6 +97,7 @@ function makeModule<V extends VehicleId>(
     ...metadata,
     published: PUBLISHED_SPECS[metadata.vehicle],
     titleCopy: [title, metadata.code],
+    get cardSummaryPill() { return cardSummaryPill && bi(...cardSummaryPill) },
     get title() { return bi(title, metadata.code) },
     get site() { return { ...site, name: bi(...site.name), nameCopy: site.name, description: bi(...site.description) } },
     get profiles() {
@@ -115,11 +132,15 @@ const LEG_RECOVERY_PHASES = ['COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BUR
 const RTLS_SEQUENCE = [...ASCENT_PHASES, 'SEPARATION', 'FLIP', 'BOOSTBACK', ...LEG_RECOVERY_PHASES] as const
 const DOWNRANGE_SEQUENCE = [...ASCENT_PHASES, 'SEPARATION', 'FLIP', ...LEG_RECOVERY_PHASES] as const
 
+const HEAVY_ASCENT = ['PRELAUNCH', 'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'BECO', 'MECO', 'SEPARATION'] as const
+
 export const MISSION_PHASES = {
   F9_RTLS: RTLS_SEQUENCE,
   ZQ3_RTLS: RTLS_SEQUENCE,
   F9_ASDS: DOWNRANGE_SEQUENCE,
-  FH_TRIPLE: ['PRELAUNCH', 'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'BECO', 'MECO', 'SEPARATION', 'FLIP', ...LEG_RECOVERY_PHASES],
+  FH_TRIPLE: [...HEAVY_ASCENT, 'FLIP', ...LEG_RECOVERY_PHASES],
+  FH_EXPENDABLE_CORE: [...HEAVY_ASCENT, 'FLIP', 'BOOSTBACK', ...LEG_RECOVERY_PHASES],
+  FH_TRIPLE_ASDS: [...HEAVY_ASCENT, 'FLIP', ...LEG_RECOVERY_PHASES],
   ZQ3_DOWNRANGE: DOWNRANGE_SEQUENCE,
   CZ10B_NET_CATCH: [...ASCENT_PHASES, 'SEPARATION', 'FLIP', 'COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH'],
   SH_CATCH: [...ASCENT_PHASES, 'HOT_STAGING', 'FLIP', 'BOOSTBACK', 'COAST', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH'],
@@ -229,6 +250,7 @@ export const MISSION_MODULES = {
   }, ['9 台 Merlin 1D', '9 Merlin 1D'], ['液氧 / RP-1', 'LOX / RP-1']),
   FALCON_HEAVY: makeModule({
     vehicle: 'FALCON_HEAVY', title: '重型猎鹰', code: 'Falcon Heavy',
+    cardSummaryPill: ['多任务剖面', 'Multi-Profile'],
     site: {
       ...SITES.launchPad,
       name: ['卡纳维拉尔角 LC-39A', 'Cape Canaveral LC-39A'],
@@ -241,6 +263,16 @@ export const MISSION_MODULES = {
         cardLabel: ['三箭全回收', 'Triple Recovery'],
         recovery: ['双侧返场 + 芯级驳船', 'Dual RTLS + Core ASDS'],
         target: ['卡纳维拉尔角 LZ-1 / LZ-2 + 远海驳船 OCISLY', 'Cape Canaveral LZ-1 / LZ-2 + Offshore Drone Ship OCISLY'],
+        extraFields: ['solveDroneShipSite'],
+      },
+      {
+        id: 'FH_EXPENDABLE_CORE', label: ['双侧返场，芯级弃用', 'Dual RTLS, Expendable Core'],
+        recovery: ['双侧返场', 'Dual RTLS'], target: ['卡纳维拉尔角 LZ-1 / LZ-2', 'Cape Canaveral LZ-1 / LZ-2'],
+      },
+      {
+        id: 'FH_TRIPLE_ASDS', label: ['三箭海上回收', 'Triple ASDS'],
+        recovery: ['三艘驳船回收', 'Three Drone Ship Landings'],
+        target: ['双侧 ASOG / JRTI，芯级 OCISLY', 'Sides ASOG / JRTI, core OCISLY'],
         extraFields: ['solveDroneShipSite'],
       },
     ],
@@ -336,7 +368,7 @@ function describeDroneSite(config: SimConfig): string {
   const preset = config.vehicle === 'CZ10B'
     ? LINGHANGZHE_SOLVED
     : config.vehicle === 'FALCON_HEAVY'
-      ? SITES.fhDroneShipSolved
+      ? (config.heavySideMode === 'ASDS' ? SITES.fhTripleAsdsCoreShipSolved : SITES.fhDroneShipSolved)
       : SITES.droneShipSolved
   const site = config.droneShipSite ?? (config.vehicle === 'CZ10B' ? preset : null)
   if (!site) return bi('固定默认位置', 'Fixed Default Position')

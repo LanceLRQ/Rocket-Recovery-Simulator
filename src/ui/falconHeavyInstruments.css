@@ -87,6 +87,7 @@
 .ui-heavy-result td[data-verdict] { font-weight: 700; color: var(--danger); }
 .ui-heavy-result td[data-verdict] small { display: block; overflow-wrap: anywhere; font: 500 9px/1.35 var(--font-mono); }
 .ui-heavy-result td[data-verdict='HARD_LANDING'] { color: var(--warn); }
+.ui-heavy-result td[data-verdict='EXPENDED'] { color: var(--ink-3); }
 .ui-heavy-result td[data-verdict='SUCCESS'] { color: var(--ok); }
 
 @container topbar (width < 480px) {

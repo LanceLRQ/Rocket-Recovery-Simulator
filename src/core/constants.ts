@@ -131,6 +131,34 @@ export const SITES = {
     padShape: 'ship',
     padHalfSize: RECOVERY_GEOMETRY.deckWidthM / 2,
   },
+  /** 重型猎鹰三船海上回收（FH_TRIPLE_ASDS）标称无风解算坐标（双侧 ASOG/JRTI 下程 ~860 km + 芯级 OCISLY 下程 ~1060 km，三箭均判 SUCCESS）。 */
+  fhSideShipLeftSolved: {
+    name: 'ASOG (solved)',
+    latitude: 28.105_544_506_799_504,
+    longitude: -71.798_888_348_778_28,
+    elevation: 0,
+    biome: 'coastal',
+    padShape: 'ship',
+    padHalfSize: RECOVERY_GEOMETRY.deckWidthM / 2,
+  },
+  fhSideShipRightSolved: {
+    name: 'JRTI (solved)',
+    latitude: 28.186_997_733_017_193,
+    longitude: -71.835_037_180_455_06,
+    elevation: 0,
+    biome: 'coastal',
+    padShape: 'ship',
+    padHalfSize: RECOVERY_GEOMETRY.deckWidthM / 2,
+  },
+  fhTripleAsdsCoreShipSolved: {
+    name: 'OCISLY (solved)',
+    latitude: 27.925_913_107_515_7,
+    longitude: -69.797_350_521_859_54,
+    elevation: 0,
+    biome: 'coastal',
+    padShape: 'ship',
+    padHalfSize: RECOVERY_GEOMETRY.deckWidthM / 2,
+  },
   /**
    * 星舰基地 2 号轨道发射台（OLP-2），超重 / 飞船任务的发射兼捕获工位（docs/13 §3.5）。
    * [估算] Launch Library 数据（2026-10 查阅），不确定度约数百米，不影响仿真机理。

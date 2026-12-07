@@ -100,6 +100,30 @@ it('着色器准备中取消切箭时保留挂载对象，释放离屏箭体、�
   expect(plumeDispose).toHaveBeenCalledOnce()
 })
 
+it('展示中切换重型猎鹰任务会同步芯级硬件，重新布放单艘侧船会更新船位', async () => {
+  await loadVehicleFactory('FALCON_HEAVY')
+  const expendable = missionConfig('FH_EXPENDABLE_CORE')
+  const renderer = createRenderer(document.createElement('div'), expendable)
+  onTestFinished(() => renderer.dispose())
+  renderer.setCameraMode('SHOWCASE')
+  const scene = context.scene!
+  const core = scene.getObjectByName('falcon-heavy')!.getObjectByName('core')!
+  const housing = core.getObjectByName('gridfin-housings')!
+  expect(housing.visible).toBe(false)
+  const sea = missionConfig('FH_TRIPLE_ASDS')
+  await expect(renderer.applyConfigAsync(sea)).resolves.toEqual({ applied: true })
+  expect(housing.visible).toBe(true)
+  const right = sea.sideDroneShipRightSite!
+  const original = scene.getObjectByName('jrti-complex')!
+  await expect(renderer.applyConfigAsync({ ...sea, sideDroneShipRightSite: { ...right } })).resolves.toEqual({ applied: false })
+  renderer.applyConfig({ ...sea, sideDroneShipRightSite: { ...right, latitude: right.latitude + 1 } })
+  expect(scene.getObjectByName('jrti-complex')!.position.z).not.toBeCloseTo(original.position.z)
+  renderer.applyConfig(expendable)
+  expect(scene.getObjectByName('falcon-heavy')!.getObjectByName('core')).toBe(core)
+  expect(housing.visible).toBe(false)
+  expect(scene.getObjectByName('ocisly-complex')).toBeUndefined()
+})
+
 it('超重和星舰共用 Starbase，且非场景参数改动立即返回', async () => {
   await loadVehicleFactory('SUPER_HEAVY')
   const worldDispose = vi.spyOn(WorldScenery.prototype, 'dispose')

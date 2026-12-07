@@ -12,10 +12,21 @@ export const BOOSTER_LABELS = {
   twin: ['双侧编队', 'Twin'],
 } as const satisfies Record<FocusTarget, BilingualText>
 
+export function boosterLabelsFor(multi?: Pick<MultiStatus, 'sideMode' | 'coreMode'>): Record<FocusTarget, BilingualText> {
+  if (multi?.sideMode !== 'ASDS' && multi?.coreMode !== 'EXPENDABLE') return BOOSTER_LABELS
+  return {
+    sideLeft: multi.sideMode === 'ASDS' ? ['左 · ASOG', 'Left · ASOG'] : BOOSTER_LABELS.sideLeft,
+    sideRight: multi.sideMode === 'ASDS' ? ['右 · JRTI', 'Right · JRTI'] : BOOSTER_LABELS.sideRight,
+    core: multi.coreMode === 'EXPENDABLE' ? ['芯 · 一次性', 'Core · Exp.'] : BOOSTER_LABELS.core,
+    twin: BOOSTER_LABELS.twin,
+  }
+}
+
 export function boosterReadout(booster: MultiStatus['boosters']['core']) {
   const { altitudeM, outcome, phase } = booster
   const altitude = Math.abs(altitudeM) >= 1000 ? `${formatNumber(altitudeM / 1000)} km` : `${formatNumber(altitudeM)} m`
-  const status = outcome ? outcome.verdict === 'HARD_LANDING' ? 'HARD' : outcome.verdict
+  const status = outcome?.verdict === 'EXPENDED' ? bi('弃用', 'EXP')
+    : outcome ? outcome.verdict === 'HARD_LANDING' ? 'HARD' : outcome.verdict
     : phase === 'BECO' || phase === 'MECO' ? phase : phaseLabel(phase)
   return { status, altitude }
 }
@@ -37,21 +48,25 @@ export function createBoosterBar(onFocus?: (target: FocusTarget) => void) {
     if (id !== 'twin') button.append(detail)
     button.addEventListener('click', () => onFocus?.(id))
     element.append(button)
-    return { id, button, phase, height }
+    return { id, button, label, phase, height }
   })
   return { element, update(multi: MultiStatus) {
-    for (const { id, button, phase, height } of entries) {
+    const labels = boosterLabelsFor(multi)
+    for (const { id, button, label, phase, height } of entries) {
+      const name = bi(...labels[id])
+      if (label.textContent !== name) bindLocale(label, labels[id])
       const pressed = String(multi.focusTarget === id)
       if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed)
       if (id === 'twin') continue
       const booster = multi.boosters[id]
-      const tone = booster.outcome?.verdict === 'SUCCESS' ? 'success' : booster.outcome ? 'warning'
+      const tone = booster.outcome?.verdict === 'SUCCESS' ? 'success'
+        : booster.outcome?.verdict === 'EXPENDED' ? 'expended' : booster.outcome ? 'warning'
         : booster.enginesFiring > 0 ? 'firing' : 'idle'
       if (button.dataset.tone !== tone) button.dataset.tone = tone
       const { status, altitude } = boosterReadout(booster)
       setText(phase, status)
       setText(height, altitude)
-      const title = `${bi(BOOSTER_LABELS[id][0], BOOSTER_LABELS[id][1])} · ${status} · ${altitude}`
+      const title = `${name} · ${status} · ${altitude}`
       if (button.title !== title) button.title = title
     }
   } }

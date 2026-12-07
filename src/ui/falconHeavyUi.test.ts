@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { resetLocaleForTests, setLocale } from '@/i18n'
 import { createMultiVehicleSimulation } from '@/sim/multiSimulation'
 import type { BoosterId, FlightOutcome, ViewportSlotInfo } from '@/types'
@@ -190,4 +191,47 @@ it('终局等待三箭全部结束，逐列核对单位与时刻，英文重绘�
       for (const name of ['title', 'aria-label', 'aria-description']) expect(node.getAttribute(name) ?? '').not.toMatch(/\p{Script=Han}/u)
     }
   }
+})
+
+it('切换任务后，焦点条、画面徽标与结果列同步场址，弃用芯级不计入回收率', () => {
+  const { multi, show, host, button } = flight()
+  const core = button('.ui-booster-bar [data-target="core"]')
+  const name = core.querySelector('.ui-booster-bar__name')!
+  const sites = () => [...host.querySelectorAll('.ui-heavy-result thead small')].map(node => node.textContent)
+  const slot = { left: 0, top: 0, width: 300, height: 160 }
+  const expended = { ...success, verdict: 'EXPENDED' as const }
+  show({ ...multi, coreMode: 'EXPENDABLE', sideMode: 'RTLS',
+    boosters: { ...multi.boosters, core: { ...multi.boosters.core, outcome: expended } },
+    multiOutcome: { core: expended, sideLeft: success, sideRight: success },
+    viewportSlots: [{ ...slot, role: 'pip', boosterId: 'core' }] })
+  expect(name.textContent).toBe('芯 · 一次性')
+  expect(core.dataset.tone).toBe('expended')
+  expect(core.title).toContain('弃用')
+  expect(button('.ui-viewport-slot__badge').textContent).toBe('芯 · 一次性')
+  expect(sites()).toEqual(['LZ-1', '一次性弃用', 'LZ-2'])
+  expect(button('.ui-verdict__title').textContent).toBe('重型猎鹰任务结果')
+  const style = document.createElement('style')
+  style.textContent = ['ui.css', 'falconHeavyInstruments.css'].map(file => readFileSync(`src/ui/${file}`, 'utf8')).join('\n')
+  document.head.append(style)
+  onTestFinished(() => style.remove())
+  const expendedCell = host.querySelector('td[data-verdict="EXPENDED"]')!
+  expect(getComputedStyle(expendedCell).color).toBe(getComputedStyle(host.querySelector('.ui-heavy-result th small')!).color)
+  expect(getComputedStyle(core).getPropertyValue('--signal')).toBe('var(--ink-3)')
+  expect(button('.ui-heavy-result__summary').textContent).toContain('2/2 · 100%')
+  setLocale('en')
+  expect(name.textContent).toBe('Core · Exp.')
+  expect(core.querySelector('.ui-booster-bar__status span')?.textContent).toBe('EXP')
+  expect(sites()).toEqual(['LZ-1', 'Expendable', 'LZ-2'])
+  expect(button('.ui-verdict__title').textContent).toBe('Falcon Heavy Mission Result')
+  show({ ...multi, sideMode: 'ASDS', coreMode: 'ASDS',
+    multiOutcome: { core: success, sideLeft: success, sideRight: success },
+    viewportSlots: [{ ...slot, role: 'pip', boosterId: 'sideLeft' }, { ...slot, role: 'tri-right', boosterId: 'sideRight' }] })
+  expect(name.textContent).toBe('Core · OCISLY')
+  expect(sites()).toEqual(['ASOG', 'OCISLY', 'JRTI'])
+  expect(button('.ui-verdict__title').textContent).toBe('Falcon Heavy recovery')
+  expect(button('[data-role="pip"] .ui-viewport-slot__badge').textContent).toBe('Left · ASOG')
+  expect(button('[data-role="tri-right"] .ui-viewport-slot__badge').textContent).toContain('Right · JRTI')
+  setLocale('zh')
+  expect(button('.ui-booster-bar [data-target="sideLeft"]').title).toContain('左 · ASOG')
+  expect(button('.ui-booster-bar [data-target="sideRight"]').textContent).toContain('右 · JRTI')
 })

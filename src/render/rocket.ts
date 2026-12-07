@@ -420,6 +420,8 @@ export class RocketModel implements VehicleModel {
   private readonly stage2 = new THREE.Group()
   private readonly engines: EngineRig[] = []
   private readonly gridfins: GridfinRig[] = []
+  private readonly gridfinHousings: THREE.Mesh
+  private recoveryHardwareVisible = true
   private readonly legs: LegRig[] = []
   private readonly rcsMounts: THREE.Object3D[] = []
 
@@ -449,7 +451,7 @@ export class RocketModel implements VehicleModel {
     this.materials = built.materials
     this.ownedTextures = built.textures
     this.sootUniforms = built.sootUniforms
-    this.buildStage1()
+    this.gridfinHousings = this.buildStage1()
     this.object.add(this.stage1)
     if (sideNoseHeight !== undefined) {
       const radius = (BODY_RADIUS ** 2 + sideNoseHeight ** 2) / (2 * BODY_RADIUS)
@@ -475,7 +477,7 @@ export class RocketModel implements VehicleModel {
     return mesh
   }
 
-  private buildStage1(): void {
+  private buildStage1(): THREE.Mesh {
     // hull 局部原点 = 几何中心相对箭底的偏移，见类字段注释。额外加上
     // GROUND_CLEARANCE 把整根箭体抬高，给挂在 hull 下的发动机喷管让出离地间隙。
     this.hull.position.set(0, STAGE1_HALF + GROUND_CLEARANCE, 0)
@@ -551,7 +553,8 @@ export class RocketModel implements VehicleModel {
       housing.rotateY(angle)
       housings.push(housing)
     }
-    this.hull.add(this.trackMesh(mergeAll(housings), this.materials.gridfinHousing, 'gridfin-housings'))
+    const gridfinHousings = this.trackMesh(mergeAll(housings), this.materials.gridfinHousing, 'gridfin-housings')
+    this.hull.add(gridfinHousings)
 
     for (let i = 0; i < 4; i++) this.legs.push(this.buildLeg(i * Math.PI / 2 + LEG_FIRST_AZIMUTH))
 
@@ -572,6 +575,7 @@ export class RocketModel implements VehicleModel {
       pods.push(pod)
     }
     this.hull.add(this.trackMesh(mergeAll(pods), this.materials.rcsPod, 'rcs-pods'))
+    return gridfinHousings
   }
 
   /** 沿箭体外壁的走线槽，首尾渐收至蒙皮，两肩倒角。 */
@@ -832,6 +836,28 @@ export class RocketModel implements VehicleModel {
     return this.stage1.quaternion
   }
 
+  isRecoveryHardwareVisible(): boolean {
+    return this.recoveryHardwareVisible
+  }
+
+  setRecoveryHardwareVisible(visible: boolean): void {
+    this.recoveryHardwareVisible = visible
+    this.gridfinHousings.visible = visible
+    for (const fin of this.gridfins) fin.mountPivot.visible = visible
+    for (const leg of this.legs) leg.mountPivot.visible = visible
+    if (!visible) this.stowRecoveryHardware()
+  }
+
+  private stowRecoveryHardware(): void {
+    this.legDeployRatioSmoothed = 0
+    for (const fin of this.gridfins) {
+      fin.deployRatio = 0
+      fin.deployPivot.rotation.z = 0
+      fin.deflectPivot.rotation.y = 0
+    }
+    this.updateLegs()
+  }
+
   update(state: VehicleState, derived: DerivedState & { contactPlane?: THREE.Plane }, actuator: ActuatorState, dt: number): void {
     enuToThreeVector3(derived.enuPosition, this.stage1.position)
     const contact = derived.groundContact
@@ -853,18 +879,20 @@ export class RocketModel implements VehicleModel {
       centerEngine.gimbalPivot.rotation.z = actuator.gimbalYaw
     }
 
-    for (let i = 0; i < this.gridfins.length; i++) {
-      const fin = this.gridfins[i]!
-      // gridfinDeployRatio 是连续量（[0,1]），直接作为展开动画的目标值。
-      fin.deployRatio = actuator.gridfinDeployRatio
-      fin.deployPivot.rotation.z = -(Math.PI / 2) * fin.deployRatio
-      // 偏转绕翼展轴（局部 y，展开后即径向）——栅格翼的转轴就是它自己的翼展方向
-      fin.deflectPivot.rotation.y = actuator.gridfinActual[i] ?? 0
-    }
+    if (this.recoveryHardwareVisible) {
+      for (let i = 0; i < this.gridfins.length; i++) {
+        const fin = this.gridfins[i]!
+        // gridfinDeployRatio 是连续量（[0,1]），直接作为展开动画的目标值。
+        fin.deployRatio = actuator.gridfinDeployRatio
+        fin.deployPivot.rotation.z = -(Math.PI / 2) * fin.deployRatio
+        // 偏转绕翼展轴（局部 y，展开后即径向）——栅格翼的转轴就是它自己的翼展方向
+        fin.deflectPivot.rotation.y = actuator.gridfinActual[i] ?? 0
+      }
 
-    this.legDeployRatioSmoothed += (actuator.legDeployRatio - this.legDeployRatioSmoothed) * Math.min(1, dt * 6)
-    if (contact && actuator.legDeployRatio === 1) this.legDeployRatioSmoothed = 1
-    this.updateLegs(contact, derived.contactPlane)
+      this.legDeployRatioSmoothed += (actuator.legDeployRatio - this.legDeployRatioSmoothed) * Math.min(1, dt * 6)
+      if (contact && actuator.legDeployRatio === 1) this.legDeployRatioSmoothed = 1
+      this.updateLegs(contact, derived.contactPlane)
+    }
 
     const rate = SOOT_RATE_PER_SECOND[state.phase]
     if (rate !== undefined && actuator.enginesFiring > 0 && actuator.throttleActual > 0) {
@@ -969,16 +997,10 @@ export class RocketModel implements VehicleModel {
   reset(): void {
     this.hull.position.y = STAGE1_HALF + GROUND_CLEARANCE
     this.stage2Separated = false
-    this.legDeployRatioSmoothed = 0
     this.soot = SOOT_INITIAL
     this.sootUniforms.uSoot.value = this.sootEnabled ? SOOT_EASTER_EGG_FLOOR : 0
     this.sootUniforms.uHeat.value = 0
-    for (const fin of this.gridfins) {
-      fin.deployRatio = 0
-      fin.deployPivot.rotation.z = 0
-      fin.deflectPivot.rotation.y = 0
-    }
-    this.updateLegs()
+    this.stowRecoveryHardware()
   }
 
   dispose(): void {

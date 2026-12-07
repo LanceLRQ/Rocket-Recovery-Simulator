@@ -1,3 +1,4 @@
+import { heavyMissionForRecovery, heavyRecoveryForMission } from '@/app/missionModules'
 import { bi, SELECT_ROCKET_LABEL, type BilingualText } from '@/i18n'
 import type { RenderQuality, ShowcaseStage } from '@/render'
 import type { MissionId, SimConfig, VehicleId } from '@/types'
@@ -20,7 +21,7 @@ import {
   Vibrate,
   X,
 } from './icons'
-import { bindLocale, createLanguageToggle, el } from './localizedDom'
+import { bindLocale, createLanguageToggle, el, refreshLocalized } from './localizedDom'
 import { attachTooltip } from './tooltip'
 import './homeLobby.css'
 
@@ -69,6 +70,7 @@ interface LobbyVehicle {
   thumbnail: string
   manufacturer: { country: CountryCode; name: BilingualText }
   site: { name: string; latitude: number; longitude: number; description: string }
+  cardSummaryPill?: string
   profiles: readonly { id: MissionId; label: string; cardLabel: string; recovery: string; target: string }[]
   specs: readonly { label: string; value: string }[]
 }
@@ -215,6 +217,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   selection.append(identity, controls)
 
   const vehicleButtons = new Map<VehicleId, { card: HTMLElement; item: HTMLButtonElement; name: HTMLElement; badge: HTMLElement; dot: HTMLButtonElement }>()
+  const summaryPills = new Map<VehicleId, HTMLElement>()
   const profileBadges = new Map<MissionId, HTMLElement>()
   const lastProfile = new Map<VehicleId, MissionId>()
   for (const vehicle of vehicles) {
@@ -237,11 +240,18 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     info.append(origin, name, badge)
     item.append(artwork, info)
     const choices = el('div', 'lobby-card__profiles')
-    for (const profile of vehicle.profiles) {
-      const choice = el('span', 'lobby-card__profile', profile.cardLabel)
-      choice.dataset.profile = profile.id
-      choices.append(choice)
-      profileBadges.set(profile.id, choice)
+    if (vehicle.cardSummaryPill !== undefined) {
+      const summary = el('span', 'lobby-card__profile', vehicle.cardSummaryPill)
+      summary.dataset.summaryPill = 'true'
+      choices.append(summary)
+      summaryPills.set(vehicle.vehicle, summary)
+    } else {
+      for (const profile of vehicle.profiles) {
+        const choice = el('span', 'lobby-card__profile', profile.cardLabel)
+        choice.dataset.profile = profile.id
+        choices.append(choice)
+        profileBadges.set(profile.id, choice)
+      }
     }
     card.append(item, choices)
     track.append(card)
@@ -493,6 +503,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
       if (offset === 0) dot.setAttribute('aria-current', 'true')
       else dot.removeAttribute('aria-current')
       if (offset === 0) card.append(loadBadge)
+      summaryPills.get(vehicle.vehicle)?.toggleAttribute('data-current', offset === 0)
       for (const profile of vehicle.profiles) {
         profileBadges.get(profile.id)?.toggleAttribute('data-current', profile.id === mission || profile.id === lastProfile.get(vehicle.vehicle) && offset !== 0)
       }
@@ -675,6 +686,48 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     })
   }
 
+  function renderHeavySelector(mission: MissionId, focusedOption?: string): void {
+    const { side, core } = heavyRecoveryForMission(mission)!
+    const unavailable: BilingualText = ['双侧海上 + 芯级弃用后续支持', 'Dual ASDS + Expendable Core coming soon']
+    const land = ['陆地 RTLS', 'Land RTLS'] as const
+    const sea = ['海上 ASDS', 'Sea ASDS'] as const
+    const expendable = ['一次性弃用', 'Expendable'] as const
+    const groups = [
+      ['side', ['双侧', 'Sides'], [
+        ['RTLS', land, side === 'RTLS', heavyMissionForRecovery('RTLS', core)],
+        ['ASDS', sea, side === 'ASDS', heavyMissionForRecovery('ASDS', core)],
+      ]],
+      ['core', ['芯级', 'Core'], [
+        ['ASDS', sea, core === 'ASDS', heavyMissionForRecovery(side, 'ASDS')],
+        ['EXPENDABLE', expendable, core === 'EXPENDABLE', heavyMissionForRecovery(side, 'EXPENDABLE')],
+      ]],
+    ] as const
+    profileRow.dataset.layout = 'heavy-matrix'
+    for (const [key, label, options] of groups) {
+      const group = el('div', 'lobby-profile__group')
+      group.dataset.heavyGroup = key
+      group.setAttribute('role', 'group')
+      bindLocale(group, label, 'aria-label')
+      group.append(el('span', 'lobby-profile__group-label', label))
+      profileRow.append(group)
+      for (const [mode, copy, pressed, nextMission] of options) {
+        const choice = button('lobby-profile__choice', copy, () => {
+          if (stage === 'prepare' && nextMission) callbacks.onMissionChange(nextMission)
+        })
+        choice.dataset.heavyOption = `${key}:${mode}`
+        choice.setAttribute('aria-pressed', String(pressed))
+        choice.disabled = nextMission === undefined
+        if (choice.disabled) {
+          choice.setAttribute('aria-disabled', 'true')
+          attachTooltip(choice, unavailable)
+          bindLocale(choice, unavailable, 'title')
+        }
+        group.append(choice)
+        if (choice.dataset.heavyOption === focusedOption && !choice.disabled) choice.focus({ preventScroll: true })
+      }
+    }
+  }
+
   function update(next: HomeLobbyModel, localeOnly = false): void {
     currentModel = next
     const nextGroups = next.groups
@@ -690,18 +743,25 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
       if (!loading) updateFocus(next.mission)
       const vehicle = vehicles.find(vehicle => vehicle.vehicle === next.vehicle)!
       const profiles = vehicle.profiles
+      const focusedOption = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.heavyOption : undefined
       profileRow.replaceChildren()
-      const profileLabels = profiles.map(option => {
-        const choice = profiles.length === 1 ? el('span', 'lobby-profile__badge')
-          : button('lobby-profile__choice', '', () => { if (stage === 'prepare') callbacks.onMissionChange(option.id) })
-        if (choice instanceof HTMLButtonElement) {
-          choice.dataset.mission = option.id
-          choice.setAttribute('aria-pressed', String(option.id === next.mission))
+      const profileLabels: HTMLElement[] = []
+      if (next.vehicle === 'FALCON_HEAVY') {
+        renderHeavySelector(next.mission, focusedOption)
+      } else {
+        delete profileRow.dataset.layout
+        for (const option of profiles) {
+          const choice = profiles.length === 1 ? el('span', 'lobby-profile__badge')
+            : button('lobby-profile__choice', '', () => { if (stage === 'prepare') callbacks.onMissionChange(option.id) })
+          if (choice instanceof HTMLButtonElement) {
+            choice.dataset.mission = option.id
+            choice.setAttribute('aria-pressed', String(option.id === next.mission))
+          }
+          profileRow.append(choice)
+          if (focusWasProfile && option.id === next.mission && choice instanceof HTMLButtonElement) choice.focus({ preventScroll: true })
+          profileLabels.push(choice)
         }
-        profileRow.append(choice)
-        if (focusWasProfile && option.id === next.mission && choice instanceof HTMLButtonElement) choice.focus({ preventScroll: true })
-        return choice
-      })
+      }
       const recoveryHelp = helpButton(next.recoveryHelp)
       profileRow.append(recoveryHelp.trigger)
 
@@ -727,7 +787,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
         launchSite.textContent = description
         launchCoordinates.textContent = siteCoordinates(latitude, longitude)
         landingSite.textContent = profile.target
-        localizedProfiles.forEach((option, i) => { profileLabels[i].textContent = option.label })
+        profileLabels.forEach((choice, i) => { choice.textContent = localizedProfiles[i].label })
         recoveryHelp.update(model.recoveryHelp)
         specs.replaceChildren(...vehicle.specs.map(spec => {
           const row = el('div')
@@ -767,6 +827,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     backToSelection() { back.click() },
     update,
     refreshLocale() {
+      refreshLocalized(element)
       notice.textContent = loadError ? bi(...loadError) : ''
       updateFocus(focusMission)
       updateLighting(light.getAttribute('aria-pressed') === 'true')
@@ -777,6 +838,8 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
         dot.setAttribute('aria-label', vehicle.title)
         name.textContent = vehicle.title
         badge.textContent = vehicle.badge
+        const summary = summaryPills.get(vehicle.vehicle)
+        if (summary) summary.textContent = vehicle.cardSummaryPill!
         for (const profile of vehicle.profiles) {
           const choice = profileBadges.get(profile.id)
           if (choice) choice.textContent = profile.cardLabel

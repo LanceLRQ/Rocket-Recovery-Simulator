@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { expect, it, onTestFinished } from 'vitest'
 import { EARTH, FH_WORLD_ORIGIN, SITES } from '@/core/constants'
-import type { BoosterWorldPose } from '@/types'
+import type { BoosterWorldPose, GeodeticSite } from '@/types'
 import { preciseGeodeticOffsetEnu, threeToEnuVector3 } from './adapters'
 import { superHeavyDemo } from './demoStarship'
 import { FalconHeavyModel } from './falconHeavy'
@@ -51,13 +51,44 @@ it('展示态只有一个上面级、两个 3.8 m 鼻锥，27 个喷口按局部
   expect(model.getSideStrutsVisible()).toBe(true)
 })
 
+it('抛弃芯级只收起并隐藏芯级回收硬件，切回后恢复可见', () => {
+  const model = new FalconHeavyModel()
+  onTestFinished(() => model.dispose())
+  const sample = superHeavyDemo.sample(0)
+  const actuator = { ...sample.actuator, legDeployRatio: 1, gridfinDeployRatio: 1 }
+  const core = model.boosters.core.object
+  const finPivot = core.getObjectByName('grid-fin')!.parent!.parent!
+  const legPivot = core.getObjectByName('leg-panel')!.parent!
+  model.update(sample.state, sample.derived, actuator, 1)
+  const deployedLegAngle = legPivot.rotation.z
+  expect(model.isCoreExpendable()).toBe(false)
+  for (const expendable of [true, false]) {
+    model.setCoreExpendable(expendable)
+    model.update(sample.state, sample.derived, actuator, 1)
+    expect(model.isCoreExpendable()).toBe(expendable)
+    for (const [id, booster] of Object.entries(model.boosters)) {
+      const visible: string[] = []
+      booster.object.traverseVisible(object => visible.push(object.name))
+      const installed = id !== 'core' || !expendable
+      for (const name of ['grid-fin', 'leg-hinge', 'leg-foot']) {
+        expect(visible.filter(n => n === name)).toHaveLength(installed ? 4 : 0)
+      }
+      expect(visible.includes('gridfin-housings')).toBe(installed)
+    }
+    expect(finPivot.rotation.z).toBeCloseTo(expendable ? 0 : -Math.PI / 2)
+    if (expendable) expect(legPivot.rotation.z).not.toBeCloseTo(deployedLegAngle)
+    else expect(legPivot.rotation.z).toBeCloseTo(deployedLegAngle)
+  }
+})
+
+function expectedPosition(site: GeodeticSite): THREE.Vector3 {
+  const p = preciseGeodeticOffsetEnu(FH_WORLD_ORIGIN, site, EARTH.equatorialRadius, EARTH.polarRadius)
+  return new THREE.Vector3(p.east, p.up, -p.north)
+}
+
 it('四场址共用 LZ 中点原点，远海甲板、海面和白浪使用同一船位', () => {
   const world = new WorldScenery({ vehicle: 'FALCON_HEAVY', recoveryMode: 'ASDS', droneShipSite: null })
   onTestFinished(() => world.dispose())
-  const expectedPosition = (site: typeof SITES[keyof typeof SITES]) => {
-    const p = preciseGeodeticOffsetEnu(FH_WORLD_ORIGIN, site, EARTH.equatorialRadius, EARTH.polarRadius)
-    return new THREE.Vector3(p.east, p.up, -p.north)
-  }
   expect(world.object.getObjectByName('launch-pad-complex')).toBeDefined()
   expect(world.launchPadPosition).toEqual(expectedPosition(SITES.launchPad))
   expect(world.surfaceHeightAt(world.launchPadPosition.x, world.launchPadPosition.z)).toBeCloseTo(world.launchPadPosition.y)
@@ -84,6 +115,65 @@ it('四场址共用 LZ 中点原点，远海甲板、海面和白浪使用同一
   sea.material.onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
   expect(shader.uniforms.uPatchCenter!.value.toArray()).toEqual([pos.x, pos.z])
   expect(shader.fragmentShader).toContain('shipXZ = worldXZ - uPatchCenter')
+})
+
+it('一次性芯级保留发射台和双陆坪，场景没有远海船或海面', () => {
+  const world = new WorldScenery({ vehicle: 'FALCON_HEAVY', recoveryMode: 'RTLS', heavyCoreMode: 'EXPENDABLE', droneShipSite: SITES.fhDroneShipSolved })
+  onTestFinished(() => world.dispose())
+  for (const name of ['launch-pad-complex', 'lz1-complex', 'lz2-complex']) expect(world.object.getObjectByName(name)).toBeDefined()
+  for (const name of ['ocisly-complex', 'sea-surface']) expect(world.object.getObjectByName(name)).toBeUndefined()
+  const { core, sideLeft } = world.landingPadPositions
+  expect(core).toEqual(sideLeft)
+  expect(world.targetSurfaceY).toBe(world.surfaceHeightAt(core.x, core.z))
+  expect(world.seaLanding).toBe(false)
+})
+
+it('三船按各自站点和当地竖直方向安装，邻近侧船共用中点海面', () => {
+  const world = new WorldScenery({ vehicle: 'FALCON_HEAVY', recoveryMode: 'ASDS', heavySideMode: 'ASDS', droneShipSite: null })
+  onTestFinished(() => world.dispose())
+  expect(world.seaLanding).toBe(true)
+  expect(world.targetSurfaceY).toBe(world.landingPadPositions.core.y)
+  expect(world.object.getObjectByName('launch-pad-complex')).toBeDefined()
+  for (const name of ['lz1-complex', 'lz2-complex']) expect(world.object.getObjectByName(name)).toBeUndefined()
+  const shared = world.object.getObjectByName('side-offshore-sea')!
+  const { sideLeft, sideRight } = world.landingPadPositions
+  expect(shared.position.x).toBeCloseTo((sideLeft.x + sideRight.x) / 2)
+  expect(shared.position.z).toBeCloseTo((sideLeft.z + sideRight.z) / 2)
+  expect(shared.getObjectsByProperty('name', 'sea-surface')).toHaveLength(1)
+  expect(world.object.getObjectsByProperty('name', 'sea-surface')).toHaveLength(2)
+  for (const [id, name, site] of [
+    ['sideLeft', 'asog-complex', SITES.fhSideShipLeftSolved],
+    ['sideRight', 'jrti-complex', SITES.fhSideShipRightSolved],
+    ['core', 'ocisly-complex', SITES.fhTripleAsdsCoreShipSolved],
+  ] as const) {
+    const ship = world.object.getObjectByName(name)!
+    const pos = expectedPosition(site)
+    expect(world.landingPadPositions[id]).toEqual(pos)
+    expect(ship.position).toEqual(pos)
+    const up = new THREE.Vector3(pos.x, pos.y - world.earthCenterY, pos.z).normalize()
+    expect(new THREE.Vector3(0, 1, 0).applyQuaternion(ship.quaternion).distanceTo(up)).toBeLessThan(1e-10)
+    for (const x of [-35, 0, 35]) {
+      const deck = ship.localToWorld(new THREE.Vector3(x, 0, 9))
+      expect(world.surfaceHeightAt(deck.x, deck.z)).toBeCloseTo(deck.y, 6)
+    }
+    const sea = ship.localToWorld(new THREE.Vector3(90, -DRONE_SHIP_FREEBOARD_M, 0))
+    expect(Math.abs(world.surfaceHeightAt(sea.x, sea.z) - sea.y)).toBeLessThan(0.1)
+    expect(ship.getObjectsByProperty('name', 'sea-surface')).toHaveLength(id === 'core' ? 1 : 0)
+  }
+})
+
+it('自定义侧船间距超过共享阈值时各用自己的海面', () => {
+  const right = { ...SITES.fhSideShipRightSolved, latitude: SITES.fhSideShipRightSolved.latitude + 0.8 }
+  const left = { ...SITES.fhSideShipLeftSolved, longitude: SITES.fhSideShipLeftSolved.longitude - 0.5 }
+  const world = new WorldScenery({ vehicle: 'FALCON_HEAVY', recoveryMode: 'ASDS', heavySideMode: 'ASDS',
+    droneShipSite: SITES.fhDroneShipSolved, sideDroneShipLeftSite: left, sideDroneShipRightSite: right })
+  onTestFinished(() => world.dispose())
+  expect(world.object.getObjectByName('side-offshore-sea')).toBeUndefined()
+  for (const [name, site] of [['asog-complex', left], ['jrti-complex', right], ['ocisly-complex', SITES.fhDroneShipSolved]] as const) {
+    const ship = world.object.getObjectByName(name)!
+    expect(ship.position).toEqual(expectedPosition(site))
+    expect(ship.getObjectsByProperty('name', 'sea-surface')).toHaveLength(1)
+  }
 })
 
 it('远海接地约束使四个脚垫均贴合倾斜甲板，悬挂压缩时仍保持接触', () => {

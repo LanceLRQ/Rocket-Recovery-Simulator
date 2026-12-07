@@ -1,7 +1,7 @@
 import { bi } from '@/i18n'
 import type { ViewportSlotInfo } from '@/types'
 import type { UiCallbacks, UiSnapshot } from './index'
-import { BOOSTER_LABELS, boosterReadout } from './boosterBar'
+import { boosterLabelsFor, boosterReadout } from './boosterBar'
 import { createIcon, Maximize2 } from './icons'
 import { bindLocale, el, setText } from './localizedDom'
 import { attachTooltip } from './tooltip'
@@ -38,6 +38,7 @@ export function createViewportOverlay(callbacks: Pick<UiCallbacks, 'onFocusTarge
 
   const slots = new Map<ViewportSlotInfo['role'], ReturnType<typeof createSlot>>()
   return { element, update(multi: NonNullable<UiSnapshot['multiBooster']>) {
+    const labels = boosterLabelsFor(multi)
     const active = multi.viewportSlots
     for (const [key, { frame }] of slots) {
       if (!active.some(slot => key === slot.role)) {
@@ -64,7 +65,7 @@ export function createViewportOverlay(callbacks: Pick<UiCallbacks, 'onFocusTarge
         if (slot.role === 'pip') element.closest<HTMLElement>('.ui-root')?.style.setProperty('--fh-pip-bottom', `${top + height}px`)
         entry.geometry = geometry
       }
-      const name = bi(BOOSTER_LABELS[boosterId][0], BOOSTER_LABELS[boosterId][1])
+      const name = bi(...labels[boosterId])
       if (slot.role === 'pip' || boosterId === 'twin') setText(entry.badge, name)
       else {
         const { status, altitude } = boosterReadout(multi.boosters[boosterId])

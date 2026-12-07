@@ -98,7 +98,7 @@ export type VehicleId = 'FALCON9' | 'FALCON_HEAVY' | 'SUPER_HEAVY' | 'STARSHIP' 
  * 任务 = 箭型 + 回收方式（docs/13 §4.1）。UI 只暴露这几个组合，默认配置见
  * `vehicle/missions.ts::missionConfig`。
  */
-export type MissionId = 'F9_RTLS' | 'F9_ASDS' | 'FH_TRIPLE' | 'SH_CATCH' | 'SHIP_CATCH' | 'ZQ3_DOWNRANGE' | 'ZQ3_RTLS' | 'CZ10B_NET_CATCH'
+export type MissionId = 'F9_RTLS' | 'F9_ASDS' | 'FH_TRIPLE' | 'FH_EXPENDABLE_CORE' | 'FH_TRIPLE_ASDS' | 'SH_CATCH' | 'SHIP_CATCH' | 'ZQ3_DOWNRANGE' | 'ZQ3_RTLS' | 'CZ10B_NET_CATCH'
 
 /**
  * 点火台数，0 表示关机。合法取值随箭型而定（`VehicleSpec.engineCounts`），
@@ -126,9 +126,13 @@ export interface CoupledAscentSnapshot {
 
 export type MultiFlightOutcome = Readonly<Record<BoosterId, FlightOutcome>>
 
+export type HeavySideRecoveryMode = 'RTLS' | 'ASDS'
+export type HeavyCoreRecoveryMode = 'ASDS' | 'EXPENDABLE'
+
 /** 触地判定结果。判定标准见 docs/02-flight-profile.md 第 6 节。 */
 export type TouchdownVerdict =
   | 'SUCCESS'
+  | 'EXPENDED'
   | 'HARD_LANDING'
   | 'CRASH'
   | 'MISSED_TARGET'
@@ -587,6 +591,14 @@ export interface NetCatchMechanismState {
 export interface SimConfig {
   /** 重型猎鹰捆绑期间芯级的节流比例，标称 0.50。 */
   coreBucketThrottle?: number
+  heavySideMode?: HeavySideRecoveryMode
+  heavyCoreMode?: HeavyCoreRecoveryMode
+  sideDroneShipLeftSite?: GeodeticSite | null
+  sideDroneShipRightSite?: GeodeticSite | null
+  sideAscentPropellantReserve?: number
+  sideEntryBurnAltitude?: number
+  sideEntryTargetSpeed?: number
+  sideEntryMaxBurnDuration?: number
   /** 飞船 EI 初始着陆推进剂 (kg)，0～贮箱容量；缺省满箱，仅初始化/重跑消费。 */
   initialPropellantMass?: number
   /** EI 初态，角度为 rad，经纬度为度（docs/13 §8.1）。 */

@@ -546,15 +546,17 @@ export function computeTwinGroupFraming(leftPos: THREE.Vector3, rightPos: THREE.
   }
 }
 
-export function computeTwinPadCameraPose(lz1Pos: THREE.Vector3, lz2Pos: THREE.Vector3,
+export function computeTwinPadCameraPose(padA: THREE.Vector3, padB: THREE.Vector3,
   surfaceHeightAt?: (x: number, z: number) => number) {
-  const midpoint = lz1Pos.clone().lerp(lz2Pos, 0.5)
-  const normal = new THREE.Vector3(lz2Pos.z - lz1Pos.z, 0, lz1Pos.x - lz2Pos.x)
+  const midpoint = padA.clone().lerp(padB, 0.5)
+  const normal = new THREE.Vector3(padB.z - padA.z, 0, padA.x - padB.x)
   if (!normal.lengthSq()) normal.set(1, 0, 0)
   if (normal.x < 0) normal.negate()
-  const position = normal.setLength(TWIN_PAD_STANDOFF).add(midpoint)
+  const separation = padA.distanceTo(padB)
+  const standoff = separation > 1500 ? Math.max(TWIN_PAD_STANDOFF, separation * 0.65) : TWIN_PAD_STANDOFF
+  const position = normal.setLength(standoff).add(midpoint)
   position.y = (surfaceHeightAt?.(position.x, position.z) ?? midpoint.y) + 12
-  return { position, midpoint, fov: 50 }
+  return { position, midpoint, standoff, fov: 50 }
 }
 
 interface DirectorBoosterState {
@@ -565,46 +567,74 @@ interface DirectorBoosterState {
 
 export interface DirectorStateInput {
   coupled: boolean
+  coreExpendable?: boolean
+  sideOffshore?: boolean
   simTimeS: number
   separationTimeS: number | null
   boosters: Readonly<Record<BoosterId, DirectorBoosterState>>
   swapped?: boolean
   manualMain?: FocusTarget | null
+  manualPip?: FocusTarget | null
 }
 
 export interface DirectorDecision {
   main: { target: FocusTarget; style: 'CHASE' | 'TWIN_PAD' | 'PAD' }
-  pip: { target: FocusTarget; style: 'CHASE' | 'TWIN_PAD' } | null
+  pip: DirectorDecision['main'] | null
 }
 
 export function selectDirectorShot(input: DirectorStateInput): DirectorDecision {
   const { boosters, simTimeS, separationTimeS, manualMain } = input
-  const core: DirectorDecision['main'] = { target: 'core', style: 'CHASE' }
-  const twin: NonNullable<DirectorDecision['pip']> = { target: 'twin', style: 'CHASE' }
-  if (input.coupled) return { main: core, pip: null }
+  if (input.coupled) return { main: { target: 'core', style: 'CHASE' }, pip: null }
 
-  const sides = [boosters.sideLeft, boosters.sideRight]
-  const observing = sides.filter(side => side.touchdownTimeS === null || simTimeS - side.touchdownTimeS <= 10)
-  let mainIsCore = false
+  const styles: Record<FocusTarget, DirectorDecision['main']['style']> = {
+    core: 'CHASE', twin: 'CHASE', sideLeft: 'CHASE', sideRight: 'CHASE',
+  }
+  const sides = ['sideLeft', 'sideRight'] as const
+  const observing = sides.filter(id => {
+    const touchdown = boosters[id].touchdownTimeS
+    return touchdown === null || simTimeS - touchdown <= 10
+  })
+  let primary: FocusTarget = 'twin'
+  let secondary: FocusTarget = 'core'
   const sinceSeparation = separationTimeS === null ? Infinity : simTimeS - separationTimeS
   if (sinceSeparation < 0 || sinceSeparation >= 18) {
     if (observing.length === 0) {
-      mainIsCore = true
-      if (boosters.core.altitude < 1200) core.style = 'PAD'
-      twin.style = 'TWIN_PAD'
-    } else if (observing.some(side => side.phase === 'LANDING_BURN' || side.phase === 'LEG_DEPLOY' || side.altitude < 8000)) {
-      twin.style = 'TWIN_PAD'
+      styles.twin = 'TWIN_PAD'
+      if (!input.coreExpendable) {
+        if (boosters.core.altitude < 1200) styles.core = 'PAD'
+        primary = 'core'
+        secondary = input.sideOffshore ? 'sideLeft' : 'twin'
+      }
+    } else if (observing.some(id => {
+      const { phase, altitude } = boosters[id]
+      return phase === 'LANDING_BURN' || phase === 'LEG_DEPLOY' || altitude < 8000
+    })) {
+      styles.twin = 'TWIN_PAD'
+      if (input.sideOffshore) {
+        const airborne = observing.filter(id => boosters[id].touchdownTimeS === null)
+        primary = (airborne.length ? airborne : observing).reduce((a, b) =>
+          boosters[b].altitude < boosters[a].altitude ? b : a)
+        secondary = primary === 'sideLeft' ? 'sideRight' : 'sideLeft'
+      }
     } else {
-      const firing = observing.some(side => ['FLIP', 'BOOSTBACK', 'ENTRY_BURN'].includes(side.phase))
-      mainIsCore = !firing && ['GRAVITY_TURN', 'MECO', 'ENTRY_BURN'].includes(boosters.core.phase)
+      const firing = observing.some(id => ['FLIP', 'BOOSTBACK', 'ENTRY_BURN'].includes(boosters[id].phase))
+      if (!firing && ['GRAVITY_TURN', 'MECO', 'ENTRY_BURN'].includes(boosters.core.phase)) {
+        primary = 'core'
+        secondary = 'twin'
+      }
     }
   }
-  if (input.swapped) mainIsCore = !mainIsCore
-  if (manualMain) mainIsCore = manualMain === 'core'
-  if (mainIsCore) return { main: core, pip: twin }
+
+  const offshoreLanding = input.sideOffshore && styles.twin === 'TWIN_PAD'
+  if (offshoreLanding) styles.sideLeft = styles.sideRight = 'PAD'
+  const main = manualMain ?? (input.swapped ? secondary : primary)
+  // 手选第三个目标时，副屏保留当前主镜头；传统侧箭特写与芯级跟拍配对。
+  const paired = main === primary ? secondary : main === secondary || offshoreLanding ? primary : 'core'
+  const pip = input.manualPip ?? paired
+  const pipChase = !input.sideOffshore && (pip === 'core' || pip !== paired)
   return {
-    main: manualMain && manualMain !== 'twin' ? { target: manualMain, style: 'CHASE' } : twin,
-    pip: { target: 'core', style: 'CHASE' },
+    main: { target: main, style: styles[main] },
+    pip: { target: pip, style: pipChase ? 'CHASE' : styles[pip] },
   }
 }
 
@@ -675,6 +705,8 @@ export interface CameraTarget {
 
 export interface MultiCameraUpdateInput {
   coupled: boolean
+  coreExpendable?: boolean
+  sideOffshore?: boolean
   simTimeS: number
   separationTimeS: number | null
   boosters: Readonly<Record<BoosterId, CameraTarget & DirectorBoosterState>>
@@ -1552,8 +1584,9 @@ export class CameraRig {
       const fov = shot.style === 'PAD' ? PAD_TELEPHOTO_FOV : 50
       // 竖屏双坪用同一机位保留横向覆盖，避免两侧着陆腿被画幅裁掉。
       let zoom = 1
-      if (shot.style === 'TWIN_PAD') {
-        const coverage = 2 * TWIN_PAD_STANDOFF * Math.tan(THREE.MathUtils.degToRad(fov / 2)) * camera.aspect
+      const pose = shot.style === 'TWIN_PAD' ? computeTwinPadCameraPose(pads.sideLeft, pads.sideRight, this.surfaceHeightAt) : null
+      if (pose) {
+        const coverage = 2 * pose.standoff * Math.tan(THREE.MathUtils.degToRad(fov / 2)) * camera.aspect
         zoom = Math.min(1, coverage / (pads.sideLeft.distanceTo(pads.sideRight) + 50))
       }
       if (camera.fov !== fov || camera.zoom !== zoom) {
@@ -1563,16 +1596,15 @@ export class CameraRig {
       }
       const group = id === 'twin' ? groupFor(camera) : null
       const center = group?.center ?? target.position
-      if (shot.style === 'TWIN_PAD') {
-        const pose = computeTwinPadCameraPose(pads.sideLeft, pads.sideRight, this.surfaceHeightAt)
+      if (pose) {
         camera.position.copy(pose.position)
         // 高空跟住质心，接近着陆时将坪面纳入构图。
-        const aim = pose.midpoint.lerp(center, THREE.MathUtils.lerp(0.7, 1, Math.min(1, center.distanceTo(pose.midpoint) / TWIN_PAD_STANDOFF)))
+        const aim = pose.midpoint.lerp(center, THREE.MathUtils.lerp(0.7, 1, Math.min(1, center.distanceTo(pose.midpoint) / pose.standoff)))
         this.transitionToQuaternion.copy(camera.quaternion)
         camera.lookAt(aim)
         if (continuing) camera.quaternion.slerp(this.transitionToQuaternion, Math.exp(-dt / 0.12))
-      } else if (shot.style === 'PAD') {
-        camera.position.copy(this.padPositionTarget).sub(this.targetSiteWorldPosition).add(pads.core)
+      } else if (shot.style === 'PAD' && id !== 'twin') {
+        camera.position.copy(this.padPositionTarget).sub(this.targetSiteWorldPosition).add(pads[id])
         this.keepAboveSurface(camera.position)
         camera.lookAt(center)
       } else {
@@ -1592,16 +1624,14 @@ export class CameraRig {
     }
 
     if (this.mode === 'DIRECTOR') {
-      const { main, pip } = selectDirectorShot({ ...input, manualMain: this.directorManualMain })
-      // 手机保留导播选择和当前焦点，使用单路跟拍，给仪表与控制栏留出空间。
+      const { main, pip } = selectDirectorShot({ ...input, manualMain: this.directorManualMain, manualPip: this.directorManualPip })
+      // 窄屏只保留主画面；原三箭任务沿用单路跟拍。
       const compact = this.fullViewport.width < 768
-      frameShot(this.directorMain, compact ? { target: main.target, style: 'CHASE' } : main, 'main')
+      frameShot(this.directorMain, compact && !input.sideOffshore && !input.coreExpendable ? { target: main.target, style: 'CHASE' } : main, 'main')
       const views = this.views.DIRECTOR
       views.length = 1
       if (pip && !compact) {
-        const shot = this.directorManualPip && this.directorManualPip !== pip.target
-          ? { target: this.directorManualPip, style: 'CHASE' as const } : pip
-        frameShot(this.directorPip, shot, 'pip')
+        frameShot(this.directorPip, pip, 'pip')
         views.push(this.directorPip)
       } else this.directorPip.slotInfo = undefined
     } else if (this.mode === 'TWIN_PAD') {

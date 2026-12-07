@@ -87,6 +87,14 @@ export class FalconHeavyModel implements VehicleModel {
     }
   }
 
+  setCoreExpendable(expendable: boolean): void {
+    this.boosters.core.setRecoveryHardwareVisible(!expendable)
+  }
+
+  isCoreExpendable(): boolean {
+    return !this.boosters.core.isRecoveryHardwareVisible()
+  }
+
   getSideStrutsVisible() { return this.struts.visible }
   getBoosterBodyPosition(id: BoosterId) { return this.boosters[id].getBodyPosition() }
   getBoosterBasePosition(id: BoosterId) { return this.boosters[id].getBasePosition() }
