@@ -8,7 +8,7 @@
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
-  width: var(--tw2-pip-size);
+  width: var(--tw2-side-width, var(--tw2-pip-size));
   min-height: 34px;
   overflow: auto;
   scrollbar-width: thin;
@@ -40,6 +40,8 @@
 .tw2-pip[open] > summary { border-bottom: 1px solid var(--hair); }
 .tw2-pip:not([open]) > summary svg { rotate: -90deg; }
 .tw2-compare-dock__body { display: grid; gap: 8px; padding: 6px; }
+.tw2-compare-dock__views { display: grid; gap: 8px; }
+.tw2-compare-dock__pane { min-width: 0; }
 .tw2-compare-dock__pane h3 { margin: 0 0 3px; color: var(--ink); font: 700 11px/1.15 var(--font-display); }
 .tw2-compare-dock__square {
   position: relative;
@@ -50,33 +52,47 @@
   overflow: hidden;
   background: #040810;
 }
-.tw2-compare-dock__visual { position: absolute; inset: 0; }
-.tw2-compare-dock__visual > * { display: block; width: 100%; height: 100%; object-fit: contain; }
+.tw2-compare-dock__square > canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.tw2-compare-dock__camera { pointer-events: none; }
+.tw2-compare-dock__square[data-dragging] { outline: 2px solid var(--brand); outline-offset: -2px; }
 .tw2-compare-dock__placeholder {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
-  padding: 25px 8px 6px;
+  padding: 8px;
   border: 1px solid #27394c;
   background: radial-gradient(ellipse at center, rgb(30 52 74 / .56), transparent 76%);
   color: #aabed3;
   text-align: center;
   font: 500 10px/1.35 var(--font-mono);
 }
-.tw2-compare-dock__meta, .tw2-compare-dock__mode {
-  margin: 0;
+.tw2-compare-dock__meta, .tw2-compare-dock__status, .tw2-compare-dock__credit {
+  margin: 3px 0 0;
   color: var(--ink-2);
-  font: 500 9px/1.25 var(--font-mono);
+  font: 500 10px/1.4 var(--font-mono);
+  overflow-wrap: anywhere;
 }
-.tw2-compare-dock__meta {
-  position: absolute;
-  inset: 0 0 auto;
-  padding: 4px;
-  color: #e2ecf8;
-  background: rgb(6 10 17 / .85);
+.tw2-compare-dock__controls, .tw2-compare-dock__actions, .tw2-compare-dock__opacity, .tw2-compare-dock__modes {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
-.tw2-compare-dock__mode { margin-bottom: 4px; }
+.tw2-compare-dock__controls, .tw2-compare-dock__actions { flex-wrap: wrap; }
+.tw2-compare-dock__opacity { min-width: 0; flex: 1 1 84px; font: 500 10px var(--font-mono); color: var(--ink-2); }
+.tw2-compare-dock__opacity input { width: 100%; min-width: 0; accent-color: var(--brand); }
+.tw2-compare-dock .ui-button { min-width: 28px; min-height: 28px; padding: 3px 6px; font-size: 11px; }
+.tw2-compare-dock [aria-pressed='true'] { border-color: var(--brand); }
+.tw2-compare-dock__storage { display: grid; gap: 4px; padding-top: 5px; border-top: 1px solid var(--hair); }
+.tw2-compare-dock__storage progress { display: block; width: 100%; height: 4px; accent-color: var(--brand); }
+.tw2-compare-dock__credit { color: var(--ink-2); }
+@media (min-width: 721px) {
+  .tw2-hud:has(.tw2-compare-dock[open]:not([hidden])[data-layout='side-by-side']) {
+    --tw2-side-width: calc(2 * var(--tw2-pip-size) + 16px);
+  }
+  .tw2-compare-dock[data-layout='side-by-side'] .tw2-compare-dock__views { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tw2-tumble-inset { width: var(--tw2-pip-size); }
+}
 @media (max-width: 720px) {
   .tw2-hud { --tw2-pip-size: clamp(112px, 35vw, 162px); }
   .tw2-side-panels { right: max(8px, var(--safe-right)); }

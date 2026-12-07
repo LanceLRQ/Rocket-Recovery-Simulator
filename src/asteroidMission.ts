@@ -54,11 +54,11 @@ export function createAsteroidMission(
     onNavFilter: navFilter,
     onMonteCarlo() { if (sim.config.profile !== 'TW2_REHEARSAL_REPLAY') modal.open(sim.config) },
   }, bindings, viewport)
-  hud.element.hidden = true
+  hud.setFlightVisible(false)
   viewport.parentElement!.append(hud.element, modal.element)
 
   function refreshHud() {
-    hud.update(sim, fps, scene.getNavCameraHudTelemetry(sim.state, sim.derived), 'seekTo' in sim ? sim.rehearsal.frame : undefined)
+    hud.update(sim, fps, scene.getNavCameraHudTelemetry(sim.state, sim.derived), 'seekTo' in sim ? sim.rehearsal : undefined)
   }
 
   function start(config: AsteroidSimConfig, playing: boolean) {
@@ -74,7 +74,7 @@ export function createAsteroidMission(
       scene.setReplayPath(frames.map(frame => frame.probeInertial), frames.map(frame => frame.probeBody))
     }
     flying = true
-    hud.element.hidden = false
+    hud.setFlightVisible(true)
     onFlight()
     hud.selectCamera(0)
     refreshHud()
@@ -116,7 +116,7 @@ export function createAsteroidMission(
       hud.clearTransient()
       flying = false
       sim.setPaused(true)
-      hud.element.hidden = true
+      hud.setFlightVisible(false)
       navFilter(false, false)
     },
     openBatch(config: AsteroidSimConfig) { if (config.profile !== 'TW2_REHEARSAL_REPLAY') modal.open(config) },

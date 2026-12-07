@@ -174,7 +174,7 @@ it('独立的权属章节实时显示中英文权利人、关系与联系条款'
   expect(section?.querySelector('h3')?.textContent).toBe(title)
 })
 
-it('六个参考标签页切换对应外链，并在切换语言后保留选中项', () => {
+it('六个参考标签页切换对应外链，并在切换语言后保留选中项', async () => {
   const { trigger, dialog } = mount()
   trigger('.home-lobby').click()
   const tabs = [...dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
@@ -205,6 +205,7 @@ it('六个参考标签页切换对应外链，并在切换语言后保留选中�
     const panel = panels[0]!
     expect(panel.id).toBe(tab.getAttribute('aria-controls'))
     expect(panel.getAttribute('aria-labelledby')).toBe(tab.id)
+    if (index === 5) await vi.waitFor(() => expect(panel.querySelectorAll('a')).toHaveLength(urls[index]!.length))
     const links = [...panel.querySelectorAll('a')]
     expect(links.map(link => link.getAttribute('href'))).toEqual(urls[index])
     if (index === 3 || index === 4) {
@@ -231,6 +232,28 @@ it('六个参考标签页切换对应外链，并在切换语言后保留选中�
   expect(tabs[0]!.tabIndex).toBe(0)
   expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
   expect(tabs[5]!.tabIndex).toBe(-1)
+})
+
+it('开源声明与天问二号参考资料都标明实拍影像权属和 GPL-3.0 排除条款', async () => {
+  const { trigger, dialog } = mount()
+  trigger('.home-lobby').click()
+  const tab = [...dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')].at(-1)!
+  tab.click()
+  const panel = dialog.querySelector('[role="tabpanel"]:not([hidden])')!
+  await vi.waitFor(() => expect(panel.textContent).toContain('548 帧'))
+  for (const copy of ['版权归原权利人所有', '排除在本仓库 GPL-3.0', '仅供非营利科普研究对照', 'public/media/cnsa-ho3-rehearsal/']) {
+    expect(dialog.textContent).toContain(copy)
+  }
+  expect(panel.textContent).toContain('非 GPL')
+  expect(panel.textContent).toContain('548 帧')
+  expect(panel.textContent).toContain('MIT License')
+  dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
+  for (const copy of ['original rights holders', 'excluded from this repository’s GPL-3.0', 'non-commercial educational', 'public/media/cnsa-ho3-rehearsal/']) {
+    expect(dialog.textContent).toContain(copy)
+  }
+  expect(panel.textContent).toContain('non-GPL')
+  expect(panel.textContent).toContain('548-frame')
+  expect(panel.textContent).toContain('MIT License')
 })
 
 it('GitHub 入口展示 Octocat、GPL-3.0 徽标、仓库外链及双语状态', () => {

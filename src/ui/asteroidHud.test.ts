@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetLocaleForTests, setLocale } from '@/i18n'
+import { getHo3RehearsalFrames } from '@/core/asteroid/ho3Rehearsal'
 import { createAsteroidSimulation } from '@/sim/asteroidSimulation'
 import { createAsteroidReplay } from '@/sim/asteroidReplay'
 import { defaultAsteroidSimConfig } from '@/vehicle/tianwen2'
@@ -23,18 +24,19 @@ function mount(profile: 'TW2_SAMPLING' | 'TW2_REHEARSAL_300M' | 'TW2_REHEARSAL_R
   const { element } = hud
   document.body.append(element)
   const update = (snapshot: Parameters<typeof hud.update>[0] = sim) => hud.update(snapshot, 60,
-    getNavCameraHudTelemetry(snapshot.state, snapshot.derived), replay?.rehearsal.frame)
+    getNavCameraHudTelemetry(snapshot.state, snapshot.derived), replay?.rehearsal)
   update()
   const click = (label: string) => {
     const button = [...element.querySelectorAll('button')].find(b => b.textContent?.trim() === label || b.getAttribute('aria-label') === label)
     expect(button, label).toBeDefined()
     button!.click()
   }
-  return { sim, callbacks, hud, element, update, click }
+  return { sim, replay, callbacks, hud, element, update, click }
 }
 
 beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 404 })))
 })
 afterEach(() => {
   document.body.replaceChildren()
@@ -69,10 +71,14 @@ describe('天问二号任务 HUD', () => {
   })
 
   it('对照栏避让工程抽屉，图例逐项切换且随纯净画面隐藏', () => {
-    const { element, callbacks, hud } = mount()
+    const { element, callbacks, hud, click } = mount()
     const dock = element.querySelector<HTMLDetailsElement>('.tw2-compare-dock')!
     const legend = element.querySelector<HTMLDetailsElement>('.tw2-guides-legend')!
     const drawerButton = element.querySelector<HTMLButtonElement>('.ui-top__drawer')!
+    expect(dock.open).toBe(false)
+    expect(fetch).not.toHaveBeenCalled()
+    click('实拍与模型对照')
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/manifest.json'), expect.anything())
     expect(dock.textContent).toContain('参考匹配 · REF')
     legend.querySelector<HTMLInputElement>('input[name="sun"]')!.click()
     expect(callbacks.onGuideVisibility).toHaveBeenCalledWith({ sun: false })
@@ -88,6 +94,151 @@ describe('天问二号任务 HUD', () => {
     setLocale('en')
     expect(legend.hidden).toBe(false)
     expect(dock.textContent).toContain('Current simulated navigation view')
+    hud.dispose()
+  })
+
+  it('复盘默认打开并加载实拍帧，在同一张画布上切换叠层透明度和清除缓存', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    const filename = 'pack-300m.tw2pack'
+    const pack = Uint8Array.of(84, 87, 50, 80, 1, 0, 2, 0,
+      0, 0, 28, 0, 0, 0, 1, 0, 0, 0, 1, 0, 29, 0, 0, 0, 1, 0, 0, 0, 42, 43)
+    const manifest = { version: 1, format: 'TW2P', frameCount: 2, totalBytes: pack.length,
+      chunks: [{ id: '300m', file: filename, sha256: '1234567890abcdef', start: 0, end: 1, bytes: pack.length }] }
+    const fetch = vi.fn(async (url: string) => url.endsWith('/manifest.json') ? Response.json(manifest) : new Response(pack))
+    vi.stubGlobal('fetch', fetch)
+    const clear = vi.fn().mockResolvedValue(true)
+    vi.stubGlobal('caches', { open: vi.fn(async () => ({ match: async () => undefined, put: async () => {} })), delete: clear })
+    const bitmap = { close: vi.fn() }
+    const nextBitmap = { close: vi.fn() }
+    let completeNext!: (image: typeof nextBitmap) => void
+    const nextImage = new Promise<typeof nextBitmap>(resolve => { completeNext = resolve })
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValueOnce(bitmap).mockReturnValue(nextImage))
+    const pen = { clearRect: vi.fn(), drawImage: vi.fn() }
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(pen as unknown as CanvasRenderingContext2D)
+
+    const { element, click, hud, replay, update } = mount('TW2_REHEARSAL_REPLAY')
+    const dock = element.querySelector<HTMLDetailsElement>('.tw2-compare-dock')!
+    const camera = dock.querySelector<HTMLCanvasElement>('[aria-label="相机画面"]')!
+    expect(dock.open).toBe(true)
+    await vi.waitFor(() => expect(pen.drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 256, 256))
+    expect(dock.textContent).toContain('离线可用')
+    expect(fetch.mock.calls.map(([url]) => url.split('/').pop())).toEqual(['manifest.json', `${filename}?v=1234567890abcdef`])
+    replay!.seekTo(getHo3RehearsalFrames()[1]!.t)
+    const draws = pen.drawImage.mock.calls.length
+    update()
+    expect(camera.hidden).toBe(false)
+    expect(pen.drawImage).toHaveBeenCalledTimes(draws)
+    completeNext(nextBitmap)
+    await vi.waitFor(() => expect(pen.drawImage).toHaveBeenLastCalledWith(nextBitmap, 0, 0, 256, 256))
+    click('叠层')
+    expect(camera.parentElement?.contains(hud.modelViewCanvas!)).toBe(true)
+    const opacity = dock.querySelector<HTMLInputElement>('input[type="range"]')!
+    opacity.value = '25'
+    opacity.dispatchEvent(new Event('input'))
+    expect(camera.style.opacity).toBe('0.25')
+    expect(dock.textContent).toContain('25%')
+    click('并排')
+    expect(camera.parentElement?.contains(hud.modelViewCanvas!)).toBe(false)
+    expect(camera.style.opacity).toBe('1')
+    replay!.seekTo(getHo3RehearsalFrames()[2]!.t)
+    update()
+    expect(camera.hidden).toBe(true)
+    click('清除缓存')
+    await vi.waitFor(() => expect(clear).toHaveBeenCalledWith('touchdownlab-ho3-footage-v1'))
+    expect(bitmap.close).toHaveBeenCalledOnce()
+    expect(nextBitmap.close).toHaveBeenCalledOnce()
+    expect(dock.textContent).not.toContain('离线可用')
+    hud.dispose()
+  })
+
+  it('支持选择和拖入本地 MP4，并在切回内置影像或离开时回收对象 URL', async () => {
+    const createUrl = vi.fn().mockReturnValueOnce('blob:official-a').mockReturnValueOnce('blob:official-b')
+    const revokeUrl = vi.fn()
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: createUrl, revokeObjectURL: revokeUrl }))
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+    const src = vi.spyOn(HTMLMediaElement.prototype, 'src', 'set')
+    const pen = { clearRect: vi.fn(), drawImage: vi.fn() }
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(pen as unknown as CanvasRenderingContext2D)
+    const { element, click, hud, replay, update } = mount('TW2_REHEARSAL_REPLAY')
+    const dock = element.querySelector<HTMLDetailsElement>('.tw2-compare-dock')!
+    await vi.waitFor(() => expect(dock.textContent).toContain('未检测到内置实拍包'))
+    const file = new File(['official'], '接近小行星.mp4', { type: 'video/mp4' })
+    const picker = dock.querySelector<HTMLInputElement>('input[type="file"]')!
+    const choose = vi.spyOn(picker, 'click').mockImplementation(() => {})
+    click('导入本地 MP4')
+    expect(choose).toHaveBeenCalledOnce()
+    Object.defineProperty(picker, 'files', { value: [file] })
+    picker.dispatchEvent(new Event('change'))
+    const video = src.mock.contexts[0] as HTMLVideoElement
+    Object.defineProperties(video, { duration: { value: 10 }, readyState: { value: 2 },
+      videoWidth: { value: 640 }, videoHeight: { value: 320 } })
+    video.dispatchEvent(new Event('loadeddata'))
+    expect(createUrl).toHaveBeenCalledWith(file)
+    expect(video.muted).toBe(true)
+    expect(video.playsInline).toBe(true)
+    expect(pen.drawImage).toHaveBeenCalledWith(video, 0, 64, 256, 128)
+    expect(dock.textContent).toContain(file.name)
+    replay!.seekTo(13310)
+    update()
+    expect(video.currentTime).toBeCloseTo(replay!.rehearsal.frameIndex / 547 * 10)
+    click('切回内置 256px 影像')
+    expect(revokeUrl).toHaveBeenCalledWith('blob:official-a')
+
+    const dropped = new File(['official'], '采样作业.mp4', { type: 'video/mp4' })
+    const drop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(drop, 'dataTransfer', { value: { files: [dropped] } })
+    dock.querySelector('canvas[aria-label="相机画面"]')!.dispatchEvent(drop)
+    expect(drop.defaultPrevented).toBe(true)
+    expect(createUrl).toHaveBeenLastCalledWith(dropped)
+    expect(fetch).toHaveBeenCalledOnce()
+    hud.dispose()
+    expect(revokeUrl).toHaveBeenLastCalledWith('blob:official-b')
+  })
+
+  it('关闭对照栏或返回大厅时取消请求', () => {
+    const fetch = vi.fn<typeof globalThis.fetch>((_url, options) => new Promise((_resolve, reject) => {
+      options?.signal?.addEventListener('abort', () => reject(options.signal?.reason), { once: true })
+    }))
+    vi.stubGlobal('fetch', fetch)
+    const { click, hud, element, update } = mount('TW2_REHEARSAL_REPLAY')
+    const dock = element.querySelector<HTMLDetailsElement>('.tw2-compare-dock')!
+    dock.open = false
+    dock.dispatchEvent(new Event('toggle'))
+    expect(fetch.mock.calls[0]![1]?.signal?.aborted).toBe(true)
+    click('实拍与模型对照')
+    expect(fetch).toHaveBeenCalledTimes(2)
+    hud.setFlightVisible(false)
+    expect(fetch.mock.calls[1]![1]?.signal?.aborted).toBe(true)
+    update()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    hud.dispose()
+  })
+
+  it('采样仿真按接触阶段的相对秒数定位本地视频', () => {
+    const revokeUrl = vi.fn()
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: () => 'blob:contact', revokeObjectURL: revokeUrl }))
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+    const src = vi.spyOn(HTMLMediaElement.prototype, 'src', 'set')
+    const { click, element, hud, sim, update } = mount()
+    click('实拍与模型对照')
+    const picker = element.querySelector<HTMLInputElement>('.tw2-compare-dock input[type="file"]')!
+    Object.defineProperty(picker, 'files', { value: [new File(['official'], '接触采样.mp4')] })
+    picker.dispatchEvent(new Event('change'))
+    const video = src.mock.contexts[0] as HTMLVideoElement
+    Object.defineProperties(video, { duration: { value: 18 }, readyState: { value: 1 } })
+    const contact = { t: 50, phase: 'SAMPLING_CONTACT' as const, label: '接触采样', labelEn: 'Contact sampling' }
+    update({ ...sim, state: { ...sim.state, t: 54.5, phase: contact.phase },
+      telemetry: { ...sim.telemetry, events: () => [...sim.telemetry.events(), contact] } })
+    expect(video.currentTime).toBe(4.5)
+
+    const dock = element.querySelector<HTMLDetailsElement>('.tw2-compare-dock')!
+    dock.open = false
+    dock.dispatchEvent(new Event('toggle'))
+    Object.defineProperty(video, 'error', { value: { code: 3 } })
+    video.dispatchEvent(new Event('error'))
+    click('实拍与模型对照')
+    expect(dock.textContent).toContain('无法读取此 MP4')
+    expect(revokeUrl).toHaveBeenCalledWith('blob:contact')
     hud.dispose()
   })
 

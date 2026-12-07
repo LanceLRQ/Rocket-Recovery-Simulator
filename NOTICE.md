@@ -38,6 +38,8 @@ The source code of this project is released under the [GNU General Public Licens
    本项目大力支持社会公益、科普教育以及商业航天与航天科研本身的发展。若**高校教学/科研团队、公益科技馆/科普展厅、或正规航天研发与商业航天机构**需要将本项目的物理引擎、制导控制（GNC）或三维渲染子模块深度集成、二次定制至闭源系统/展项中，且不便适用 GPL-3.0，欢迎通过 GitHub 仓库（https://github.com/LanceLRQ/Rocket-Recovery-Simulator）联系版权持有人（LanceLRQ）说明具体用途；经核实后，可获授**免费的书面非 GPL 专项授权**。
 4. **代码与第三方数据/资产分治**  
    GPL-3.0 仅适用于本项目原创源代码。项目引入的第三方开源组件、字体、贴图、3D 网格及天体科学数据资产按各自原始许可协议分发（见下文第五节），不因合入本仓库而改变其原始权属与许可条款。
+   - `src/core/asteroid/ho3RehearsalData.ts` 包含 548 帧纯数值轨道与翻滚姿态反演索引，源自 `exoplanet5/tianwen-2`（v2，Copyright (c) 2026 Zhuoxiao），按 **MIT License** 授权。
+   - `public/media/cnsa-ho3-rehearsal/`（含 `manifest.json`、`pack-*.tw2pack` 和 `LICENSE-MEDIA.md`）包含 256×256 WebP 实拍对照帧，源自中国国家航天局（CNSA）与国家国防科技工业局（SASTIND）2026-12-05 公开报道视频。**版权归原权利人所有，明确排除在本仓库 GPL-3.0 授权范围之外**，仅供非营利科普研究对照。下游商业分发或纯 GPL 发行须删除整个 `public/media/cnsa-ho3-rehearsal/` 目录。删除后应用可正常构建和运行，并自动使用 3D 模型对照，仍可导入本地 MP4。详见[影像权属声明](./public/media/cnsa-ho3-rehearsal/LICENSE-MEDIA.md)。
 5. **社区贡献授权说明**  
    向本仓库提交 Pull Request 或其他代码贡献，即表示贡献者确认其有权提交该贡献，并同意该贡献除按 GNU GPL-3.0 发布外，亦同步适用本节第 2 条所述的第 7 条附加许可，且授权项目版权持有人依本节第 3 条政策面向公益、教学、科研与航天机构签发免费专项授权。
 
@@ -54,6 +56,8 @@ The source code of this project is released under the [GNU General Public Licens
    This project actively supports public outreach, academic teaching, and the aerospace and commercial spaceflight community. If a **university research/teaching group, non-profit science museum/exhibition, or aerospace/commercial spaceflight organization** needs to deeply integrate or customize modules of this simulator inside a closed-source system or exhibition where GPL-3.0 is impractical, please contact the copyright holder (`LanceLRQ`) via the GitHub repository (https://github.com/LanceLRQ/Rocket-Recovery-Simulator) with a brief description of the intended use. Upon verification, a **free written non-GPL license** may be granted.
 4. **Separation of Source Code and Third-Party Data / Assets**  
    GPL-3.0 applies to the original source code of this project. Third-party open-source libraries, fonts, textures, 3D meshes, and planetary/space science datasets remain governed by their respective original licenses (listed in Section 5 below).
+   - `src/core/asteroid/ho3RehearsalData.ts` contains the 548-frame numerical trajectory and tumbling pose reconstruction index derived from `exoplanet5/tianwen-2` (v2, Copyright (c) 2026 Zhuoxiao) under the **MIT License**.
+   - `public/media/cnsa-ho3-rehearsal/` (including `manifest.json`, `pack-*.tw2pack`, and `LICENSE-MEDIA.md`) contains 256×256 WebP reference frames from public footage released by CNSA and SASTIND on 2026-12-05. **Copyright remains with the original rights holders, and the files are explicitly excluded from this repository’s GPL-3.0 license.** The frames are provided solely for non-commercial educational and research comparison. Remove the entire `public/media/cnsa-ho3-rehearsal/` directory for downstream commercial or GPL-only distributions. The app still builds and runs with automatic fallback to 3D comparison and local MP4 import. See the [media rights notice](./public/media/cnsa-ho3-rehearsal/LICENSE-MEDIA.md).
 5. **Contribution Licensing**  
    By submitting a Pull Request or other code contribution to this repository, you confirm that you have the right to submit it and agree that your contribution is licensed under GNU GPL-3.0, subject to the Section 7 Unmodified Embedding & Display Exception above, and may be additionally licensed by the copyright holder under the free education, public outreach, and spaceflight organization special-licensing policy in item 3.
 
@@ -126,11 +130,11 @@ The 3D models and livery textures for the vehicles, sites, and recovery platform
 
 ---
 
-## 五、第三方开源组件、字体与贴图许可 / Third-Party Open-Source Components, Fonts & Textures
+## 五、第三方组件与资源许可 / Third-Party Component & Asset Licenses
 
-以下第三方运行时组件、字体及贴图资源按各自原始协议分发，其版权归各自权利人所有：
+以下第三方组件及资源适用各自原始许可与权属条款。
 
-The following third-party runtime libraries, fonts, and texture assets are distributed under their respective original licenses and remain the copyright of their respective owners:
+The following third-party components and assets remain subject to their original license and copyright terms.
 
 | 组件 / 资源 | 来源 / Source | 许可证 / License |
 |---|---|---|
@@ -141,3 +145,5 @@ The following third-party runtime libraries, fonts, and texture assets are distr
 | `public/textures/earth-bluemarble.jpg` | NASA Earth Observatory · Blue Marble Next Generation (`world.topo.bathy.200407`) — https://visibleearth.nasa.gov/collection/1484/blue-marble | U.S. Government Public Domain |
 | `public/textures/earth-water.jpg` | Derived from `three-globe` (`example/img/earth-water.png`, Copyright (c) Vasco Asturiano) — https://github.com/vasturiano/three-globe | MIT License |
 | `src/core/asteroid/ho3MeshData.ts` & `ho3Constants.ts` | Simplified 3D mesh & tumbling parameters derived from `exoplanet5/tianwen-2` (v2, Copyright (c) 2026 Zhuoxiao; **excludes** CNSA camera frames) — https://github.com/exoplanet5/tianwen-2 | MIT License |
+| `src/core/asteroid/ho3RehearsalData.ts` | 548 帧数值轨道与翻滚姿态反演索引 / 548-frame numerical trajectory and tumbling pose index. [exoplanet5/tianwen-2](https://github.com/exoplanet5/tianwen-2) v2, Copyright (c) 2026 Zhuoxiao | MIT License |
+| `public/media/cnsa-ho3-rehearsal/` (`manifest.json`, `pack-*.tw2pack`, `LICENSE-MEDIA.md`) | CNSA／国防科工局 2026-12-05 公开报道视频的 256×256 WebP 实拍对照帧 / 256×256 WebP reference frames from CNSA/SASTIND public footage released on 2026-12-05 | 原权利人保留版权，明确排除 GPL-3.0，仅供非营利科普研究对照。下游商业或纯 GPL 分发须移除全目录。 / Copyright retained by the original rights holders, excluded from GPL-3.0, and for non-commercial educational and research comparison only. Remove the directory for commercial or GPL-only distribution. [LICENSE-MEDIA.md](./public/media/cnsa-ho3-rehearsal/LICENSE-MEDIA.md) |

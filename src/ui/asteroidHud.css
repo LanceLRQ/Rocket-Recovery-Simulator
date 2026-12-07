@@ -330,7 +330,7 @@
   text-shadow: 0 1px 3px #100;
 }
 .tw2-hud[data-drawer='open'] .tw2-nav__telemetry { right: calc(var(--tw2-drawer-width) + 16px); }
-.tw2-hud:has(.tw2-side-panels:not([hidden])) .tw2-nav__telemetry { right: calc(max(16px, var(--safe-right)) + var(--tw2-pip-size) + 10px); }
+.tw2-hud:has(.tw2-side-panels:not([hidden])) .tw2-nav__telemetry { right: calc(max(16px, var(--safe-right)) + var(--tw2-side-width, var(--tw2-pip-size)) + 10px); }
 .tw2-nav__cross { position: absolute; left: 50%; top: 50%; }
 .tw2-nav__cross::before, .tw2-nav__cross::after { content: ''; position: absolute; background: rgb(255 220 218 / .48); }
 .tw2-nav__cross::before { width: 28px; height: 1px; left: -14px; }

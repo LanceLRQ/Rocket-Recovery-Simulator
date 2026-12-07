@@ -1,7 +1,7 @@
 import { createKeybindings, type KeybindingStore, type KeyboardAction } from '@/app/keybindings'
 import { type BilingualText, bi, onLocaleChange } from '@/i18n'
 import type { AsteroidProfileId, AsteroidTelemetrySample } from '@/core/asteroid/types'
-import { findClosestRehearsalFrame, formatRehearsalUtc, type Ho3RehearsalFrame } from '@/core/asteroid/ho3Rehearsal'
+import { findClosestRehearsalFrame, formatRehearsalUtc, type sampleRehearsalAt } from '@/core/asteroid/ho3Rehearsal'
 import type { AsteroidGuideVisibility, AsteroidTrajectoryFrame } from '@/render/asteroid'
 import { defaultAsteroidSimConfig, TIANWEN2_SPEC } from '@/vehicle/tianwen2'
 import {
@@ -137,7 +137,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   const { signal } = listeners
   let flight: AsteroidFlight | undefined
   let navTelemetry: AsteroidNavTelemetry | undefined
-  let rehearsalFrame: Ho3RehearsalFrame | undefined
+  let rehearsal: Pick<ReturnType<typeof sampleRehearsalAt>, 'frame' | 'frameIndex'> | undefined
   let fps = 0, camera = 0, previousTime = -1
   let frame: AsteroidTrajectoryFrame = 'INERTIAL'
   let lastProfile: AsteroidProfileId | undefined
@@ -156,7 +156,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   hudOptions.append(guidesLabel)
   guidesCheck.onchange = () => setGuides(guidesCheck.checked)
   const narrow = window.matchMedia?.('(max-width: 720px), (max-height: 540px)').matches ?? false
-  const compare = createAsteroidCompareDock(id + '-compare', !narrow)
+  const compare = createAsteroidCompareDock(id + '-compare')
   const tumble = createAsteroidTumbleInset(id + '-tumble', !narrow)
   const legend = createAsteroidGuidesLegend(id + '-legend', (guide, enabled) => {
     if (guide === 'trajectory') visibility.setVisible('trajectory', enabled)
@@ -277,7 +277,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     }
     if (!mono || !navTelemetry || !flight) return
     const n = navTelemetry
-    const frame = rehearsalFrame
+    const frame = rehearsal?.frame
     setText(navText, [
       'SEQ ' + (frame?.seq ?? n.frameNumber).toString().padStart(7, '0'), 'FOCUS ' + (frame ? `F${frame.gear}` : n.focusSetting),
       'EXP ' + (frame ? frame.exposureMs.toFixed(3) : n.exposureMs.toFixed(1)) + ' ms', 'RANGE ' + n.rangeToComM.toFixed(2) + ' m',
@@ -595,6 +595,8 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     play.disabled = Boolean(outcome)
     if (config.profile !== lastProfile) {
       lastProfile = config.profile
+      if (replay) compare.element.open = true
+      compareToggle.setAttribute('aria-pressed', String(compare.element.open && !compare.element.hidden))
       availableSpeeds = replay ? SPEEDS.slice(1) : SPEEDS.slice(0, config.profile === 'TW2_SAMPLING' ? 6 : -1)
       speedSelect.replaceChildren(...availableSpeeds.map(rate => new Option(`${rate}×`, String(rate))))
       const buttons = speedButtons.filter((_, i) => availableSpeeds.includes(SPEEDS[i]!))
@@ -656,10 +658,18 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       setText(peakCompression.value, numberText(outcome.maxBoomCompressionM * 100, 1))
       setText(duration.value, numberText(outcome.contactDurationS, 1))
     } else delete result.dataset.verdict
-    if (!compare.element.hidden && compare.element.open) {
-      compare.update(rehearsalFrame, replay ? undefined : findClosestRehearsalFrame(state.phase,
-        flight.derived.rangeToComM, flight.derived.surfaceAltitudeM))
+    const compareVisible = !element.hidden && !compare.element.hidden && compare.element.open
+    if (compareVisible) {
+      let contactTime: number | undefined
+      if (config.profile === 'TW2_SAMPLING') {
+        const start = events.find(event => event.phase === 'SAMPLING_CONTACT')
+        const finish = start && events.find(event => event.t > start.t && event.phase !== 'SAMPLING_CONTACT')
+        contactTime = start ? Math.max(0, (finish?.t ?? t) - start.t) : 0
+      }
+      compare.update(replay ? rehearsal : findClosestRehearsalFrame(state.phase,
+        flight.derived.rangeToComM, flight.derived.surfaceAltitudeM), contactTime)
     }
+    compare.setActive(compareVisible)
     if (!tumble.element.hidden && tumble.element.open) tumble.update(flight.derived.asteroid.spinRateDegMin)
     renderNav()
     drawer.update(force || (!replay && t < previousTime))
@@ -676,7 +686,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     return false
   }
 
-  const unbind = onLocaleChange(() => { refreshLocalized(element); visibility.refreshLocale(); refresh(true) })
+  const unbind = onLocaleChange(() => { refreshLocalized(element); visibility.refreshLocale(); compare.refreshLocale(); refresh(true) })
   renderVisibility()
   result.hidden = nav.hidden = true
   return {
@@ -708,11 +718,18 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       }
       return true
     },
-    update(snapshot: AsteroidFlight, frameRate: number, telemetry: AsteroidNavTelemetry, frame?: Ho3RehearsalFrame) {
+    setFlightVisible(visible: boolean) {
+      element.hidden = !visible
+      if (!visible) {
+        compare.setActive(false)
+        lastProfile = undefined
+      }
+    },
+    update(snapshot: AsteroidFlight, frameRate: number, telemetry: AsteroidNavTelemetry, frame?: typeof rehearsal) {
       flight = snapshot
       fps = frameRate
       navTelemetry = telemetry
-      rehearsalFrame = frame
+      rehearsal = frame
       refresh()
     },
     get modelViewCanvas() {
@@ -723,7 +740,6 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       if (!element.hidden && !tumble.element.hidden && tumble.element.open &&
           (!panelObserver || visibleCanvases.has(tumble.canvas))) return tumble
     },
-    setCameraFrameVisual: compare.setCameraFrameVisual,
     clearTransient() {
       for (const dialog of dialogs) dialog.close()
       for (const menu of menus) menu.open = false
@@ -738,6 +754,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       window.clearTimeout(hideTimer)
       unbind()
       visibility.dispose()
+      compare.dispose()
       arc.dispose()
       for (const dialog of dialogs) dialog.dispose()
       callbacks.onNavFilter(false, false)

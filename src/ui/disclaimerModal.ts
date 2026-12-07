@@ -12,7 +12,8 @@ export const PROJECT_LICENSE = 'GPL-3.0'
 const ACK_KEY = 'landing-sim-disclaimer-ack-v1'
 const SPONSOR_GITHUB_URL = 'https://github.com/cycsics/'
 const MODEL_NAMES = ['Gemini 4 Neon', 'GPT 6.2 Astra', 'GPT 6.2 Sol', 'Claude Fable', 'Claude Opus']
-const REFERENCES: readonly { label: BilingualText; sources: readonly (readonly [url: string, title: BilingualText])[] }[] = [
+type ReferenceSource = readonly [url: string, title: BilingualText]
+const REFERENCES: readonly { label: BilingualText; sources?: readonly ReferenceSource[] }[] = [
   {
     label: ['通用与算法', 'General & GNC'],
     sources: [
@@ -77,21 +78,7 @@ const REFERENCES: readonly { label: BilingualText; sources: readonly (readonly [
         ['央视新闻《中国造物记》、人民画报等公开新闻与影像', 'CCTV News (China’s Creations), China Pictorial, and Other Public Coverage and Imagery']],
     ],
   },
-  {
-    label: ['天问二号', 'Tianwen-2'],
-    sources: [
-      ['https://www.cnsa.gov.cn/n6758823/n6758838/c10820602/content.html',
-        ['国家航天局 · 天问二号首次小行星采样通报（2026-12-05）', 'CNSA · First asteroid sampling by Tianwen-2 (2026-12-05)']],
-      ['https://www.sastind.gov.cn/video/2026120502.mp4',
-        ['国防科工局 · 采样监视影像（2026-12-05）', 'SASTIND · Sampling monitor footage (2026-12-05)']],
-      ['https://link.springer.com/article/10.1007/s11214-026-01268-9',
-        ['Zhang, R., Zhang, H. 等（2026）· 天问二号任务 · Space Science Reviews 222:11', 'Zhang, R., Zhang, H., et al. (2026) · Tianwen-2 Mission · Space Science Reviews 222:11']],
-      ['https://github.com/exoplanet5/tianwen-2',
-        ['Zhuoxiao · 2016 HO3 形状与翻滚重建（MIT）', 'Zhuoxiao · 2016 HO3 shape and tumbling reconstruction (MIT)']],
-      ['https://mp.weixin.qq.com/s/tIq9hqq1SNBQhxEAlbdqSA',
-        ['中国航天科技集团 · 天问二号 1:1 构型', 'CASC · Full-scale Tianwen-2 configuration']],
-    ],
-  },
+  { label: ['天问二号', 'Tianwen-2'] },
 ]
 
 function externalLink(url: string, className?: string): HTMLAnchorElement {
@@ -123,6 +110,10 @@ export function createDisclaimerModal() {
     '模拟数据绝不代表真实航天飞行环境、实际发射场测控遥测、真实火箭内部设计参数或任何商业或涉密数据。本项目不保证仿真精度与工程适用性，不适用于任何真实航天工程设计、安全评估或决策，使用风险由使用者自行承担。',
     'Simulation data do not represent real spaceflight environments, actual launch-site tracking and telemetry, internal rocket design parameters, or any commercial or classified data. This project makes no guarantee of accuracy or engineering suitability and is not suitable for real aerospace engineering design, safety assessment, or operational decisions; use is at your own risk.',
   ]))
+  const footageNotice = el('p', undefined, [
+    '国家航天局与国防科工局的实拍对照帧为非 GPL 影像，版权归原权利人所有。权属和发行条款见 NOTICE.md。',
+    'CNSA and SASTIND reference frames are non-GPL imagery. Copyright remains with the original rights holders. See NOTICE.md for distribution terms.',
+  ])
   disclaimer.append(
     noticeTitle,
     el('p', undefined, [
@@ -142,6 +133,7 @@ export function createDisclaimerModal() {
       '高校教学科研团队、公益科技馆及航天研发与商业航天机构可通过项目仓库联系版权持有人，说明闭源集成或定制用途，经核实可获免费书面专项授权。',
       'University teaching and research teams, nonprofit science museums, and aerospace or commercial spaceflight organizations may contact the copyright holder via the project repository. A free written license for closed-source integration or customization may be granted after review.',
     ]),
+    footageNotice,
   )
 
   const trademarks = el('section', 'ui-doc-card ui-disclaimer-modal__trademarks')
@@ -186,6 +178,20 @@ export function createDisclaimerModal() {
     })
   }
 
+  function appendSources(panel: HTMLElement, sources: readonly ReferenceSource[]) {
+    const list = el('ul', 'ui-disclaimer-modal__sources')
+    for (const [url, title] of sources) {
+      const item = el('li')
+      const link = externalLink(url)
+      const arrow = el('span', 'ui-disclaimer-modal__external', '↗')
+      arrow.setAttribute('aria-hidden', 'true')
+      link.append(el('span', undefined, title), arrow)
+      item.append(link)
+      list.append(item)
+    }
+    panel.append(list)
+  }
+
   for (const [index, { label, sources }] of REFERENCES.entries()) {
     const tab = el('button', 'ui-disclaimer-modal__tab', label)
     tab.type = 'button'
@@ -210,17 +216,7 @@ export function createDisclaimerModal() {
       selectTab(next)
       tabs[next].focus()
     })
-    const list = el('ul', 'ui-disclaimer-modal__sources')
-    for (const [url, title] of sources) {
-      const item = el('li')
-      const link = externalLink(url)
-      const arrow = el('span', 'ui-disclaimer-modal__external', '↗')
-      arrow.setAttribute('aria-hidden', 'true')
-      link.append(el('span', undefined, title), arrow)
-      item.append(link)
-      list.append(item)
-    }
-    panel.append(list)
+    if (sources) appendSources(panel, sources)
     tabs.push(tab)
     panels.push(panel)
     tabList.append(tab)
@@ -248,8 +244,22 @@ export function createDisclaimerModal() {
   footer.append(confirm)
   dialog.element.append(footer)
 
+  let footageDetails: Promise<void> | undefined
+  function loadFootageDetails() {
+    footageDetails ??= import('./asteroidFootageCredits').then(({ CNSA_FOOTAGE_NOTICE, TIANWEN2_REFERENCES }) => {
+      bindLocale(footageNotice, CNSA_FOOTAGE_NOTICE)
+      const panel = panels.at(-1)!
+      panel.append(el('p', undefined, TIANWEN2_REFERENCES.note))
+      appendSources(panel, TIANWEN2_REFERENCES.sources)
+    }).catch(() => { footageDetails = undefined })
+  }
+  function open(trigger?: HTMLElement) {
+    dialog.open(trigger)
+    loadFootageDetails()
+  }
+
   return {
-    ...dialog,
+    ...dialog, open,
     openOnFirstVisit(trigger?: HTMLButtonElement): void {
       if (shownOnFirstVisit) return
       try {
@@ -258,10 +268,11 @@ export function createDisclaimerModal() {
         // 存储受限时只在当前页面记住弹出状态。
       }
       shownOnFirstVisit = true
-      dialog.open(trigger)
+      open(trigger)
     },
     createTrigger(className: string) {
       const trigger = dialog.createTrigger('', `${className} ui-button--icon-only`)
+      trigger.addEventListener('click', loadFootageDetails)
       trigger.append(createIcon(Info, { size: 16 }))
       bindLocale(trigger, ['声明', 'About'], 'aria-label')
       attachTooltip(trigger, ['免责声明与参考资料', 'Disclaimer & References'])
