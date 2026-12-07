@@ -1,0 +1,31 @@
+.ui-heavy-cameras { display: contents; }
+
+.ui-heavy-cameras__layouts {
+  display: flex;
+  gap: 2px;
+  padding-inline-start: 4px;
+  border-inline-start: 1px solid var(--hair);
+}
+
+.ui-controlhud__cameras .ui-heavy-cameras__layouts {
+  grid-column: 1 / -1;
+  padding: 4px 0 0;
+  border: 0;
+}
+.ui-controlhud__cameras .ui-heavy-cameras__layouts > button { flex: 1; }
+
+.ui-overlay-bottom:has(.ui-heavy-cameras) {
+  grid-template-columns: auto minmax(max-content, 1fr) auto;
+}
+
+@container broadcast (max-width: 60rem) {
+  .ui-overlay-bottom:has(.ui-heavy-cameras) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .ui-overlay-bottom .ui-camerabar:has(.ui-heavy-cameras) {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+}

@@ -141,47 +141,76 @@ export function createEngineClusterDiagram(vehicle: VehicleId): HTMLElement {
   const svg = drawing(figure, 'ui-doc-engines__drawing ui-doc-grid', '0 0 280 198', title)
   const [cx, cy] = [140, 99]
   const ringScale = 70
-  svgNode(svg, 'circle', { class: 'ui-doc-engine-bulkhead', cx, cy, r: 89 })
-  svgNode(svg, 'path', { class: 'ui-doc-rule--guide', d: `M${cx} 10V188 M51 ${cy}H229` })
-  for (const { radius } of engineLayout) {
-    if (radius) svgNode(svg, 'circle', { class: 'ui-doc-rule--guide', cx, cy, r: radius * ringScale })
-  }
-
   const groups = new Map<string, { count: number; gimballed: number; tone: string; label: BilingualText }>()
-  let index = 0
-  for (const { radius, count, angleOffset = 0 } of engineLayout) {
-    for (let i = 0; i < count; i++, index++) {
-      const movable = engine.gimballedNozzles?.includes(index) ?? index < engine.gimballedCount
-      const nozzle = engineNozzles?.[index]
-      let group: string
-      let tone: string
-      let label: BilingualText
-      if (nozzle) {
-        group = nozzle.code
-        tone = movable ? 'hot' : nozzle.restartable ? 'cyan' : 'silver'
-        label = movable ? [`${nozzle.model} · 双向摇摆、多次点火`, `${nozzle.model} · two-axis gimbal, restartable`]
-          : nozzle.restartable ? [`${nozzle.model} · 固定、多次点火`, `${nozzle.model} · fixed, restartable`]
-            : [`${nozzle.model} · 固定、单次点火`, `${nozzle.model} · fixed, single start`]
-      } else {
-        const layoutGroup = vehicle === 'STARSHIP' ? (movable ? 'sea' : 'vacuum')
-          : vehicle === 'SUPER_HEAVY' ? (movable ? 'gimbal' : 'fixed')
-            : radius === 0 ? 'primary' : 'outer'
-        group = layoutGroup
-        tone = layoutGroup === 'vacuum' ? 'violet' : layoutGroup === 'fixed' ? 'steel' : layoutGroup === 'outer' ? 'cyan' : 'hot'
-        label = ENGINE_LEGENDS[layoutGroup]
+  if (vehicle === 'FALCON_HEAVY') {
+    const coreCenters = [54, 140, 226] as const
+    const subRingScale = 27
+    const subBulkheadR = 39
+    const subNozzleR = 4.6
+    let index = 0
+    for (const subCx of coreCenters) {
+      svgNode(svg, 'circle', { class: 'ui-doc-engine-bulkhead', cx: subCx, cy, r: subBulkheadR })
+      svgNode(svg, 'circle', { class: 'ui-doc-rule--guide', cx: subCx, cy, r: subRingScale })
+      for (const { radius, count } of [{ radius: 0, count: 1 }, { radius: 1, count: 8 }]) {
+        for (let i = 0; i < count; i++, index++) {
+          const layoutGroup = radius === 0 ? 'primary' : 'outer'
+          const tone = layoutGroup === 'outer' ? 'cyan' : 'hot'
+          const label = ENGINE_LEGENDS[layoutGroup]
+          const entry = groups.get(layoutGroup) ?? { count: 0, gimballed: 0, tone, label }
+          entry.count++
+          entry.gimballed++
+          groups.set(layoutGroup, entry)
+          const angle = 2 * Math.PI * i / count - Math.PI / 2
+          const x = subCx + radius * subRingScale * Math.cos(angle)
+          const y = cy + radius * subRingScale * Math.sin(angle)
+          const bell = svgNode(svg, 'g', { 'data-nozzle': index, 'data-gimballed': 'true', 'data-tone': tone, 'data-group': layoutGroup })
+          svgNode(bell, 'circle', { class: 'ui-doc-nozzle__rim', cx: x, cy: y, r: subNozzleR })
+          svgNode(bell, 'circle', { class: 'ui-doc-nozzle__throat', cx: x, cy: y, r: subNozzleR * 0.48 })
+        }
       }
-      const entry = groups.get(group) ?? { count: 0, gimballed: 0, tone, label }
-      entry.count++
-      if (movable) entry.gimballed++
-      groups.set(group, entry)
+    }
+  } else {
+    svgNode(svg, 'circle', { class: 'ui-doc-engine-bulkhead', cx, cy, r: 89 })
+    svgNode(svg, 'path', { class: 'ui-doc-rule--guide', d: `M${cx} 10V188 M51 ${cy}H229` })
+    for (const { radius } of engineLayout) {
+      if (radius) svgNode(svg, 'circle', { class: 'ui-doc-rule--guide', cx, cy, r: radius * ringScale })
+    }
 
-      const angle = 2 * Math.PI * i / count - Math.PI / 2 + angleOffset
-      const x = cx + radius * ringScale * Math.cos(angle)
-      const y = cy + radius * ringScale * Math.sin(angle)
-      const r = group === 'vacuum' ? 14 : vehicle === 'SUPER_HEAVY' ? 7 : 9
-      const bell = svgNode(svg, 'g', { 'data-nozzle': index, 'data-gimballed': String(movable), 'data-tone': tone, 'data-group': group })
-      svgNode(bell, 'circle', { class: 'ui-doc-nozzle__rim', cx: x, cy: y, r })
-      svgNode(bell, 'circle', { class: 'ui-doc-nozzle__throat', cx: x, cy: y, r: r * 0.48 })
+    let index = 0
+    for (const { radius, count, angleOffset = 0 } of engineLayout) {
+      for (let i = 0; i < count; i++, index++) {
+        const movable = engine.gimballedNozzles?.includes(index) ?? index < engine.gimballedCount
+        const nozzle = engineNozzles?.[index]
+        let group: string
+        let tone: string
+        let label: BilingualText
+        if (nozzle) {
+          group = nozzle.code
+          tone = movable ? 'hot' : nozzle.restartable ? 'cyan' : 'silver'
+          label = movable ? [`${nozzle.model} · 双向摇摆、多次点火`, `${nozzle.model} · two-axis gimbal, restartable`]
+            : nozzle.restartable ? [`${nozzle.model} · 固定、多次点火`, `${nozzle.model} · fixed, restartable`]
+              : [`${nozzle.model} · 固定、单次点火`, `${nozzle.model} · fixed, single start`]
+        } else {
+          const layoutGroup = vehicle === 'STARSHIP' ? (movable ? 'sea' : 'vacuum')
+            : vehicle === 'SUPER_HEAVY' ? (movable ? 'gimbal' : 'fixed')
+              : radius === 0 ? 'primary' : 'outer'
+          group = layoutGroup
+          tone = layoutGroup === 'vacuum' ? 'violet' : layoutGroup === 'fixed' ? 'steel' : layoutGroup === 'outer' ? 'cyan' : 'hot'
+          label = ENGINE_LEGENDS[layoutGroup]
+        }
+        const entry = groups.get(group) ?? { count: 0, gimballed: 0, tone, label }
+        entry.count++
+        if (movable) entry.gimballed++
+        groups.set(group, entry)
+
+        const angle = 2 * Math.PI * i / count - Math.PI / 2 + angleOffset
+        const x = cx + radius * ringScale * Math.cos(angle)
+        const y = cy + radius * ringScale * Math.sin(angle)
+        const r = group === 'vacuum' ? 14 : vehicle === 'SUPER_HEAVY' ? 7 : 9
+        const bell = svgNode(svg, 'g', { 'data-nozzle': index, 'data-gimballed': String(movable), 'data-tone': tone, 'data-group': group })
+        svgNode(bell, 'circle', { class: 'ui-doc-nozzle__rim', cx: x, cy: y, r })
+        svgNode(bell, 'circle', { class: 'ui-doc-nozzle__throat', cx: x, cy: y, r: r * 0.48 })
+      }
     }
   }
   const legend = el('ul', 'ui-doc-legend')
@@ -215,6 +244,11 @@ const FLIGHT_POINTS = {
     PRELAUNCH: [29, 180], LIFTOFF: [58, 150], PITCH_KICK: [81, 110], GRAVITY_TURN: [119, 73],
     MECO: [161, 46], SEPARATION: [206, 29], FLIP: [258, 23], BOOSTBACK: [292, 59], COAST: [322, 27],
     ENTRY_BURN: [399, 40], AERO_DESCENT: [467, 70], LANDING_BURN: [521, 115], LEG_DEPLOY: [548, 152], TOUCHDOWN: [560, 181],
+  },
+  FALCON_HEAVY: {
+    PRELAUNCH: [29, 180], LIFTOFF: [56, 150], PITCH_KICK: [79, 112], GRAVITY_TURN: [113, 76],
+    BECO: [148, 52], MECO: [186, 36], SEPARATION: [226, 26], FLIP: [272, 23], COAST: [330, 28],
+    ENTRY_BURN: [404, 42], AERO_DESCENT: [470, 72], LANDING_BURN: [523, 116], LEG_DEPLOY: [549, 152], TOUCHDOWN: [560, 181],
   },
   SUPER_HEAVY: {
     PRELAUNCH: [31, 187], LIFTOFF: [57, 153], PITCH_KICK: [95, 111], GRAVITY_TURN: [155, 75], MECO: [228, 48],
@@ -318,6 +352,16 @@ export function createMissionProfileDiagram(vehicle: VehicleId): HTMLElement {
       returnPhases.flatMap((phase, i) => BURN_PHASES.includes(phase) ? [i] : []))
     hardware('pad', FALCON_RTLS_RETURN.TOUCHDOWN[0], 202, SITES.landingZone.name)
     hardware('ship', 560, 202, ['无人驳船 · ASDS', 'Drone ship · ASDS'])
+  } else if (vehicle === 'FALCON_HEAVY') {
+    flightLine(svg, points, 'ui-doc-flight', burnIndices)
+    const sideReturn: Point[] = [
+      positions.BECO!, [182, 66], [234, 76], FALCON_RTLS_RETURN.COAST,
+      FALCON_RTLS_RETURN.ENTRY_BURN, FALCON_RTLS_RETURN.AERO_DESCENT,
+      FALCON_RTLS_RETURN.LANDING_BURN, FALCON_RTLS_RETURN.LEG_DEPLOY, FALCON_RTLS_RETURN.TOUCHDOWN,
+    ]
+    flightLine(svg, sideReturn, 'ui-doc-flight ui-doc-flight--alternate', [1, 4, 6])
+    hardware('pad', FALCON_RTLS_RETURN.TOUCHDOWN[0], 202, 'LZ-1 / LZ-2')
+    hardware('ship', 560, 202, ['远海驳船 · OCISLY', 'Drone ship · OCISLY'])
   } else {
     if (vehicle === 'STARSHIP') svgNode(svg, 'path', {
       class: 'ui-doc-rule--guide', d: 'M51 28C171 26 285 39 380 74M51 54C169 55 277 71 382 110',

@@ -19,6 +19,8 @@ export function renderSetupFor(config: SimConfig): RenderSetup {
   switch (config.vehicle) {
     case 'FALCON9':
       return { vehicle: 'FALCON9', site: 'CAPE' }
+    case 'FALCON_HEAVY':
+      return { vehicle: 'FALCON_HEAVY', site: 'CAPE' }
     case 'zhuque3':
       return { vehicle: 'zhuque3', site: 'JIUQUAN' }
     case 'CZ10B':

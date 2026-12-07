@@ -12,13 +12,18 @@ import type { CameraInputUi } from '@/app/cameraInput'
 import { ariaChord, createKeybindings, matchKeyboard, type KeyboardAction, type XboxAction } from '@/app/keybindings'
 import type {
   ActuatorState,
+  BoosterId,
   DerivedState,
   FlightOutcome,
+  FocusTarget,
   GuidanceCommand,
   MissionId,
+  MultiFlightOutcome,
   Phase,
   SimConfig,
+  TriSplitLayout,
   VehicleState,
+  ViewportSlotInfo,
 } from '@/types'
 import { bi, onLocaleChange, type BilingualText } from '@/i18n'
 import { missionOf } from '@/vehicle/missions'
@@ -33,6 +38,8 @@ import { createControlHud } from './controlHud'
 import { createCornerHud } from './cornerHud'
 import { createEventArc } from './eventArc'
 import { createFlightInstruments } from './flightInstruments'
+import { createBoosterBar } from './boosterBar'
+import { createViewportOverlay } from './viewportOverlay'
 import { createReadouts } from './readouts'
 import { createDrawer } from './drawer'
 import type { AlarmCallbacks } from './alarmPanel'
@@ -82,6 +89,24 @@ import './ui.css'
 
 /** 装配层每帧传给 UI 的展示快照。 */
 export interface UiSnapshot {
+  multiBooster?: {
+    readonly coupled: boolean
+    readonly focusTarget: FocusTarget
+    readonly boosters: Readonly<Record<BoosterId, {
+      readonly phase: Phase
+      readonly altitudeM: number
+      readonly speedMs: number
+      readonly propRemainingKg: number
+      readonly enginesFiring: number
+      readonly throttleActual: number
+      readonly outcome: FlightOutcome | null
+      readonly touchdownTimeS: number | null
+    }>>
+    readonly multiOutcome: MultiFlightOutcome | null
+    readonly viewportSlots: readonly ViewportSlotInfo[]
+    readonly triSplitLayout: TriSplitLayout
+    readonly triSplitSupported: boolean
+  }
   state: VehicleState
   derived: DerivedState
   actuator: ActuatorState
@@ -110,6 +135,9 @@ export interface UiSnapshot {
 
 /** 用户操作回调。装配层（main.ts）实现，转发到 Simulation / Renderer。 */
 export interface UiCallbacks {
+  onFocusTargetChange?(target: FocusTarget): void
+  onTriSplitLayoutChange?(layout: TriSplitLayout): void
+  onSwapDirectorPip?(): void
   onTimeScaleChange(timeScale: number): void
   onReturnHome?(): void
   onSkipCountdown?(): void
@@ -172,6 +200,7 @@ export interface UiRoot {
 /** 左上角任务名，随箭型切换 */
 const TASK_NAMES: Record<SimConfig['vehicle'], string> = {
   FALCON9: 'FALCON 9 · BOOSTER RECOVERY',
+  FALCON_HEAVY: 'FALCON HEAVY · TRIPLE RECOVERY',
   STARSHIP: 'STARSHIP · TOWER CATCH',
   SUPER_HEAVY: 'SUPER HEAVY · TOWER CATCH',
   zhuque3: 'ZHUQUE-3 · BOOSTER RECOVERY',
@@ -179,6 +208,7 @@ const TASK_NAMES: Record<SimConfig['vehicle'], string> = {
 }
 const SHORT_TASK_NAMES: Record<SimConfig['vehicle'], BilingualText> = {
   FALCON9: ['猎鹰 9 号', 'F9'],
+  FALCON_HEAVY: ['重型猎鹰', 'FH'],
   STARSHIP: ['星舰', 'SS'],
   SUPER_HEAVY: ['超重助推器', 'SH'],
   zhuque3: ['朱雀三号', 'ZQ-3'],
@@ -823,16 +853,19 @@ export function createUi(
   }
 
   const controlBar = createControlBar(callbacks)
-  const cameraBar = createCameraBar(selectCameraMode, toggleControlHud)
+  const cameraBar = createCameraBar(selectCameraMode, toggleControlHud, callbacks.onTriSplitLayoutChange)
   const controlHud = createControlHud({
     onStep: callbacks.onStep,
     onReset: requestReset,
     onRewindTo: callbacks.onRewindTo,
     onCameraChange: selectCameraMode,
+    onTriSplitLayoutChange: callbacks.onTriSplitLayoutChange,
   }, open => {
     cameraBar.setHudOpen(open)
   })
   root.append(controlHud.element)
+  let boosterBar: ReturnType<typeof createBoosterBar> | undefined
+  let viewportOverlay: ReturnType<typeof createViewportOverlay> | undefined
   overlayBottom.append(controlBar.element, cameraBar.element)
 
   const menus = [hud.menu, toolsMenu]
@@ -1053,6 +1086,9 @@ export function createUi(
   function renderHud(): void {
     const atHome = view === 'HOME'
     const focused = document.activeElement
+    if (boosterBar && viewportOverlay) {
+      boosterBar.element.hidden = viewportOverlay.element.hidden = atHome || hud.clean
+    }
     root.dataset.cleanHud = String(hud.clean)
     const topBarVisible = hud.isVisible('topBar')
     const topBarAutoHide = !atHome && !hud.clean && !topBarVisible
@@ -1285,7 +1321,27 @@ export function createUi(
 
   function update(snapshot: UiSnapshot): void {
     if (view === 'HOME') return
+    if (snapshot.config.vehicle !== currentConfig.vehicle &&
+        (snapshot.config.vehicle === 'FALCON_HEAVY' || currentConfig.vehicle === 'FALCON_HEAVY')) {
+      applyConfig(snapshot.config)
+    }
+    const leavingHeavy = !!lastSnapshot?.multiBooster && !snapshot.multiBooster
     lastSnapshot = snapshot
+    const multi = snapshot.config.vehicle === 'FALCON_HEAVY' ? snapshot.multiBooster : undefined
+    if (multi) {
+      if (!boosterBar || !viewportOverlay) {
+        boosterBar = createBoosterBar(callbacks.onFocusTargetChange)
+        viewportOverlay = createViewportOverlay(callbacks)
+        root.append(boosterBar.element)
+        viewportElement.append(viewportOverlay.element)
+        boosterBar.element.hidden = viewportOverlay.element.hidden = hud.clean
+      }
+      boosterBar.update(multi)
+      viewportOverlay.update(multi)
+      cameraBar.setHeavyCameraState(multi)
+      controlHud.setHeavyCameraState(multi)
+      drawerPanel.setTriSplitSupported(multi.triSplitSupported)
+    }
     const message = snapshot.alarmToast ?? ''
     const toast = typeof message === 'string' ? message : bi(...message)
     if (alarmToast.textContent !== toast) alarmToast.textContent = toast
@@ -1317,6 +1373,7 @@ export function createUi(
       recoveryMode: snapshot.config.recoveryMode,
       paused: snapshot.paused && !countingDown,
       outcome: snapshot.outcome,
+      multiBooster: multi,
       stopReason: snapshot.stopReason,
       atStart,
       flightTimeS: snapshot.state.t,
@@ -1340,8 +1397,8 @@ export function createUi(
     })
 
     readouts.update(snapshot.state, snapshot.derived, snapshot.command, snapshot.telemetry)
-    flightInstruments.update(snapshot.config.vehicle, snapshot.derived, snapshot.actuator)
-    if (!cornerHud.element.hidden) cornerHud.update(snapshot)
+    flightInstruments.update(snapshot.config.vehicle, snapshot.derived, snapshot.actuator, multi)
+    if (!cornerHud.element.hidden || leavingHeavy) cornerHud.update(snapshot)
     eventArc.update(snapshot.state.t, snapshot.telemetry.events(), snapshot.config.recoveryMode, snapshot.config.vehicle, snapshot.countdownRemainingS)
     drawerPanel.update(snapshot)
     decisionLogModal.update(snapshot.telemetry.allDecisions())
@@ -1409,6 +1466,14 @@ export function createUi(
   function applyConfig(config: SimConfig, model?: HomeLobbyModel): void {
     eventArc.closePopover()
     currentConfig = config
+    if (config.vehicle !== 'FALCON_HEAVY' && boosterBar && viewportOverlay) {
+      boosterBar.element.remove()
+      viewportOverlay.element.remove()
+      root.style.removeProperty('--fh-pip-bottom')
+      boosterBar = viewportOverlay = undefined
+      cameraBar.setHeavyCameraState(null)
+      controlHud.setHeavyCameraState(null)
+    }
     if (model) { summaryModel = model; home?.update(model) }
     renderTaskName()
     cameraBar.setRecoveryMode(config.recoveryMode)
@@ -1431,7 +1496,7 @@ export function createUi(
     if (summaryDialog.open) renderSummary()
     drawerPanel.refreshLocale()
     monteCarloModal.refreshLocale()
-    if (lastSnapshot) update(lastSnapshot)
+    if (lastSnapshot?.config.vehicle === currentConfig.vehicle) update(lastSnapshot)
   })
 
   return {

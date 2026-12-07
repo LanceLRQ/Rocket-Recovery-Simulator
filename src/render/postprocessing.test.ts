@@ -278,6 +278,32 @@ describe('PostProcessingPipeline', () => {
     expect(disposeSpy).toHaveBeenCalledTimes(2)
   })
 
+  it('轻量副屏独立使用 2× MSAA 和 OutputPass，标记变化只释放对应槽位', () => {
+    const { renderer } = stubRenderer()
+    const used: ViewportComposer[] = []
+    vi.spyOn(ViewportComposer.prototype, 'render').mockImplementation(function (this: ViewportComposer) {
+      used.push(this)
+    })
+    const dispose = vi.spyOn(ViewportComposer.prototype, 'dispose')
+    const pipeline = new PostProcessingPipeline(renderer, new THREE.Scene())
+    const camera = new THREE.PerspectiveCamera()
+    const viewport = { x: 0, y: 0, width: 300, height: 200 }
+    pipeline.renderViewport(0, camera, viewport)
+    pipeline.renderViewport(1, camera, viewport, { lightweight: true })
+    pipeline.renderViewport(1, camera, viewport, { lightweight: true })
+    pipeline.renderViewport(1, camera, viewport)
+    pipeline.renderViewport(1, camera, viewport, { lightweight: true })
+    const [main, pip, same, full] = used
+    expect(main.scenePass.target.samples).toBe(4)
+    expect(main.composer.passes[1]).toBeInstanceOf(ViewportBloomPass)
+    expect(pip.scenePass.target.samples).toBe(2)
+    expect(pip.composer.passes).toEqual([pip.scenePass, pip.outputPass])
+    expect(same).toBe(pip)
+    expect(full.scenePass.target.samples).toBe(4)
+    expect(dispose.mock.instances).toEqual([pip, full])
+    pipeline.dispose()
+  })
+
   it('动态切换到流畅档时释放两个视口的旧目标，恢复高画质时重新开启 Bloom', () => {
     const { renderer } = stubRenderer()
     const used: ViewportComposer[] = []

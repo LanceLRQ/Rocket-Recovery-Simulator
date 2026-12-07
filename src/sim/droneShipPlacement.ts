@@ -44,6 +44,7 @@
 import type { GeodeticSite, SimConfig } from '@/types'
 import { EARTH, SITES } from '@/core/constants'
 import { LINGHANGZHE_SEED } from '@/core/sites'
+import { createMultiVehicleSimulation } from './multiSimulation'
 import { createSimulation } from './simulation'
 
 const DEG = Math.PI / 180
@@ -111,6 +112,19 @@ export function offsetSite(base: GeodeticSite, eastM: number, northM: number, na
 
 /** 用给定驳船站点跑至接触面，返回相对站点的 ENU 偏移 (m)。 */
 function impactOffset(config: SimConfig, site: GeodeticSite) {
+  if (config.vehicle === 'FALCON_HEAVY') {
+    const sim = createMultiVehicleSimulation({ ...config, recoveryMode: 'ASDS', droneShipSite: site })
+    for (let i = 0; i < MAX_STEPS && sim.stopReason === null; i++) {
+      sim.step()
+      if (!sim.coupled && (sim.boosters.core.state.phase === 'TOUCHDOWN' || sim.boosters.core.stopReason !== null)) break
+    }
+    const core = sim.boosters.core
+    return {
+      east: core.derived.enuPosition.x,
+      north: core.derived.enuPosition.y,
+      reachedTargetSurface: core.state.phase === 'TOUCHDOWN',
+    }
+  }
   const recoveryMode = config.vehicle === 'CZ10B' ? 'NET_CATCH' : 'ASDS'
   const sim = createSimulation({ ...config, recoveryMode, droneShipSite: site })
   for (let i = 0; i < MAX_STEPS && sim.stopReason === null; i++) {
@@ -165,7 +179,18 @@ export function solveDroneShipSite(
   const tolerance = options.tolerance ?? (netMission ? 1 : 100)
   const maxIterations = options.maxIterations ?? 6
   const stallLimit = options.stallLimit ?? 2
-  let site: GeodeticSite = options.seed ?? (netMission ? LINGHANGZHE_SEED : SITES.droneShip)
+  let site: GeodeticSite = options.seed ?? (netMission ? LINGHANGZHE_SEED : config.vehicle === 'FALCON_HEAVY' ? SITES.fhDroneShipSolved : SITES.droneShip)
+
+  // 重型猎鹰芯级高速再入段气动滑翔能力可达数公里，若起点偏离自然零升力弹道数公里，
+  // 闭环仍可能靠大攻角滑翔够到驳船但末段横速超限。先跑一趟零升力开环对齐自然走廊，
+  // 再进闭环验证，能同时消除大尺度失配与着陆点火横速偏高问题。
+  if (config.vehicle === 'FALCON_HEAVY') {
+    const openCfg: SimConfig = { ...config, gains: { ...config.gains, aeroKp: 0, aeroKd: 0 } }
+    const openOffset = impactOffset(openCfg, site)
+    if (Math.hypot(openOffset.east, openOffset.north) > 500) {
+      site = offsetSite(site, openOffset.east, openOffset.north)
+    }
+  }
 
   // 全程最优而非最后一次：残差沿轨迹**不单调**，迭代越多不代表站点越好。
   let bestSite = site

@@ -6,7 +6,7 @@
  */
 
 import * as THREE from 'three'
-import type { ActuatorState, AudioListenerPose, CatchMechanismState, DerivedState, NetCatchMechanismState, RenderInterpolation, SimConfig, Vec3, VehicleState } from '@/types'
+import type { BoosterId, BoosterWorldPose, FocusTarget, TriSplitLayout, ViewportSlotInfo, ActuatorState, AudioListenerPose, CatchMechanismState, DerivedState, NetCatchMechanismState, RenderInterpolation, SimConfig, Vec3, VehicleState } from '@/types'
 import { createSceneContext, setSunShadowForAltitude, type SceneOptions } from './scene'
 import type { RenderQuality } from './quality'
 import { vehicleSpec } from '@/vehicle/spec'
@@ -14,11 +14,12 @@ import type { PlumePropellant, VehicleModel } from './vehicleModel'
 import { getCachedVehicleFactory, loadVehicleFactory, loadVehicleModel } from './vehicleLoader'
 import { yieldToNextFrame } from './nextFrame'
 import { renderSetupFor, type RenderSetup, type RenderVehicle } from './renderSetup'
+import type { FalconHeavyModel } from './falconHeavy'
 import { PlumeSystem } from './plume'
 import { WorldScenery } from './world'
 import { TrajectoryTrail, toThreePoints } from './trajectory'
-import { CameraRig, netCatchTowerView } from './cameras'
-import type { CameraMode, CameraTarget, ShowcaseStage } from './cameras'
+import { CameraRig, isTriSplitAvailable, netCatchTowerView, resolveSupportedCameraMode } from './cameras'
+import type { CameraMode, CameraTarget, MultiCameraUpdateInput, ShowcaseStage } from './cameras'
 import { enuToThreeVector3 } from './adapters'
 import { RenderPose } from './interpolation'
 import { SkyAtmosphere } from './sky'
@@ -41,14 +42,42 @@ const PARTICLE_GLOW_COLORS: Record<PlumePropellant, readonly [number, number, nu
   METHANE: [0.36, 0.68, 1.0],
 }
 
+export interface MultiBoosterRenderInput extends BoosterWorldPose {
+  readonly state: VehicleState
+  readonly derived: DerivedState
+  readonly touchdownTimeS?: number | null
+  readonly actuator: ActuatorState
+  /** 上一物理步的位置、速度与姿态均已转换到公共 ENU。 */
+  readonly previous?: RenderInterpolation | null
+}
+
+const sideIds = ['sideLeft', 'sideRight'] as const
+const boosterIds = ['core', ...sideIds] as const
+
+// 保留按箭型动态加载的边界，首页加载单箭时无需导入三芯几何。
+function isFalconHeavy(model: VehicleModel): model is FalconHeavyModel {
+  return 'updateMulti' in model
+}
+
 export interface Renderer {
+  renderMulti(boosters: Readonly<Record<BoosterId, MultiBoosterRenderInput>>, coupled: boolean, focusTarget: FocusTarget, countdownRemainingS?: number, wallDt?: number, separationTimeS?: number | null): void
+  /** 预测点使用公共世界 ENU。 */
+  setPredictedPathFor(id: BoosterId, pointsEnu: readonly Vec3[]): void
   render(state: VehicleState, derived: DerivedState, actuator: ActuatorState, countdownRemainingS?: number, netCatchMechanism?: NetCatchMechanismState | null, wallDt?: number, previous?: RenderInterpolation | null): void
   /** 最近一帧的场景世界坐标。数据由渲染器复用，只在当前帧内读取。 */
-  getAudioListenerPose(): AudioListenerPose | null
+  getAudioListenerPose(boosterId?: BoosterId): AudioListenerPose | null
   triggerImpact(kind: ImpactBurstKind, shakeIntensity?: number): void
   /** 兼容既有演示页。 */
   update: Renderer['render']
   setCameraMode(mode: CameraMode): void
+  setTriSplitLayout(layout: TriSplitLayout): void
+  getTriSplitLayout(): TriSplitLayout
+  swapDirectorPip(): void
+  resetDirectorOverride(): void
+  setDirectorManualMain(target: FocusTarget | null): void
+  isTriSplitSupported(): boolean
+  getActiveViewportSlots(): readonly ViewportSlotInfo[]
+  setOnCameraModeFallback?(cb: ((mode: CameraMode) => void) | null): void
   applyViewInput(yawDeltaRad: number, pitchDeltaRad: number, zoomDelta: number): void
   resetView(): void
   setShowcaseStage(stage: ShowcaseStage): void
@@ -86,6 +115,7 @@ export interface Renderer {
 }
 
 export interface RendererOptions extends SceneOptions {
+  onCameraModeFallback?(mode: CameraMode, reason: 'single-vehicle' | 'quality' | 'viewport-width'): void
   /** 强制指定箭型与场站（演示页面用）；缺省按 `config` 映射，见 renderSetup.ts */
   setup?: RenderSetup
 }
@@ -162,7 +192,8 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   }
   const steelEnvironment = (vehicle: RenderVehicle) => vehicle === 'zhuque3' ? sceneContext.steelEnvironment() : undefined
   let rocket = createVehicleModel(setup.vehicle, steelEnvironment(setup.vehicle), config.variantId)
-  let plume = new PlumeSystem(rocket)
+  const corePlume = (model: VehicleModel) => new PlumeSystem(isFalconHeavy(model) ? model.boosters.core : model)
+  let plume = corePlume(rocket)
   const makeWorld = (config: SimConfig, { site, vehicle }: RenderSetup) =>
     new WorldScenery({ ...config, site, vehicle })
   let world = makeWorld(config, setup)
@@ -172,7 +203,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   const sky = new SkyAtmosphere()
   const clouds = new CloudLayer()
   clouds.randomize()
-  const particles = new ParticleSystem()
+  let particles = new ParticleSystem(isFalconHeavy(rocket) ? 7000 : undefined)
   particles.setGlowColor(...PARTICLE_GLOW_COLORS[rocket.plumeProfile.propellant])
   const postprocessing = new PostProcessingPipeline(sceneContext.renderer, sceneContext.scene)
   let renderQuality = options.initialQuality ?? 'high'
@@ -208,11 +239,13 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     const wenchang = setup.site === 'WENCHANG'
     const cape = setup.site === 'CAPE'
     // 文昌从东北侧取景避开避雷塔；卡角 LC-39A 从北偏东取景，使左侧 FSS/起竖架与箭体清晰错开无遮挡。
-    const viewDirection = wenchang
+    let viewDirection = wenchang
       ? new THREE.Vector3(1, 0, -0.35)
       : cape
         ? new THREE.Vector3(0.18, 0, -0.98)
         : undefined
+    // 横看沿 Z 排列的三芯，避开东侧起竖架。
+    if (setup.vehicle === 'FALCON_HEAVY') viewDirection = new THREE.Vector3(-0.98, 0, -0.18)
     cameraRig.updateLaunchPadAnchor(
       world.launchPadPosition, viewDirection, wenchang ? 24 : undefined,
       // LC-39A 的 FSS 与起竖架在东侧，自动运镜限制在北偏东安全正面扇区内。
@@ -239,6 +272,17 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     onboardLocalOffset: rocket.getOnboardCameraOffset(),
     onboardLocalAim: rocket.getOnboardCameraAim(),
   }
+  function createMultiCameraTargets(model: VehicleModel) {
+    if (!isFalconHeavy(model)) return null
+    const target = (id: BoosterId): MultiCameraUpdateInput['boosters'][BoosterId] => ({
+      position: model.getBoosterBodyPosition(id), quaternion: model.getBoosterQuaternion(id),
+      velocity: new THREE.Vector3(), localUp: new THREE.Vector3(),
+      onboardLocalOffset: model.getBoosterOnboardOffset(id), onboardLocalAim: model.getBoosterOnboardAim(id),
+      phase: 'PRELAUNCH', altitude: 0, touchdownTimeS: null,
+    })
+    return { core: target('core'), sideLeft: target('sideLeft'), sideRight: target('sideRight') }
+  }
+  let multiTargets = createMultiCameraTargets(rocket)
   const audioListener = {
     cameraMode: 'SHOWCASE' as CameraMode,
     cameraPosition: new THREE.Vector3(),
@@ -269,20 +313,50 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
    * 粒子系统每帧的输入。向量一次分配、每帧原地改写（60 fps 热路径）；与布景相关的
    * 三项（发射台位置、着陆面高度、海/陆）随 applyConfig 一起更新。
    */
-  let rcsNozzles = rocket.getRcsMounts().map(() => ({ position: new THREE.Vector3(), direction: new THREE.Vector3() }))
-  const particleContext: ParticleContext = {
-    phase: 'PRELAUNCH',
-    dt: 0,
-    rocketBase: new THREE.Vector3(),
-    rocketAxis: new THREE.Vector3(),
-    enginesFiring: 0,
-    throttle: 0,
-    altitude: 0,
-    rcsFiring: false,
-    rcsNozzles,
-    launchPad: initialPad.clone(),
-    targetGroundY: world.touchdownGroundY,
-    seaLanding: world.seaLanding,
+  function createParticleContext(model: VehicleModel): ParticleContext {
+    return {
+      phase: 'PRELAUNCH',
+      dt: 0,
+      rocketBase: new THREE.Vector3(),
+      rocketAxis: new THREE.Vector3(),
+      enginesFiring: 0,
+      throttle: 0,
+      altitude: 0,
+      rcsFiring: false,
+      rcsNozzles: model.getRcsMounts().map(() => ({ position: new THREE.Vector3(), direction: new THREE.Vector3() })),
+      launchPad: initialPad.clone(),
+      targetGroundY: world.touchdownGroundY,
+      seaLanding: world.seaLanding,
+    }
+  }
+  let particleContext = createParticleContext(rocket)
+  function createSideEffects(model: VehicleModel) {
+    if (!isFalconHeavy(model)) return null
+    const side = (id: typeof sideIds[number]) => ({
+      plume: new PlumeSystem(model.boosters[id]),
+      trail: new TrajectoryTrail((x, z) => world.surfaceHeightAt(x, z)),
+      context: createParticleContext(model.boosters[id]),
+    })
+    return { sideLeft: side('sideLeft'), sideRight: side('sideRight') }
+  }
+  let sides = createSideEffects(rocket)
+  let focusId: BoosterId = 'core'
+  let onFallback = options.onCameraModeFallback
+  const contexts: ParticleContext[] = []
+  function configureTrails(): void {
+    for (const id of boosterIds) {
+      const line = id === 'core' ? trail : sides?.[id].trail
+      if (!line) continue
+      const pad = world.landingPadPositions[id]
+      line.setTargetSurfaceY(world.surfaceHeightAt(pad.x, pad.z), true, pad.x, pad.z)
+      line.setResolution(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight))
+      line.object.visible = false
+      if (id !== 'core') floatingOrigin.root.add(line.object)
+    }
+  }
+  if (sides) {
+    configureTrails()
+    applyShadowFlags(rocket.object)
   }
   const rcsWorldQuaternion = new THREE.Quaternion()
 
@@ -291,9 +365,11 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     const height = Math.max(1, container.clientHeight)
     sceneContext.resize(width, height)
     cameraRig.resize(width, height)
+    setCameraMode(cameraRig.getMode())
     // Line2 的像素线宽由 resolution uniform 换算，不同步这里的话窗口一改
     // 线宽就会连带错掉（这是 Line2 相对 LineBasicMaterial 多出来的一条约束）。
     trail.setResolution(width, height)
+    if (sides) for (const id of sideIds) sides[id].trail.setResolution(width, height)
   }
   resize()
 
@@ -302,7 +378,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
 
   function updateAtmosphere(camera: THREE.Camera): void {
     // 分屏视口的海拔可以差几十公里，天空和云场必须在当前视口绘制前同步。
-    sky.update(camera, setup.vehicle === 'STARSHIP' || world.gobiLanding, world.earthCenterY)
+    sky.update(camera, setup.vehicle === 'STARSHIP' || setup.vehicle === 'FALCON_HEAVY' || world.gobiLanding, world.earthCenterY)
     camera.getWorldPosition(cameraWorldPosition)
     clouds.updateForCamera(cameraWorldPosition, world.earthCenterY)
   }
@@ -378,21 +454,49 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     if (renderer.getContext().isContextLost()) return
     const active = cameraRig.getActiveCameras()
     const split = active.length > 1
-    const rebase = setup.vehicle === 'STARSHIP' || world.gobiLanding
+    const rebase = setup.vehicle === 'STARSHIP' || setup.vehicle === 'FALCON_HEAVY' || world.gobiLanding
     // 箭体几何中心：阴影窗口的焦点。返回的是 RocketModel 内部复用的暂存向量，只读。
-    const focus = rocket.getBodyPosition()
-    active.forEach(({ camera, viewport }, index) => {
+    active.forEach(({ camera, viewport, focusPosition, focusAltitudeM, lightweight }, index) => {
       updateAtmosphere(camera)
+      const focus = focusPosition ?? rocket.getBodyPosition()
+      if (focusAltitudeM !== undefined) {
+        const castShadow = focusAltitudeM <= 6000
+        if (castShadow && !sun.castShadow) invalidateShadows()
+        sun.castShadow = castShadow
+      }
       const rigChanged = sun.castShadow && shadowRig.update(focus, cameraWorldPosition.distanceTo(focus), !split && !sceneMoving)
       renderer.shadowMap.needsUpdate = sun.castShadow && (split || rigChanged || shadowSceneDirty)
       floatingOrigin.render(camera, rebase, () => {
         // 浮动原点只平移坐标系。复用贴图时，用当前视口的相对坐标更新采样矩阵。
         if (rebase && sun.castShadow && !renderer.shadowMap.needsUpdate) sun.shadow.updateMatrices(sun)
-        postprocessing.renderViewport(index, camera, viewport)
+        postprocessing.renderViewport(index, camera, viewport, { lightweight })
       })
     })
     if (sun.castShadow) shadowSceneDirty = false
     postprocessing.releaseSlotsFrom(active.length)
+  }
+
+  function updateParticlePose(context: ParticleContext, model: VehicleModel, state: VehicleState, derived: DerivedState, actuator: ActuatorState, groundY: number): void {
+    context.phase = state.phase
+    context.rocketBase.copy(model.getBasePosition())
+    context.rocketAxis.set(0, 1, 0).applyQuaternion(model.getBodyQuaternion())
+    context.enginesFiring = actuator.enginesFiring
+    context.throttle = actuator.throttleActual
+    context.altitude = derived.altitude
+    context.targetGroundY = groundY
+    context.rcsFiring = actuator.rcsFiring
+    context.reentry = setup.vehicle === 'STARSHIP' ? model.getReentryParticles?.() : undefined
+    if (actuator.rcsFiring) {
+      model.object.updateMatrixWorld()
+      const mounts = model.getRcsMounts()
+      for (let k = 0; k < mounts.length; k++) {
+        const mount = mounts[k]!
+        const nozzle = context.rcsNozzles[k]!
+        mount.getWorldPosition(nozzle.position)
+        // 挂载点局部 +X 是径向朝外（rocket.ts 的约定）
+        nozzle.direction.set(1, 0, 0).applyQuaternion(mount.getWorldQuaternion(rcsWorldQuaternion))
+      }
+    }
   }
 
   function render(
@@ -402,21 +506,21 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   ): void {
     const mode = cameraRig.getMode()
     const showcase = mode === 'SHOWCASE'
-    trail.object.visible = trajectoryVisible
+    trail.object.visible = trajectoryVisible && !(sides && showcase)
     // 历史轨迹只记录物理步，亚步长绘制不会产生额外轨迹点。
     if (!showcase) trail.recordSample(enuToThreeVector3(derived.enuPosition, trailPosition), state.phase, state.t)
     pose.sample(state, derived, previous)
     state = pose.state
     derived = pose.derived
-    if (showcase && setup.vehicle === 'STARSHIP') {
-      // 星舰的运行起点在 EI，大厅只把模型摆到 Starbase 台面。
+    if (showcase && (setup.vehicle === 'STARSHIP' || setup.vehicle === 'FALCON_HEAVY')) {
+      // 大厅以布景的发射台定位整箭。
       if (derived !== showcaseSource) {
         const pad = particleContext.launchPad
         showcaseSource = derived
         showcaseDerived = {
           ...derived, localEnuFrame: undefined, targetEnuFrame: undefined, heatFlux: 0, altitude: world.launchElevation,
           pitch: Math.PI / 2, yaw: 0, roll: 0, enuVelocity: { x: 0, y: 0, z: 0 },
-          enuPosition: { x: pad.x, y: -pad.z, z: pad.y + TOWER.mountTopHeight },
+          enuPosition: { x: pad.x, y: -pad.z, z: pad.y + (setup.vehicle === 'STARSHIP' ? TOWER.mountTopHeight : 0) },
         }
       }
       derived = showcaseDerived
@@ -435,35 +539,25 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     lastEffectsTimeS = effectsTimeS
 
     rocket.update(state, derived, actuator, dt, netCatchMechanism)
-    plume.update(derived, actuator, effectsTimeS)
+    if (sides) {
+      const perBooster = { ...actuator, enginesFiring: Math.min(9, actuator.enginesFiring) }
+      plume.update(derived, perBooster, effectsTimeS)
+      for (const id of sideIds) {
+        sides[id].plume.update(derived, perBooster, effectsTimeS)
+        sides[id].trail.object.visible = false
+      }
+    } else {
+      plume.update(derived, actuator, effectsTimeS)
+    }
     world.update(state.t, state.phase)
     world.updateNetCatch(netCatchMechanism)
     clouds.update(state.t)
 
     // 停机时用墙钟推进现有粒子，冻结的箭体状态不再连续发射粒子。
     const impactTailOnly = countdownRemainingS === undefined && dt === 0 && wallDt > 0 && particles.hasTransientEffects()
-    particleContext.phase = state.phase
     particleContext.dt = countdownRemainingS !== undefined ? Math.min(effectsDt, TIMING.maxFrameTime)
       : impactTailOnly ? Math.min(wallDt, TIMING.maxFrameTime) : dt
-    particleContext.rocketBase.copy(rocket.getBasePosition())
-    particleContext.rocketAxis.set(0, 1, 0).applyQuaternion(rocket.getBodyQuaternion())
-    particleContext.enginesFiring = actuator.enginesFiring
-    particleContext.throttle = actuator.throttleActual
-    particleContext.altitude = derived.altitude
-    particleContext.targetGroundY = localGroundY ?? world.touchdownGroundY
-    particleContext.rcsFiring = actuator.rcsFiring
-    particleContext.reentry = setup.vehicle === 'STARSHIP' ? rocket.getReentryParticles?.() : undefined
-    if (actuator.rcsFiring) {
-      rocket.object.updateMatrixWorld()
-      const mounts = rocket.getRcsMounts()
-      for (let k = 0; k < mounts.length; k++) {
-        const mount = mounts[k]!
-        const nozzle = rcsNozzles[k]!
-        mount.getWorldPosition(nozzle.position)
-        // 挂载点局部 +X 是径向朝外（rocket.ts 的约定）
-        nozzle.direction.set(1, 0, 0).applyQuaternion(mount.getWorldQuaternion(rcsWorldQuaternion))
-      }
-    }
+    updateParticlePose(particleContext, rocket, state, derived, actuator, localGroundY ?? world.touchdownGroundY)
     particles.update(particleContext, impactTailOnly)
 
     // 上限 0.1 s：切走标签页再切回来时两帧间隔可能是几秒，不限幅会让相机瞬移。
@@ -495,31 +589,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     cameraRig.update(cameraDt, cameraTarget)
 
     // 分屏读取首个视口，并在绘制临时移动浮动原点前采集世界坐标。
-    const camera = cameraRig.getActiveCameras()[0]!.camera
-    cameraDisplacement.copy(audioListener.cameraPosition).negate()
-    camera.getWorldPosition(audioListener.cameraPosition)
-    cameraDisplacement.add(audioListener.cameraPosition)
-    if (camera === lastListenerCamera && mode === audioListener.cameraMode
-      && wallDt > 0 && wallDt <= TIMING.maxFrameTime && cameraDisplacement.lengthSq() < 150 ** 2) {
-      cameraDisplacement.multiplyScalar(1 / wallDt).clampLength(0, 340)
-      audioListener.cameraVelocity.lerp(cameraDisplacement, 1 - Math.exp(-wallDt / 0.14))
-    } else {
-      // 换机位、地面机位跳转或切回标签页时，位移不代表听者速度。
-      audioListener.cameraVelocity.set(0, 0, 0)
-    }
-    lastListenerCamera = camera
-    audioListener.cameraMode = mode
-    audioListener.cameraRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize()
-    audioListener.nozzlePosition.copy(particleContext.rocketBase)
-    audioListener.exhaustDirection.copy(particleContext.rocketAxis).negate().normalize()
-    audioListener.rocketVelocity.copy(cameraTarget.velocity)
-    const { x, y, z } = audioListener.nozzlePosition
-    const pad = particleContext.launchPad
-    const aboveLaunchPad = onLaunch && Math.hypot(x - pad.x, z - pad.z) < 50
-    const groundY = aboveLaunchPad
-      ? pad.y + (setup.site === 'STARBASE' ? TOWER.mountTopHeight : 0)
-      : world.surfaceHeightAt(x, z)
-    audioListener.groundClearanceM = Math.max(0, y - groundY)
+    updateListener(mode, wallDt, particleContext, onLaunch)
 
     if (!sun.castShadow) {
       draw()
@@ -544,8 +614,123 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     draw(sceneMoving)
   }
 
+  function updateListener(mode: CameraMode, wallDt: number, source: ParticleContext, onLaunch: boolean): void {
+    const camera = cameraRig.getActiveCameras()[0]!.camera
+    cameraDisplacement.copy(audioListener.cameraPosition).negate()
+    camera.getWorldPosition(audioListener.cameraPosition)
+    cameraDisplacement.add(audioListener.cameraPosition)
+    if (camera === lastListenerCamera && mode === audioListener.cameraMode
+      && wallDt > 0 && wallDt <= TIMING.maxFrameTime && cameraDisplacement.lengthSq() < 150 ** 2) {
+      cameraDisplacement.multiplyScalar(1 / wallDt).clampLength(0, 340)
+      audioListener.cameraVelocity.lerp(cameraDisplacement, 1 - Math.exp(-wallDt / 0.14))
+    } else {
+      // 换机位、地面机位跳转或切回标签页时，位移不代表听者速度。
+      audioListener.cameraVelocity.set(0, 0, 0)
+    }
+    lastListenerCamera = camera
+    audioListener.cameraMode = mode
+    audioListener.cameraRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize()
+    audioListener.nozzlePosition.copy(source.rocketBase)
+    audioListener.exhaustDirection.copy(source.rocketAxis).negate().normalize()
+    audioListener.rocketVelocity.copy(cameraTarget.velocity)
+    audioListener.groundClearanceM = sourceGroundClearance(source, onLaunch)
+  }
+
+  function sourceGroundClearance(source: ParticleContext, onLaunch: boolean): number {
+    const { x, y, z } = source.rocketBase
+    const pad = source.launchPad
+    const aboveLaunchPad = onLaunch && Math.hypot(x - pad.x, z - pad.z) < 50
+    const groundY = aboveLaunchPad
+      ? pad.y + (setup.site === 'STARBASE' ? TOWER.mountTopHeight : 0)
+      : world.surfaceHeightAt(x, z)
+    return Math.max(0, y - groundY)
+  }
+
+  function getAudioListenerPose(id?: BoosterId): AudioListenerPose | null {
+    if (!lastListenerCamera) return null
+    if (!id || !sides || !multiTargets) return audioListener
+    const source = id === 'core' ? particleContext : sides[id].context
+    const target = multiTargets[id]
+    const onboardOther = audioListener.cameraMode === 'ONBOARD'
+      && id !== cameraRig.getActiveCameras()[0].slotInfo?.boosterId
+    return {
+      ...audioListener, cameraMode: onboardOther ? 'CHASE' : audioListener.cameraMode,
+      nozzlePosition: source.rocketBase, exhaustDirection: source.rocketAxis.clone().negate(),
+      rocketVelocity: target.velocity, groundClearanceM: sourceGroundClearance(source,
+        target.phase === 'PRELAUNCH' || target.phase === 'LIFTOFF' || target.phase === 'PITCH_KICK'),
+    }
+  }
+
+  function renderMulti(inputs: Readonly<Record<BoosterId, MultiBoosterRenderInput>>, coupled: boolean, focus: FocusTarget,
+    countdownRemainingS?: number, wallDt = legacyWallDt(), separationTimeS: number | null = null): void {
+    if (!sides || !multiTargets || !isFalconHeavy(rocket)) return
+    const mode = cameraRig.getMode()
+    if (mode === 'SHOWCASE') {
+      const { state, derived, actuator } = inputs.core
+      render(state, derived, actuator, countdownRemainingS, null, wallDt)
+      return
+    }
+    const t = Math.max(inputs.core.state.t, inputs.sideLeft.state.t, inputs.sideRight.state.t)
+    const dt = lastT === null ? 0 : Math.max(0, t - lastT)
+    lastT = t
+    const clock = countdownRemainingS === undefined ? t : -countdownRemainingS
+    const effectsDt = lastEffectsTimeS === null ? 0 : Math.max(0, clock - lastEffectsTimeS)
+    lastEffectsTimeS = clock
+    const tail = countdownRemainingS === undefined && dt === 0 && wallDt > 0 && particles.hasTransientEffects()
+    rocket.updateMulti(inputs, coupled, dt)
+    contexts.length = 0
+    for (const id of boosterIds) {
+      const input = inputs[id]
+      const line = id === 'core' ? trail : sides[id].trail
+      const engine = id === 'core' ? plume : sides[id].plume
+      const context = id === 'core' ? particleContext : sides[id].context
+      const base = rocket.getBoosterBasePosition(id)
+      engine.update(input.derived, input.actuator, clock)
+      line.object.visible = trajectoryVisible && (!coupled || id === 'core')
+      if (!coupled || id === 'core') {
+        line.recordSample(enuToThreeVector3(input.worldEnuPosition, trailPosition), input.state.phase, input.state.t)
+      }
+      line.setDimmed(!coupled && (focus === 'twin' ? id === 'core' : id !== focus))
+      context.dt = tail ? Math.min(wallDt, TIMING.maxFrameTime) : effectsDt
+      context.launchPad.copy(world.launchPadPosition)
+      context.landingPad = world.landingPadPositions[id]
+      context.seaLanding = id === 'core'
+      updateParticlePose(context, rocket.boosters[id], input.state, input.derived, input.actuator, world.surfaceHeightAt(base.x, base.z))
+      contexts.push(context)
+      const target = multiTargets[id]
+      target.position = rocket.getBoosterBodyPosition(id)
+      target.quaternion = rocket.getBoosterQuaternion(id)
+      enuToThreeVector3(input.worldEnuVelocity, target.velocity)
+      enuToThreeVector3(input.worldEnuFrame.up, target.localUp)
+      target.phase = input.state.phase
+      target.altitude = input.derived.altitude
+      target.touchdownTimeS = input.touchdownTimeS ?? null
+      const onLaunch = target.phase === 'PRELAUNCH' || target.phase === 'LIFTOFF' || target.phase === 'PITCH_KICK'
+      target.launchThrust = onLaunch ? input.actuator.throttleActual * input.actuator.enginesFiring / 9 *
+        Math.max(0, 1 - base.distanceTo(world.launchPadPosition) / 300) : 0
+    }
+    particles.updateMulti(contexts, tail)
+    world.update(t, inputs.core.state.phase)
+    clouds.update(t)
+
+    focusId = focus === 'twin' ? 'sideLeft' : focus
+    cameraRig.updateMulti(Math.min(TIMING.maxFrameTime, Math.max(0, wallDt)), {
+      coupled, focusTarget: focus, simTimeS: t, separationTimeS, landingPadPositions: world.landingPadPositions, boosters: multiTargets,
+    })
+    const main = cameraRig.getActiveCameras()[0].slotInfo?.boosterId ?? focus
+    const listenerId = main === 'twin' ? 'sideLeft' : main
+    const source = listenerId === 'core' ? particleContext : sides[listenerId].context
+    cameraTarget.velocity.copy(multiTargets[listenerId].velocity)
+    updateListener(mode, wallDt, source, ['PRELAUNCH', 'LIFTOFF', 'PITCH_KICK'].includes(multiTargets[listenerId].phase))
+    shadowSceneDirty ||= dt > 0
+    draw(dt > 0)
+  }
+
   function setCameraMode(mode: CameraMode): void {
-    cameraRig.setMode(mode)
+    const isMultiVehicle = setup.vehicle === 'FALCON_HEAVY'
+    const resolved = resolveSupportedCameraMode(mode, { isMultiVehicle, quality: renderQuality, viewportWidth: container.clientWidth })
+    cameraRig.setMode(resolved)
+    if (resolved !== mode) onFallback?.(resolved, !isMultiVehicle ? 'single-vehicle' : renderQuality !== 'high' ? 'quality' : 'viewport-width')
   }
 
   function transitionFromShowcaseTo(mode: CameraMode): void {
@@ -554,16 +739,26 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   }
 
   function setPredictedPath(pointsEnu: readonly Vec3[]): void {
-    trail.setPredictedPath(toThreePoints(pointsEnu))
+    setPredictedPathFor(focusId, pointsEnu)
+  }
+
+  function setPredictedPathFor(id: BoosterId, pointsEnu: readonly Vec3[]): void {
+    const line = id === 'core' ? trail : sides?.[id].trail
+    line?.setPredictedPath(toThreePoints(pointsEnu))
   }
 
   function setImpactError(radiusM: number | null): void {
-    trail.setImpactError(radiusM)
+    const line = focusId === 'core' ? trail : sides?.[focusId].trail
+    line?.setImpactError(radiusM)
   }
 
   function resetTrajectory(): void {
     invalidateShadows()
     trail.reset()
+    if (sides) for (const id of sideIds) {
+      sides[id].trail.reset()
+      sides[id].plume.reset()
+    }
     rocket.reset()
     plume.reset()
     world.updateNetCatch(null)
@@ -579,14 +774,20 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   function rewindTo(timeS: number): void {
     invalidateShadows()
     trail.truncateAfter(timeS)
+    if (sides) for (const id of sideIds) {
+      sides[id].trail.truncateAfter(timeS)
+      sides[id].trail.setPredictedPath([])
+      sides[id].trail.setImpactError(null)
+      sides[id].plume.reset()
+    }
+    trail.setPredictedPath([])
+    trail.setImpactError(null)
     rocket.rewindTo?.(timeS)
     plume.reset()
     particles.reset()
     lastT = null
     lastEffectsTimeS = null
     lastListenerCamera = null
-    setPredictedPath([])
-    setImpactError(null)
     cameraRig.resetTracking()
   }
 
@@ -608,11 +809,17 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
 
   interface PendingScene {
     rocket?: VehicleModel
+    sides?: ReturnType<typeof createSideEffects>
     plume?: PlumeSystem
     world?: WorldScenery
   }
 
   function disposeScene(scene: PendingScene): void {
+    if (scene.sides) for (const id of sideIds) {
+      scene.sides[id].trail.object.removeFromParent()
+      scene.sides[id].trail.dispose()
+      scene.sides[id].plume.dispose()
+    }
     scene.plume?.dispose()
     scene.rocket?.dispose()
     scene.world?.dispose()
@@ -623,10 +830,20 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     const old: PendingScene = {}
     const root = floatingOrigin.root
     if (next.rocket && next.plume) {
+      old.sides = sides
+      sides = next.sides ?? null
+      if (Boolean(old.sides) !== Boolean(sides)) {
+        root.remove(particles.object)
+        particles.dispose()
+        particles = new ParticleSystem(sides ? 7000 : undefined)
+        particles.setAmbientLevel(nightMode ? NIGHT_PARTICLE_AMBIENT : 1)
+        root.add(particles.object)
+      }
       old.rocket = rocket
       old.plume = plume
       root.remove(rocket.object)
       rocket = next.rocket
+      multiTargets = createMultiCameraTargets(rocket)
       rocket.setSootEnabled?.(sootEnabled)
       plume = next.plume
       particles.setGlowColor(...PARTICLE_GLOW_COLORS[rocket.plumeProfile.propellant])
@@ -636,8 +853,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
       cameraTarget.framingCenter = rocket.getFramingPosition?.()
       cameraTarget.onboardLocalOffset = rocket.getOnboardCameraOffset()
       cameraTarget.onboardLocalAim = rocket.getOnboardCameraAim()
-      rcsNozzles = rocket.getRcsMounts().map(() => ({ position: new THREE.Vector3(), direction: new THREE.Vector3() }))
-      particleContext.rcsNozzles = rcsNozzles
+      particleContext = createParticleContext(rocket)
     }
     if (next.world) {
       old.world = world
@@ -646,17 +862,30 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
       world.setNightMode(nightMode)
       root.add(world.object)
     }
+    focusId = 'core'
+    cameraRig.updateLandingPadAnchor(new THREE.Vector3())
     setup = nextSetup
     appliedConfig = nextConfig
     configureSiteCameras(nextConfig.recoveryMode)
     cameraRig.resetTracking()
+    cameraRig.resetDirectorOverride()
+    setCameraMode(cameraRig.getMode())
     showcaseSource = undefined
     particleContext.launchPad.copy(world.launchPadPosition)
     particleContext.targetGroundY = world.touchdownGroundY
     particleContext.seaLanding = world.seaLanding
     particles.reset()
     trail.setTargetSurfaceY(world.targetSurfaceY, nextConfig.recoveryMode !== 'NET_CATCH' && nextConfig.recoveryMode !== 'TOWER_CATCH')
+    trail.setDimmed(false)
     trail.reset()
+    if (sides) {
+      plume.reset()
+      configureTrails()
+      for (const id of sideIds) {
+        sides[id].trail.reset()
+        sides[id].plume.reset()
+      }
+    }
     lastT = null
     lastEffectsTimeS = null
     lastListenerCamera = null
@@ -666,12 +895,16 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   function applyConfig(nextConfig: SimConfig): void {
     const nextSetup = setupFor(nextConfig)
     const { modelChanged, worldChanged } = configChanges(nextConfig, nextSetup)
-    if (!modelChanged && !worldChanged) return
+    if (!modelChanged && !worldChanged) {
+      setCameraMode(cameraRig.getMode())
+      return
+    }
     const next: PendingScene = {}
     try {
       if (modelChanged) {
         next.rocket = createVehicleModel(nextSetup.vehicle, steelEnvironment(nextSetup.vehicle), nextConfig.variantId)
-        next.plume = new PlumeSystem(next.rocket)
+        next.plume = corePlume(next.rocket)
+        next.sides = createSideEffects(next.rocket)
         applyShadowFlags(next.rocket.object)
       }
       if (worldChanged) {
@@ -689,7 +922,11 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   async function applyConfigAsync(nextConfig: SimConfig, { signal, onProgress }: ApplyConfigOptions = {}): Promise<{ applied: boolean }> {
     const nextSetup = setupFor(nextConfig)
     const { modelChanged, worldChanged } = configChanges(nextConfig, nextSetup)
-    if (signal?.aborted || (!modelChanged && !worldChanged)) return { applied: false }
+    if (signal?.aborted) return { applied: false }
+    if (!modelChanged && !worldChanged) {
+      setCameraMode(cameraRig.getMode())
+      return { applied: false }
+    }
 
     const next: PendingScene = {}
     let committed = false
@@ -703,7 +940,8 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
         if (signal?.aborted) return { applied: false }
         next.rocket = await loadVehicleModel(nextSetup.vehicle, steelEnvironment(nextSetup.vehicle), nextConfig.variantId)
         if (signal?.aborted) return { applied: false }
-        next.plume = new PlumeSystem(next.rocket)
+        next.plume = corePlume(next.rocket)
+        next.sides = createSideEffects(next.rocket)
         applyShadowFlags(next.rocket.object)
       }
       if (worldChanged) {
@@ -769,7 +1007,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
 
   function dispose(): void {
     lastListenerCamera = null
-    disposeScene({ rocket, plume, world })
+    disposeScene({ rocket, plume, world, sides })
     trail.dispose()
     particles.dispose()
     sky.dispose()
@@ -781,13 +1019,25 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
 
   const renderer: Renderer = {
     render,
+    renderMulti,
     update: render,
-    getAudioListenerPose: () => lastListenerCamera ? audioListener : null,
+    getAudioListenerPose,
     triggerImpact(kind, shakeIntensity = 0) {
-      particles.triggerImpactBurst(rocket.getBasePosition(), kind)
+      particles.triggerImpactBurst(isFalconHeavy(rocket) ? rocket.getBoosterBasePosition(focusId) : rocket.getBasePosition(), kind)
       if (shakeIntensity > 0) cameraRig.triggerImpactShake(shakeIntensity)
     },
     setCameraMode,
+    setTriSplitLayout(layout) { cameraRig.setTriSplitLayout(layout) },
+    getTriSplitLayout: () => cameraRig.getTriSplitLayout(),
+    swapDirectorPip() { cameraRig.swapDirectorPip() },
+    resetDirectorOverride() { cameraRig.resetDirectorOverride() },
+    setDirectorManualMain(target) { cameraRig.setDirectorManualMain(target) },
+    isTriSplitSupported: () => isTriSplitAvailable(renderQuality, container.clientWidth, setup.vehicle === 'FALCON_HEAVY'),
+    getActiveViewportSlots: () => cameraRig.getActiveCameras().map(({ slotInfo, viewport }) => slotInfo ?? {
+      role: 'main', boosterId: focusId, left: viewport.x, top: Math.max(1, container.clientHeight) - viewport.y - viewport.height,
+      width: viewport.width, height: viewport.height,
+    }),
+    setOnCameraModeFallback(cb) { onFallback = cb ? mode => cb(mode) : undefined },
     applyViewInput(yawDeltaRad, pitchDeltaRad, zoomDelta) { cameraRig.applyViewInput(yawDeltaRad, pitchDeltaRad, zoomDelta) },
     resetView() { cameraRig.resetView() },
     transitionFromShowcaseTo,
@@ -804,10 +1054,12 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
       renderQuality = quality
       sceneContext.setQuality(quality)
       postprocessing.setQuality(quality)
+      setCameraMode(cameraRig.getMode())
     },
     resize,
     dispose,
     setPredictedPath,
+    setPredictedPathFor,
     setImpactError,
     setTrajectoryVisible(visible) { trajectoryVisible = visible },
     resetTrajectory,

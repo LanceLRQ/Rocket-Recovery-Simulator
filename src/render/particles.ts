@@ -84,6 +84,7 @@ export interface ParticleContext {
   /** 发射台中心世界坐标（y 为台面地面） */
   launchPad: THREE.Vector3
   /** 回收目标处的地面/甲板世界 y（场景原点处） */
+  landingPad?: THREE.Vector3
   targetGroundY: number
   /** 着陆面是驳船甲板（白色水汽）还是陆地（黄褐尘土） */
   seaLanding: boolean
@@ -202,24 +203,26 @@ export class ParticleSystem {
   private readonly instanceAttributes: readonly THREE.InstancedBufferAttribute[]
 
   // 每粒子状态（结构数组）
-  private readonly px = new Float32Array(MAX_PARTICLES)
-  private readonly py = new Float32Array(MAX_PARTICLES)
-  private readonly pz = new Float32Array(MAX_PARTICLES)
-  private readonly vx = new Float32Array(MAX_PARTICLES)
-  private readonly vy = new Float32Array(MAX_PARTICLES)
-  private readonly vz = new Float32Array(MAX_PARTICLES)
-  private readonly age = new Float32Array(MAX_PARTICLES)
-  private readonly life = new Float32Array(MAX_PARTICLES)
-  private readonly size0 = new Float32Array(MAX_PARTICLES)
-  private readonly size1 = new Float32Array(MAX_PARTICLES)
-  private readonly color = new Float32Array(MAX_PARTICLES * 3)
-  private readonly alpha0 = new Float32Array(MAX_PARTICLES)
-  private readonly buoyancy = new Float32Array(MAX_PARTICLES)
-  private readonly drag = new Float32Array(MAX_PARTICLES)
-  private readonly spinRate = new Float32Array(MAX_PARTICLES)
-  private readonly followsRocket = new Uint8Array(MAX_PARTICLES)
-  private readonly landingDust = new Uint8Array(MAX_PARTICLES)
-  private readonly reentryKind = new Uint8Array(MAX_PARTICLES)
+  private readonly px: Float32Array
+  private readonly py: Float32Array
+  private readonly pz: Float32Array
+  private readonly vx: Float32Array
+  private readonly vy: Float32Array
+  private readonly vz: Float32Array
+  private readonly age: Float32Array
+  private readonly life: Float32Array
+  private readonly size0: Float32Array
+  private readonly size1: Float32Array
+  private readonly color: Float32Array
+  private readonly alpha0: Float32Array
+  private readonly buoyancy: Float32Array
+  private readonly drag: Float32Array
+  private readonly spinRate: Float32Array
+  private readonly followsRocket: Uint8Array
+  private readonly landingDust: Uint8Array
+  private readonly reentryKind: Uint8Array
+  private readonly sourceIndex: Uint8Array
+  private emissionSource = 0
   private reentryActive = false
   private readonly rcsRight = new THREE.Vector3()
   private readonly rcsUp = new THREE.Vector3()
@@ -235,16 +238,35 @@ export class ParticleSystem {
   /** 每个发射源的小数生成量累加器（按速率 × dt 生成，余数留到下一帧） */
   private readonly carry = new Map<string, number>()
 
-  constructor() {
+  constructor(private readonly maxParticles = MAX_PARTICLES) {
+    this.sourceIndex = new Uint8Array(maxParticles)
+    this.px = new Float32Array(maxParticles)
+    this.py = new Float32Array(maxParticles)
+    this.pz = new Float32Array(maxParticles)
+    this.vx = new Float32Array(maxParticles)
+    this.vy = new Float32Array(maxParticles)
+    this.vz = new Float32Array(maxParticles)
+    this.age = new Float32Array(maxParticles)
+    this.life = new Float32Array(maxParticles)
+    this.size0 = new Float32Array(maxParticles)
+    this.size1 = new Float32Array(maxParticles)
+    this.color = new Float32Array(maxParticles * 3)
+    this.alpha0 = new Float32Array(maxParticles)
+    this.buoyancy = new Float32Array(maxParticles)
+    this.drag = new Float32Array(maxParticles)
+    this.spinRate = new Float32Array(maxParticles)
+    this.followsRocket = new Uint8Array(maxParticles)
+    this.landingDust = new Uint8Array(maxParticles)
+    this.reentryKind = new Uint8Array(maxParticles)
     const quad = new THREE.PlaneGeometry(1, 1)
     this.geometry = new THREE.InstancedBufferGeometry()
     this.geometry.index = quad.index
     this.geometry.setAttribute('position', quad.getAttribute('position'))
     this.geometry.setAttribute('uv', quad.getAttribute('uv'))
-    this.positionSize = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 4), 4)
-    this.colorAlpha = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 4), 4)
-    this.spin = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 2), 2)
-    this.reentryShape = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 4), 4)
+    this.positionSize = new THREE.InstancedBufferAttribute(new Float32Array(maxParticles * 4), 4)
+    this.colorAlpha = new THREE.InstancedBufferAttribute(new Float32Array(maxParticles * 4), 4)
+    this.spin = new THREE.InstancedBufferAttribute(new Float32Array(maxParticles * 2), 2)
+    this.reentryShape = new THREE.InstancedBufferAttribute(new Float32Array(maxParticles * 4), 4)
     this.instanceAttributes = [this.positionSize, this.colorAlpha, this.spin, this.reentryShape]
     for (const attribute of this.instanceAttributes) attribute.setUsage(THREE.DynamicDrawUsage)
     this.geometry.setAttribute('iPositionSize', this.positionSize)
@@ -358,11 +380,7 @@ export class ParticleSystem {
     this.reentryActive = context.reentry !== undefined
     if (dt > 0) {
       if (!impactTailOnly) this.emitAll(context)
-      if (this.impactTailRemainingS > 0) this.impactTailRemainingS = Math.max(0, this.impactTailRemainingS - dt)
-      if (this.impactGlowTimer > 0) {
-        this.impactGlowTimer = Math.max(0, this.impactGlowTimer - dt)
-        this.impactGlowStrength = IMPACT_GLOW_PEAK * (this.impactGlowTimer / IMPACT_GLOW_DURATION_S) ** 2
-      }
+      this.advanceImpact(dt)
       if (context.phase === 'TOUCHDOWN' || context.phase === 'FAILED') {
         // 保留当前透明度与尺寸，将近地扬尘的剩余寿命压进接触缓冲窗口。
         for (let i = 0; i < this.count; i++) {
@@ -380,6 +398,42 @@ export class ParticleSystem {
     }
     if (dt > 0 || endedReentry || !this.lastRocketBase.equals(context.rocketBase)) this.upload(context.rocketBase)
     this.lastRocketBase.copy(context.rocketBase)
+    this.updateGlow(context)
+  }
+
+  /** 上下文顺序在同一次飞行中固定，RCS 和生成量余数跟随各自的箭体。 */
+  updateMulti(contexts: readonly ParticleContext[], impactTailOnly = false): void {
+    const first = contexts[0]
+    if (!first) return
+    const dt = first.dt
+    if (dt > 0) {
+      this.advanceImpact(dt)
+      this.integrate(dt, impactTailOnly)
+      if (!impactTailOnly) {
+        for (let i = 0; i < contexts.length; i++) {
+          this.emissionSource = i
+          this.emitAll(contexts[i]!, dt)
+        }
+        this.emissionSource = 0
+      }
+    }
+    let strongest = first
+    for (const source of contexts) {
+      if (source.enginesFiring > 0 && (strongest.enginesFiring === 0 || source.throttle > strongest.throttle)) strongest = source
+    }
+    this.upload(first.rocketBase, contexts)
+    this.updateGlow(strongest)
+  }
+
+  private advanceImpact(dt: number): void {
+    if (this.impactTailRemainingS > 0) this.impactTailRemainingS = Math.max(0, this.impactTailRemainingS - dt)
+    if (this.impactGlowTimer > 0) {
+      this.impactGlowTimer = Math.max(0, this.impactGlowTimer - dt)
+      this.impactGlowStrength = IMPACT_GLOW_PEAK * (this.impactGlowTimer / IMPACT_GLOW_DURATION_S) ** 2
+    }
+  }
+
+  private updateGlow(context: ParticleContext): void {
     const { uGlowPosition, uGlowColor, uGlowStrength } = this.material.uniforms
     if (this.impactGlowTimer > 0) {
       uGlowPosition!.value.copy(this.impactGlowPos)
@@ -396,7 +450,7 @@ export class ParticleSystem {
   // 发射源
   // ------------------------------------------------------------
 
-  private emitAll(c: ParticleContext): void {
+  private emitAll(c: ParticleContext, dt = c.dt): void {
     const firing = c.enginesFiring > 0 && c.throttle > 0
     const ascent = c.phase === 'LIFTOFF' || c.phase === 'PITCH_KICK' || c.phase === 'GRAVITY_TURN'
     const landing = c.phase === 'LANDING_BURN' || c.phase === 'LEG_DEPLOY'
@@ -406,7 +460,7 @@ export class ParticleSystem {
     if (firing && (ascent || c.phase === 'PRELAUNCH') && padDistance < 300) {
       const strength = (1 - padDistance / 300) * (c.phase === 'PRELAUNCH' ? c.throttle : 1)
       for (const side of [-1, 1]) {
-        this.emit(`trench${side}`, 55 * strength, c.dt, () => ({
+        this.emit(`trench${side}`, 55 * strength, dt, () => ({
           x: c.launchPad.x + side * 36,
           y: c.launchPad.y + 2,
           z: c.launchPad.z + (this.random() - 0.5) * 10,
@@ -424,7 +478,7 @@ export class ParticleSystem {
           drag: 0.25,
         }))
       }
-      this.emit('padring', 30 * strength, c.dt, () => {
+      this.emit('padring', 30 * strength, dt, () => {
         const a = this.random() * Math.PI * 2
         const speed = 10 + this.random() * 12
         return {
@@ -450,7 +504,7 @@ export class ParticleSystem {
     // 上升尾迹：稠密大气里（18 km 以下）沿弹道留下逐渐扩散的浅灰烟迹，原地不动
     if (firing && ascent && c.altitude < 18_000) {
       const thin = c.altitude / 18_000
-      this.emit('trail', 28, c.dt, () => {
+      this.emit('trail', 28, dt, () => {
         const back = 6 + this.random() * 10
         return {
           x: c.rocketBase.x - c.rocketAxis.x * back + (this.random() - 0.5) * 3,
@@ -474,13 +528,13 @@ export class ParticleSystem {
 
     // 着陆扬尘/水汽：发动机点火、箭底离着陆面 60 m 内，从箭底正下方贴地径向扩散
     const heightAboveTarget = c.rocketBase.y - c.targetGroundY
-    const nearTarget = Math.hypot(c.rocketBase.x, c.rocketBase.z) < 500
+    const nearTarget = Math.hypot(c.rocketBase.x - (c.landingPad?.x ?? 0), c.rocketBase.z - (c.landingPad?.z ?? 0)) < 500
     if (firing && landing && nearTarget && heightAboveTarget < 60) {
       const strength = 1 - Math.max(0, heightAboveTarget) / 60
       const [r, g, b] = c.seaLanding ? [0.9, 0.92, 0.95] : [0.74, 0.67, 0.56]
       // 速率、尺寸、不透明度都压着给：160/s × 0.5 时几百团 20 m 的烟叠成一整团
       // 不透明的棉花，盖住半条船（实机截图）
-      this.emit('touchdown', 70 * strength, c.dt, () => {
+      this.emit('touchdown', 70 * strength, dt, () => {
         const a = this.random() * Math.PI * 2
         const speed = 18 + this.random() * 26
         return {
@@ -522,7 +576,7 @@ export class ParticleSystem {
         if (Math.abs(direction.y) > 0.9) right.set(1, 0, 0)
         right.cross(direction).normalize()
         const up = this.rcsUp.crossVectors(direction, right)
-        this.emit(`rcs${k}`, rate, c.dt, () => {
+        this.emit(`rcs${k}`, rate, dt, () => {
           const speed = speedMin + this.random() * 12
           const angle = this.random() * Math.PI * 2
           const spread = Math.sqrt(this.random()) * speed * coneSpread
@@ -582,12 +636,14 @@ export class ParticleSystem {
 
   /** 按速率 × dt 生成；小数部分累加到下一帧。池满时丢弃新粒子（老粒子先走完）。 */
   private emit(key: string, ratePerSecond: number, dt: number, make: () => Emission, followsRocket = false): void {
-    const total = (this.carry.get(key) ?? 0) + ratePerSecond * dt
+    const carryKey = this.emissionSource === 0 ? key : `${this.emissionSource}/${key}`
+    const total = (this.carry.get(carryKey) ?? 0) + ratePerSecond * dt
     const n = Math.floor(total)
-    this.carry.set(key, total - n)
-    for (let k = 0; k < n && this.count < MAX_PARTICLES; k++) {
+    this.carry.set(carryKey, total - n)
+    for (let k = 0; k < n && this.count < this.maxParticles; k++) {
       const e = make()
       const i = this.count++
+      this.sourceIndex[i] = this.emissionSource
       this.px[i] = e.x
       this.py[i] = e.y
       this.pz[i] = e.z
@@ -640,6 +696,7 @@ export class ParticleSystem {
   private swapRemove(i: number): void {
     const last = --this.count
     if (i === last) return
+    this.sourceIndex[i] = this.sourceIndex[last]!
     this.px[i] = this.px[last]!
     this.py[i] = this.py[last]!
     this.pz[i] = this.pz[last]!
@@ -663,7 +720,7 @@ export class ParticleSystem {
     this.spin.setXY(i, this.spin.getX(last), this.spin.getY(last))
   }
 
-  private upload(rocketBase: THREE.Vector3): void {
+  private upload(base: THREE.Vector3, contexts?: readonly ParticleContext[]): void {
     this.geometry.instanceCount = this.count
     if (this.count === 0) return
 
@@ -673,6 +730,7 @@ export class ParticleSystem {
       const grow = 1 - (1 - t) * (1 - t)
       const size = this.size0[i]! + (this.size1[i]! - this.size0[i]!) * grow
       const fade = Math.min(1, t * 8) * (1 - t)
+      const rocketBase = contexts?.[this.sourceIndex[i]!]?.rocketBase ?? base
       const followsRocket = this.followsRocket[i]!
       this.positionSize.setXYZW(
         i,

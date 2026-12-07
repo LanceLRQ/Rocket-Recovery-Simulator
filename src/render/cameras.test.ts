@@ -8,7 +8,11 @@ import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import { attitudeToThreeQuaternion } from './adapters'
 import { RocketModel } from './rocket'
-import { CameraRig, padStandoffDirection } from './cameras'
+import {
+  CameraRig, computeDirectorPipViewport, computeTriSplitViewports, computeTwinGroupFraming, computeTwinPadCameraPose,
+  isTriSplitAvailable, padStandoffDirection, resolveSupportedCameraMode, selectDirectorShot, TRI_SPLIT_MIN_WIDTH_PX,
+  type DirectorStateInput, type MultiCameraUpdateInput,
+} from './cameras'
 import type { CameraTarget, Viewport } from './cameras'
 import { launchPadWorldPosition, LAUNCH_PAD_CLUSTER_DIRECTION } from './world'
 import { SITES } from '@/core/constants'
@@ -1509,4 +1513,212 @@ it.each(['ONBOARD', 'PAD', 'TOWER', 'SPLIT'] as const)('%s 忽略统一视角增
     expect(camera.fov).toBe(original[index]!.fov)
   }
   rig.dispose()
+})
+
+describe('多助推器导播', () => {
+  const coreChase = { target: 'core', style: 'CHASE' }
+  const twinChase = { target: 'twin', style: 'CHASE' }
+  const twinPad = { target: 'twin', style: 'TWIN_PAD' }
+  const flight = (): DirectorStateInput => {
+    const coast = { phase: 'COAST', altitude: 40_000, touchdownTimeS: null } as const
+    return { coupled: false, separationTimeS: 100, simTimeS: 120, boosters: {
+      core: { ...coast, phase: 'GRAVITY_TURN' }, sideLeft: { ...coast }, sideRight: { ...coast },
+    } }
+  }
+
+  it('1024 CSS 像素、高画质和多箭三项须同时满足', () => {
+    expect(TRI_SPLIT_MIN_WIDTH_PX).toBe(1024)
+    for (const quality of ['balanced', 'high'] as const) {
+      for (const viewportWidth of [720, 1023, 1024, 1920]) {
+        for (const isMultiVehicle of [true, false]) {
+          const allowed = isMultiVehicle && quality === 'high' && viewportWidth >= 1024
+          const opts = { quality, viewportWidth, isMultiVehicle }
+          expect(isTriSplitAvailable(quality, viewportWidth, isMultiVehicle)).toBe(allowed)
+          expect(resolveSupportedCameraMode('TRI_SPLIT', opts)).toBe(allowed ? 'TRI_SPLIT' : isMultiVehicle ? 'DIRECTOR' : 'CHASE')
+          for (const mode of ['TWIN_PAD', 'DIRECTOR'] as const) expect(resolveSupportedCameraMode(mode, opts)).toBe(isMultiVehicle ? mode : 'CHASE')
+          expect(resolveSupportedCameraMode('SPLIT', opts)).toBe('SPLIT')
+        }
+      }
+    }
+  })
+
+  it('编队中点、平均速度、窄幅视角和退距上下限', () => {
+    const a = new THREE.Vector3(5, 20, 30), b = new THREE.Vector3(205, 20, 30)
+    const v = new THREE.Vector3(0, 10, -5), w = new THREE.Vector3(30, 20, 5)
+    const frame = computeTwinGroupFraming(a, b, v, w, 50, 1)
+    expect(frame.center.toArray()).toEqual([105, 20, 30])
+    expect(frame.velocity.toArray()).toEqual([15, 15, 0])
+    expect(computeTwinGroupFraming(a, a, v, w, 50, 1).distance).toBe(90)
+    expect(frame.distance).toBeGreaterThan(90)
+    expect(computeTwinGroupFraming(a, b, v, w, 50, 0.5).distance).toBeGreaterThan(frame.distance)
+    expect(computeTwinGroupFraming(a, b.clone().multiplyScalar(1000), v, w, 50, 1).distance).toBe(6000)
+  })
+
+  it('双坪机位在中垂线东侧 440 米，离采样地面 12 米', () => {
+    const a = new THREE.Vector3(50, 7, -20), b = new THREE.Vector3(-50, 9, 280)
+    const { position, midpoint, fov } = computeTwinPadCameraPose(a, b, () => 30)
+    const offset = position.clone().sub(midpoint).setY(0)
+    expect(midpoint.toArray()).toEqual([0, 8, 130])
+    expect(offset.length()).toBeCloseTo(440)
+    expect(offset.dot(b.clone().sub(a))).toBeCloseTo(0)
+    expect(offset.x).toBeGreaterThan(0)
+    expect(position.y).toBe(42)
+    expect(computeTwinPadCameraPose(a, b).position.y).toBe(20)
+    expect(fov).toBe(50)
+  })
+
+  it('上升单屏，分离优先 18 秒，再依侧箭点火和芯级阶段切换', () => {
+    const input = flight()
+    expect(selectDirectorShot({ ...input, coupled: true, swapped: true })).toEqual({ main: coreChase, pip: null })
+    for (const simTimeS of [100, 117.999]) {
+      expect(selectDirectorShot({ ...input, simTimeS })).toEqual({ main: twinChase, pip: coreChase })
+    }
+    for (const phase of ['GRAVITY_TURN', 'MECO', 'ENTRY_BURN'] as const) {
+      input.boosters.core.phase = phase
+      expect(selectDirectorShot({ ...input, simTimeS: 118 })).toEqual({ main: coreChase, pip: twinChase })
+    }
+    for (const phase of ['FLIP', 'BOOSTBACK', 'ENTRY_BURN'] as const) {
+      input.boosters.sideRight.phase = phase
+      expect(selectDirectorShot(input)).toEqual({ main: twinChase, pip: coreChase })
+    }
+    input.boosters.sideRight.phase = input.boosters.core.phase = 'COAST'
+    expect(selectDirectorShot(input)).toEqual({ main: twinChase, pip: coreChase })
+  })
+
+  it('任一侧进入末段或低于 8 km 即采用双坪广角，最后一箭落地满 10 秒后转芯级', () => {
+    const input = flight()
+    for (const phase of ['LANDING_BURN', 'LEG_DEPLOY'] as const) {
+      input.boosters.sideLeft.phase = phase
+      expect(selectDirectorShot(input)).toEqual({ main: twinPad, pip: coreChase })
+    }
+    input.boosters.sideLeft.phase = 'COAST'
+    input.boosters.sideRight.altitude = 7999
+    expect(selectDirectorShot(input)).toEqual({ main: twinPad, pip: coreChase })
+    Object.assign(input.boosters.sideLeft, { phase: 'TOUCHDOWN', altitude: 0, touchdownTimeS: 108 })
+    Object.assign(input.boosters.sideRight, { phase: 'TOUCHDOWN', altitude: 0, touchdownTimeS: 110 })
+    expect(selectDirectorShot(input)).toEqual({ main: twinPad, pip: coreChase })
+    input.simTimeS += 0.001
+    input.boosters.core.altitude = 1200
+    expect(selectDirectorShot(input)).toEqual({ main: coreChase, pip: twinPad })
+    input.boosters.core.altitude = 1199
+    expect(selectDirectorShot(input)).toEqual({ main: { target: 'core', style: 'PAD' }, pip: twinPad })
+    expect(selectDirectorShot({ ...input, swapped: true })).toEqual({ main: twinPad, pip: coreChase })
+  })
+
+  it('手动主屏优先于互换，副屏配对到另一组', () => {
+    const input = flight()
+    input.boosters.sideLeft.altitude = 6000
+    expect(selectDirectorShot({ ...input, swapped: true })).toEqual({ main: coreChase, pip: twinPad })
+    expect(selectDirectorShot({ ...input, manualMain: 'core' })).toEqual({ main: coreChase, pip: twinPad })
+    expect(selectDirectorShot({ ...input, swapped: true, manualMain: 'twin' })).toEqual({ main: twinPad, pip: coreChase })
+    for (const target of ['sideLeft', 'sideRight'] as const) {
+      expect(selectDirectorShot({ ...input, manualMain: target })).toEqual({ main: { target, style: 'CHASE' }, pip: coreChase })
+    }
+  })
+
+  it('两种分屏对奇偶尺寸均无重叠或空隙，PiP 保留右侧和顶部净距', () => {
+    for (const width of [1024, 1025, 1367]) for (const height of [720, 721]) {
+      for (const layout of ['hero-two', 'triple-col'] as const) {
+        const [a, b, c] = computeTriSplitViewports(width, height, layout)
+        expect(a).toEqual({ x: 0, y: 0, width: Math.round(width * (layout === 'hero-two' ? 0.64 : 1/3)), height })
+        expect(b.x).toBe(a.width)
+        if (layout === 'hero-two') {
+          expect(b.y).toBe(c.height)
+          expect(b.y + b.height).toBe(height)
+          expect(c).toEqual({ x: b.x, y: 0, width: b.width, height: height - b.height })
+        } else {
+          expect(b.y).toBe(0)
+          expect(c.x).toBe(b.x + b.width)
+          expect(c.height).toBe(height)
+          expect(c.y).toBe(0)
+          expect(Math.abs(a.width - b.width)).toBeLessThanOrEqual(1)
+        }
+        expect(c.x + c.width).toBe(width)
+        expect([a,b,c].reduce((sum, v) => sum + v.width * v.height, 0)).toBe(width * height)
+      }
+    }
+    expect(computeDirectorPipViewport(1200, 800)).toEqual({ x: 860, y: 552, width: 324, height: 182 })
+    expect(computeDirectorPipViewport(600, 100)).toEqual({ x: 384, y: 16, width: 200, height: 113 })
+    expect(computeDirectorPipViewport(2000, 1200).width).toBe(380)
+  })
+
+  it('每台相机拥有自己的视口、焦点、阴影高度和后期预算，换布局和窗口后同步更新', () => {
+    const v = (x: number, y: number) => new THREE.Vector3(x, y, 0)
+    const rig = new CameraRig(document.createElement('div'), v(0,0), v(0,0))
+    const state = flight()
+    const input: MultiCameraUpdateInput = {
+      ...state, coupled: true, focusTarget: 'sideRight', landingPadPositions: { core: v(8e5,0), sideLeft: v(-158,0), sideRight: v(158,0) },
+      boosters: {
+        core: { ...state.boosters.core, ...makeCameraTarget({ position: v(8e5,40000) }) },
+        sideLeft: { ...state.boosters.sideLeft, ...makeCameraTarget({ position: v(-158,20) }), altitude: 1 },
+        sideRight: { ...state.boosters.sideRight, ...makeCameraTarget({ position: v(158,20) }), altitude: 3 },
+      },
+    }
+    rig.resize(1200, 800)
+    rig.setMode('DIRECTOR')
+    rig.updateMulti(1/60, input)
+    const views = () => rig.getActiveCameras()
+    const targets = () => views().map(view => view.slotInfo?.boosterId)
+    expect(targets()).toEqual(['core'])
+    expect(views()[0].lightweight).toBe(false)
+    rig.updateMulti(1/60, { ...input, coupled: false })
+    expect(targets()).toEqual(['twin', 'core'])
+    expect(views().map(view => view.focusAltitudeM)).toEqual([2, 40000])
+    expect(views().map(view => view.lightweight)).toEqual([false, true])
+    expect(views()[1].slotInfo).toMatchObject({ role: 'pip', top: 66, swappable: true })
+    rig.swapDirectorPip()
+    expect(targets()).toEqual(['core', 'twin'])
+    rig.setDirectorManualMain('sideRight')
+    expect(targets()).toEqual(['sideRight', 'core'])
+    rig.swapDirectorPip()
+    expect(targets()).toEqual(['core', 'sideRight'])
+    rig.swapDirectorPip()
+    expect(targets()).toEqual(['sideRight', 'core'])
+    rig.resetDirectorOverride()
+    expect(targets()).toEqual(['twin', 'core'])
+    rig.resize(767, 900)
+    expect(targets()).toEqual(['twin'])
+    rig.resize(1200, 800)
+    expect(targets()).toEqual(['twin', 'core'])
+    rig.setMode('TWIN_PAD')
+    expect(targets()).toEqual(['twin'])
+    expect(views()[0].camera.position.distanceTo(computeTwinPadCameraPose(input.landingPadPositions.sideLeft, input.landingPadPositions.sideRight).position)).toBe(0)
+    rig.resize(390, 844)
+    const padCamera = views()[0].camera
+    padCamera.updateMatrixWorld()
+    for (const id of ['sideLeft', 'sideRight'] as const) {
+      const edge = input.landingPadPositions[id].clone().project(padCamera)
+      expect(Math.abs(edge.x)).toBeLessThan(1)
+      expect(Math.abs(edge.y)).toBeLessThan(1)
+    }
+    rig.resize(1200, 800)
+    rig.setMode('TRI_SPLIT')
+    expect(rig.getTriSplitLayout()).toBe('hero-two')
+    expect(targets()).toEqual(['sideRight', 'sideLeft', 'core'])
+    expect(views().map(view => view.lightweight)).toEqual([false, true, true])
+    expect(views().map(view => view.slotInfo?.top)).toEqual([0, 0, 400])
+    const rightCamera = views()[0].camera
+    rig.updateMulti(1/60, { ...input, focusTarget: 'twin' })
+    expect(targets()).toEqual(['core', 'sideLeft', 'sideRight'])
+    rig.setTriSplitLayout('triple-col')
+    rig.resize(1367, 721)
+    expect(targets()).toEqual(['sideLeft', 'core', 'sideRight'])
+    expect(views()[2].camera).toBe(rightCamera)
+    expect(new Set(views().map(view => view.camera)).size).toBe(3)
+    for (const view of views()) {
+      expect(view.camera.aspect).toBeCloseTo(view.viewport.width / view.viewport.height)
+      expect(view.slotInfo?.height).toBe(721)
+    }
+    for (const mode of ['CHASE', 'PAD', 'ORBIT', 'ONBOARD', 'SPLIT'] as const) {
+      rig.setMode(mode)
+      for (const view of views()) {
+        view.camera.updateMatrixWorld()
+        for (const id of ['sideLeft', 'sideRight'] as const) {
+          const ndc = input.boosters[id].position.clone().project(view.camera)
+          expect(Math.max(Math.abs(ndc.x), Math.abs(ndc.y), Math.abs(ndc.z))).toBeLessThanOrEqual(1)
+        }
+      }
+    }
+    rig.dispose()
+  })
 })

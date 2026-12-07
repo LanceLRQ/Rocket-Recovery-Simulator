@@ -17,6 +17,8 @@ export const ENGINE_ACOUSTIC_PROFILES: Readonly<Record<VehicleId, EngineAcoustic
   STARSHIP: { subHz: 61, subGain: 0.64, roarGain: 0.70, roarLpfHz: 7200, crackleGain: 0.32, turbineHz: 3500, turbineGain: 0.28 },
   // 9 台燃气发生器循环煤油 Merlin，偏中低频，爆裂颗粒清晰。
   FALCON9: { subHz: 53, subGain: 0.82, roarGain: 0.84, roarLpfHz: 4400, crackleGain: 0.56, turbineHz: 1700, turbineGain: 0.11 },
+  // 27 台 Merlin 1D 三芯并联，极低频隆鸣更浑厚，激波爆裂层叠。
+  FALCON_HEAVY: { subHz: 40, subGain: 1.28, roarGain: 1.02, roarLpfHz: 4700, crackleGain: 0.70, turbineHz: 1750, turbineGain: 0.13 },
   // 9 台甲烷 TQ-12A，宽频轰鸣圆润，高频射流细密。
   zhuque3: { subHz: 68, subGain: 0.69, roarGain: 0.75, roarLpfHz: 8000, crackleGain: 0.24, turbineHz: 3000, turbineGain: 0.23 },
   // 7 台高压补燃煤油 YF-100 系列，低频压迫感和激波喷流突出。

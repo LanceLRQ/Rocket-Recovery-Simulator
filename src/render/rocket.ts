@@ -444,15 +444,26 @@ export class RocketModel implements VehicleModel {
   private readonly telescopeLower = new THREE.Vector3()
   private readonly telescopeDirection = new THREE.Vector3()
 
-  constructor() {
+  constructor(sideNoseHeight?: number) {
     const built = buildMaterials()
     this.materials = built.materials
     this.ownedTextures = built.textures
     this.sootUniforms = built.sootUniforms
     this.buildStage1()
-    this.buildStage2()
     this.object.add(this.stage1)
-    this.object.add(this.stage2)
+    if (sideNoseHeight !== undefined) {
+      const radius = (BODY_RADIUS ** 2 + sideNoseHeight ** 2) / (2 * BODY_RADIUS)
+      const points = Array.from({ length: 25 }, (_, i) => {
+        const y = sideNoseHeight * i / 24
+        return new THREE.Vector2(Math.max(0, Math.sqrt(radius ** 2 - y ** 2) + BODY_RADIUS - radius), y)
+      })
+      const nose = this.trackMesh(new THREE.LatheGeometry(points, 64), this.materials.stage2, 'side-nose-cone')
+      nose.position.y = STAGE1_HALF
+      this.hull.add(nose)
+    } else {
+      this.buildStage2()
+      this.object.add(this.stage2)
+    }
     this.updateLegs()
   }
 
@@ -821,10 +832,13 @@ export class RocketModel implements VehicleModel {
     return this.stage1.quaternion
   }
 
-  update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, dt: number): void {
+  update(state: VehicleState, derived: DerivedState & { contactPlane?: THREE.Plane }, actuator: ActuatorState, dt: number): void {
     enuToThreeVector3(derived.enuPosition, this.stage1.position)
     const contact = derived.groundContact
-    if (contact?.upright) this.stage1.position.y = contact.surfaceY
+    if (contact?.upright) {
+      if (derived.contactPlane) derived.contactPlane.projectPoint(this.stage1.position, this.stage1.position)
+      else this.stage1.position.y = contact.surfaceY
+    }
     this.hull.position.y = STAGE1_HALF + GROUND_CLEARANCE - (contact?.compression ?? 0)
     const frame = derived.localEnuFrame ?? derived.targetEnuFrame
     if (frame) {
@@ -850,7 +864,7 @@ export class RocketModel implements VehicleModel {
 
     this.legDeployRatioSmoothed += (actuator.legDeployRatio - this.legDeployRatioSmoothed) * Math.min(1, dt * 6)
     if (contact && actuator.legDeployRatio === 1) this.legDeployRatioSmoothed = 1
-    this.updateLegs(contact)
+    this.updateLegs(contact, derived.contactPlane)
 
     const rate = SOOT_RATE_PER_SECOND[state.phase]
     if (rate !== undefined && actuator.enginesFiring > 0 && actuator.throttleActual > 0) {
@@ -859,10 +873,10 @@ export class RocketModel implements VehicleModel {
     this.sootUniforms.uSoot.value = this.sootEnabled ? Math.max(this.soot, SOOT_EASTER_EGG_FLOOR) : 0
     this.sootUniforms.uHeat.value = heatingLevel(state.phase, derived.dynamicPressure, derived.groundSpeed)
 
-    this.updateStage2Separation(state.phase, state.t, derived)
+    if (this.stage2.parent) this.updateStage2Separation(state.phase, state.t, derived)
   }
 
-  private updateLegs(contact?: DerivedState['groundContact']): void {
+  private updateLegs(contact?: DerivedState['groundContact'], plane?: THREE.Plane): void {
     for (const leg of this.legs) {
       // 从收起角线性插值到展开角，中途会经过 90°（水平外展）再落到 LEG_DEPLOYED_ANGLE。
       leg.deployPivot.rotation.z =
@@ -871,7 +885,7 @@ export class RocketModel implements VehicleModel {
       leg.footPivot.position.copy(LEG_ANKLE)
       leg.footPivot.rotation.set(0, 0, -leg.deployPivot.rotation.z - Math.PI / 2 * (1 - this.legDeployRatioSmoothed))
       if (contact && this.legDeployRatioSmoothed === 1) {
-        plantLandingFoot(leg.deployPivot, leg.footPivot, LEG_ANKLE, FOOT_OFFSET, LEG_ANKLE_HEIGHT, contact.surfaceY, contact.upright)
+        plantLandingFoot(leg.deployPivot, leg.footPivot, LEG_ANKLE, FOOT_OFFSET, LEG_ANKLE_HEIGHT, contact.surfaceY, contact.upright, plane)
       }
       this.updateTelescope(leg.strut, leg.deployPivot.rotation.z)
       this.updateTelescope(leg.pusher, leg.deployPivot.rotation.z)
@@ -918,6 +932,7 @@ export class RocketModel implements VehicleModel {
       phase !== 'LIFTOFF' &&
       phase !== 'PITCH_KICK' &&
       phase !== 'GRAVITY_TURN' &&
+      phase !== 'BECO' &&
       phase !== 'MECO'
 
     if (shouldBeSeparated && !this.stage2Separated) {
@@ -944,6 +959,10 @@ export class RocketModel implements VehicleModel {
     const elapsed = t - this.stage2SeparationTime
     this.stage2.position.copy(this.stage2SeparationPosition).addScaledVector(this.stage2DriftVelocity, elapsed)
     this.stage2.quaternion.copy(this.stage2SeparationQuaternion)
+  }
+
+  rewindUpperStage(timeS: number): void {
+    if (timeS < this.stage2SeparationTime) this.stage2Separated = false
   }
 
   /** 重跑仿真时把二级放回一级顶部、积碳归位，恢复初始装配状态。 */

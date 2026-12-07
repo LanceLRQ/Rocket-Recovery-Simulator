@@ -8,6 +8,15 @@ import { missionConfig } from '@/vehicle/missions'
 
 const preview = vi.hoisted(() => ({
   render: vi.fn<Renderer['render']>(),
+  renderMulti: vi.fn<Renderer['renderMulti']>(),
+  getActiveViewportSlots: vi.fn<Renderer['getActiveViewportSlots']>(() => []),
+  getTriSplitLayout: vi.fn<Renderer['getTriSplitLayout']>(() => 'hero-two'),
+  isTriSplitSupported: vi.fn(() => true),
+  setTriSplitLayout: vi.fn(),
+  setDirectorManualMain: vi.fn(),
+  resetDirectorOverride: vi.fn(),
+  swapDirectorPip: vi.fn(),
+  setPredictedPathFor: vi.fn<Renderer['setPredictedPathFor']>(),
   triggerImpact: vi.fn<Renderer['triggerImpact']>(),
   setCameraMode: vi.fn(),
   applyViewInput: vi.fn(),
@@ -92,6 +101,17 @@ afterEach(() => {
   localStorage.removeItem(DISCLAIMER_ACK_KEY)
 })
 
+const listener = {
+  cameraMode: 'PAD' as const,
+  cameraPosition: { x: 30, y: 2, z: 0 },
+  cameraRight: { x: 0, y: 0, z: 1 },
+  cameraVelocity: { x: 0, y: 0, z: 0 },
+  nozzlePosition: { x: 0, y: 0, z: 0 },
+  exhaustDirection: { x: 0, y: -1, z: 0 },
+  rocketVelocity: { x: 0, y: 0, z: 0 },
+  groundClearanceM: 0,
+}
+
 function renderFrame(elapsedMs = 0): Parameters<Renderer['render']> {
   nowMs += elapsedMs
   for (const draw of frames.splice(0)) draw(nowMs)
@@ -135,6 +155,53 @@ function mockXbox() {
   }
   return { pad, sample }
 }
+
+it('重型猎鹰从大厅进入飞行后传入三个公共坐标快照，建压时每芯九个喷口', async () => {
+  history.replaceState(null, '', '#home/FH_TRIPLE')
+  preview.getAudioListenerPose.mockReturnValue(listener)
+  await start()
+  expect(preview.setCameraMode).toHaveBeenLastCalledWith('SHOWCASE')
+  prepare()
+  get<HTMLButtonElement>('.lobby-launch').click()
+  renderFrame()
+  const camera = get<HTMLSelectElement>('.ui-paramEditor__cameraSelect')
+  expect(camera.value).toBe('DIRECTOR')
+  get<HTMLButtonElement>('.ui-booster-bar button[data-target="sideRight"]').click()
+  renderFrame()
+  expect(preview.renderMulti.mock.lastCall![2]).toBe('sideRight')
+  expect(preview.setDirectorManualMain).toHaveBeenCalledWith('sideRight')
+  camera.value = 'TRI_SPLIT'
+  camera.dispatchEvent(new Event('change'))
+  expect(preview.setCameraMode).toHaveBeenLastCalledWith('TRI_SPLIT')
+  get<HTMLButtonElement>('.ui-camerabar [data-layout="triple-col"]').click()
+  expect(preview.setTriSplitLayout).toHaveBeenCalledWith('triple-col')
+  createRendererAsync.mock.lastCall![2].onCameraModeFallback('DIRECTOR', 'viewport-width')
+  preview.isTriSplitSupported.mockReturnValueOnce(false)
+  renderFrame()
+  expect(camera.value).toBe('DIRECTOR')
+  expect(get<HTMLButtonElement>('.ui-camerabar [data-mode="TRI_SPLIT"]').disabled).toBe(true)
+  expect(camera.querySelector<HTMLOptionElement>('[value="TRI_SPLIT"]')!.disabled).toBe(true)
+  expect(preview.setCameraMode).toHaveBeenLastCalledWith('TRI_SPLIT')
+  const slots = [{ role: 'pip', boosterId: 'twin', left: 930, top: 66, width: 330, height: 185 }] as const
+  preview.getActiveViewportSlots.mockReturnValueOnce(slots).mockReturnValueOnce(slots)
+  renderFrame()
+  get<HTMLButtonElement>('.ui-viewport-slot__swap').click()
+  renderFrame()
+  expect(preview.swapDirectorPip).toHaveBeenCalledOnce()
+  expect(preview.renderMulti.mock.lastCall![2]).toBe('twin')
+  const [boosters, coupled] = preview.renderMulti.mock.lastCall!
+  expect(coupled).toBe(true)
+  for (const id of ['sideLeft', 'sideRight'] as const) {
+    const a = boosters[id].worldEnuPosition, b = boosters.core.worldEnuPosition
+    expect(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)).toBeCloseTo(4.27, 5)
+  }
+  get<HTMLButtonElement>('.ui-controlbar__play').click()
+  advanceFrames(3600)
+  const [first, rest] = audio.update.mock.lastCall!
+  expect([first, ...rest!].map(source => source.enginesFiring)).toEqual([9, 9, 9])
+  const [ignition] = preview.renderMulti.mock.lastCall!
+  expect(Object.values(ignition).map(s => s.actuator.enginesFiring)).toEqual([9, 9, 9])
+})
 
 it('仿真动画帧连续应用键盘视角，只有句点单步推进 0.5 s', async () => {
   history.replaceState(null, '', '#sim/F9_RTLS')
@@ -233,16 +300,6 @@ it('首次手势解锁音频，顶栏、M 键和抽屉同步控制静音及音�
 
 it('倒计时跟随超重分环点火，倒计时暂停、仿真暂停、切后台和返回大厅时淡出', async () => {
   history.replaceState(null, '', '#sim/SH_CATCH')
-  const listener = {
-    cameraMode: 'PAD' as const,
-    cameraPosition: { x: 30, y: 2, z: 0 },
-    cameraRight: { x: 0, y: 0, z: 1 },
-    cameraVelocity: { x: 0, y: 0, z: 0 },
-    nozzlePosition: { x: 0, y: 0, z: 0 },
-    exhaustDirection: { x: 0, y: -1, z: 0 },
-    rocketVelocity: { x: 0, y: 0, z: 0 },
-    groundClearanceM: 0,
-  }
   preview.getAudioListenerPose.mockReturnValue(listener)
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
   await start()

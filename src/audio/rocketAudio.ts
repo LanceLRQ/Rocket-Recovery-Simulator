@@ -1,6 +1,6 @@
 import { clamp, lerp } from '@/core/math'
 import type { VehicleId } from '@/types'
-import { computeAcousticParams, type AcousticFrameInput } from './acoustics'
+import { computeAcousticParams, mixBoosterAcoustics, type AcousticFrameInput } from './acoustics'
 import { ENGINE_ACOUSTIC_PROFILES } from './engineProfiles'
 
 export interface RocketAudioFrame extends AcousticFrameInput {
@@ -11,7 +11,7 @@ export type ImpactAudioKind = 'explosion' | 'hard' | 'touchdown' | 'catch'
 
 export interface RocketAudioController {
   unlock(): void
-  update(frame: RocketAudioFrame): void
+  update(frame: RocketAudioFrame, additionalSources?: readonly AcousticFrameInput[]): void
   triggerImpact(kind: ImpactAudioKind, distanceM?: number): void
   triggerSonicBoom(distanceM?: number): void
   /** 暂停保留点火状态和瞬态尾音，重置时清空。 */
@@ -264,12 +264,13 @@ export function createRocketAudio(): RocketAudioController {
     playImpactSound(graph, BOOM_SOUND, now + 0.11, gain, wave)
   }
 
-  function update(frame: RocketAudioFrame): void {
+  function update(frame: RocketAudioFrame, additionalSources?: readonly AcousticFrameInput[]): void {
     if (!graph || graph.context.state !== 'running') return
     const { context, panner, compressor, activity, sub, roar, crackle, turbine, pad, steam, hull, aero, rcs } = graph
     const now = context.currentTime
     const profile = ENGINE_ACOUSTIC_PROFILES[frame.vehicle]
-    const params = computeAcousticParams(frame)
+    const params = additionalSources ? mixBoosterAcoustics([frame, ...additionalSources]) : computeAcousticParams(frame)
+    const enginesFiring = frame.enginesFiring + (additionalSources?.reduce((sum, source) => sum + source.enginesFiring, 0) ?? 0)
     const { engineGain, engineLpfHz, playbackRate } = params
     const cutoff = Math.min(engineLpfHz, context.sampleRate * 0.45)
 
@@ -290,13 +291,13 @@ export function createRocketAudio(): RocketAudioController {
     setLayer(rcs, params.rcsGain, 1800, playbackRate, now)
 
     if (previousVehicle !== frame.vehicle) previousEngines = 0
-    if (frame.enginesFiring > 0 && (previousEngines === 0
-      || (frame.vehicle === 'SUPER_HEAVY' && frame.enginesFiring - previousEngines >= 6))) {
+    if (enginesFiring > 0 && (previousEngines === 0
+      || (frame.vehicle === 'SUPER_HEAVY' && enginesFiring - previousEngines >= 6))) {
       const gain = (engineGain * 0.64 + params.hullRumbleGain * 0.38) * profile.subGain
       if (gain > 0) ignition(graph, profile.subHz, gain, Math.min(cutoff, 1300), playbackRate, now)
     }
     previousVehicle = frame.vehicle
-    previousEngines = frame.enginesFiring
+    previousEngines = enginesFiring
   }
 
   function silence(resetIgnition = false): void {

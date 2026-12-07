@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computeAcousticParams, type AcousticFrameInput } from './acoustics'
+import { BoosterSonicBoomTracker, computeAcousticParams, mixBoosterAcoustics, type AcousticFrameInput } from './acoustics'
 import { ENGINE_ACOUSTIC_PROFILES } from './engineProfiles'
 
 function sample(patch: Partial<AcousticFrameInput> = {}) {
@@ -27,10 +27,10 @@ function sample(patch: Partial<AcousticFrameInput> = {}) {
 }
 
 describe('火箭声学', () => {
-  it('五款火箭的发动机声纹独立，超重的低频更深且爆裂更强', () => {
+  it('六款火箭的发动机声纹独立，超重的低频更深且爆裂更强', () => {
     const profiles = ENGINE_ACOUSTIC_PROFILES
-    expect(Object.values(profiles)).toHaveLength(5)
-    expect(new Set(Object.values(profiles).map(profile => profile.subHz)).size).toBe(5)
+    expect(Object.values(profiles)).toHaveLength(6)
+    expect(new Set(Object.values(profiles).map(profile => profile.subHz)).size).toBe(6)
     expect(profiles.SUPER_HEAVY.subHz).toBeCloseTo(36)
     expect(profiles.SUPER_HEAVY.subGain).toBeGreaterThan(profiles.STARSHIP.subGain)
     expect(profiles.SUPER_HEAVY.crackleGain).toBeGreaterThan(profiles.STARSHIP.crackleGain)
@@ -145,5 +145,53 @@ describe('火箭声学', () => {
     expect(reentry.aeroGain).toBeGreaterThan(glide.aeroGain)
     expect(glide.rcsGain).toBeGreaterThan(far.rcsGain)
     expect(reentry.rcsGain).toBe(0)
+  })
+
+  it('双坪点火声以听者为中心按功率叠加，转动主相机改变声像', () => {
+    const input = sample()
+    const source = (x: number, enginesFiring = 9, right = 1) => ({
+      ...input, enginesFiring, listener: {
+        ...input.listener, cameraMode: 'TWIN_PAD' as const, cameraPosition: { x: 900_000, y: 0, z: 0 },
+        cameraRight: { x: right, y: 0, z: 0 }, nozzlePosition: { x: 900_000 + x, y: 0, z: 0 },
+      },
+    })
+    const left = source(-150)
+    const right = source(150)
+    const pair = mixBoosterAcoustics([left, right])
+    expect(pair.pan).toBeCloseTo(0)
+    expect(pair.engineGain).toBeCloseTo(Math.SQRT2 * computeAcousticParams(left).engineGain)
+    const near = mixBoosterAcoustics([source(-150, 0), right])
+    expect(near.pan).toBeCloseTo(0.85)
+    expect(near.engineGain).toBeCloseTo(computeAcousticParams(right).engineGain)
+    const coasting = { ...source(-20, 0), dynamicPressurePa: 30_000, mach: 2 }
+    expect(mixBoosterAcoustics([coasting, right]).pan).toBeCloseTo(0.85)
+    expect(mixBoosterAcoustics([coasting]).pan).toBeCloseTo(-0.85)
+    expect(mixBoosterAcoustics([source(150, 9, -1)]).pan).toBeCloseTo(-0.85)
+    expect(mixBoosterAcoustics([source(-900_000), right]).pan).toBeCloseTo(near.pan, 5)
+    expect(mixBoosterAcoustics([source(1), source(1), source(1)]).engineGain).toBe(1)
+    expect(mixBoosterAcoustics([source(1, 0), source(-1, 0)])).toMatchObject({ pan: 0, engineGain: 0 })
+  })
+
+  it('各箭在自己的下降穿障时刻触发音爆，暂停、回退和重飞分别处理', () => {
+    const booms = new BoosterSonicBoomTracker()
+    const sampleMach = (id: 'core' | 'sideLeft' | 'sideRight', t: number, mach: number, verticalSpeed = -150) =>
+      booms.sample(id, t, { mach, verticalSpeed })
+    for (const id of ['core', 'sideLeft', 'sideRight'] as const) expect(sampleMach(id, 390, 1.06)).toBe(false)
+    expect(sampleMach('sideLeft', 390.9, 1.001)).toBe(false)
+    expect(sampleMach('sideLeft', 391, 0.998)).toBe(true)
+    expect(sampleMach('sideLeft', 391, 0.998)).toBe(false)
+    expect(sampleMach('sideRight', 391, 1.01)).toBe(false)
+    expect(sampleMach('sideRight', 392.1, 0.999)).toBe(true)
+    expect(sampleMach('core', 392.1, 0.9, 150)).toBe(false)
+    expect(sampleMach('core', 410, 1.1)).toBe(false)
+    expect(sampleMach('core', 411, 0.99)).toBe(true)
+    expect(sampleMach('sideLeft', 395, 1.01)).toBe(false)
+    expect(sampleMach('sideLeft', 391.5, 1.01)).toBe(false)
+    expect(sampleMach('sideLeft', 392, 0.99)).toBe(false)
+    expect(sampleMach('sideRight', 391.5, 1.01)).toBe(false)
+    expect(sampleMach('sideRight', 392.1, 0.999)).toBe(true)
+    booms.reset()
+    expect(sampleMach('sideLeft', 390.9, 1.001)).toBe(false)
+    expect(sampleMach('sideLeft', 391, 0.998)).toBe(true)
   })
 })

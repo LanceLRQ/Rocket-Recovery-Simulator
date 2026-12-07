@@ -3,7 +3,7 @@ import type { CameraMode, RenderQuality } from '@/render'
 import type { VehicleId } from '@/types'
 import type { ViewPreferences } from './homeLobby'
 import { bindLocale, el, refreshLocalized } from './localizedDom'
-import { NET_PLATFORM_CAMERA_LABEL } from './cameraBar'
+import { HEAVY_CAMERAS, NET_PLATFORM_CAMERA_LABEL, TRI_SPLIT_REQUIREMENTS } from './cameraBar'
 
 const CAMERA_OPTIONS: readonly { value: CameraMode; label: BilingualText }[] = [
   { value: 'CHASE', label: ['跟随视角', 'Chase'] },
@@ -55,8 +55,19 @@ export function createViewSettings(vehicle: VehicleId, callbacks: {
   const camera = document.createElement('select')
   camera.className = 'ui-field__select ui-paramEditor__cameraSelect'
   for (const { label, value } of CAMERA_OPTIONS) camera.add(option(value, label))
+  const heavyCameras = HEAVY_CAMERAS.map(({ mode, label }) => option(mode, label))
+  const triSplit = heavyCameras.find(node => node.value === 'TRI_SPLIT')!
+  bindLocale(triSplit, TRI_SPLIT_REQUIREMENTS, 'title')
+  function setTriSplitSupported(supported: boolean): void {
+    if (triSplit.disabled === !supported) return
+    triSplit.disabled = !supported
+    bindLocale(triSplit, supported ? ['三路分屏', 'Triple Split'] : ['三路分屏（高画质，≥1024px）', 'Triple Split (High Quality, ≥1024px)'])
+  }
+  setTriSplitSupported(false)
   const tower = option('TOWER', ['塔顶机位', 'Tower'])
-  camera.addEventListener('change', () => callbacks.onCameraChange(camera.value as CameraMode))
+  camera.addEventListener('change', () => {
+    if (!camera.selectedOptions[0]?.disabled) callbacks.onCameraChange(camera.value as CameraMode)
+  })
   field(['相机视角', 'Camera'], camera)
 
   const quality = document.createElement('select')
@@ -102,6 +113,13 @@ export function createViewSettings(vehicle: VehicleId, callbacks: {
   field(['音效音量', 'Audio Volume'], volume, volumeReadout)
 
   function setVehicle(next: VehicleId): void {
+    for (const node of heavyCameras) {
+      if (next !== 'FALCON_HEAVY') node.remove()
+      else if (!node.parentElement) {
+        refreshLocalized(node)
+        camera.add(node)
+      }
+    }
     bindLocale(tower, next === 'CZ10B' ? NET_PLATFORM_CAMERA_LABEL : ['塔顶机位', 'Tower'])
     if (next === 'FALCON9') tower.remove()
     else if (!tower.parentElement) {
@@ -114,6 +132,7 @@ export function createViewSettings(vehicle: VehicleId, callbacks: {
   return {
     element,
     setVehicle,
+    setTriSplitSupported,
     setCameraMode(mode: CameraMode) { camera.value = mode },
     setPreferences(preferences: ViewPreferences) {
       quality.value = preferences.quality

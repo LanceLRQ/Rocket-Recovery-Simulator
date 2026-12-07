@@ -2,7 +2,7 @@ import { formatMissionClock } from '@/core/missionClock'
 import { bi, NET_CATCH_LABEL, NET_RECOVERY_BURN_LABEL, type BilingualText } from '@/i18n'
 import type { CameraMode } from '@/render'
 import type { Phase, RecoveryMode, VehicleId } from '@/types'
-import { CAMERA_BUTTONS, NET_PLATFORM_CAMERA_HINT, NET_PLATFORM_CAMERA_LABEL } from './cameraBar'
+import { CAMERA_BUTTONS, createHeavyCameraControls, NET_PLATFORM_CAMERA_HINT, NET_PLATFORM_CAMERA_LABEL } from './cameraBar'
 import { STEP_SECONDS } from './controlBar'
 import { ChevronLeft, createIcon, Rewind, RotateCcw, SlidersHorizontal, StepForward, X } from './icons'
 import type { UiCallbacks } from './index'
@@ -31,7 +31,7 @@ function parseRewindTime(value: string): number {
 }
 
 export function createControlHud(
-  callbacks: Pick<UiCallbacks, 'onStep' | 'onReset' | 'onRewindTo' | 'onCameraChange'>,
+  callbacks: Pick<UiCallbacks, 'onStep' | 'onReset' | 'onRewindTo' | 'onCameraChange' | 'onTriSplitLayoutChange'>,
   onOpenChange?: (open: boolean) => void,
 ) {
   const element = el('aside', 'ui-controlhud')
@@ -178,6 +178,7 @@ export function createControlHud(
     return { mode, label, hint, button, nameSpan }
   })
   cameras.append(el('h3', undefined, ['观测机位', 'Cameras']), cameraGrid)
+  const heavy = createHeavyCameraControls(cameraGrid, callbacks.onCameraChange, callbacks.onTriSplitLayoutChange)
   panel.append(playback, rewind, cameras)
 
   function setRecoveryMode(recoveryMode: RecoveryMode): void {
@@ -214,7 +215,9 @@ export function createControlHud(
     element, update, setOpen, get open() { return !panel.hidden },
     setCameraMode(mode: CameraMode) {
       for (const camera of cameraButtons) camera.button.setAttribute('aria-pressed', String(camera.mode === mode))
+      heavy.setMode(mode)
     },
+    setHeavyCameraState: heavy.setHeavyCameraState,
     setRecoveryMode(mode: RecoveryMode) {
       recoveryMode = mode
       setRecoveryMode(mode)

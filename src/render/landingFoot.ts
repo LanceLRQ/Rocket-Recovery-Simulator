@@ -9,11 +9,12 @@ const mount = new THREE.Vector3()
 /** 先用主腿转角吸收行程，再由脚踝补齐脚垫的位置和地面法线。 */
 export function plantLandingFoot(
   leg: THREE.Object3D, foot: THREE.Object3D, ankle: THREE.Vector3, footOffset: THREE.Vector3,
-  soleDrop: number, surfaceY: number, upright: boolean,
+  soleDrop: number, surfaceY: number, upright: boolean, plane?: THREE.Plane,
 ): void {
   const hinge = leg.parent!
-  normal.copy(UP).applyQuaternion(hinge.getWorldQuaternion(rotation).invert())
-  const height = surfaceY - hinge.getWorldPosition(mount).y + soleDrop - footOffset.y
+  normal.copy(plane?.normal ?? UP).applyQuaternion(hinge.getWorldQuaternion(rotation).invert())
+  hinge.getWorldPosition(mount)
+  const height = (plane ? -plane.distanceToPoint(mount) : surfaceY - mount.y) + soleDrop - footOffset.y
   const a = normal.x * ankle.x + normal.y * ankle.y
   const b = normal.y * ankle.x - normal.x * ankle.y
   const ankleHeight = (angle: number) => a * Math.cos(angle) + b * Math.sin(angle)

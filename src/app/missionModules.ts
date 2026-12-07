@@ -63,6 +63,7 @@ const PUBLISHED_SPECS = {
     productLengthM: 76.6, payloadOrbitKm: 450, expendableT: 21.3, downrangeT: 18.3, rtlsT: 12.5,
   },
   FALCON9: { fairingDiameterM: 5.2, expendablePayloadT: 22.8, upperStageEngineCount: 1, throttleMinPct: 57 },
+  FALCON_HEAVY: { fairingDiameterM: 5.2, expendablePayloadT: 63.8, reusablePayloadT: 26.7, upperStageEngineCount: 1, throttleMinPct: 57 },
   SUPER_HEAVY: { reusablePayloadT: 100 },
   STARSHIP: { flapCount: 4 },
 } as const
@@ -118,6 +119,7 @@ export const MISSION_PHASES = {
   F9_RTLS: RTLS_SEQUENCE,
   ZQ3_RTLS: RTLS_SEQUENCE,
   F9_ASDS: DOWNRANGE_SEQUENCE,
+  FH_TRIPLE: ['PRELAUNCH', 'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'BECO', 'MECO', 'SEPARATION', 'FLIP', ...LEG_RECOVERY_PHASES],
   ZQ3_DOWNRANGE: DOWNRANGE_SEQUENCE,
   CZ10B_NET_CATCH: [...ASCENT_PHASES, 'SEPARATION', 'FLIP', 'COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH'],
   SH_CATCH: [...ASCENT_PHASES, 'HOT_STAGING', 'FLIP', 'BOOSTBACK', 'COAST', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH'],
@@ -225,6 +227,32 @@ export const MISSION_MODULES = {
     ],
     defaultCamera: 'CHASE',
   }, ['9 台 Merlin 1D', '9 Merlin 1D'], ['液氧 / RP-1', 'LOX / RP-1']),
+  FALCON_HEAVY: makeModule({
+    vehicle: 'FALCON_HEAVY', title: '重型猎鹰', code: 'Falcon Heavy',
+    site: {
+      ...SITES.launchPad,
+      name: ['卡纳维拉尔角 LC-39A', 'Cape Canaveral LC-39A'],
+      description: ['肯尼迪航天中心 · LC-39A 三芯发射工位', 'Kennedy Space Center · LC-39A Triple-Core Pad'],
+    },
+    profiles: [
+      {
+        id: 'FH_TRIPLE',
+        label: ['三箭全回收（双 RTLS + ASDS）', 'Triple Recovery (Dual RTLS + ASDS)'],
+        cardLabel: ['三箭全回收', 'Triple Recovery'],
+        recovery: ['双侧返场 + 芯级驳船', 'Dual RTLS + Core ASDS'],
+        target: ['卡纳维拉尔角 LZ-1 / LZ-2 + 远海驳船 OCISLY', 'Cape Canaveral LZ-1 / LZ-2 + Offshore Drone Ship OCISLY'],
+        extraFields: ['solveDroneShipSite'],
+      },
+    ],
+    manufacturer: SPACEX,
+    thumbnail: new URL('../assets/vehicles/falcon-heavy.svg', import.meta.url).href,
+    parameterGroups: [
+      { title: MISSION_GROUP, fields: ['countdownDurationS', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
+      { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
+      { title: GUIDANCE_GROUP, fields: [...ASCENT, ...ATTITUDE], advanced: true },
+    ],
+    defaultCamera: 'DIRECTOR',
+  }, ['27 台 Merlin 1D（三芯 × 9）', '27 Merlin 1D (3 × 9)'], ['液氧 / RP-1', 'LOX / RP-1']),
   SUPER_HEAVY: makeModule({
     vehicle: 'SUPER_HEAVY', title: '超重助推器', code: 'Super Heavy', site: STARBASE,
     profiles: [{ id: 'SH_CATCH', label: TOWER_CATCH, recovery: TOWER_CATCH, target: ['Starbase OLP-2 · 助推器捕获塔', 'Starbase OLP-2 · Booster Catch Tower'] }],
@@ -277,6 +305,7 @@ const ANGLE_RANGE = { min: 0, max: 359, step: 1, unit: '°' }
 const ASCENT_RANGE = { min: 1, max: 25, step: 0.5, unit: '°' }
 const MASS_RANGES = {
   FALCON9: { dryMass: [15_000, 35_000, 100], payloadMass: [0, 23_000, 500] },
+  FALCON_HEAVY: { dryMass: [22_000, 36_000, 100], payloadMass: [0, 63_800, 500] },
   SUPER_HEAVY: { dryMass: [200_000, 300_000, 1000], payloadMass: [0, 100_000, 1000] },
   STARSHIP: { dryMass: [100_000, 150_000, 1000], payloadMass: [0, 0, 1] },
   zhuque3: { dryMass: [38_000, 42_000, 100], payloadMass: [0, 10_000, 500] },
@@ -304,7 +333,11 @@ const ENTRY_FIELDS = {
 } as const
 
 function describeDroneSite(config: SimConfig): string {
-  const preset = config.vehicle === 'CZ10B' ? LINGHANGZHE_SOLVED : SITES.droneShipSolved
+  const preset = config.vehicle === 'CZ10B'
+    ? LINGHANGZHE_SOLVED
+    : config.vehicle === 'FALCON_HEAVY'
+      ? SITES.fhDroneShipSolved
+      : SITES.droneShipSolved
   const site = config.droneShipSite ?? (config.vehicle === 'CZ10B' ? preset : null)
   if (!site) return bi('固定默认位置', 'Fixed Default Position')
   const isDefault = site.latitude === preset.latitude && site.longitude === preset.longitude

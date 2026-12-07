@@ -219,6 +219,36 @@ const SHEETS: Record<VehicleId, {
       ['https://sma.nasa.gov/LaunchVehicle/assets/spacex-falcon-9-v1.2-data-sheet.pdf', ['NASA · 猎鹰 9 号、LC-39A 与 LZ-1', 'NASA · Falcon 9, LC-39A and LZ-1']],
     ],
   },
+  FALCON_HEAVY: {
+    configuration: [
+      [HEIGHT, [`${meters(falcon.totalLength)} · Block 5 三芯并联构型，翼展 12.2 m`, `${meters(falcon.totalLength)} · Block 5 triple-core configuration, 12.2 m width`], 'official', 1],
+      [STAGE, [`3 × ${meters(falcon.length)}（中心芯级 + 双侧助推器，中心距 4.27 m）`, `3 × ${meters(falcon.length)} (center core + two side boosters, 4.27 m spacing)`], 'official', 1],
+      [DIAMETER, [`单芯 ${meters(falcon.diameter)} · 三芯总宽 12.2 m`, `${meters(falcon.diameter)} per core · 12.2 m total width`], 'official', 1],
+      [FAIRING, meters(falcon.fairingDiameter ?? f9Reference.fairingDiameterM), 'official', 1],
+      [PAYLOAD, ['63.8 t · 近地轨道一次性最大值；三箭全回收构型需预留返场与远海再入推进剂', '63.8 t to LEO expendable; triple recovery reserves propellant for dual RTLS and high-energy core ASDS'], 'official', 1],
+    ],
+    propulsion: [
+      [ENGINE, ['27 台 Merlin 1D（三芯 × 9 Octaweb），全推力起飞后中心芯级主动降节流', '27 Merlin 1D engines (3 × 9 Octaweb); center core throttles down during coupled ascent'], 'official', 1],
+      [FUEL, ['液氧 / RP-1 煤油（三芯独立推进剂贮箱）', 'LOX / RP-1 kerosene (three independent booster propellant tanks)'], 'official', 1],
+      [['二级发动机', 'Second-stage Engine'], ['1 台 Merlin Vacuum，可重复点火', '1 restartable Merlin Vacuum'], 'official', 1],
+      [['一级公开海平面推力 / 节流', 'Published First-Stage Sea-Level Thrust / Throttle'],
+        [`${kilonewtons(falcon.engine.thrustSeaLevel * 27)}（27 台总量） · ${f9Reference.throttleMinPct}–100%`,
+          `${kilonewtons(falcon.engine.thrustSeaLevel * 27)} (27 engines total) · ${f9Reference.throttleMinPct}–100%`], 'official', 1],
+    ],
+    recovery: [
+      [FINS, ['每芯 4 片（共 12 片）钛制可展开栅格舵', '4 titanium grid fins per core (12 total)'], 'official', 1],
+      [RECOVERY, ['双侧助推器同步返场着陆 LZ-1 / LZ-2，中心芯级继续加速并远海着陆 OCISLY 驳船', 'Side boosters execute dual RTLS at LZ-1 / LZ-2 while the center core continues downrange to drone ship OCISLY'], 'official', 1],
+      [['着陆区 / 远海驳船标称站位', 'Nominal Landing Zones & Drone Ship'], `LZ-1 · ${coords(SITES.landingZone)} / LZ-2 · ${coords(SITES.landingZone2)} / OCISLY · ${coords(SITES.fhDroneShipSolved)}`],
+    ],
+    simulationSequence: [
+      '27 机捆绑起飞 → 芯级降节流 → 侧助推器 BECO 与推杆分离 → 双侧同步返场 LZ-1/LZ-2 → 芯级 MECO 远海再入与驳船着陆',
+      '27-engine coupled liftoff → core throttle-down → BECO & pusher separation → dual RTLS at LZ-1/LZ-2 → core MECO, high-energy reentry & ASDS landing',
+    ],
+    sources: [
+      ['https://www.spacex.com/vehicles/falcon-heavy/', ['SpaceX · 重型猎鹰官方介绍', 'SpaceX · Falcon Heavy vehicle overview']],
+      ['https://www.spacex.com/assets/media/falcon-users-guide-2025-05-09.pdf', ['SpaceX · 猎鹰系列载具用户指南（2025）', "SpaceX · Falcon User's Guide (2025)"]],
+    ],
+  },
   SUPER_HEAVY: {
     configuration: [
       STACK_HEIGHT,

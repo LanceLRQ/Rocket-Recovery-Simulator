@@ -28,6 +28,7 @@ export interface DrawerPanel {
   applyConfig(config: SimConfig): void
   setPreferences(preferences: ViewPreferences): void
   setCameraMode(mode: CameraMode): void
+  setTriSplitSupported(supported: boolean): void
   refreshLocale(): void
   dispose(): void
 }
@@ -153,7 +154,7 @@ export function createDrawer(
       case 'power':
         engine.update(snapshot.actuator, spec, {
           thrustN: snapshot.thrustN, massKg: snapshot.derived.mass, fuel: snapshot.state, initialFuel: snapshot.initialFuel,
-        })
+        }, snapshot.multiBooster)
         break
       case 'guidance':
         guidance.update(snapshot.command.debug, snapshot.derived.heatFlux)
@@ -174,6 +175,9 @@ export function createDrawer(
   return {
     element,
     update(snapshot) {
+      if (latestSnapshot?.multiBooster && !snapshot.multiBooster && (!open || activeTab !== 'power')) {
+        engine.update(snapshot.actuator, vehicleSpec(snapshot.config.vehicle))
+      }
       latestSnapshot = snapshot
       refresh()
     },
@@ -186,6 +190,7 @@ export function createDrawer(
       viewSettings.setVehicle(next.vehicle)
     },
     setCameraMode: viewSettings.setCameraMode,
+    setTriSplitSupported: viewSettings.setTriSplitSupported,
     setPreferences: viewSettings.setPreferences,
     refreshLocale() {
       alarms.refreshLocale()

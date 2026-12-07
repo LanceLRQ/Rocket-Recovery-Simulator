@@ -4,11 +4,12 @@
 
 import type { CameraMode } from '@/render'
 import { bi, type BilingualText } from '@/i18n'
-import type { RecoveryMode } from '@/types'
+import type { RecoveryMode, TriSplitLayout } from '@/types'
 import { createIcon, SlidersHorizontal } from './icons'
-import { bindLocale, el } from './localizedDom'
+import { bindLocale, el, refreshLocalized } from './localizedDom'
 import { attachTooltip } from './tooltip'
 import './cameraBar.css'
+import './heavyCameraControls.css'
 
 export interface CameraBarPanel {
   element: HTMLElement
@@ -16,6 +17,85 @@ export interface CameraBarPanel {
   setMode(mode: CameraMode): void
   setRecoveryMode(mode: RecoveryMode): void
   setHudOpen(open: boolean): void
+  setHeavyCameraState(state: HeavyCameraState | null): void
+}
+
+export interface HeavyCameraState {
+  triSplitSupported: boolean
+  triSplitLayout: TriSplitLayout
+}
+
+export const HEAVY_CAMERAS = [
+  { mode: 'DIRECTOR', label: ['导播', 'Director'] },
+  { mode: 'TWIN_PAD', label: ['双坪', 'Twin Pads'] },
+  { mode: 'TRI_SPLIT', label: ['三路', 'Triple Split'] },
+] as const
+export const TRI_SPLIT_REQUIREMENTS: BilingualText = ['需高画质与宽屏', 'Requires High quality & wide viewport']
+
+/** 快捷条与飞行控制共用同一组机位、画质门禁和分屏布局。 */
+export function createHeavyCameraControls(
+  host: HTMLElement, onSelect: (mode: CameraMode) => void,
+  onLayoutChange?: (layout: TriSplitLayout) => void, before: HTMLElement | null = null,
+) {
+  const group = el('div', 'ui-heavy-cameras')
+  const cameras = HEAVY_CAMERAS.map(({ mode, label }) => {
+    const button = el('button', 'ui-button ui-camerabar__button', label)
+    button.type = 'button'
+    button.dataset.mode = mode
+    if (mode === 'TRI_SPLIT') bindLocale(button,
+      ['需高画质，视口宽度至少 1024 像素', 'Requires High quality and a viewport at least 1024 pixels wide'], 'aria-description')
+    attachTooltip(button, () => button.disabled ? bi(...TRI_SPLIT_REQUIREMENTS)
+      : bi(`切换至${label[0]}机位`, `Switch to ${label[1]} camera`))
+    button.addEventListener('click', () => onSelect(mode))
+    group.append(button)
+    return button
+  })
+  const layouts = el('div', 'ui-heavy-cameras__layouts')
+  layouts.setAttribute('role', 'group')
+  bindLocale(layouts, ['三路分屏布局', 'Triple Split layout'], 'aria-label')
+  const layoutButtons = ([
+    ['hero-two', ['主次三路', 'Main + two']],
+    ['triple-col', ['三等分', 'Three equal columns']],
+  ] as const).map(([layout, label]) => {
+    const button = el('button', 'ui-button ui-camerabar__button', label)
+    button.type = 'button'
+    button.dataset.layout = layout
+    button.addEventListener('click', () => onLayoutChange?.(layout))
+    layouts.append(button)
+    return button
+  })
+  let state: HeavyCameraState | null = null
+  let currentMode: CameraMode = 'CHASE'
+
+  function render(): void {
+    if (!state) {
+      group.remove()
+      return
+    }
+    if (!group.parentElement) {
+      refreshLocalized(group)
+      host.insertBefore(group, before)
+    }
+    for (const button of cameras) {
+      button.disabled = button.dataset.mode === 'TRI_SPLIT' && !state.triSplitSupported
+      button.setAttribute('aria-pressed', String(!button.disabled && button.dataset.mode === currentMode))
+    }
+    if (currentMode === 'TRI_SPLIT' && state.triSplitSupported) {
+      if (!layouts.parentElement) {
+        refreshLocalized(layouts)
+        group.append(layouts)
+      }
+      for (const button of layoutButtons) button.setAttribute('aria-pressed', String(button.dataset.layout === state.triSplitLayout))
+    } else layouts.remove()
+  }
+  return {
+    setMode(mode: CameraMode) { currentMode = mode; render() },
+    setHeavyCameraState(next: HeavyCameraState | null) {
+      if (next?.triSplitLayout === state?.triSplitLayout && next?.triSplitSupported === state?.triSplitSupported) return
+      state = next && { triSplitLayout: next.triSplitLayout, triSplitSupported: next.triSplitSupported }
+      render()
+    },
+  }
 }
 
 export const NET_PLATFORM_CAMERA_LABEL = ['回收平台', 'Recovery Platform'] as const
@@ -36,6 +116,7 @@ export const CAMERA_BUTTONS: ReadonlyArray<{ mode: Exclude<CameraMode, 'SHOWCASE
 export function createCameraBar(
   onSelect: (mode: CameraMode) => void,
   onToggleExpand?: () => void,
+  onTriSplitLayoutChange?: (layout: TriSplitLayout) => void,
 ): CameraBarPanel {
   const element = el('div', 'ui-camerabar')
   element.setAttribute('role', 'group')
@@ -75,6 +156,7 @@ export function createCameraBar(
   }, { placement: 'top' })
   toggle.addEventListener('click', () => onToggleExpand?.())
   element.appendChild(toggle)
+  const heavy = createHeavyCameraControls(element, onSelect, onTriSplitLayoutChange, toggle)
 
   function setHudOpen(open: boolean): void {
     toggle.setAttribute('aria-expanded', String(open))
@@ -82,10 +164,14 @@ export function createCameraBar(
 
   function setMode(mode: CameraMode): void {
     activeCamera = mode
-    toggle.dataset.active = String(mode !== 'SHOWCASE' && !buttons.has(mode))
+    heavy.setMode(mode)
+    toggle.dataset.active = String(CAMERA_BUTTONS.some(camera => camera.mode === mode) && !buttons.has(mode))
     for (const [m, button] of buttons) button.setAttribute('aria-pressed', String(m === mode))
   }
 
   setMode('CHASE')
-  return { element, setMode, setRecoveryMode(mode: RecoveryMode) { recoveryMode = mode }, setHudOpen }
+  return {
+    element, setMode, setRecoveryMode(mode: RecoveryMode) { recoveryMode = mode }, setHudOpen,
+    setHeavyCameraState: heavy.setHeavyCameraState,
+  }
 }

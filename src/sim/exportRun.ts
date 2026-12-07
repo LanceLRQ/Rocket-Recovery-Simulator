@@ -239,6 +239,7 @@ function formatTimestampForFilename(iso: string): string {
 
 const EXPORT_VEHICLE_PREFIX: Record<SimConfig['vehicle'], string> = {
   FALCON9: 'falcon9',
+  FALCON_HEAVY: 'falconheavy',
   SUPER_HEAVY: 'superheavy',
   STARSHIP: 'starship',
   zhuque3: 'zhuque3',

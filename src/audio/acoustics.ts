@@ -1,5 +1,5 @@
 import { clamp, DEG, lerp, smoothstep } from '@/core/math'
-import type { AudioListenerPose } from '@/types'
+import type { AudioListenerPose, BoosterId, DerivedState } from '@/types'
 
 export type { AudioListenerPose } from '@/types'
 
@@ -105,5 +105,55 @@ export function computeAcousticParams(input: AcousticFrameInput): AcousticParams
     padReflectionGain, hullRumbleGain, hullLpfHz: onboard ? 220 : 150,
     aeroGain, aeroLpfHz, rcsGain, thrustFactor, pan, dopplerRate,
     playbackRate: dopplerRate * slowRate,
+  }
+}
+
+/** 三枚同型号发动机组共用音色。非相干声源的功率相加，再还原为振幅。 */
+export function mixBoosterAcoustics(frames: readonly AcousticFrameInput[]) {
+  let engine = 0, crackle = 0, pad = 0, hull = 0, aero = 0, rcs = 0
+  let thrustPan = 0, glidePan = 0, rate = 0, engineLpf = 0, hullLpf = 0, aeroLpf = 0
+  for (const frame of frames) {
+    const p = computeAcousticParams(frame)
+    const thrustPower = p.engineGain ** 2 + p.hullRumbleGain ** 2
+    const glidePower = p.aeroGain ** 2 + p.rcsGain ** 2
+    engine += p.engineGain ** 2
+    crackle += p.crackleGain ** 2
+    pad += p.padReflectionGain ** 2
+    hull += p.hullRumbleGain ** 2
+    aero += p.aeroGain ** 2
+    rcs += p.rcsGain ** 2
+    thrustPan += p.pan * thrustPower
+    glidePan += p.pan * glidePower
+    rate += p.playbackRate * (thrustPower + glidePower)
+    engineLpf += p.engineLpfHz * p.engineGain ** 2
+    hullLpf += p.hullLpfHz * p.hullRumbleGain ** 2
+    aeroLpf += p.aeroLpfHz * p.aeroGain ** 2
+  }
+  const thrustPower = engine + hull
+  const glidePower = aero + rcs
+  const weight = thrustPower + glidePower
+  const amplitude = (power: number) => Math.min(1, Math.sqrt(power))
+  return {
+    engineGain: amplitude(engine), crackleGain: amplitude(crackle), padReflectionGain: amplitude(pad),
+    hullRumbleGain: amplitude(hull), aeroGain: amplitude(aero), rcsGain: amplitude(rcs),
+    engineLpfHz: engine ? engineLpf / engine : 360, hullLpfHz: hull ? hullLpf / hull : 150,
+    aeroLpfHz: aero ? aeroLpf / aero : 120, playbackRate: weight ? rate / weight : 1,
+    pan: thrustPower ? thrustPan / thrustPower : glidePower ? glidePan / glidePower : 0,
+  }
+}
+
+/** 每枚助推器按自身仿真时钟检测下降穿障；回退只撤销目的时刻之后的音爆。 */
+export class BoosterSonicBoomTracker {
+  private readonly history = new Map<BoosterId, { t: number; mach: number; boomTime: number | null }>()
+
+  reset(): void { this.history.clear() }
+
+  sample(id: BoosterId, t: number, { mach, verticalSpeed }: Pick<DerivedState, 'mach' | 'verticalSpeed'>): boolean {
+    const prev = this.history.get(id)
+    let boomTime = prev?.boomTime ?? null
+    if (boomTime !== null && t < boomTime) boomTime = null
+    const crossed = !!prev && t > prev.t && boomTime === null && verticalSpeed < 0 && prev.mach >= 1 && mach < 1
+    this.history.set(id, { t, mach, boomTime: crossed ? t : boomTime })
+    return crossed
   }
 }

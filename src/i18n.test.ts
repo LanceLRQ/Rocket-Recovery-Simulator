@@ -65,13 +65,13 @@ it('已创建的任务资料随语言同步更新载具站点与朱雀参数帮�
 
   const netModel = missionLobbyModel(missionConfig('CZ10B_NET_CATCH'))
   const solveLabel = () => netModel.groups[0]!.fields.find(field => field.id === 'solveDroneShipSite')!.label
-  expect(siteNames()).toEqual(['海南商业航天发射场 LC-2', '酒泉 LC-96B', '卡纳维拉尔角 LC-39A', '博卡奇卡 Starbase', '博卡奇卡 Starbase'])
+  expect(siteNames()).toEqual(['海南商业航天发射场 LC-2', '酒泉 LC-96B', '卡纳维拉尔角 LC-39A', '卡纳维拉尔角 LC-39A', '博卡奇卡 Starbase', '博卡奇卡 Starbase'])
   expect(MISSION_MODULES.CZ10B.profiles[0]?.label).toBe('海上网系回收')
   expect(solveLabel()).toBe('“领航者”号位置解算')
   expect(model.recoveryHelp.effectUp).toContain('民勤')
   expect(landingHelp().summary).toContain('天鹊-12A')
   setLocale('en')
-  expect(siteNames()).toEqual(['Hainan Commercial Space Launch Site LC-2', 'Jiuquan LC-96B', 'Cape Canaveral LC-39A', 'Boca Chica Starbase', 'Boca Chica Starbase'])
+  expect(siteNames()).toEqual(['Hainan Commercial Space Launch Site LC-2', 'Jiuquan LC-96B', 'Cape Canaveral LC-39A', 'Cape Canaveral LC-39A', 'Boca Chica Starbase', 'Boca Chica Starbase'])
   expect(MISSION_MODULES.zhuque3.profiles[0]?.target).toContain('Minqin')
   expect(MISSION_MODULES.CZ10B.profiles[0]?.label).toBe('Net Catch')
   expect(solveLabel()).toBe('Linghangzhe Platform Placement')

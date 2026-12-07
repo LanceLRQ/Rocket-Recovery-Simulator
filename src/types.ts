@@ -43,6 +43,7 @@ export type Phase =
   | 'LIFTOFF'
   | 'PITCH_KICK'
   | 'GRAVITY_TURN'
+  | 'BECO'
   | 'MECO'
   /** 超重：飞船在箭体相连时点火，随后上面级质量移除（docs/13 §7.3） */
   | 'HOT_STAGING'
@@ -68,6 +69,7 @@ export const PHASES: readonly Phase[] = [
   'LIFTOFF',
   'PITCH_KICK',
   'GRAVITY_TURN',
+  'BECO',
   'MECO',
   'HOT_STAGING',
   'SEPARATION',
@@ -90,19 +92,39 @@ export const PHASES: readonly Phase[] = [
 export type RecoveryMode = 'RTLS' | 'ASDS' | 'TOWER_CATCH' | 'NET_CATCH'
 
 /** 箭型。参数见 `vehicle/spec.ts::vehicleSpec`。 */
-export type VehicleId = 'FALCON9' | 'SUPER_HEAVY' | 'STARSHIP' | 'zhuque3' | 'CZ10B'
+export type VehicleId = 'FALCON9' | 'FALCON_HEAVY' | 'SUPER_HEAVY' | 'STARSHIP' | 'zhuque3' | 'CZ10B'
 
 /**
  * 任务 = 箭型 + 回收方式（docs/13 §4.1）。UI 只暴露这几个组合，默认配置见
  * `vehicle/missions.ts::missionConfig`。
  */
-export type MissionId = 'F9_RTLS' | 'F9_ASDS' | 'SH_CATCH' | 'SHIP_CATCH' | 'ZQ3_DOWNRANGE' | 'ZQ3_RTLS' | 'CZ10B_NET_CATCH'
+export type MissionId = 'F9_RTLS' | 'F9_ASDS' | 'FH_TRIPLE' | 'SH_CATCH' | 'SHIP_CATCH' | 'ZQ3_DOWNRANGE' | 'ZQ3_RTLS' | 'CZ10B_NET_CATCH'
 
 /**
  * 点火台数，0 表示关机。合法取值随箭型而定（`VehicleSpec.engineCounts`），
  * 由 `vehicle/engine.ts::updateEngine` 在入口校验。
  */
 export type EngineCount = number
+
+export type BoosterId = 'core' | 'sideLeft' | 'sideRight'
+export type FocusTarget = BoosterId | 'twin'
+
+export interface BoosterWorldPose {
+  readonly worldEnuPosition: Vec3
+  readonly worldEnuVelocity: Vec3
+  readonly worldEnuFrame: NonNullable<DerivedState['targetEnuFrame']>
+}
+
+export interface CoupledAscentSnapshot {
+  readonly state: VehicleState
+  readonly massProperties: MassProperties
+  readonly coreProp: number
+  readonly sideLeftProp: number
+  readonly sideRightProp: number
+  readonly actuators: Readonly<Record<BoosterId, ActuatorState>>
+}
+
+export type MultiFlightOutcome = Readonly<Record<BoosterId, FlightOutcome>>
 
 /** 触地判定结果。判定标准见 docs/02-flight-profile.md 第 6 节。 */
 export type TouchdownVerdict =
@@ -170,6 +192,20 @@ export interface RenderInterpolation {
 }
 
 export type CameraMode = 'CHASE' | 'ONBOARD' | 'PAD' | 'ORBIT' | 'SPLIT' | 'TOWER' | 'ENTRY' | 'SHOWCASE'
+  | 'DIRECTOR' | 'TWIN_PAD' | 'TRI_SPLIT'
+
+export type TriSplitLayout = 'hero-two' | 'triple-col'
+
+export interface ViewportSlotInfo {
+  readonly role: 'main' | 'pip' | 'tri-hero' | 'tri-left' | 'tri-core' | 'tri-right'
+  readonly boosterId: FocusTarget
+  /** CSS 像素，原点在画布左上角。 */
+  readonly left: number
+  readonly top: number
+  readonly width: number
+  readonly height: number
+  readonly swappable?: boolean
+}
 
 /** 空间音频所需的听者与箭底位姿，使用渲染世界坐标。 */
 export interface AudioListenerPose {
@@ -549,6 +585,8 @@ export interface NetCatchMechanismState {
 
 /** 仿真配置。 */
 export interface SimConfig {
+  /** 重型猎鹰捆绑期间芯级的节流比例，标称 0.50。 */
+  coreBucketThrottle?: number
   /** 飞船 EI 初始着陆推进剂 (kg)，0～贮箱容量；缺省满箱，仅初始化/重跑消费。 */
   initialPropellantMass?: number
   /** EI 初态，角度为 rad，经纬度为度（docs/13 §8.1）。 */
@@ -627,6 +665,8 @@ export interface SimConfig {
   entryBurnAltitude?: number
   /** 再入燃烧的 40 km 参考高度限速 (m/s)。 */
   entryTargetSpeed?: number
+  /** 再入燃烧最长允许时长 (s)，缺省 40 s（重型猎鹰高能芯级可放宽）。 */
+  entryMaxBurnDuration?: number
   /**
    * ASDS 驳船站点。`null` 表示用 `SITES.droneShip` 的固定典型值兜底。
    *

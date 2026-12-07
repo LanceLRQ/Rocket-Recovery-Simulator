@@ -1,11 +1,12 @@
 /**
- * 5 种相机模式：CHASE / ONBOARD / PAD / ORBIT / SPLIT。
+ * 飞行、展示与多助推器导播机位。
  * docs/04 第 6.3 节。
  */
 
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import type { CameraMode } from '@/types'
+import type { BoosterId, CameraMode, FocusTarget, Phase, TriSplitLayout, ViewportSlotInfo } from '@/types'
+import type { RenderQuality } from './quality'
 import { LAUNCH_PAD_CLUSTER_DIRECTION } from './world'
 
 export type { CameraMode } from '@/types'
@@ -446,6 +447,7 @@ const CHASE_HEADING_TAU = 0.8
 /** ORBIT 目标跟随与拖拽的阻尼时间常数。 */
 const ORBIT_TARGET_TAU = 0.2
 
+const TWIN_PAD_STANDOFF = 440
 const PAD_HEIGHT = 8
 const PAD_TELEPHOTO_FOV = 18
 /**
@@ -518,9 +520,126 @@ export interface Viewport {
   height: number
 }
 
+export const TRI_SPLIT_MIN_WIDTH_PX = 1024
+
+export function isTriSplitAvailable(quality: RenderQuality, viewportWidth: number, isMultiVehicle: boolean): boolean {
+  return isMultiVehicle && quality === 'high' && viewportWidth >= TRI_SPLIT_MIN_WIDTH_PX
+}
+
+export function resolveSupportedCameraMode(mode: CameraMode, opts: {
+  isMultiVehicle: boolean; quality: RenderQuality; viewportWidth: number
+}): CameraMode {
+  if (!opts.isMultiVehicle && (mode === 'DIRECTOR' || mode === 'TWIN_PAD' || mode === 'TRI_SPLIT')) return 'CHASE'
+  if (mode === 'TRI_SPLIT' && !isTriSplitAvailable(opts.quality, opts.viewportWidth, opts.isMultiVehicle)) return 'DIRECTOR'
+  return mode
+}
+
+export function computeTwinGroupFraming(leftPos: THREE.Vector3, rightPos: THREE.Vector3,
+  leftVel: THREE.Vector3, rightVel: THREE.Vector3, fovDeg: number, aspect: number) {
+  // 用较窄方向的半视角包住两箭的外接球，并为箭身与速度前瞻留出余量。
+  const halfAngle = Math.atan(Math.tan(THREE.MathUtils.degToRad(fovDeg / 2)) * Math.min(1, aspect))
+  const radius = 25 + leftPos.distanceTo(rightPos) * 0.55
+  return {
+    center: leftPos.clone().lerp(rightPos, 0.5),
+    velocity: leftVel.clone().lerp(rightVel, 0.5),
+    distance: THREE.MathUtils.clamp(radius / Math.sin(halfAngle), 90, 6000),
+  }
+}
+
+export function computeTwinPadCameraPose(lz1Pos: THREE.Vector3, lz2Pos: THREE.Vector3,
+  surfaceHeightAt?: (x: number, z: number) => number) {
+  const midpoint = lz1Pos.clone().lerp(lz2Pos, 0.5)
+  const normal = new THREE.Vector3(lz2Pos.z - lz1Pos.z, 0, lz1Pos.x - lz2Pos.x)
+  if (!normal.lengthSq()) normal.set(1, 0, 0)
+  if (normal.x < 0) normal.negate()
+  const position = normal.setLength(TWIN_PAD_STANDOFF).add(midpoint)
+  position.y = (surfaceHeightAt?.(position.x, position.z) ?? midpoint.y) + 12
+  return { position, midpoint, fov: 50 }
+}
+
+interface DirectorBoosterState {
+  phase: Phase
+  altitude: number
+  touchdownTimeS: number | null
+}
+
+export interface DirectorStateInput {
+  coupled: boolean
+  simTimeS: number
+  separationTimeS: number | null
+  boosters: Readonly<Record<BoosterId, DirectorBoosterState>>
+  swapped?: boolean
+  manualMain?: FocusTarget | null
+}
+
+export interface DirectorDecision {
+  main: { target: FocusTarget; style: 'CHASE' | 'TWIN_PAD' | 'PAD' }
+  pip: { target: FocusTarget; style: 'CHASE' | 'TWIN_PAD' } | null
+}
+
+export function selectDirectorShot(input: DirectorStateInput): DirectorDecision {
+  const { boosters, simTimeS, separationTimeS, manualMain } = input
+  const core: DirectorDecision['main'] = { target: 'core', style: 'CHASE' }
+  const twin: NonNullable<DirectorDecision['pip']> = { target: 'twin', style: 'CHASE' }
+  if (input.coupled) return { main: core, pip: null }
+
+  const sides = [boosters.sideLeft, boosters.sideRight]
+  const observing = sides.filter(side => side.touchdownTimeS === null || simTimeS - side.touchdownTimeS <= 10)
+  let mainIsCore = false
+  const sinceSeparation = separationTimeS === null ? Infinity : simTimeS - separationTimeS
+  if (sinceSeparation < 0 || sinceSeparation >= 18) {
+    if (observing.length === 0) {
+      mainIsCore = true
+      if (boosters.core.altitude < 1200) core.style = 'PAD'
+      twin.style = 'TWIN_PAD'
+    } else if (observing.some(side => side.phase === 'LANDING_BURN' || side.phase === 'LEG_DEPLOY' || side.altitude < 8000)) {
+      twin.style = 'TWIN_PAD'
+    } else {
+      const firing = observing.some(side => ['FLIP', 'BOOSTBACK', 'ENTRY_BURN'].includes(side.phase))
+      mainIsCore = !firing && ['GRAVITY_TURN', 'MECO', 'ENTRY_BURN'].includes(boosters.core.phase)
+    }
+  }
+  if (input.swapped) mainIsCore = !mainIsCore
+  if (manualMain) mainIsCore = manualMain === 'core'
+  if (mainIsCore) return { main: core, pip: twin }
+  return {
+    main: manualMain && manualMain !== 'twin' ? { target: manualMain, style: 'CHASE' } : twin,
+    pip: { target: 'core', style: 'CHASE' },
+  }
+}
+
+export function computeDirectorPipViewport(width: number, height: number): Viewport {
+  const pipWidth = THREE.MathUtils.clamp(Math.round(width * 0.27), 200, 380)
+  const pipHeight = Math.round(pipWidth * 9 / 16)
+  return { x: width - 16 - pipWidth, y: Math.max(16, height - 66 - pipHeight), width: pipWidth, height: pipHeight }
+}
+
+export function computeTriSplitViewports(width: number, height: number, layout: TriSplitLayout): readonly [Viewport, Viewport, Viewport] {
+  if (layout === 'triple-col') {
+    const left = Math.round(width / 3)
+    const right = Math.round(width * 2 / 3)
+    return [
+      { x: 0, y: 0, width: left, height },
+      { x: left, y: 0, width: right - left, height },
+      { x: right, y: 0, width: width - right, height },
+    ]
+  }
+  const hero = Math.round(width * 0.64)
+  const bottom = Math.floor(height / 2)
+  return [
+    { x: 0, y: 0, width: hero, height },
+    { x: hero, y: bottom, width: width - hero, height: height - bottom },
+    { x: hero, y: 0, width: width - hero, height: bottom },
+  ]
+}
+
 export interface ActiveCamera {
   camera: THREE.PerspectiveCamera
   viewport: Viewport
+  focusPosition?: THREE.Vector3
+  focusAltitudeM?: number
+  lightweight?: boolean
+  slotInfo?: ViewportSlotInfo
 }
 
 /** 相机跟随的目标信息，来自箭体当前渲染状态。 */
@@ -554,6 +673,27 @@ export interface CameraTarget {
   launchThrust?: number
 }
 
+export interface MultiCameraUpdateInput {
+  coupled: boolean
+  simTimeS: number
+  separationTimeS: number | null
+  boosters: Readonly<Record<BoosterId, CameraTarget & DirectorBoosterState>>
+  landingPadPositions: Readonly<Record<BoosterId, THREE.Vector3>>
+  focusTarget: FocusTarget
+}
+
+const columnTargets = ['sideLeft', 'core', 'sideRight'] as const
+const columnRoles = { sideLeft: 'tri-left', core: 'tri-core', sideRight: 'tri-right' } as const
+
+interface BroadcastView extends ActiveCamera {
+  heading: number
+  style?: DirectorDecision['main']['style']
+}
+
+function broadcastView(): BroadcastView {
+  return { heading: 0, camera: new THREE.PerspectiveCamera(50, 1, NEAR_DEFAULT, FAR_DEFAULT), viewport: { x: 0, y: 0, width: 1, height: 1 } }
+}
+
 export class CameraRig {
   private mode: CameraMode = 'CHASE'
 
@@ -572,6 +712,16 @@ export class CameraRig {
   private readonly views: Record<CameraMode, ActiveCamera[]>
   private readonly transitionView: ActiveCamera[]
   private readonly splitTransitionView: ActiveCamera[]
+
+  private triLayout: TriSplitLayout = 'hero-two'
+  private directorManualPip: FocusTarget | null = null
+  private directorManualMain: FocusTarget | null = null
+  private readonly directorMain = broadcastView()
+  private readonly directorPip = broadcastView()
+  private readonly twinPadView = broadcastView()
+  private readonly triViews = { sideLeft: broadcastView(), core: broadcastView(), sideRight: broadcastView() }
+  private readonly triSlots = [this.triViews.core, this.triViews.sideLeft, this.triViews.sideRight]
+  private lastMultiInput?: MultiCameraUpdateInput
 
   // CHASE 偏移向量（箭体系挂点，见 CHASE_POSITION_TAU 注释）与其阻尼状态；
   // 首帧直接对齐，避免从 0 向真实偏移收敛导致相机第一帧出现在箭体内部。
@@ -686,6 +836,9 @@ export class CameraRig {
     this.orbitCamera.position.copy(DEFAULT_ORBIT_OFFSET)
 
     this.views = {
+      DIRECTOR: [this.directorMain],
+      TWIN_PAD: [this.twinPadView],
+      TRI_SPLIT: this.triSlots,
       CHASE: [{ camera: this.chaseCamera, viewport: this.fullViewport }],
       ENTRY: [{ camera: this.entryCamera, viewport: this.fullViewport }],
       ONBOARD: [{ camera: this.onboardCamera, viewport: this.fullViewport }],
@@ -1013,6 +1166,8 @@ export class CameraRig {
     if (this.mode !== 'SHOWCASE') this.transitionDurationS = 0
     if (mode === 'SHOWCASE') this.initShowcaseChoreography()
     this.mode = mode
+    for (const view of this.viewsForMode()) view.slotInfo = undefined
+    this.directorPip.slotInfo = undefined
     this.resetPointerGesture()
     this.resize(this.fullViewport.width, this.fullViewport.height)
   }
@@ -1082,6 +1237,16 @@ export class CameraRig {
 
   /** 更换起点时从新目标初始化阻尼，避免相机扫过上一条弹道。 */
   resetTracking(): void {
+    this.lastMultiInput = undefined
+    this.views.DIRECTOR.length = 1
+    for (const views of [...Object.values(this.views), this.transitionView, this.splitTransitionView]) {
+      for (const view of views) {
+        view.focusPosition = undefined
+        view.focusAltitudeM = undefined
+        view.slotInfo = undefined
+      }
+    }
+    this.directorPip.slotInfo = undefined
     this.chaseHeadingInitialized = false
     this.chaseOffsetInitialized = false
     this.chaseLookAhead.set(0, 0, 0)
@@ -1120,6 +1285,12 @@ export class CameraRig {
       this.padCamera.fov = fov
       this.padCamera.updateProjectionMatrix()
     }
+  }
+
+  updateLandingPadAnchor(position: THREE.Vector3): void {
+    if (this.targetSiteWorldPosition.equals(position)) return
+    this.padPositionTarget.sub(this.targetSiteWorldPosition).add(position)
+    this.targetSiteWorldPosition.copy(position)
   }
 
   private recomputePadPositions(launchPadWorldPosition: THREE.Vector3, viewDirection?: THREE.Vector3): void {
@@ -1163,6 +1334,63 @@ export class CameraRig {
     this.orbitCamera.updateProjectionMatrix()
     this.showcaseCamera.updateProjectionMatrix()
     this.transitionCamera.updateProjectionMatrix()
+    this.sizeView(this.twinPadView, this.fullViewport)
+    this.sizeView(this.directorMain, this.fullViewport)
+    this.sizeView(this.directorPip, computeDirectorPipViewport(width, height))
+    this.layoutTriViews(this.lastMultiInput?.focusTarget ?? 'core')
+    if (this.lastMultiInput && this.mode !== 'SHOWCASE') {
+      this.updateMulti(0, this.lastMultiInput)
+    } else {
+      this.describeView(this.twinPadView, 'main', 'twin')
+      this.describeView(this.directorMain, 'main', 'core')
+    }
+  }
+
+  private layoutTriViews(focus: FocusTarget): void {
+    const { width, height } = this.fullViewport
+    const ports = computeTriSplitViewports(width, height, this.triLayout)
+    const hero = focus === 'twin' ? 'core' : focus
+    const ids = this.triLayout === 'hero-two' ? [hero, ...columnTargets.filter(id => id !== hero)] : columnTargets
+    ids.forEach((id, index) => {
+      const view = this.triSlots[index] = this.triViews[id]
+      this.sizeView(view, ports[index])
+      const role = index === 0 && this.triLayout === 'hero-two' ? 'tri-hero' : columnRoles[id]
+      this.describeView(view, role, id)
+    })
+  }
+
+  setTriSplitLayout(layout: TriSplitLayout): void {
+    if (this.triLayout === layout) return
+    this.triLayout = layout
+    this.resize(this.fullViewport.width, this.fullViewport.height)
+  }
+
+  getTriSplitLayout(): TriSplitLayout { return this.triLayout }
+
+  swapDirectorPip(): void {
+    if (this.mode !== 'DIRECTOR' || this.views.DIRECTOR.length < 2) return
+    this.directorManualPip = this.directorMain.slotInfo!.boosterId
+    this.directorManualMain = this.directorPip.slotInfo!.boosterId
+    if (this.lastMultiInput) this.updateMulti(0, this.lastMultiInput)
+  }
+
+  resetDirectorOverride(): void {
+    this.setDirectorManualMain(null)
+  }
+
+  setDirectorManualMain(target: FocusTarget | null): void {
+    this.directorManualPip = null
+    this.directorManualMain = target
+    if (this.mode === 'DIRECTOR' && this.lastMultiInput) this.updateMulti(0, this.lastMultiInput)
+  }
+
+  private sizeView(view: ActiveCamera, viewport: Viewport): void {
+    view.viewport = viewport
+    const aspect = Math.max(1, viewport.width) / Math.max(1, viewport.height)
+    if (view.camera.aspect !== aspect) {
+      view.camera.aspect = aspect
+      view.camera.updateProjectionMatrix()
+    }
   }
 
   private keepAboveSurface(position: THREE.Vector3): boolean {
@@ -1299,8 +1527,114 @@ export class CameraRig {
     this.keepAboveSurface(camera.position)
   }
 
+  private describeView(view: ActiveCamera, role: ViewportSlotInfo['role'], id: FocusTarget,
+    position?: THREE.Vector3, altitude?: number, swappable = false): void {
+    const { x, y, width, height } = view.viewport
+    view.focusPosition = position
+    view.focusAltitudeM = altitude
+    view.slotInfo = { role, boosterId: id, left: x, top: this.fullViewport.height - y - height, width, height, swappable }
+  }
+
+  updateMulti(dt: number, input: MultiCameraUpdateInput): void {
+    const { boosters, focusTarget, landingPadPositions: pads } = input
+    const { sideLeft, sideRight } = boosters
+    const previous = this.lastMultiInput
+    this.lastMultiInput = input
+    const twinAltitude = (sideLeft.altitude + sideRight.altitude) / 2
+    const groupFor = (camera: THREE.PerspectiveCamera) => computeTwinGroupFraming(sideLeft.position, sideRight.position,
+      sideLeft.velocity, sideRight.velocity, camera.fov, camera.aspect)
+
+    const frameShot = (view: BroadcastView, shot: DirectorDecision['main'], role: ViewportSlotInfo['role']) => {
+      const { camera } = view
+      const id = shot.target
+      const continuing = previous && input.simTimeS >= previous.simTimeS && view.slotInfo?.boosterId === id && shot.style === view.style
+      const target = id === 'twin' ? sideLeft : boosters[id]
+      const fov = shot.style === 'PAD' ? PAD_TELEPHOTO_FOV : 50
+      // 竖屏双坪用同一机位保留横向覆盖，避免两侧着陆腿被画幅裁掉。
+      let zoom = 1
+      if (shot.style === 'TWIN_PAD') {
+        const coverage = 2 * TWIN_PAD_STANDOFF * Math.tan(THREE.MathUtils.degToRad(fov / 2)) * camera.aspect
+        zoom = Math.min(1, coverage / (pads.sideLeft.distanceTo(pads.sideRight) + 50))
+      }
+      if (camera.fov !== fov || camera.zoom !== zoom) {
+        camera.zoom = zoom
+        camera.fov = fov
+        camera.updateProjectionMatrix()
+      }
+      const group = id === 'twin' ? groupFor(camera) : null
+      const center = group?.center ?? target.position
+      if (shot.style === 'TWIN_PAD') {
+        const pose = computeTwinPadCameraPose(pads.sideLeft, pads.sideRight, this.surfaceHeightAt)
+        camera.position.copy(pose.position)
+        // 高空跟住质心，接近着陆时将坪面纳入构图。
+        const aim = pose.midpoint.lerp(center, THREE.MathUtils.lerp(0.7, 1, Math.min(1, center.distanceTo(pose.midpoint) / TWIN_PAD_STANDOFF)))
+        this.transitionToQuaternion.copy(camera.quaternion)
+        camera.lookAt(aim)
+        if (continuing) camera.quaternion.slerp(this.transitionToQuaternion, Math.exp(-dt / 0.12))
+      } else if (shot.style === 'PAD') {
+        camera.position.copy(this.padPositionTarget).sub(this.targetSiteWorldPosition).add(pads.core)
+        this.keepAboveSurface(camera.position)
+        camera.lookAt(center)
+      } else {
+        const heading = computeChaseHeading(group?.velocity ?? target.velocity, continuing ? view.heading : 0)
+        view.heading = continuing ? dampAngleShortestPath(view.heading, heading, dt, CHASE_HEADING_TAU) : heading
+        const offset = chaseOrbitOffset(DEFAULT_CHASE_ORBIT, this.scratchOffset)
+        offsetAtHeading(view.heading, offset, offset)
+        if (group) offset.setLength(group.distance)
+        camera.position.copy(center).add(offset)
+        this.keepAboveSurface(camera.position)
+        camera.lookAt(center)
+      }
+      updateNear(camera, camera.position.distanceTo(center))
+      view.style = shot.style
+      view.lightweight = role === 'pip' || (this.mode === 'TRI_SPLIT' && view !== this.views.TRI_SPLIT[0])
+      this.describeView(view, role, id, center, group ? twinAltitude : target.altitude, role === 'pip')
+    }
+
+    if (this.mode === 'DIRECTOR') {
+      const { main, pip } = selectDirectorShot({ ...input, manualMain: this.directorManualMain })
+      // 手机保留导播选择和当前焦点，使用单路跟拍，给仪表与控制栏留出空间。
+      const compact = this.fullViewport.width < 768
+      frameShot(this.directorMain, compact ? { target: main.target, style: 'CHASE' } : main, 'main')
+      const views = this.views.DIRECTOR
+      views.length = 1
+      if (pip && !compact) {
+        const shot = this.directorManualPip && this.directorManualPip !== pip.target
+          ? { target: this.directorManualPip, style: 'CHASE' as const } : pip
+        frameShot(this.directorPip, shot, 'pip')
+        views.push(this.directorPip)
+      } else this.directorPip.slotInfo = undefined
+    } else if (this.mode === 'TWIN_PAD') {
+      frameShot(this.twinPadView, { target: 'twin', style: 'TWIN_PAD' }, 'main')
+    } else if (this.mode === 'TRI_SPLIT') {
+      if (previous?.focusTarget !== focusTarget || !this.triSlots[0].slotInfo) this.layoutTriViews(focusTarget)
+      for (const view of this.triSlots) {
+        const { boosterId, role } = view.slotInfo!
+        frameShot(view, { target: boosterId, style: 'CHASE' }, role)
+      }
+    } else {
+      const group = focusTarget === 'twin' ? groupFor(this.viewsForMode()[0].camera) : null
+      const target = focusTarget === 'twin' ? sideLeft : boosters[focusTarget]
+      const center = group?.center ?? target.position
+      const pad = focusTarget === 'twin' ? this.scratchSide.copy(pads.sideLeft).lerp(pads.sideRight, 0.5) : pads[focusTarget]
+      this.updateLandingPadAnchor(pad)
+      this.update(dt, group ? { ...target, position: center, velocity: group.velocity } : target, group?.distance)
+      for (const view of this.getActiveCameras()) {
+        this.describeView(view, 'main', focusTarget, center, group ? twinAltitude : target.altitude)
+      }
+      return
+    }
+
+    if (this.transitionDurationS > 0) {
+      const main = this.viewsForMode()[0]
+      const id = main.slotInfo!.boosterId
+      this.update(dt, { ...boosters[id === 'twin' ? 'sideLeft' : id], position: main.focusPosition! })
+      this.describeView(this.transitionView[0], 'main', id, main.focusPosition!, main.focusAltitudeM!)
+    }
+  }
+
   /** 每帧更新所有相机的姿态跟随，dt 单位秒。 */
-  update(dt: number, target: CameraTarget): void {
+  update(dt: number, target: CameraTarget, groupDistance = 0): void {
     const framingCenter = target.framingCenter ?? target.position
     const launchThrust = this.shakeEnabled && !this.reducedMotion ? target.launchThrust ?? 0 : 0
     this.shakeStrength = expDamp(this.shakeStrength, THREE.MathUtils.clamp((launchThrust - 0.45) / 0.55, 0, 1), dt, 0.12)
@@ -1333,9 +1667,11 @@ export class CameraRig {
     } else {
       expDampVec3(this.chaseOffset, desiredOffset, dt, CHASE_POSITION_TAU)
     }
-    this.chaseCamera.position.copy(framingCenter).add(this.chaseOffset)
+    const offset = this.scratchOffset.copy(this.chaseOffset)
+    if (groupDistance > offset.length()) offset.setLength(groupDistance)
+    this.chaseCamera.position.copy(framingCenter).add(offset)
     this.keepAboveSurface(this.chaseCamera.position)
-    const chaseDistance = this.chaseOffset.length()
+    const chaseDistance = offset.length()
     this.scratchSide.copy(target.velocity).multiplyScalar(0.06).clampLength(0, Math.min(18, 0.12 * chaseDistance))
     expDampVec3(this.chaseLookAhead, this.scratchSide, dt, CHASE_LOOK_AHEAD_TAU)
     this.chaseCamera.lookAt(this.scratchForward.copy(framingCenter).add(this.chaseLookAhead))
@@ -1372,6 +1708,7 @@ export class CameraRig {
     // 基础上，可拖拽转头。up 向量必须每帧用 onboardUpVector() 重算——直接照抄
     // 机头轴在 forward 与机头轴接近平行时会退化（见该函数注释）。
     const mountOffset = this.scratchOffset.copy(target.onboardLocalOffset).applyQuaternion(target.quaternion)
+    if (groupDistance && this.mode === 'ONBOARD') mountOffset.setLength(groupDistance)
     this.onboardCamera.position.copy(target.position).add(mountOffset)
     this.keepAboveSurface(this.onboardCamera.position)
     const onboardForward = this.scratchForward.subVectors(target.onboardLocalAim, target.onboardLocalOffset)
@@ -1386,7 +1723,7 @@ export class CameraRig {
     )
     onboardUpVector(ONBOARD_UP_LOCAL, onboardForward, this.onboardCamera.up).applyQuaternion(target.quaternion)
     this.onboardCamera.lookAt(onboardForward.applyQuaternion(target.quaternion).add(this.onboardCamera.position))
-    updateNear(this.onboardCamera, aimDistance)
+    updateNear(this.onboardCamera, groupDistance || aimDistance)
 
     // PAD：在发射台/着陆区两个候选机位间按距火箭远近硬切（导播式切镜头，见
     // selectPadSite）。首帧没有“上一次选择”，把滞回阈值传 0 就等价于“直接取更近的
@@ -1399,6 +1736,20 @@ export class CameraRig {
       this.padSite === null ? 0 : undefined,
     )
     this.padCamera.position.copy(this.padSite === 'launchPad' ? this.padPositionLaunch : this.padPositionTarget)
+    if (groupDistance) {
+      // SPLIT 的地面半屏使用长焦，按其实际视角重新计算安全退距。
+      const distance = groupDistance * Math.tan(THREE.MathUtils.degToRad(this.viewsForMode()[0].camera.fov / 2))
+        / Math.tan(THREE.MathUtils.degToRad(this.padCamera.fov / 2))
+      const fromCenter = this.scratchOffset.subVectors(this.padCamera.position, framingCenter)
+      if (fromCenter.length() < distance) {
+        const horizontal = Math.sqrt(distance ** 2 - fromCenter.y ** 2)
+        fromCenter.y = 0
+        if (!fromCenter.lengthSq()) fromCenter.x = 1
+        fromCenter.setLength(horizontal)
+        this.padCamera.position.x = framingCenter.x + fromCenter.x
+        this.padCamera.position.z = framingCenter.z + fromCenter.z
+      }
+    }
     this.keepAboveSurface(this.padCamera.position)
     this.padCamera.lookAt(framingCenter)
     this.applyShake(this.padCamera, target.position, this.mode !== 'TOWER')
@@ -1421,7 +1772,7 @@ export class CameraRig {
     // 让相机随箭体整体平移、方位/俯仰/距离保持不变——这正是 KSP 式跟随环绕的行为。
     // 在对数尺度上阻尼滚轮目标，近景和远景的距离变化保持相同的比例手感。
     this.orbitLogDistance = expDamp(this.orbitLogDistance, this.orbitLogDistanceTarget, dt, ORBIT_ZOOM_TAU)
-    const orbitDistance = Math.exp(this.orbitLogDistance)
+    const orbitDistance = Math.max(groupDistance, Math.exp(this.orbitLogDistance))
     const orbitOffset = this.scratchOffset.subVectors(this.orbitCamera.position, this.controls.target).setLength(orbitDistance)
     if (!this.orbitTargetInitialized) {
       this.orbitTarget.copy(target.position)

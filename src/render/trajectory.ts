@@ -32,6 +32,7 @@ export function trajectoryColorBucket(phase: Phase): TrajectoryColorBucket {
     case 'LIFTOFF':
     case 'PITCH_KICK':
     case 'GRAVITY_TURN':
+    case 'BECO':
     case 'MECO':
     case 'HOT_STAGING':
       return 'ascent'
@@ -176,10 +177,17 @@ export class TrajectoryTrail {
     this.object.add(this.missCircle)
   }
 
-  setTargetSurfaceY(y: number, showMarker = true): void {
+  setTargetSurfaceY(y: number, showMarker = true, x = 0, z = 0): void {
     this.targetMarker.visible = showMarker
-    this.targetMarker.position.y = y
-    this.missCircle.position.y = y + 0.05
+    this.targetMarker.position.set(x, y, z)
+    this.missCircle.position.set(x, y + 0.05, z)
+  }
+
+  setDimmed(dimmed: boolean): void {
+    const opacity = dimmed ? 0.25 : 1
+    this.historyMaterial.opacity = opacity
+    this.groundMaterial.opacity = 0.3 * opacity
+    this.predictedMaterial.opacity = 0.85 * opacity
   }
 
   /** 每个渲染帧调用；内部按最小间距节流，不会让缓冲区无限增长。 */

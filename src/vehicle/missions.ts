@@ -5,6 +5,7 @@
 import type { MissionId, SimConfig, VehicleId } from '@/types'
 import { MISSION_PROFILES } from '@/core/sites'
 import { defaultSimConfig } from './falcon9'
+import { falconHeavyTripleConfig } from './falconHeavy'
 import { starshipCatchConfig } from './starship'
 import { superHeavyCatchConfig } from './superHeavy'
 import { zhuque3Config } from './zhuque3'
@@ -13,6 +14,7 @@ import { cz10bConfig } from './cz10b'
 export const MISSIONS = Object.keys(MISSION_PROFILES) as readonly MissionId[]
 const vehicleConfig: Record<VehicleId, (recoveryMode: SimConfig['recoveryMode']) => SimConfig> = {
   FALCON9: defaultSimConfig,
+  FALCON_HEAVY: () => falconHeavyTripleConfig(),
   SUPER_HEAVY: superHeavyCatchConfig,
   STARSHIP: starshipCatchConfig,
   zhuque3: zhuque3Config,
@@ -31,6 +33,7 @@ export function missionOf(config: Pick<SimConfig, 'vehicle' | 'recoveryMode'>): 
     if (config.recoveryMode !== 'TOWER_CATCH') throw new Error('飞船只支持塔臂捕获任务')
     return 'SHIP_CATCH'
   }
+  if (config.vehicle === 'FALCON_HEAVY') return 'FH_TRIPLE'
   if (config.vehicle === 'SUPER_HEAVY') return 'SH_CATCH'
   if (config.vehicle === 'CZ10B') return 'CZ10B_NET_CATCH'
   if (config.vehicle === 'zhuque3') return config.recoveryMode === 'ASDS' ? 'ZQ3_DOWNRANGE' : 'ZQ3_RTLS'

@@ -9,6 +9,10 @@ const importFactories: Record<RenderVehicle, () => Promise<VehicleFactory>> = {
     const { RocketModel } = await import('./rocket')
     return () => new RocketModel()
   },
+  FALCON_HEAVY: async () => {
+    const { FalconHeavyModel } = await import('./falconHeavy')
+    return () => new FalconHeavyModel()
+  },
   SUPER_HEAVY: async () => {
     const { SuperHeavyModel } = await import('./superHeavy')
     return () => new SuperHeavyModel()

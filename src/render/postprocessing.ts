@@ -356,7 +356,7 @@ export class ViewportComposer {
  * 单屏/分屏切换（视口宽度减半，但画布尺寸不变、不触发 resize）都由这一处兜住。
  */
 export class PostProcessingPipeline {
-  private readonly slots: ViewportComposer[] = []
+  private readonly slots: { composer: ViewportComposer; lightweight: boolean }[] = []
   private quality: RenderQuality = 'high'
 
   constructor(
@@ -364,14 +364,16 @@ export class PostProcessingPipeline {
     private readonly scene: THREE.Scene,
   ) {}
 
-  renderViewport(slot: number, camera: THREE.Camera, viewport: Viewport): void {
+  renderViewport(slot: number, camera: THREE.Camera, viewport: Viewport, options?: { lightweight?: boolean }): void {
     const { width, height } = viewportTargetSize(viewport, this.renderer.getPixelRatio())
-    let composer = this.slots[slot]
-    if (composer === undefined) {
-      composer = new ViewportComposer(this.renderer, this.scene, width, height, this.quality)
-      this.slots[slot] = composer
+    const lightweight = options?.lightweight === true
+    let entry = this.slots[slot]
+    if (!entry || entry.lightweight !== lightweight) {
+      entry?.composer.dispose()
+      const composer = new ViewportComposer(this.renderer, this.scene, width, height, lightweight ? 'balanced' : this.quality)
+      entry = this.slots[slot] = { composer, lightweight }
     } else {
-      composer.setSize(width, height)
+      entry.composer.setSize(width, height)
     }
 
     // 中间各 pass 画进渲染目标时用的是目标自己的 viewport/scissor；只有最后
@@ -381,14 +383,14 @@ export class PostProcessingPipeline {
     this.renderer.setViewport(viewport.x, viewport.y, viewport.width, viewport.height)
     this.renderer.setScissor(viewport.x, viewport.y, viewport.width, viewport.height)
     this.renderer.setScissorTest(true)
-    composer.render(camera)
+    entry.composer.render(camera)
     this.renderer.setScissorTest(false)
   }
 
   compileSceneAsync(staging: THREE.Scene, camera: THREE.Camera, lighting: THREE.Scene): Promise<THREE.Object3D> {
     const renderer = this.renderer
     const previous = renderer.getRenderTarget()
-    const target = this.slots[0]?.scenePass.target
+    const target = this.slots[0]?.composer.scenePass.target
     const compileTarget = target ?? new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType })
     try {
       // Select the same linear HDR shader variants as renderViewport.
@@ -409,7 +411,7 @@ export class PostProcessingPipeline {
 
   /** 释放编号 ≥ count 的视口资源（从分屏切回单屏后，第二套渲染目标不再占显存）。 */
   releaseSlotsFrom(count: number): void {
-    while (this.slots.length > count) this.slots.pop()?.dispose()
+    while (this.slots.length > count) this.slots.pop()?.composer.dispose()
   }
 
   dispose(): void {

@@ -19,14 +19,22 @@ import { bi, NET_CATCH_MISSION_LABEL, NET_CATCH_VERDICT_LABELS, NET_RECOVERY_BUR
 import { RAD } from '@/core/math'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import type { VehicleSpec } from '@/vehicle/spec'
+import type { UiSnapshot } from './index'
 import { createTickScale } from './gauges'
 import { ArrowLeft, createIcon, Rewind, RotateCcw } from './icons'
-import { bindLocale, el, setText } from './localizedDom'
+import { bindLocale, el, refreshLocalized, setText } from './localizedDom'
 import './readouts.css'
+import './falconHeavyInstruments.css'
 
 export { el } from './localizedDom'
 
 const PLACEHOLDER = '—'
+
+export const HEAVY_CORES = [
+  { id: 'sideLeft', label: ['左助推器', 'Left booster'], short: ['左', 'Left'], site: 'LZ-1' },
+  { id: 'core', label: ['中心芯级', 'Center core'], short: ['芯', 'Core'], site: 'OCISLY' },
+  { id: 'sideRight', label: ['右助推器', 'Right booster'], short: ['右', 'Right'], site: 'LZ-2' },
+] as const
 
 /** 数值格式化：NaN / Infinity 一律显示占位符，不显示 "NaN" / "Infinity"。 */
 export function formatNumber(value: number, digits = 1): string {
@@ -52,6 +60,7 @@ export const PHASE_LABELS: Record<Phase, string> = {
   LIFTOFF: '起飞',
   PITCH_KICK: '程序转弯',
   GRAVITY_TURN: '重力转弯',
+  BECO: '侧助推器关机',
   MECO: '主发动机关机',
   HOT_STAGING: '热分离',
   SEPARATION: '级间分离',
@@ -75,6 +84,7 @@ export const PHASE_LABELS_EN: Record<Phase, string> = {
   LIFTOFF: 'Liftoff',
   PITCH_KICK: 'Pitch Kick',
   GRAVITY_TURN: 'Gravity Turn',
+  BECO: 'Booster Engine Cutoff',
   MECO: 'Main Engine Cutoff',
   HOT_STAGING: 'Hot Staging',
   SEPARATION: 'Stage Separation',
@@ -110,6 +120,7 @@ export const PHASE_COLORS: Record<Phase, string> = {
   LIFTOFF: '#6e7a88',
   PITCH_KICK: '#6e7a88',
   GRAVITY_TURN: '#828d99',
+  BECO: '#96a0aa',
   MECO: '#96a0aa',
   HOT_STAGING: '#96a0aa',
   SEPARATION: '#96a0aa',
@@ -241,6 +252,7 @@ export function createAttitudePanel() {
 
 export interface StatusBarUpdate {
   vehicle?: VehicleId
+  multiBooster?: UiSnapshot['multiBooster']
   phase: Phase
   recoveryMode: RecoveryMode
   paused: boolean
@@ -259,6 +271,73 @@ export interface StatusBarActions {
 export interface StatusBarPanel {
   element: HTMLElement
   update(data: StatusBarUpdate): void
+}
+
+function createHeavyResult() {
+  const element = el('div', 'ui-heavy-result')
+  const summary = el('div', 'ui-heavy-result__summary')
+  const rate = el('strong')
+  const stagger = el('strong')
+  for (const [label, value] of [[['回收成功率', 'Recovery rate'], rate], [['双侧触地间隔', 'Side touchdown interval'], stagger]] as const) {
+    const field = el('span')
+    field.append(el('span', undefined, label), value)
+    summary.append(field)
+  }
+  const table = el('table')
+  bindLocale(table, ['三箭着陆结果', 'Booster landing results'], 'aria-label')
+  const header = table.createTHead().insertRow()
+  header.append(el('th', undefined, ['着陆点', 'Landing site']))
+  for (const { id, label, site } of HEAVY_CORES) {
+    const th = el('th')
+    th.scope = 'col'
+    th.dataset.booster = id
+    th.append(el('span', undefined, label), el('small', undefined, site))
+    header.append(th)
+  }
+  const body = table.createTBody()
+  const fields = [
+    ['verdict', ['判决', 'Verdict']], ['targetMiss', ['落点偏差', 'Landing error']],
+    ['verticalSpeed', ['触地垂速', 'Vertical speed']], ['tiltAngle', ['倾角', 'Tilt']],
+    ['propellantRemaining', ['推进剂余量', 'Propellant']], ['touchdownTimeS', ['触地时刻', 'Touchdown']],
+  ] as const
+  const rows = fields.map(([key, label]) => {
+    const row = body.insertRow()
+    row.dataset.metric = key
+    const th = el('th', undefined, label)
+    th.scope = 'row'
+    row.append(th)
+    return HEAVY_CORES.map(() => row.insertCell())
+  })
+  element.append(table, summary)
+
+  function update(multi: NonNullable<UiSnapshot['multiBooster']>, outcomes: NonNullable<typeof multi.multiOutcome>) {
+    let successes = 0
+    let severity = 'success'
+    HEAVY_CORES.forEach(({ id }, column) => {
+      const outcome = outcomes[id]
+      const cell = rows[0][column]
+      if (cell.dataset.verdict !== outcome.verdict) {
+        cell.replaceChildren(el('span', undefined, VERDICT_LABELS[outcome.verdict]), el('small', undefined, outcome.verdict))
+        cell.dataset.verdict = outcome.verdict
+      }
+      if (outcome.verdict === 'SUCCESS') successes++
+      else if (outcome.verdict !== 'HARD_LANDING') severity = 'fail'
+      else if (severity === 'success') severity = 'hard'
+      const touchdown = multi.boosters[id].touchdownTimeS
+      const values = [
+        `${formatNumber(outcome.targetMiss, 1)} m`, `${formatNumber(outcome.verticalSpeed, 1)} m/s`,
+        `${formatDegrees(outcome.tiltAngle, 1)}°`, `${formatNumber(outcome.propellantRemaining / 1000, 2)} t`,
+        touchdown === null ? PLACEHOLDER : `T+${formatNumber(touchdown, 2)} s`,
+      ]
+      values.forEach((value, index) => setText(rows[index + 1][column], value))
+    })
+    const left = multi.boosters.sideLeft.touchdownTimeS
+    const right = multi.boosters.sideRight.touchdownTimeS
+    setText(stagger, left === null || right === null ? PLACEHOLDER : `${formatNumber(Math.abs(right - left), 2)} s`)
+    setText(rate, `${successes}/3 · ${formatNumber(successes * 100 / 3, successes % 3 ? 1 : 0)}%`)
+    return severity
+  }
+  return { element, update }
 }
 
 export function createStatusBar(actions?: StatusBarActions): StatusBarPanel {
@@ -301,6 +380,7 @@ export function createStatusBar(actions?: StatusBarActions): StatusBarPanel {
   if (verdictActions.childElementCount > 0) verdictBanner.append(verdictActions)
   element.appendChild(verdictBanner)
   let previousDetail = ''
+  let heavyResult: ReturnType<typeof createHeavyResult> | undefined
 
   function update(data: StatusBarUpdate): void {
     const netCatch = data.recoveryMode === 'NET_CATCH'
@@ -327,8 +407,28 @@ export function createStatusBar(actions?: StatusBarActions): StatusBarPanel {
       stopBadge.style.display = 'none'
     }
 
-    const outcome = data.outcome
-    if (outcome) {
+    const multi = data.vehicle === 'FALCON_HEAVY' ? data.multiBooster : undefined
+    const outcome = multi ? null : data.outcome
+    if (outcome || multi?.multiOutcome) {
+      const canRewind = (data.flightTimeS ?? 0) > 1
+      if (rewind) rewind.button.hidden = !canRewind
+      verdictActions.hidden = !(retry || lobby || (rewind && canRewind))
+      for (const action of actionButtons) {
+        if (action) setText(action.label, bi(...action.text))
+      }
+    }
+    if (multi?.multiOutcome) {
+      heavyResult ??= createHeavyResult()
+      if (verdictDetail.parentNode) {
+        refreshLocalized(heavyResult.element)
+        verdictDetail.replaceWith(heavyResult.element)
+      }
+      const severity = heavyResult.update(multi, multi.multiOutcome)
+      verdictBanner.className = `ui-verdict ui-verdict--multi ui-verdict--${severity}`
+      verdictBanner.style.display = ''
+      setText(verdictTitle, bi('三箭回收结果', 'Falcon Heavy recovery'))
+    } else if (outcome) {
+      if (heavyResult?.element.parentNode) heavyResult.element.replaceWith(verdictDetail)
       const { verdict, catchOffset: offset } = outcome
       const severity = verdict === 'SUCCESS' || verdict === 'CAUGHT' ? 'success'
         : verdict === 'HARD_LANDING' || verdict === 'HARD_CATCH' ? 'hard' : 'fail'
@@ -338,12 +438,6 @@ export function createStatusBar(actions?: StatusBarActions): StatusBarPanel {
       verdictTitle.textContent = verdict === 'SUCCESS'
         ? bi('TOUCHDOWN CONFIRMED · 成功着陆', 'TOUCHDOWN CONFIRMED')
         : bi(...verdictLabel)
-      const canRewind = (data.flightTimeS ?? 0) > 1
-      if (rewind) rewind.button.hidden = !canRewind
-      verdictActions.hidden = !(retry || lobby || (rewind && canRewind))
-      for (const action of actionButtons) {
-        if (action) setText(action.label, bi(...action.text))
-      }
 
       // 网捕偏差量到井字框中心，塔臂捕获沿导轨的两轴显示。
       const metrics = [
@@ -369,6 +463,10 @@ export function createStatusBar(actions?: StatusBarActions): StatusBarPanel {
       }
     } else {
       verdictBanner.style.display = 'none'
+      if (heavyResult?.element.parentNode) {
+        heavyResult.element.replaceWith(verdictDetail)
+        verdictBanner.classList.remove('ui-verdict--multi')
+      }
     }
   }
 

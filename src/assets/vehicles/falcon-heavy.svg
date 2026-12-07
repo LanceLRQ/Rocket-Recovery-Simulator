@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 88 240">
+  <defs>
+    <linearGradient id="paint">
+      <stop stop-color="#8295a8"/>
+      <stop offset=".24" stop-color="#e6edf2"/>
+      <stop offset=".52" stop-color="#fff"/>
+      <stop offset=".8" stop-color="#dce4ec"/>
+      <stop offset="1" stop-color="#7e90a4"/>
+    </linearGradient>
+    <linearGradient id="carbon">
+      <stop stop-color="#131a24"/>
+      <stop offset=".48" stop-color="#424851"/>
+      <stop offset="1" stop-color="#11161e"/>
+    </linearGradient>
+  </defs>
+  <!-- 捆绑连接支杆 -->
+  <path stroke="#5d7182" stroke-width="1.4" d="M29.5 102H38.5M49.5 102H58.5M29.5 212H38.5M49.5 212H58.5"/>
+  <!-- 左侧助推器 -->
+  <path fill="url(#paint)" stroke="#aebdcb" stroke-width=".45"
+    d="M24 85C21 90 18.2 98 18.2 106V217L19 224H29L29.8 217V106C29.8 98 27 90 24 85Z"/>
+  <path fill="none" stroke="#718294" stroke-width=".4" d="M18.2 106H29.8M18.2 138H29.8M18.2 172H29.8M18.2 217H29.8"/>
+  <path fill="#1c252f" stroke="#5d7182" stroke-width=".55" d="M18.2 103L14.2 101.2V107.2L18.2 108.5ZM29.8 103L33.2 101.5V107L29.8 108.5Z"/>
+  <path fill="url(#carbon)" stroke="#596676" stroke-width=".4" d="M21.2 183L16.8 213L17.4 224L21.7 221ZM26.8 183L31.2 213L30.6 224L26.3 221Z"/>
+  <path fill="#202934" stroke="#6a7b8e" stroke-width=".4" d="M19 224H29L30.4 231H17.6Z"/>
+  <!-- 右侧助推器 -->
+  <path fill="url(#paint)" stroke="#aebdcb" stroke-width=".45"
+    d="M64 85C61 90 58.2 98 58.2 106V217L59 224H69L69.8 217V106C69.8 98 67 90 64 85Z"/>
+  <path fill="none" stroke="#718294" stroke-width=".4" d="M58.2 106H69.8M58.2 138H69.8M58.2 172H69.8M58.2 217H69.8"/>
+  <path fill="#1c252f" stroke="#5d7182" stroke-width=".55" d="M58.2 103L54.8 101.5V107L58.2 108.5ZM69.8 103L73.8 101.2V107.2L69.8 108.5Z"/>
+  <path fill="url(#carbon)" stroke="#596676" stroke-width=".4" d="M61.2 183L56.8 213L57.4 224L61.7 221ZM66.8 183L71.2 213L70.6 224L66.3 221Z"/>
+  <path fill="#202934" stroke="#6a7b8e" stroke-width=".4" d="M59 224H69L70.4 231H57.6Z"/>
+  <!-- 中心芯级 + 二级 + 整流罩 -->
+  <path fill="url(#paint)" stroke="#aebdcb" stroke-width=".45"
+    d="M44 8C40 12 35.7 22 35.7 34V54Q35.7 58 38.15 63V217L39 224H49L49.85 217V63Q52.3 58 52.3 54V34C52.3 22 48 12 44 8Z"/>
+  <path fill="url(#carbon)" d="M38.15 86H49.85V99H38.15Z"/>
+  <path fill="none" stroke="#718294" stroke-width=".45" d="M35.7 54H52.3M38.2 64H49.8M38.2 132H49.8M38.2 168H49.8M38.2 217H49.8M44 9V55"/>
+  <path fill="none" stroke="#fff" stroke-opacity=".38" stroke-width=".6" d="M41 24V53M41 103V180"/>
+  <path fill="#1c252f" stroke="#5d7182" stroke-width=".6" d="M38.2 93L34 91.2V97.4L38.2 99ZM49.8 93L54 91.2V97.4L49.8 99Z"/>
+  <path fill="url(#carbon)" stroke="#596676" stroke-width=".45" d="M41 181L36.1 212L36.8 224L41.5 221ZM47 181L51.9 212L51.2 224L46.5 221Z"/>
+  <path fill="#202934" stroke="#6a7b8e" stroke-width=".4" d="M39 224H49L50.5 231H37.5Z"/>
+  <path stroke="#090f17" stroke-width=".75" d="M41 225L40.3 231M44 225V231M47 225L47.7 231M21 225L20.4 231M24 225V231M27 225L27.6 231M61 225L60.4 231M64 225V231M67 225L67.6 231"/>
+</svg>

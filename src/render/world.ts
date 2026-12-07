@@ -9,9 +9,9 @@
  */
 
 import * as THREE from 'three'
-import type { CatchMechanismState, GeodeticSite, NetCatchMechanismState, Phase, RecoveryMode, Site, VehicleId } from '@/types'
+import type { BoosterId, CatchMechanismState, GeodeticSite, NetCatchMechanismState, Phase, RecoveryMode, Site, VehicleId } from '@/types'
 import { NET_GANTRY } from '@/core/netGeometry'
-import { EARTH, RECOVERY_GEOMETRY, SITES, TOWER } from '@/core/constants'
+import { EARTH, FH_WORLD_ORIGIN, RECOVERY_GEOMETRY, SITES, TOWER } from '@/core/constants'
 import { JIUQUAN_RTLS_PAD, launchSiteFor, surfaceElevationOf, targetSiteFor } from '@/core/sites'
 import { ZHUQUE3_SPEC } from '@/vehicle/zhuque3'
 import { preciseGeodeticOffsetEnu, enuToThreeVector3 } from './adapters'
@@ -43,6 +43,10 @@ const TILT_BLEND_START_M = 2_000
 const TILT_BLEND_END_M = 8_000
 
 /** 陆地色块半径 (m)。真实数值，用于按环细分逐点下沉，见 buildLandPatchGeometry。 */
+const FH_LANDING_ZONES = [
+  ['sideLeft', SITES.landingZone, 'lz1-complex'],
+  ['sideRight', SITES.landingZone2, 'lz2-complex'],
+] as const
 const LAND_PATCH_RADIUS = 30_000
 /**
  * 沿半径方向的同心环数 / 每环段数。网格只负责高度，颜色与法线都在片元里逐像素算，
@@ -177,6 +181,10 @@ export class WorldScenery {
   readonly object = new THREE.Group()
   readonly earthCenterY: number
   readonly launchPadPosition: THREE.Vector3
+  readonly landingPadPositions: Readonly<Record<BoosterId, THREE.Vector3>>
+  private readonly offshoreUp: THREE.Vector3 | null
+  private readonly offshoreInverse = new THREE.Quaternion()
+  private readonly offshoreLocal = new THREE.Vector3()
   readonly launchElevation: number
   readonly targetSurfaceY: number
   readonly touchdownGroundY: number
@@ -219,13 +227,23 @@ export class WorldScenery {
     const targetElevation = surfaceElevationOf(target)
     // 发射场以实际海拔锚定，地球和大气的公共球心在目标 ENU 原点下方。
     // 既有 LZ-1 与布放甲板沿用场景用过的零位。
-    const originAboveSea = target.legacyPredictionDatum ? targetElevation : target.elevation
+    const heavy = vehicle === 'FALCON_HEAVY'
+    const origin = heavy ? FH_WORLD_ORIGIN : target
+    const originAboveSea = !heavy && target.legacyPredictionDatum ? targetElevation : origin.elevation
     this.earthCenterY = -EARTH.equatorialRadius - originAboveSea
     this.launchElevation = launch.elevation
-    this.launchPadPosition = siteWorldPosition(target, launchGround)
-    this.targetSurfaceY = targetElevation - target.elevation
+    this.launchPadPosition = siteWorldPosition(origin, launchGround)
+    const singlePad = new THREE.Vector3(0, targetElevation - target.elevation, 0)
+    this.landingPadPositions = heavy ? {
+      sideLeft: siteWorldPosition(origin, SITES.landingZone),
+      sideRight: siteWorldPosition(origin, SITES.landingZone2),
+      core: siteWorldPosition(origin, config.droneShipSite ?? SITES.fhDroneShipSolved),
+    } : { core: singlePad, sideLeft: singlePad, sideRight: singlePad }
+    const ship = this.landingPadPositions.core
+    this.targetSurfaceY = ship.y
+    this.offshoreUp = heavy ? new THREE.Vector3(ship.x, ship.y - this.earthCenterY, ship.z).normalize() : null
     this.touchdownGroundY = starbase ? this.launchPadPosition.y + TOWER.mountTopHeight : this.targetSurfaceY
-    this.landingPad = !starbase && !this.netRecovery && (config.recoveryMode === 'RTLS' || target.padShape === 'square' || this.gobiLanding)
+    this.landingPad = !heavy && !starbase && !this.netRecovery && (config.recoveryMode === 'RTLS' || target.padShape === 'square' || this.gobiLanding)
       ? { padShape: target.padShape ?? 'circle', padHalfSize: target.padHalfSize ?? RECOVERY_GEOMETRY.padRadiusM }
       : null
     this.surfaceAtmosphere = {
@@ -244,7 +262,7 @@ export class WorldScenery {
       siteElevationM: launchGround.elevation - (wenchang ? LC2_APRON_DROP : 0),
       launchDistanceM,
       tiltBlend: true,
-      targetElevationM: starbase || (gobiLaunch && !sharedGobi) ? launchGround.elevation : targetElevation,
+      targetElevationM: heavy ? surfaceElevationOf(SITES.landingZone) : starbase || (gobiLaunch && !sharedGobi) ? launchGround.elevation : targetElevation,
       globeLevelY: -originAboveSea,
       gobi: gobiLaunch ? true : undefined,
     }
@@ -259,9 +277,9 @@ export class WorldScenery {
 
     const trench = gobiLaunch && vehicle === 'zhuque3'
       ? LC96B_TRENCH_HALF_SCALE.clone().multiplyScalar(ZHUQUE3_SPEC.diameter) : undefined
-    this.buildEarth(target)
+    this.buildEarth(origin)
     if (gobiLaunch) this.buildGobiPatch(this.landPatch, launch, trench)
-    else this.buildLandPatch(site, target)
+    else this.buildLandPatch(site, origin)
     if (this.targetGobiPatch) this.buildGobiPatch(this.targetGobiPatch, target)
     if (starbase) {
       this.starbase = this.buildStarbase()
@@ -273,7 +291,25 @@ export class WorldScenery {
     } else {
       this.jiuquan = this.buildLaunchPad(trench)
     }
-    this.buildTargetSite(target)
+    if (this.offshoreUp) {
+      const track = this.track.bind(this)
+      for (const [id, pad, name] of FH_LANDING_ZONES) {
+        const complex = buildLandingZone(surfaceElevationOf(pad) - pad.elevation, track)
+        complex.name = name
+        complex.position.copy(this.landingPadPositions[id])
+        this.object.add(complex)
+      }
+      const offshore = new THREE.Group()
+      offshore.name = 'ocisly-complex'
+      offshore.position.copy(ship)
+      offshore.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), this.offshoreUp)
+      this.offshoreInverse.copy(offshore.quaternion).invert()
+      offshore.add(buildDroneShip(0, DRONE_SHIP_FREEBOARD_M, track))
+      this.buildSeaPatch(0, DRONE_SHIP_FREEBOARD_M, new THREE.Vector2(ship.x, ship.z), offshore)
+      this.object.add(offshore)
+    } else {
+      this.buildTargetSite(target)
+    }
   }
 
   get seaLanding(): boolean {
@@ -282,6 +318,21 @@ export class WorldScenery {
 
   /** 摄像机脚下的地表高度。近景色块沿用网格的曲率与场站高程。 */
   surfaceHeightAt(x: number, z: number): number {
+    if (this.offshoreUp) {
+      for (const [id, site] of FH_LANDING_ZONES) {
+        const pad = this.landingPadPositions[id]
+        if (Math.hypot(x - pad.x, z - pad.z) <= site.padHalfSize) return pad.y + surfaceElevationOf(site) - site.elevation
+      }
+      const ship = this.landingPadPositions.core
+      const dx = x - ship.x, dz = z - ship.z
+      if (Math.hypot(dx, dz) <= LAND_PATCH_RADIUS) {
+        const up = this.offshoreUp
+        const dy = -(dx * up.x + dz * up.z) / up.y
+        const local = this.offshoreLocal.set(dx, dy, dz).applyQuaternion(this.offshoreInverse)
+        if (Math.abs(local.x) <= RECOVERY_GEOMETRY.deckLengthM / 2 && Math.abs(local.z) <= RECOVERY_GEOMETRY.deckWidthM / 2) return ship.y + dy
+        return ship.y + dy + groundEnuZ(Math.hypot(local.x, local.z), -DRONE_SHIP_FREEBOARD_M, 0) / up.y
+      }
+    }
     const distanceM = Math.hypot(x, z)
     if (this.landingPad) {
       const { padShape, padHalfSize } = this.landingPad
@@ -292,7 +343,7 @@ export class WorldScenery {
       }
     }
     let asdsY = -Infinity
-    if (this.seaLevelY !== null && distanceM <= LAND_PATCH_RADIUS) {
+    if (!this.offshoreUp && this.seaLevelY !== null && distanceM <= LAND_PATCH_RADIUS) {
       const { deckLengthM, deckWidthM } = RECOVERY_GEOMETRY
       const deckX = this.netRecovery ? NET_GANTRY.deckWidth : deckLengthM
       const deckZ = this.netRecovery ? NET_GANTRY.deckLength : deckWidthM
@@ -665,7 +716,7 @@ export class WorldScenery {
    *
    * 片元着色器按世界坐标叠加细碎涟漪和大尺度涌浪，共用陆地的空气透视与边缘渐隐。
    */
-  private buildSeaPatch(deckY: number, freeboard: number): void {
+  private buildSeaPatch(deckY: number, freeboard: number, centerXZ = new THREE.Vector2(), parent = this.object): void {
     const geometry = buildLandPatchGeometry({
       center: new THREE.Vector3(0, deckY, 0),
       siteElevationM: 0,
@@ -673,16 +724,18 @@ export class WorldScenery {
       tiltBlend: false,
     })
     // 粗糙度由着色器按距离给（ocean.ts），这里的标量只是占位
-    const material = new THREE.MeshStandardMaterial({ fog: false, transparent: true, depthWrite: true })
+    const material = new THREE.MeshStandardMaterial({ fog: false, transparent: true, depthWrite: true,
+      depthFunc: this.offshoreUp ? THREE.AlwaysDepth : THREE.LessEqualDepth,
+    })
     const seaLevelY = deckY - freeboard
     this.seaLevelY = seaLevelY
 
     material.onBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
       Object.assign(shader.uniforms, CLOUD_UNIFORMS, this.surfaceAtmosphere)
-      shader.uniforms.uPatchCenter = { value: new THREE.Vector2() }
+      shader.uniforms.uPatchCenter = { value: centerXZ }
       shader.uniforms.uPatchRadius = { value: LAND_PATCH_RADIUS }
       shader.uniforms.uOceanTime = this.oceanTime
-      shader.uniforms.uSeaCurvatureCenter = { value: new THREE.Vector3(0, seaLevelY - EARTH.equatorialRadius, 0) }
+      shader.uniforms.uSeaCurvatureCenter = { value: this.offshoreUp ? new THREE.Vector3(0, this.earthCenterY, 0) : new THREE.Vector3(0, seaLevelY - EARTH.equatorialRadius, 0) }
       shader.uniforms.uShipFoamHalfExtent = { value: this.netRecovery
         ? new THREE.Vector2(NET_GANTRY.deckWidth / 2, NET_GANTRY.deckLength / 2)
         : new THREE.Vector2(DRONE_SHIP_FOAM_HALF_LENGTH_M, DRONE_SHIP_FOAM_HALF_WIDTH_M) }
@@ -699,8 +752,8 @@ export class WorldScenery {
     mesh.renderOrder = SURFACE_PATCH_RENDER_ORDER
     mesh.receiveShadow = true
     mesh.position.y = -freeboard
-    this.registerOpaqueCore(mesh, mesh.position)
-    this.object.add(mesh)
+    if (!this.offshoreUp) this.registerOpaqueCore(mesh, mesh.position)
+    parent.add(mesh)
     this.track(geometry, material)
   }
 
@@ -1413,17 +1466,18 @@ vec3 seaPatchSurfaceColor(vec2 worldXZ, float footprint) {
 
   // 船体四周白浪：贴着船壳 1~7 m 内，被噪声撕成断续的一圈、向外淡出（整圈实心时
   // 像船浮在冰上，实机截图）
-  vec2 outside = max(abs(worldXZ) - uShipFoamHalfExtent, vec2(0.0));
+  vec2 shipXZ = worldXZ - uPatchCenter;
+  vec2 outside = max(abs(shipXZ) - uShipFoamHalfExtent, vec2(0.0));
   float hullDistance = length(outside);
   float churn = landFbm(worldXZ * 0.22 + vec2(uOceanTime * 0.35, -uOceanTime * 0.2), footprint * 0.22);
   float wake = (1.0 - smoothstep(1.0, 7.0, hullDistance)) * smoothstep(0.45, 0.7, churn) * 0.8;
   // 浪尖碎浪：低频涌浪噪声的高位 × 高频噪声，只留零星小块
   float crest = smoothstep(0.74, 0.84, landFbm(worldXZ * 0.02 + uOceanTime * 0.01, footprint * 0.02)) * smoothstep(0.66, 0.86, landFbm(worldXZ * 0.35, footprint * 0.35));
   if (uShipPropWash.x > 0.0) {
-    vec2 washOffset = abs(worldXZ) - uShipPropWash;
+    vec2 washOffset = abs(shipXZ) - uShipPropWash;
     float washRadius = length(washOffset * vec2(1.0, 0.58));
     float ring = (1.0 - smoothstep(0.75, 3.8, abs(washRadius - 7.0 + churn * 1.7)));
-    float outsideHull = 1.0 - smoothstep(-0.8, 0.6, uShipFoamHalfExtent.x - abs(worldXZ.x));
+    float outsideHull = 1.0 - smoothstep(-0.8, 0.6, uShipFoamHalfExtent.x - abs(shipXZ.x));
     wake = max(wake, ring * smoothstep(0.3, 0.73, churn) * outsideHull * 0.83);
   }
   seaFoam = clamp(max(wake, crest * 0.35), 0.0, 1.0);

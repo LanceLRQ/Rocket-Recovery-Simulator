@@ -37,6 +37,7 @@ export const LINGHANGZHE_SOLVED: Site = LINGHANGZHE_SEED
 export const MISSION_PROFILES: Readonly<Record<MissionId, Pick<SimConfig, 'vehicle' | 'recoveryMode' | 'launchSite' | 'targetSite'>>> = {
   F9_RTLS: { vehicle: 'FALCON9', recoveryMode: 'RTLS' },
   F9_ASDS: { vehicle: 'FALCON9', recoveryMode: 'ASDS' },
+  FH_TRIPLE: { vehicle: 'FALCON_HEAVY', recoveryMode: 'ASDS' },
   SH_CATCH: { vehicle: 'SUPER_HEAVY', recoveryMode: 'TOWER_CATCH' },
   SHIP_CATCH: { vehicle: 'STARSHIP', recoveryMode: 'TOWER_CATCH' },
   ZQ3_DOWNRANGE: { vehicle: 'zhuque3', recoveryMode: 'ASDS', launchSite: JIUQUAN_LC96B, targetSite: MINQIN_LP },
@@ -46,6 +47,7 @@ export const MISSION_PROFILES: Readonly<Record<MissionId, Pick<SimConfig, 'vehic
 
 const VEHICLE_SITES: Record<VehicleId, { launch: Site; targets: Partial<Record<RecoveryMode, Site>> }> = {
   FALCON9: { launch: SITES.launchPad, targets: { RTLS: SITES.landingZone, ASDS: SITES.droneShip } },
+  FALCON_HEAVY: { launch: SITES.launchPad, targets: { RTLS: SITES.landingZone, ASDS: SITES.fhDroneShipSolved } },
   SUPER_HEAVY: { launch: STARBASE_SITES.mount, targets: { TOWER_CATCH: STARBASE_SITES.catch } },
   STARSHIP: { launch: STARBASE_SITES.mount, targets: { TOWER_CATCH: STARBASE_SITES.catch } },
   zhuque3: { launch: JIUQUAN_LC96B, targets: { RTLS: JIUQUAN_RTLS_PAD, ASDS: MINQIN_LP } },
@@ -68,7 +70,7 @@ export function targetSiteFor(config: Pick<SimConfig, 'vehicle' | 'recoveryMode'
     }
   }
   if (config.targetSite) return config.targetSite
-  if (config.vehicle === 'FALCON9' && config.recoveryMode === 'ASDS' && config.droneShipSite) {
+  if ((config.vehicle === 'FALCON9' || config.vehicle === 'FALCON_HEAVY') && config.recoveryMode === 'ASDS' && config.droneShipSite) {
     const ship = config.droneShipSite
     // 布放接口原先只移动驳船 ENU 原点，甲板按海平面标定。显式接触面或目标站点可以覆盖。
     return ship.elevation === 0 || ship.surfaceElevation !== undefined

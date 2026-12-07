@@ -3,11 +3,15 @@ import { createCameraInput } from '@/app/cameraInput'
 import { createKeybindings } from '@/app/keybindings'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { pickRandomHomeMission, readViewLocation, rememberHomeMission, viewHash, type AppView } from '@/app/viewState'
-import { createRocketAudio } from '@/audio'
+import { createRocketAudio, type RocketAudioFrame } from '@/audio'
+import { BoosterSonicBoomTracker } from '@/audio/acoustics'
 import type { BilingualText } from '@/i18n'
 import { TIMING } from '@/core/constants'
+import { V } from '@/core/math'
 import { siteDatumEquals } from '@/core/sites'
-import { createSimulation } from '@/sim/simulation'
+import { createFlightSession, isMultiVehicleSimulation, type BoosterSnapshot } from '@/sim/multiSimulation'
+import { boosterWorldPose } from '@/sim/boosterWorldPose'
+import { eciToEnu, enuToEci } from '@/physics/frames'
 import { AlarmClock } from '@/sim/alarmClock'
 import { LaunchCountdown } from '@/sim/launchCountdown'
 import { WorkerClient } from '@/sim/workerClient'
@@ -23,17 +27,17 @@ import {
 import { triggerDownload } from '@/ui/download'
 import { atmosphereAt } from '@/physics/atmosphere'
 import { computeThrust } from '@/physics/rigidbody'
-import type { CameraMode, Renderer, RenderLoadStage, RenderQuality } from '@/render'
+import type { CameraMode, MultiBoosterRenderInput, Renderer, RenderLoadStage, RenderQuality } from '@/render'
 import { yieldToNextFrame } from '@/render/nextFrame'
 import { defaultRenderQuality } from '@/render/quality'
 import { prefetchVehicleModels } from '@/render/vehicleLoader'
-import { createUi } from '@/ui'
+import { createUi, type UiSnapshot } from '@/ui'
 import { STEP_SECONDS } from '@/ui/controlBar'
 import type { LobbySolver } from '@/ui/homeLobby'
 import { workerErrorText } from '@/ui/workerError'
 import { missionConfig, missionOf } from '@/vehicle/missions'
 import { vehicleSpec } from '@/vehicle/spec'
-import type { MissionId, SimConfig, Vec3 } from '@/types'
+import type { BoosterId, MissionId, SimConfig, Vec3 } from '@/types'
 
 const app = document.querySelector<HTMLDivElement>('#app')
 if (!app) throw new Error('缺少挂载点 #app')
@@ -45,7 +49,7 @@ const initialMission = initialLocation.mission ?? pickRandomHomeMission(homeStor
 let view: AppView = 'HOME'
 let config = missionConfig(initialMission)
 const drafts = new Map<MissionId, SimConfig>([[initialMission, config]])
-const simulation = createSimulation(config)
+let simulation = createFlightSession(config)
 simulation.setPaused(true)
 const rocketAudio = createRocketAudio()
 const audioGesture = { capture: true, passive: true }
@@ -62,6 +66,7 @@ let finalAudioFramePlayed = false
 let outcomeFeedbackTriggered = false
 let sonicBoomTriggered = false
 let prevMach = simulation.derived.mach
+const boosterBooms = new BoosterSonicBoomTracker()
 const alarmClock = new AlarmClock()
 alarmClock.presetAlarmsForMission(missionOf(config))
 let initialFuel = { mProp: simulation.state.mProp, mRcs: simulation.state.mRcs }
@@ -75,6 +80,7 @@ let trajectoryVisible = true
 let switchToken = 0
 let sceneSwitch: AbortController | undefined
 let lastFrameMs: number | null = null
+const boosterPredictions = new Map<BoosterId, readonly Vec3[]>()
 let lastPredictedPath: readonly Vec3[] | undefined
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
 
@@ -99,10 +105,12 @@ function cancelBatch(): void {
 }
 
 function resetPlayback(): void {
+  if (isMultiVehicleSimulation(simulation)) renderer.resetDirectorOverride()
   rocketAudio.silence(true)
   finalAudioFramePlayed = false
   outcomeFeedbackTriggered = false
   sonicBoomTriggered = false
+  boosterBooms.reset()
   prevMach = simulation.derived.mach
   simulation.setPaused(true)
   countdown.reset()
@@ -110,13 +118,15 @@ function resetPlayback(): void {
   alarmToast = undefined
   initialFuel = { mProp: simulation.state.mProp, mRcs: simulation.state.mRcs }
   lastFrameMs = null
+  boosterPredictions.clear()
   lastPredictedPath = undefined
   renderer.resetTrajectory()
 }
 
 function resetRun(next: SimConfig): void {
   const previousMission = missionOf(config)
-  simulation.reset(next)
+  if (next.vehicle === 'FALCON_HEAVY' || isMultiVehicleSimulation(simulation)) simulation = createFlightSession(next)
+  else simulation.reset(next)
   config = simulation.config
   countdown = new LaunchCountdown(config.vehicle, config.countdownDurationS)
   const mission = missionOf(config)
@@ -197,9 +207,9 @@ function enterSimulation(launch: boolean, cinematic: boolean): void {
   cancelPlacement()
   view = 'SIMULATION'
   const mode = MISSION_MODULES[config.vehicle].defaultCamera
+  ui.setCameraMode(mode)
   if (cinematic && !reducedMotion?.matches) renderer.transitionFromShowcaseTo(mode)
   else renderer.setCameraMode(mode)
-  ui.setCameraMode(mode)
   ui.setView(view)
   if (launch) startCountdown()
 }
@@ -336,10 +346,17 @@ const ui = createUi(app, config, {
     outcomeFeedbackTriggered = false
     prevMach = simulation.derived.mach
     if (result.t <= 0 || prevMach > 1) sonicBoomTriggered = false
+    if (isMultiVehicleSimulation(simulation)) {
+      for (const id of ['core', 'sideLeft', 'sideRight'] as const) {
+        const { state, derived } = simulation.boosters[id]
+        boosterBooms.sample(id, state.t, derived)
+      }
+    }
     if (result.t <= 0) countdown.reset()
     else countdown.skip()
     alarmClock.resetTriggeredAfter(result.t)
     alarmToast = undefined
+    boosterPredictions.clear()
     lastPredictedPath = undefined
     lastFrameMs = null
     renderer.rewindTo(result.t)
@@ -352,7 +369,22 @@ const ui = createUi(app, config, {
     simulation.stepBy(STEP_SECONDS)
   },
   onCameraChange(mode: CameraMode) {
+    if (mode === 'DIRECTOR') renderer.resetDirectorOverride()
     renderer.setCameraMode(mode)
+  },
+  onFocusTargetChange(target) {
+    if (!isMultiVehicleSimulation(simulation)) return
+    simulation.setFocusTarget(target)
+    renderer.setDirectorManualMain(target)
+  },
+  onTriSplitLayoutChange(layout) { renderer.setTriSplitLayout(layout) },
+  onSwapDirectorPip() {
+    if (!isMultiVehicleSimulation(simulation)) return
+    const pip = renderer.getActiveViewportSlots().find(slot => slot.role === 'pip')
+    if (pip) {
+      renderer.swapDirectorPip()
+      simulation.setFocusTarget(pip.boosterId)
+    }
   },
   onExportRun(kind) {
     const input: RunExportInput = {
@@ -480,6 +512,7 @@ async function boot(): Promise<void> {
       onProgress,
       initialQuality: initialRenderQuality,
       onContextLostChange: ui.setContextLost,
+      onCameraModeFallback: ui.setCameraMode,
     })
   } catch (error) {
     console.error(error)
@@ -526,13 +559,30 @@ async function boot(): Promise<void> {
       })
     }
   })
-  window.addEventListener('resize', () => renderer.resize())
+  // 工程抽屉也会改变多箭画布宽度，门控与分屏尺寸都以画布为准。
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => renderer.resize()).observe(ui.viewportElement)
+  } else window.addEventListener('resize', () => renderer.resize())
   reducedMotion?.addEventListener('change', event => renderer.setReducedMotion(event.matches))
 }
 
 const FPS_WINDOW_MS = 500
 const frameTimes: number[] = []
 let lastFpsUpdateMs: number | undefined
+
+function boosterRenderInput(snapshot: BoosterSnapshot, coupled: boolean): MultiBoosterRenderInput {
+  const { state, derived, worldEnuPosition, worldEnuVelocity, worldEnuFrame, renderInterpolation } = snapshot
+  const actuator = countdown.applyToActuator(snapshot.actuator, state.t)
+  let previous = renderInterpolation
+  if (previous) {
+    const pose = boosterWorldPose(previous.state, snapshot.id, coupled)
+    previous = { ...previous, derived: { ...previous.derived, enuPosition: pose.worldEnuPosition,
+      enuVelocity: pose.worldEnuVelocity, localEnuFrame: pose.worldEnuFrame, targetEnuFrame: pose.worldEnuFrame } }
+  }
+  const touchdownTimeS = coupled ? null : snapshot.telemetry.events().find(event => event.phase === 'TOUCHDOWN')?.t ?? null
+  return { state, derived, touchdownTimeS, worldEnuPosition, worldEnuVelocity, worldEnuFrame, previous,
+    actuator: actuator.enginesFiring > 9 ? { ...actuator, enginesFiring: 9 } : actuator }
+}
 
 function frame(nowMs: number): void {
   const frameDt = lastFrameMs === null ? 0 : (nowMs - lastFrameMs) / 1000
@@ -562,10 +612,22 @@ function frame(nowMs: number): void {
         }
       }
     }
-    const predictedPath = simulation.predictedPathEnu()
-    if (predictedPath !== lastPredictedPath) {
-      renderer.setPredictedPath(predictedPath)
-      lastPredictedPath = predictedPath
+    if (isMultiVehicleSimulation(simulation)) {
+      const origin = simulation.worldOriginSite
+      for (const id of ['core', 'sideLeft', 'sideRight'] as const) {
+        if (simulation.coupled && id !== 'core') continue
+        const path = simulation.predictedPathEnu(id)
+        if (path === boosterPredictions.get(id)) continue
+        const source = simulation.boosters[id].targetSite
+        renderer.setPredictedPathFor(id, path.map(p => eciToEnu(enuToEci(p, source, 0), origin, 0)))
+        boosterPredictions.set(id, path)
+      }
+    } else {
+      const predictedPath = simulation.predictedPathEnu()
+      if (predictedPath !== lastPredictedPath) {
+        renderer.setPredictedPath(predictedPath)
+        lastPredictedPath = predictedPath
+      }
     }
     const impactError = simulation.command.debug.impactPointError
     renderer.setImpactError(Number.isFinite(impactError) ? impactError : null)
@@ -573,7 +635,30 @@ function frame(nowMs: number): void {
 
   const { state, derived, actuator, command, telemetry, outcome, stopReason, paused, config: activeConfig } = simulation
   const renderedActuator = countdown.applyToActuator(actuator, state.t)
-  renderer.render(state, derived, renderedActuator, countdownRemainingS, simulation.netCatchMechanism, wallDt, simulation.renderInterpolation)
+  let multiInputs: Record<BoosterId, MultiBoosterRenderInput> | undefined
+  let multiBooster: UiSnapshot['multiBooster']
+  if (view === 'SIMULATION' && isMultiVehicleSimulation(simulation)) {
+    const { boosters, coupled, focusTarget } = simulation
+    const separationTimeS = coupled ? null : boosters.sideLeft.telemetry.events().find(event => event.phase === 'SEPARATION')?.t ?? null
+    multiInputs = {
+      core: boosterRenderInput(boosters.core, coupled),
+      sideLeft: boosterRenderInput(boosters.sideLeft, coupled),
+      sideRight: boosterRenderInput(boosters.sideRight, coupled),
+    }
+    renderer.renderMulti(multiInputs, coupled, focusTarget, countdownRemainingS, wallDt, separationTimeS)
+    const boosterStatus = (id: BoosterId) => {
+      const { state, derived, actuator, touchdownTimeS } = multiInputs![id]
+      return { phase: state.phase, altitudeM: derived.altitude, speedMs: derived.groundSpeed,
+        propRemainingKg: state.mProp, enginesFiring: actuator.enginesFiring, throttleActual: actuator.throttleActual,
+        outcome: boosters[id].outcome, touchdownTimeS: touchdownTimeS ?? null }
+    }
+    multiBooster = { coupled, focusTarget, multiOutcome: simulation.multiOutcome,
+      boosters: { sideLeft: boosterStatus('sideLeft'), core: boosterStatus('core'), sideRight: boosterStatus('sideRight') },
+      viewportSlots: renderer.getActiveViewportSlots(), triSplitLayout: renderer.getTriSplitLayout(),
+      triSplitSupported: renderer.isTriSplitSupported() }
+  } else {
+    renderer.render(state, derived, renderedActuator, countdownRemainingS, simulation.netCatchMechanism, wallDt, simulation.renderInterpolation)
+  }
   const mechanism = simulation.catchMechanism
   if (mechanism) renderer.setCatchMechanism(mechanism)
   if (view === 'SIMULATION') {
@@ -584,7 +669,7 @@ function frame(nowMs: number): void {
     const newOutcome = outcomeFeedbackTriggered ? null : outcome
     const audioAllowed = !document.hidden && !countdownPaused
     let playSonicBoom = false
-    if (!paused && stopReason === null && countdownRemainingS === undefined) {
+    if (!multiInputs && !paused && stopReason === null && countdownRemainingS === undefined) {
       if (!sonicBoomTriggered && derived.verticalSpeed < -20 && derived.altitude < 12_000 && prevMach >= 1.05 && mach < 1) {
         sonicBoomTriggered = true
         playSonicBoom = audioAllowed && activeConfig.timeScale <= 2
@@ -597,8 +682,34 @@ function frame(nowMs: number): void {
       && (enginesFiring > 0 || rcsFiring || (dynamicPressure > 0 && mach > 0))
     const audioPlaying = audioAllowed
       && (countdown.status === 'running' || (!paused && (stopReason === null || terminalActivity)))
-    const listener = audioPlaying || (audioAllowed && newOutcome) || playSonicBoom ? renderer.getAudioListenerPose() : null
-    if (audioPlaying && listener) {
+    const impactSource = multiBooster?.focusTarget === 'twin' ? 'sideLeft' : multiBooster?.focusTarget
+    const listener = (!multiInputs && audioPlaying) || (audioAllowed && newOutcome) || playSonicBoom
+      ? renderer.getAudioListenerPose(impactSource) : null
+    if (multiInputs && isMultiVehicleSimulation(simulation)) {
+      const sources: RocketAudioFrame[] = []
+      for (const id of ['core', 'sideLeft', 'sideRight'] as const) {
+        const input = multiInputs[id]
+        const crossed = boosterBooms.sample(id, input.state.t, input.derived)
+        if (!audioPlaying) continue
+        const pose = renderer.getAudioListenerPose(id)
+        if (!pose) continue
+        if (crossed && !paused && countdownRemainingS === undefined) {
+          rocketAudio.triggerSonicBoom(V.distance(pose.cameraPosition, pose.nozzlePosition))
+        }
+        const active = simulation.boosters[id].stopReason === null
+        sources.push({
+          listener: pose, vehicle: activeConfig.vehicle,
+          ambientPressurePa: atmosphereAt(input.derived.altitude, activeConfig.atmosphereDensityScale).pressure,
+          enginesFiring: active ? input.actuator.enginesFiring : 0, totalEngines: 9, throttle: input.actuator.throttleActual,
+          dynamicPressurePa: active ? input.derived.dynamicPressure : 0, mach: input.derived.mach,
+          rcsFiring: active && input.actuator.rcsFiring, timeScale: activeConfig.timeScale,
+        })
+      }
+      const [first, ...others] = sources
+      if (first) rocketAudio.update(first, others)
+      else rocketAudio.silence()
+      if (stopReason !== null) finalAudioFramePlayed = true
+    } else if (audioPlaying && listener) {
       rocketAudio.update({
         listener, vehicle: activeConfig.vehicle, ambientPressurePa: pressure, enginesFiring,
         totalEngines: vehicleSpec(activeConfig.vehicle).engineUsage.ascent, throttle: throttleActual,
@@ -610,11 +721,7 @@ function frame(nowMs: number): void {
     }
 
     if (newOutcome || playSonicBoom) {
-      const distanceM = listener ? Math.hypot(
-        listener.cameraPosition.x - listener.nozzlePosition.x,
-        listener.cameraPosition.y - listener.nozzlePosition.y,
-        listener.cameraPosition.z - listener.nozzlePosition.z,
-      ) : 120
+      const distanceM = listener ? V.distance(listener.cameraPosition, listener.nozzlePosition) : 120
       if (newOutcome) {
         outcomeFeedbackTriggered = true
         switch (newOutcome.verdict) {
@@ -644,7 +751,7 @@ function frame(nowMs: number): void {
     if (alarmToast && nowMs >= alarmToast.expiresMs) alarmToast = undefined
     ui.update({
       state, derived, command, telemetry, outcome, stopReason, paused, countdownRemainingS, countdownPaused,
-      actuator: displayedActuator, config: activeConfig, thrustN, initialFuel,
+      actuator: displayedActuator, config: activeConfig, thrustN, initialFuel, multiBooster,
       alarms: alarmClock.alarms, alarmToast: alarmToast?.text,
     })
   }

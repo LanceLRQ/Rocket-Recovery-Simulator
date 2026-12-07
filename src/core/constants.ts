@@ -50,6 +50,17 @@ export const SITES = {
     padShape: 'circle',
     padHalfSize: RECOVERY_GEOMETRY.padRadiusM,
   },
+  landingZone2: {
+    name: 'LZ-2',
+    latitude: 28.488_25,
+    longitude: -80.546_15,
+    elevation: 3,
+    surfaceElevation: 0,
+    legacyPredictionDatum: true,
+    biome: 'coastal',
+    padShape: 'circle',
+    padHalfSize: RECOVERY_GEOMETRY.padRadiusM,
+  },
   /**
    * 海上无人驳船，ASDS 目标点。下游距离随任务变化，此处取典型值。
    *
@@ -110,6 +121,16 @@ export const SITES = {
     padShape: 'ship',
     padHalfSize: RECOVERY_GEOMETRY.deckWidthM / 2,
   },
+  /** 重型猎鹰标称无风配置的中心芯级海上驳船解算坐标（下程 ~1015 km，三箭均判 SUCCESS）。 */
+  fhDroneShipSolved: {
+    name: 'OCISLY (solved)',
+    latitude: 27.979_043_540_777_198,
+    longitude: -70.267_129_573_699_98,
+    elevation: 0,
+    biome: 'coastal',
+    padShape: 'ship',
+    padHalfSize: RECOVERY_GEOMETRY.deckWidthM / 2,
+  },
   /**
    * 星舰基地 2 号轨道发射台（OLP-2），超重 / 飞船任务的发射兼捕获工位（docs/13 §3.5）。
    * [估算] Launch Library 数据（2026-10 查阅），不确定度约数百米，不影响仿真机理。
@@ -124,6 +145,15 @@ export const SITES = {
     padHalfSize: 6,
   },
 } as const satisfies Record<string, Site>
+
+/** 双坪中点，供三枚箭共享渲染 ENU 坐标。 */
+export const FH_WORLD_ORIGIN = {
+  name: 'LZ-1 / LZ-2',
+  latitude: (SITES.landingZone.latitude + SITES.landingZone2.latitude) / 2,
+  longitude: (SITES.landingZone.longitude + SITES.landingZone2.longitude) / 2,
+  elevation: (SITES.landingZone.elevation + SITES.landingZone2.elevation) / 2,
+  biome: 'coastal',
+} as const satisfies Site
 
 /** 捕获销平底承力面距箭底的高度 (m) [近似]，车辆规格与模型共用。 */
 export const BOOSTER_CATCH_PIN_HEIGHT = 66.8

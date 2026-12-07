@@ -126,4 +126,20 @@ export const MISSION_MILESTONE_TIMES = {
     LANDING_BURN: 513.255,
     CATCH: 538.95,
   },
+  /** 重型猎鹰三箭全回收标称无风仿真（双侧 LZ-1/LZ-2 + 芯级 OCISLY 均判 SUCCESS）。 */
+  FH_TRIPLE: {
+    LIFTOFF: 0,
+    PITCH_KICK: 13.12,
+    GRAVITY_TURN: 21.3,
+    BECO: 121.6,
+    MECO: 142.2,
+    SEPARATION: 146.21,
+    FLIP: 146.21,
+    COAST: 165.41,
+    ENTRY_BURN: 582.54,
+    AERO_DESCENT: 636.36,
+    LANDING_BURN: 724.39,
+    LEG_DEPLOY: 729.24,
+    TOUCHDOWN: 741.53,
+  },
 } as const satisfies Record<MissionId, Partial<Record<Phase, number>>>

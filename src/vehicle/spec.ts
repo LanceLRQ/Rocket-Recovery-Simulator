@@ -14,6 +14,7 @@ import type { BilingualText } from '@/i18n'
 import { G0, ATMOSPHERE } from '@/core/constants'
 import { interpolateTable } from '@/core/math'
 import { FALCON9_SPEC } from './falcon9'
+import { FALCON_HEAVY_SPEC } from './falconHeavy'
 import { STARSHIP_SPEC } from './starship'
 import { SUPER_HEAVY_SPEC } from './superHeavy'
 import { ZHUQUE3_SPEC } from './zhuque3'
@@ -214,6 +215,7 @@ export interface VehicleSpec {
 const SPECS: Record<VehicleId, VehicleSpec> = {
   STARSHIP: STARSHIP_SPEC,
   FALCON9: FALCON9_SPEC,
+  FALCON_HEAVY: FALCON_HEAVY_SPEC,
   SUPER_HEAVY: SUPER_HEAVY_SPEC,
   zhuque3: ZHUQUE3_SPEC,
   CZ10B: CZ10B_SPEC,

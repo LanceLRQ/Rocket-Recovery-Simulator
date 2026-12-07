@@ -32,6 +32,7 @@ const PHASE_START: Record<Phase, number> = {
   LIFTOFF: 0,
   PITCH_KICK: 10,
   GRAVITY_TURN: 20,
+  BECO: Infinity,
   MECO: 150,
   HOT_STAGING: 1e9, // 猎鹰 9 号没有这两个阶段
   SEPARATION: 154,

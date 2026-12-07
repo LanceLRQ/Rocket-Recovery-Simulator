@@ -42,12 +42,13 @@ it('按卡片顺序展示五份规格、模型尺寸和逐车公开出处', () =
   trigger('.lobby-setup__tools').click()
   expect(dialog.open).toBe(true)
   expect(dialog.getAttribute('aria-modal')).toBe('true')
-  expect(tabs().map(tab => tab.textContent)).toEqual(['长征十号乙', '朱雀三号', '猎鹰 9 号', '超重助推器', '星舰上面级'])
+  expect(tabs().map(tab => tab.textContent)).toEqual(['长征十号乙', '朱雀三号', '猎鹰 9 号', '重型猎鹰', '超重助推器', '星舰上面级'])
 
   const cases = [
     ['CZ10B', 'YF-100N', 'spacechina.com'],
     ['zhuque3', 'TQ-12A', 'landspace.com'],
     ['FALCON9', 'Merlin 1D', 'spacex.com'],
+    ['FALCON_HEAVY', 'Merlin 1D', 'spacex.com'],
     ['SUPER_HEAVY', 'Raptor', 'faa.gov'],
     ['STARSHIP', 'Raptor', 'faa.gov'],
   ] as const
@@ -192,7 +193,7 @@ it('打开时选中当前任务载具，切换标签与语言保持焦点和对�
   press('ArrowRight')
   expect(document.activeElement).toBe(tabs()[0])
   press('ArrowLeft')
-  expect(document.activeElement).toBe(tabs()[4])
+  expect(document.activeElement).toBe(tabs()[5])
   press('Home')
   expect(document.activeElement).toBe(tabs()[0])
   press('ArrowLeft')
@@ -203,13 +204,13 @@ it('打开时选中当前任务载具，切换标签与语言保持焦点和对�
   expect(dialog.open).toBe(true)
   expect(panel()).toBe(ship)
   expect(document.activeElement).toBe(language)
-  expect(tabs()[4].textContent).toBe('Starship')
+  expect(tabs()[5].textContent).toBe('Starship')
   for (const text of ['Configuration & Dimensions', 'Aerodynamics & Recovery Hardware', 'Verified Public Sources', 'Official', 'Sim Approx']) {
     expect(ship.textContent).toContain(text)
   }
   expect(ship.textContent).not.toMatch(/\p{Script=Han}/u)
   language.click()
-  expect(tabs()[4].textContent).toBe('星舰上面级')
+  expect(tabs()[5].textContent).toBe('星舰上面级')
 })
 
 it('大厅和飞行入口跟随任务，Escape 返回焦点，切换视图关闭说明书', () => {

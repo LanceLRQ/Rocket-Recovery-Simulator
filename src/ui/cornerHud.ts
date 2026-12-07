@@ -3,6 +3,7 @@ import { bi, NET_CATCH_LABEL, NET_RECOVERY_BURN_LABEL } from '@/i18n'
 import { formatCountdownClock } from '@/sim/launchCountdown'
 import type { ActuatorState, DerivedState, SimConfig, VehicleState } from '@/types'
 import { createFlightInstruments } from './flightInstruments'
+import type { UiSnapshot } from './index'
 import { bindLocale, el, setText } from './localizedDom'
 import { phaseLabel } from './panels'
 import { createTelemetryReadings } from './readouts'
@@ -23,12 +24,13 @@ export function createCornerHud() {
   telemetry.append(mission, readings.element)
   element.append(telemetry, instruments.element)
 
-  function update({ state, derived, actuator, config, countdownRemainingS }: {
+  function update({ state, derived, actuator, config, countdownRemainingS, multiBooster }: {
     state: Pick<VehicleState, 't' | 'phase'>
     derived: Pick<DerivedState, 'groundSpeed' | 'altitude' | 'verticalSpeed' | 'downrange' | 'pitch' | 'yaw' | 'roll'>
     actuator: Pick<ActuatorState, 'enginesFiring' | 'throttleActual' | 'gimbalPitch' | 'gimbalYaw'>
     config: Pick<SimConfig, 'vehicle' | 'recoveryMode'>
     countdownRemainingS?: number
+    multiBooster?: UiSnapshot['multiBooster']
   }): void {
     const { vehicle, recoveryMode } = config
     setText(clock, countdownRemainingS === undefined
@@ -39,7 +41,7 @@ export function createCornerHud() {
       : state.phase === 'LANDING_BURN' ? NET_RECOVERY_BURN_LABEL : undefined
     setText(phase, netPhase ? bi(netPhase[0], netPhase[1]) : phaseLabel(state.phase))
     readings.update(derived)
-    instruments.update(vehicle, derived, actuator)
+    instruments.update(vehicle, derived, actuator, multiBooster)
   }
 
   return { element, update }

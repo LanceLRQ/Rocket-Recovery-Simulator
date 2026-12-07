@@ -168,6 +168,7 @@ export function solveEntryBurnDuration(
   ctx: GuidanceContext,
 ): EntryBurnSolveResult {
   const vTarget = targetVelocity(ctx.config)
+  const maxBurnDuration = ctx.config.entryMaxBurnDuration ?? MAX_BURN_DURATION
   const residual = (tBurn: number) => speedAt40km(position, velocity, mass, tBurn, ctx) - vTarget
 
   const f0 = residual(0)
@@ -179,13 +180,13 @@ export function solveEntryBurnDuration(
     tBurn = 0
     converged = true
   } else {
-    const fMax = residual(MAX_BURN_DURATION)
+    const fMax = residual(maxBurnDuration)
     if (fMax >= 0) {
       // 即使烧满上限也降不到目标速度：取上限作为尽力而为的解
-      tBurn = MAX_BURN_DURATION
+      tBurn = maxBurnDuration
       converged = false
     } else {
-      const result = bisect(residual, 0, MAX_BURN_DURATION, { tol: 0.5, maxIter: 30 })
+      const result = bisect(residual, 0, maxBurnDuration, { tol: 0.5, maxIter: 30 })
       tBurn = result.root
       converged = result.converged
       iterations = result.iterations
@@ -195,8 +196,8 @@ export function solveEntryBurnDuration(
   let afterBurn = simulateEntryBurn(position, velocity, mass, tBurn, ctx)
   let peakQ = predictPeakDynamicPressureAfterBurn(afterBurn, ctx)
   let extensions = 0
-  while (peakQ > PEAK_Q_LIMIT && tBurn < MAX_BURN_DURATION && extensions < MAX_EXTENSION_ATTEMPTS) {
-    tBurn = Math.min(MAX_BURN_DURATION, tBurn + BURN_EXTENSION_STEP)
+  while (peakQ > PEAK_Q_LIMIT && tBurn < maxBurnDuration && extensions < MAX_EXTENSION_ATTEMPTS) {
+    tBurn = Math.min(maxBurnDuration, tBurn + BURN_EXTENSION_STEP)
     afterBurn = simulateEntryBurn(position, velocity, mass, tBurn, ctx)
     peakQ = predictPeakDynamicPressureAfterBurn(afterBurn, ctx)
     extensions++

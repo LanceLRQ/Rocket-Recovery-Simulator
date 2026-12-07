@@ -226,6 +226,9 @@ export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidanc
       case 'PRELAUNCH':
         return idleCommand(state.phase, state, ['待发射，箭体锁定竖直', 'Launch standby, vehicle held upright'])
 
+      case 'BECO':
+        throw new Error('BECO 属于捆绑阶段，单箭制导无法处理')
+
       case 'MECO':
         return hotStaging
           ? hotStagingCommand(state, spec.engineUsage.flip, ctx.config.throttleMin, [

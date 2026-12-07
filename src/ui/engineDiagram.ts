@@ -5,8 +5,10 @@ import { G0 } from '@/core/constants'
 import { clamp } from '@/core/math'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import { rcsMaxTorquePerAxis, type VehicleSpec } from '@/vehicle/spec'
-import { el, formatDegrees, formatNumber, section } from './panels'
-import { bindLocale } from './localizedDom'
+import { el, formatDegrees, formatNumber, HEAVY_CORES, section } from './panels'
+import { bindLocale, refreshLocalized } from './localizedDom'
+import { createHeavyEngineBank } from './flightInstruments'
+import type { UiSnapshot } from './index'
 import './engineDiagram.css'
 
 const PLACEHOLDER = '—'
@@ -137,12 +139,14 @@ export function createEngineDiagramPanel() {
   const matrix = el('div', 'ui-engine-matrix')
   matrix.setAttribute('aria-hidden', 'true')
   body.append(matrix)
+  let heavyBank: ReturnType<typeof createHeavyEngineBank> | undefined
 
   const legend = el('div', 'ui-enginediagram__legend')
   const engineType = el('span', 'ui-enginediagram__type')
   const sequence = el('span', 'ui-enginediagram__sequence')
   legend.append(engineType, el('span', undefined, ['● 点火', '● Firing']), el('span', undefined, ['○ 关闭', '○ Off']), sequence)
   body.append(legend)
+  const focusedCore = el('div', 'ui-heavy-engine-focus')
 
   const stats = el('div', 'ui-enginediagram__stats')
   const thrust = el('strong', 'ui-enginediagram__stat-value')
@@ -260,21 +264,46 @@ export function createEngineDiagramPanel() {
   const rcsAxes = RCS_AXES.map((axis) => ({ key: axis.key, refs: torqueAxis(rcsSection, axis.label) }))
   fuel.body.appendChild(rcsSection)
 
-  function update(actuator: ActuatorState, spec: VehicleSpec, readings?: EngineReadings): void {
+  function update(actuator: ActuatorState, spec: VehicleSpec, readings?: EngineReadings, multiBooster?: UiSnapshot['multiBooster']): void {
+    const multi = spec.id === 'FALCON_HEAVY' ? multiBooster : undefined
+    const focus = multi?.focusTarget === 'twin' ? 'sideLeft' : multi?.focusTarget
+    const focusedEngine = focus && multi ? multi.boosters[focus] : actuator
+    if (multi) spec = FALCON9_SPEC
     if (layoutFor !== spec.id) rebuildLayout(spec)
     const propellant = spec.propellant.toLowerCase()
     if (element.dataset.propellant !== propellant) element.dataset.propellant = propellant
-    const firingNozzles = spec.firingNozzles(Math.min(actuator.enginesFiring, spec.engine.count))
-    const firing = firingNozzles.length
-    const displayed = engineLights.length
+    const firingNozzles = spec.firingNozzles(Math.min(focusedEngine.enginesFiring, spec.engine.count))
+    let firing = firingNozzles.length
+    let displayed = engineLights.length
+    if (multi && focus) {
+      heavyBank ??= createHeavyEngineBank()
+      if (matrix.parentNode) {
+        refreshLocalized(heavyBank.element)
+        matrix.replaceWith(heavyBank.element)
+      }
+      firing = heavyBank.update(multi.boosters)
+      displayed = 27
+      if (focusedCore.dataset.booster !== focus) {
+        const { label, site } = HEAVY_CORES.find(core => core.id === focus)!
+        bindLocale(focusedCore, [`${label[0]} · ${site}`, `${label[1]} · ${site}`])
+        focusedCore.dataset.booster = focus
+      }
+      if (!focusedCore.parentNode) {
+        refreshLocalized(focusedCore)
+        legend.after(focusedCore)
+      }
+    } else if (heavyBank?.element.parentNode) {
+      heavyBank.element.replaceWith(matrix)
+      focusedCore.remove()
+    }
     const activeGroup = spec.engineDisplay.activeGroup
     countText.textContent = activeGroup
       ? bi(`点火 ${firing} / ${displayed} 台（可用${activeGroup[0]} ${spec.engine.count} 台）`,
         `Firing ${firing} / ${displayed} engines (${spec.engine.count} ${activeGroup[1]} available)`)
       : bi(`点火 ${firing} / ${displayed} 台`, `Firing ${firing} / ${displayed} engines`)
-    const throttlePct = actuator.throttleActual * 100
+    const throttlePct = focusedEngine.throttleActual * 100
     setThrottleBar(totalBar, throttlePct)
-    matrix.style.setProperty('--engine-throttle', String(Number.isFinite(throttlePct) ? clamp(actuator.throttleActual, 0, 1) : 0))
+    matrix.style.setProperty('--engine-throttle', String(Number.isFinite(throttlePct) ? clamp(focusedEngine.throttleActual, 0, 1) : 0))
     const { gimbalPitch, gimbalYaw } = actuator
     const limit = spec.engine.gimbalMax
     matrix.style.setProperty('--tvc-pitch', `${Number.isFinite(gimbalPitch) ? -3 * clamp(gimbalPitch / limit, -1, 1) : 0}px`)

@@ -1383,3 +1383,123 @@ body {
 :root[data-ui-quality='balanced'] .ui-tooltip {
   background: rgb(12 18 28 / 0.96);
 }
+
+/* Heavy flight overlays share the canvas coordinate system with the compositor. */
+.ui-booster-bar {
+  position: absolute;
+  z-index: 18;
+  top: calc(60px + var(--safe-top));
+  left: calc((100% - var(--hud-inset)) / 2);
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  width: 480px;
+  max-width: calc(100% - var(--hud-inset) - 16px);
+  padding: 3px;
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  background: rgb(8 12 18 / 84%);
+  pointer-events: auto;
+}
+
+.ui-root .ui-booster-bar__button {
+  min-width: 0;
+  padding: 3px 10px;
+  border-radius: 9px;
+  color: var(--ink-2);
+  text-align: left;
+  line-height: 1.3;
+}
+
+.ui-booster-bar__button[aria-pressed='true'] {
+  background: rgb(105 170 226 / 22%);
+  box-shadow: inset 0 0 0 1px rgb(132 197 255 / 55%);
+  color: white;
+}
+
+.ui-booster-bar__name, .ui-booster-bar__status {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-booster-bar__name { font: 600 12px/1.4 var(--font-display); }
+.ui-booster-bar__status { display: flex; gap: 4px; max-width: 132px; font: 10px/1.5 var(--font-mono); }
+.ui-booster-bar__status > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ui-booster-bar__status > :last-child { flex: none; }
+.ui-booster-bar__button[data-tone] .ui-booster-bar__name::before {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--signal, var(--ink-3));
+  vertical-align: middle;
+}
+.ui-booster-bar__button[data-tone='firing'] { --signal: #9ccfff; }
+.ui-booster-bar__button[data-tone='success'] { --signal: var(--ok); }
+.ui-booster-bar__button[data-tone='warning'] { --signal: var(--warn); }
+
+.ui-viewport-overlay {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.ui-viewport-slot { position: absolute; border: 1px solid rgb(218 230 243 / 25%); }
+.ui-viewport-slot[data-role='pip'] { border-color: rgb(218 230 243 / 55%); border-radius: 3px; }
+.ui-viewport-slot__badge, .ui-root .ui-viewport-slot__swap {
+  position: absolute;
+  top: 6px;
+  padding: 4px 7px;
+  border: 1px solid var(--hair);
+  border-radius: 5px;
+  background: rgb(8 12 18 / 80%);
+  color: var(--ink);
+}
+.ui-viewport-slot__badge { left: 6px; font: 500 11px/1.4 var(--font-mono); }
+.ui-viewport-slot[data-top-edge='true'] .ui-viewport-slot__badge { top: 112px; }
+.ui-root .ui-viewport-slot__swap {
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  pointer-events: auto;
+}
+.ui-root .ui-viewport-slot__select { position: absolute; inset: 0; pointer-events: auto; }
+.ui-viewport-slot__select:focus-visible { outline-offset: -3px; }
+.ui-root :is(.ui-booster-bar, .ui-viewport-overlay)[hidden] { display: none; }
+
+.ui-root:has(.ui-booster-bar:not([hidden])) :is(.ui-countdown, .ui-launch-prompt, .ui-verdict) {
+  top: calc(112px + var(--safe-top));
+}
+.ui-root:has(.ui-booster-bar:not([hidden])) .ui-alarm-toast {
+  inset-block-start: calc(100% + 58px);
+}
+.ui-root:has(.ui-viewport-slot[data-top-edge='true']) .ui-overlay-left { margin-top: 90px; }
+
+@media (min-width: 768px) {
+  .ui-root[data-view='SIMULATION']:has(.ui-booster-bar) .ui-viewport { right: var(--hud-inset); }
+  .ui-root:has(.ui-viewport-slot[data-role='pip']) .ui-booster-bar {
+    left: calc((100% - var(--hud-inset)) * 0.42);
+    max-width: calc((100% - var(--hud-inset)) * 0.54);
+  }
+  .ui-root:has(.ui-viewport-slot[data-role='pip']) .ui-controlhud {
+    top: calc(var(--fh-pip-bottom) + 10px);
+  }
+}
+@media (max-width: 767px) {
+  .ui-booster-bar {
+    top: calc(52px + var(--safe-top));
+    width: 480px;
+    max-width: calc(100% - 12px);
+  }
+  .ui-root .ui-booster-bar__button { padding: 4px; }
+  .ui-booster-bar__status { max-width: 98px; font-size: 9px; }
+  .ui-root[data-drawer='open'] .ui-booster-bar { visibility: hidden; }
+}
