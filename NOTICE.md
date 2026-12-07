@@ -115,6 +115,10 @@ The 3D models and livery textures for the vehicles, sites, and recovery platform
   - [微博 @卡尔达瓦里希 · 长征十号系列资料与实拍 / Weibo @卡尔达瓦里希 · Long March 10 Family References and Footage](https://weibo.com/u/5658451754)
   - [B站 @云上天镜SpaceLens · 长征十号乙构型参数与科普 / Bilibili @云上天镜SpaceLens · Long March 10B Configuration and Explainers](https://www.bilibili.com/video/BV1F5Nc6nEgY/)
   - [央视新闻《中国造物记》、人民画报等公开新闻与影像 / CCTV News (China’s Creations), China Pictorial, and Other Public Coverage and Imagery](https://news.cctv.com/)
+- **天问二号与小行星 2016 HO3 / Tianwen-2 & Asteroid 2016 HO3 (469219 Kamoʻoalewa)**
+  - 中国国家航天局（CNSA）2026-07-02 抵近探测通稿与 2026-12-05 首次成功触地采样通稿及公开影像参考（仓库不分发原始视频与帧图）/ CNSA official mission releases (2026-07-02 rendezvous & 2026-12-05 first touch-and-go sampling; no raw CNSA footage or frames are distributed in this repository)
+  - Zhuoxiao (`exoplanet5/tianwen-2`, v2, 2026-12-06): Reconstructed 3D shape mesh, tumbling dynamics & descent rehearsal trajectory of 469219 Kamoʻoalewa — https://github.com/exoplanet5/tianwen-2 (MIT License, see Section 5 below)
+  - Zhang, H., Ge, D., et al. (2025). *System Modeling and Simulation of TianWen-2 Sampling on an Asteroid Regolith Surface*. Space: Science & Technology.
 
 ---
 
@@ -132,3 +136,4 @@ The following third-party runtime libraries, fonts, and texture assets are distr
 | `@fontsource/jetbrains-mono` (JetBrains Mono) | https://github.com/fontsource/font-files | SIL Open Font License 1.1 (OFL-1.1) |
 | `public/textures/earth-bluemarble.jpg` | NASA Earth Observatory · Blue Marble Next Generation (`world.topo.bathy.200407`) — https://visibleearth.nasa.gov/collection/1484/blue-marble | U.S. Government Public Domain |
 | `public/textures/earth-water.jpg` | Derived from `three-globe` (`example/img/earth-water.png`, Copyright (c) Vasco Asturiano) — https://github.com/vasturiano/three-globe | MIT License |
+| `src/core/asteroid/ho3MeshData.ts` & `ho3Constants.ts` | Simplified 3D mesh & tumbling parameters derived from `exoplanet5/tianwen-2` (v2, Copyright (c) 2026 Zhuoxiao; **excludes** CNSA camera frames) — https://github.com/exoplanet5/tianwen-2 | MIT License |
