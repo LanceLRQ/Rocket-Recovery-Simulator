@@ -207,7 +207,7 @@
 }
 .tw2-code { color: var(--brand); font: 500 9px/1.2 var(--font-mono); }
 .tw2-value { color: var(--ink); font: 600 15px/1.12 var(--font-mono); }
-.tw2-unit, .tw2-stroke-readout { color: var(--ink-3); font: 500 10px/1.2 var(--font-mono); }
+.tw2-unit, .tw2-stroke-readout { color: rgb(255 255 255 / .64); font: 500 10px/1.2 var(--font-mono); margin-left: 2px; }
 .tw2-reading[data-severity='warning'] .tw2-value, .tw2-reading:is([data-reading='FORCE'], [data-reading='SAMPLE']) .tw2-value { color: var(--warn); }
 .tw2-reading[data-severity='danger'] .tw2-value { color: var(--danger); }
 .tw2-hud .tw2-corner { justify-content: flex-start; --broadcast-dial: clamp(32px, 5vw, 54px); }
@@ -219,42 +219,47 @@
 .tw2-hud .ui-clean-hint { max-width: calc(100% - 24px); width: max-content; white-space: normal; text-align: center; }
 
 .ui-root .tw2-hud .tw2-drawer {
+  display: flex;
+  flex-direction: column;
   top: var(--tw2-header);
   bottom: var(--tw2-footer);
   width: var(--tw2-drawer-width);
   min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 0 10px 12px;
+  overflow: hidden;
+  padding: 0;
   gap: 0;
   mask-image: none;
   -webkit-mask-image: none;
   transform: none;
   visibility: visible;
-  background: rgb(12 17 26 / .79);
+  background: rgb(12 17 26 / .82);
   pointer-events: auto;
 }
 .tw2-hud[data-clean='true'] .tw2-bottom, .tw2-hud .tw2-bottom:has(> .tw2-control-rail[hidden] + .tw2-broadcast-strip[hidden]) { padding: 0; }
 .tw2-hud[data-clean='true'] .tw2-bottom::before { content: none; }
 .tw2-drawer__header, .tw2-tabs {
+  flex: 0 0 auto;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 5px;
-  padding: 6px 0;
+  padding: 6px 10px;
   border-bottom: 1px solid var(--hair);
 }
 .tw2-drawer__header h2 { margin: 0; font: 700 15px var(--font-display); }
 .tw2-tabs {
-  position: sticky;
-  z-index: 1;
-  top: 0;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   background: var(--scrim);
 }
 .tw2-hud .tw2-tabs .ui-button { min-width: 0; padding-inline: 2px; min-height: 34px; white-space: normal; line-height: 1.1; }
-.tw2-pane { min-height: 0; padding-top: 9px; }
+.tw2-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 9px 10px 14px;
+}
 .tw2-pane > * + * { margin-top: 9px; }
 .tw2-pane h3, .tw2-card h3 { margin: 0 0 5px; font: 700 13px/1.2 var(--font-display); }
 .tw2-card, .tw2-chart {
@@ -356,6 +361,8 @@
 .tw2-result h2 { margin: 0 0 10px; color: var(--ok); font: 700 clamp(19px, 3vw, 29px) var(--font-display); }
 .tw2-result:is([data-verdict='HARD_CONTACT'], [data-verdict='SOLAR_ARRAY_STRIKE'], [data-verdict='OUT_OF_PROPELLANT'], [data-verdict='NUMERICAL']) h2 { color: var(--danger); }
 .tw2-result .tw2-actions { margin-top: 14px; }
+.tw2-hud:has(.tw2-result:not([hidden])) .tw2-side-panels { display: none; }
+.tw2-hud:has(.tw2-flight-control:not([hidden])) .tw2-result { display: none; }
 
 @media (max-width: 1120px) {
   .tw2-cameras [data-camera] span { display: none; }

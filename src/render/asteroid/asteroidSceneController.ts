@@ -34,7 +34,7 @@ const PREVIEW_GIMBAL = Math.atan2(previewSun.x, previewSun.z)
 const IDLE_ACTUATOR = { thrusterDuty: Array<number>(16).fill(0) }
 const PRECESSION_AXIS = new Vector3(0, 0, 1)
 const BODY_SPIN_AXIS = new Vector3(1, 0, 0)
-const MODEL_SIZE = 256, TUMBLE_SIZE = 160, TUMBLE_INTERVAL_MS = 55
+const MODEL_SIZE = 256, TUMBLE_SIZE = 160, MODEL_INTERVAL_MS = 85, TUMBLE_INTERVAL_MS = 100
 
 interface OffscreenView {
   target: WebGLRenderTarget
@@ -72,8 +72,10 @@ export class AsteroidSceneController {
   private readonly tumbleCamera = new OrthographicCamera(-20, 20, 20, -20, 0.1, 160)
   private modelView?: OffscreenView
   private tumbleView?: OffscreenView
-  private modelPose?: { canvas: HTMLCanvasElement; frame?: Ho3RehearsalFrame; state: ProbeState }
+  private modelPose?: { canvas: HTMLCanvasElement; frame?: Ho3RehearsalFrame; state: ProbeState; time: number }
   private tumblePose?: { canvas: HTMLCanvasElement; q: Quat; angles: AsteroidTumbleViewAngles; time: number }
+  private offscreenTick = 0
+  private lastModelReadTick = -1
 
   constructor(private readonly context: SceneContext,
     private readonly pipeline: Pick<PostProcessingPipeline, 'renderViewport' | 'releaseSlotsFrom' | 'setQuality' | 'dispose'> =
@@ -101,6 +103,7 @@ export class AsteroidSceneController {
     aciToThreeVec3(derived.sitePosInertial, this.focus)
     const close = this.tip.distanceTo(this.focus) <= 6
     if (close) this.focus.lerp(this.tip, 0.5)
+    this.offscreenTick++
     this.draw(close)
   }
 
@@ -136,10 +139,12 @@ export class AsteroidSceneController {
   renderModelView(canvas: HTMLCanvasElement, options: { frame?: Ho3RehearsalFrame; state: ProbeState; useReconstructedPose: boolean }): void {
     const { state } = options
     const frame = options.useReconstructedPose ? options.frame : undefined
+    const time = performance.now()
     const previous = this.modelPose
     if (previous?.canvas === canvas && previous.frame === frame && (frame ||
         (V.lengthSq(V.sub(previous.state.r, state.r)) < Math.max(0.002, V.length(state.r) * 0.00025) ** 2 &&
           !attitudeChanged(previous.state.q, state.q) && !attitudeChanged(previous.state.asteroidQ, state.asteroidQ)))) return
+    if (previous?.canvas === canvas && !frame && time - previous.time < MODEL_INTERVAL_MS) return
     if (!canvas.isConnected || !canvas.getClientRects().length) return
     const drawing = canvas.getContext('2d')
     if (!drawing) return
@@ -149,15 +154,17 @@ export class AsteroidSceneController {
     this.modelCamera.lookAt(target)
     this.drawOffscreen(this.modelView ??= createOffscreenView(MODEL_SIZE), canvas, drawing, this.modelCamera,
       frame ? Q.normalize(frame.asteroidQ) : state.asteroidQ, false)
-    this.modelPose = { canvas, frame, state }
+    this.lastModelReadTick = this.offscreenTick
+    this.modelPose = { canvas, frame, state, time }
   }
 
   renderTumbleInset(canvas: HTMLCanvasElement, asteroidQ: Quat, viewAngles: AsteroidTumbleViewAngles): void {
     const { azimuth, elevation } = viewAngles
     const time = performance.now()
     const previous = this.tumblePose
-    if (previous?.canvas === canvas && (time - previous.time < TUMBLE_INTERVAL_MS ||
-        (azimuth === previous.angles.azimuth && elevation === previous.angles.elevation && !attitudeChanged(previous.q, asteroidQ)))) return
+    const dragged = previous !== undefined && (azimuth !== previous.angles.azimuth || elevation !== previous.angles.elevation)
+    if (previous?.canvas === canvas && !dragged && (time - previous.time < TUMBLE_INTERVAL_MS ||
+        this.lastModelReadTick === this.offscreenTick || !attitudeChanged(previous.q, asteroidQ))) return
     if (!canvas.isConnected || !canvas.getClientRects().length) return
     const drawing = canvas.getContext('2d')
     if (!drawing) return

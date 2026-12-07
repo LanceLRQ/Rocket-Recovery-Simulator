@@ -467,7 +467,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     window.clearTimeout(hideTimer)
     if (!visibility.clean || cleanControls.dataset.revealed !== 'true' || pointerInHotspot ||
         cleanControls.contains(document.activeElement) || cleanControls.matches(':hover')) return
-    hideTimer = window.setTimeout(() => revealControls(false), 1800)
+    hideTimer = window.setTimeout(() => revealControls(false), 3000)
   }
   window.addEventListener('pointermove', event => {
     if (!visibility.clean || element.hidden || event.pointerType !== 'mouse') return
@@ -519,6 +519,8 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   }, { signal })
   tumble.element.addEventListener('toggle', () => refresh(), { signal })
   let trailVisible: boolean | undefined
+  let wasClean = false
+  let hadOutcome = false
   function toggle(module: Parameters<typeof visibility.setVisible>[0]) {
     visibility.setVisible(module, !visibility.isVisible(module))
   }
@@ -546,7 +548,12 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       revealControls(false)
     } else {
       for (const menu of menus) menu.open = false
+      if (!wasClean) {
+        revealControls(true)
+        scheduleHide()
+      }
     }
+    wasClean = clean
     if (strip.hidden) arc.closePopover()
     if (rail.hidden) speedMenu.open = false
     if (header.hidden) visibility.menu.open = tools.open = false
@@ -643,6 +650,9 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       mini.update(flight)
       cornerReadouts.update(flight)
     }
+    const hasOutcome = Boolean(outcome && !replay)
+    if (hasOutcome && !hadOutcome && visibility.isVisible('controlHud')) visibility.setVisible('controlHud', false)
+    hadOutcome = hasOutcome
     result.hidden = replay || !outcome || visibility.clean
     if (outcome && !replay) {
       result.dataset.verdict = outcome.verdict

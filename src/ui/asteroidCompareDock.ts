@@ -162,11 +162,11 @@ export function createAsteroidCompareDock(id: string) {
     const shown = presented && presented.frameIndex !== selected.frameIndex ? presented : selected
     const { frame } = shown
     const seq = '#' + String(frame.seq).padStart(3, '0')
-    const lens = `F${frame.gear} · ${frame.exposureMs.toFixed(3)} ms · ${frame.rangeM} m`
+    const lens = `F${frame.gear} · ${frame.exposureMs.toFixed(3)}\u00A0ms · ${frame.rangeM}\u00A0m`
     setText(frameMeta, 'rangeDeltaM' in shown
-      ? bi(`参考匹配 · REF ${seq} · Δr = ${shown.rangeDeltaM.toFixed(1)} m`, `Reference match · REF ${seq} · Δr = ${shown.rangeDeltaM.toFixed(1)} m`)
+      ? bi(`参考匹配 · REF ${seq} · Δr = ${shown.rangeDeltaM.toFixed(1)}\u00A0m`, `Reference match · REF ${seq} · Δr = ${shown.rangeDeltaM.toFixed(1)}\u00A0m`)
       : bi(`实拍帧 ${seq} · ${lens}`, `Frame ${seq} · ${lens}`))
-    frameMeta.title = 'altDeltaM' in shown ? `${lens} · Δh = ${shown.altDeltaM.toFixed(1)} m` : lens
+    frameMeta.title = 'altDeltaM' in shown ? `${lens} · Δh = ${shown.altDeltaM.toFixed(1)}\u00A0m` : lens
     setText(modelMode, 'rangeDeltaM' in selected ? bi('当前仿真导航视角', 'Current simulated navigation view')
       : selected.frame.registered ? bi('同姿态同光照', 'Matched pose and lighting') : bi('位姿插值', 'Interpolated pose'))
   }
