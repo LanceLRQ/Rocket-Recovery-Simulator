@@ -174,11 +174,16 @@ Contributions, issues, and technical discussions are welcome! Whether you want t
    ```
 4. Open a Pull Request describing your changes and verification results
 
+> **Contributing Guide & Licensing**: See [CONTRIBUTING.md](./CONTRIBUTING.md) for full guidelines and licensing terms. By opening a PR, you agree that your contribution is licensed under GNU GPL-3.0, subject to the Section 7 Unmodified Embedding & Display Exception and the free special-licensing policy for education, public outreach, and spaceflight organizations detailed in Section 2 of [NOTICE.md](./NOTICE.md).
+
 ---
 
 ## License, AI Disclaimer & Trademarks
 
-- **License**: The source code of this project is licensed under the [GNU General Public License v3.0 (GPL-3.0)](./LICENSE); derivative works must also be released under GPL-3.0.
+- **License**: The original source code of this project is licensed under the [GNU General Public License v3.0 (GPL-3.0)](./LICENSE); derivative works must also be released under GPL-3.0 (preventing closed-source rebranding and resale).
+- **Embedding Exception & Free Special Licensing** (see Section 2 of [NOTICE.md](./NOTICE.md)):
+  - **Unmodified Embedding & Display Exception (GPL-3.0 Section 7)**: Spaceflight creators, classrooms, science museums, and organizations are welcome to record, livestream, self-host, or embed the unmodified build via `iframe` / WebView—provided all copyright, attribution, and disclaimer notices remain visible—without triggering GPL copyleft on the host system.
+  - **Free Non-GPL Special Licensing**: Universities, non-profit exhibitions, and aerospace or commercial spaceflight organizations wishing to deeply integrate or customize modules inside closed-source systems may contact the author via GitHub to request a **free written non-GPL license**.
 - **AI Assistance Disclosure**: This project was designed and built with AI assistance throughout (including Gemini 4 Neon, GPT 6.2 Astra, GPT 6.2 Sol, Claude Fable, and Claude Opus; special thanks to [@cycsics](https://github.com/cycsics/) for AI subscription support).
 - **Engineering Safety Disclaimer**: Intended for spaceflight education, algorithm demonstrations, and technical discussion. **All models are simplified approximations with no guarantee of accuracy or engineering suitability, and are not suitable for real aerospace engineering design, safety assessment, or operational decisions; the software is provided "AS IS" without warranty of any kind.**
 - **Trademarks & Liveries** belong to their respective owners. These include SpaceX and its vehicles, LandSpace and Zhuque-3, CASC, CALT, CHINAROCKET, Long March 10B, Linghangzhe, and Hainan Commercial Space Launch Site. The project has no official affiliation, authorization, sponsorship, or endorsement from those organizations. See [NOTICE.md](./NOTICE.md).

@@ -2,8 +2,8 @@
 
 Copyright (C) 2026 LanceLRQ
 
-本项目源代码依据 [GNU General Public License v3.0 (GPL-3.0)](./LICENSE) 开源发布。  
-The source code of this project is released under the [GNU General Public License v3.0 (GPL-3.0)](./LICENSE).
+本项目源代码依据 [GNU General Public License v3.0 (GPL-3.0)](./LICENSE) 开源发布，并附带下文第二节所述的未修改嵌入/展示附加许可及公益、教学与航天机构免费专项授权说明。  
+The source code of this project is released under the [GNU General Public License v3.0 (GPL-3.0)](./LICENSE), together with the unmodified embedding & display additional permission and the free special-licensing policy for education, public outreach, and spaceflight organizations set out in Section 2 below.
 
 ---
 
@@ -23,7 +23,43 @@ The source code of this project is released under the [GNU General Public Licens
 
 ---
 
-## 二、外观样式、涂装与商标权属声明 / Trademarks, Liveries & Intellectual Property Notice
+## 二、开源许可、附加嵌入例外与专项授权 / Open-Source License, Embedding Exception & Special Licensing
+
+### 中文
+
+1. **主协议（GNU GPL-3.0）**  
+   本项目原创源代码依 [GNU General Public License v3.0 (GPL-3.0)](./LICENSE) 授权发布（许可正文不做修改）。任何修改、换皮、删改版权或二次打包分发本项目的行为均须遵循 GPL-3.0，以同协议开放完整源代码；本仓库明确反对闭源换皮售卖或移除出处的商业分发行为。
+2. **GPL-3.0 第 7 条附加许可：未修改嵌入与展示例外**  
+   作为依据 GNU GPL-3.0 第 7 条授予的附加许可（Additional Permission），任何个人、航天自媒体、高校、科技馆/科普展厅或机构，在**不修改本项目源代码且完整保留页面内的版权、项目来源及免责声明**的前提下，可以：
+   - 直接部署、离线/内网展示本项目原版构建产物，或通过 `iframe`、WebView、展厅大屏外壳、教学课件及网页容器将其嵌入其他系统；
+   - 录制、截取或直播本项目运行画面用于科普创作、课堂教学、新闻报道与学术交流。  
+   上述未修改的嵌入、部署与展示行为**不构成对宿主系统的 GPL 衍生传染，不要求宿主系统或承载内容开源**。一旦修改本项目源码、隐藏或移除来源/免责声明，或拆出核心代码模块编入非 GPL 软件，本附加许可不再适用，须完整遵循 GPL-3.0 或另行获取书面专项授权。
+3. **公益、教学与航天机构免费专项授权（双许可绿色通道）**  
+   本项目大力支持社会公益、科普教育以及商业航天与航天科研本身的发展。若**高校教学/科研团队、公益科技馆/科普展厅、或正规航天研发与商业航天机构**需要将本项目的物理引擎、制导控制（GNC）或三维渲染子模块深度集成、二次定制至闭源系统/展项中，且不便适用 GPL-3.0，欢迎通过 GitHub 仓库（https://github.com/LanceLRQ/Rocket-Recovery-Simulator）联系版权持有人（LanceLRQ）说明具体用途；经核实后，可获授**免费的书面非 GPL 专项授权**。
+4. **代码与第三方数据/资产分治**  
+   GPL-3.0 仅适用于本项目原创源代码。项目引入的第三方开源组件、字体、贴图、3D 网格及天体科学数据资产按各自原始许可协议分发（见下文第五节），不因合入本仓库而改变其原始权属与许可条款。
+5. **社区贡献授权说明**  
+   向本仓库提交 Pull Request 或其他代码贡献，即表示贡献者确认其有权提交该贡献，并同意该贡献除按 GNU GPL-3.0 发布外，亦同步适用本节第 2 条所述的第 7 条附加许可，且授权项目版权持有人依本节第 3 条政策面向公益、教学、科研与航天机构签发免费专项授权。
+
+### English
+
+1. **Primary License (GNU GPL-3.0)**  
+   The original source code of this project is licensed under the [GNU General Public License v3.0 (GPL-3.0)](./LICENSE) without modification to the license text. Any modified, rebranded, or repackaged distribution must comply with GPL-3.0 and release its complete corresponding source code under GPL-3.0. Closed-source rebranding or paid redistribution without source release is expressly opposed.
+2. **Additional Permission under GPL-3.0 Section 7: Unmodified Embedding & Display Exception**  
+   As an Additional Permission granted under Section 7 of GNU GPL-3.0, any individual, spaceflight content creator, university, science museum, exhibition hall, or organization—provided that **the source code of this project is not modified and all in-app copyright, attribution, and disclaimer notices remain intact and visible**—is permitted to:
+   - deploy or display the unmodified build artifacts (including offline or intranet exhibition kiosks), or embed them inside another application, courseware, or website via `iframe`, WebView, or presentation shell;
+   - record, screenshot, or livestream the running simulator for spaceflight outreach, classroom teaching, journalism, and technical presentations.  
+   Such unmodified embedding, deployment, and display **do not trigger GPL copyleft obligations on the host application or surrounding content**. If you modify the source code, remove or obscure attribution/disclaimer notices, or extract modules into a non-GPL program, this exception does not apply and full GPL-3.0 compliance (or a separate written license) is required.
+3. **Free Special Licensing for Education, Public Outreach & Spaceflight Organizations**  
+   This project actively supports public outreach, academic teaching, and the aerospace and commercial spaceflight community. If a **university research/teaching group, non-profit science museum/exhibition, or aerospace/commercial spaceflight organization** needs to deeply integrate or customize modules of this simulator inside a closed-source system or exhibition where GPL-3.0 is impractical, please contact the copyright holder (`LanceLRQ`) via the GitHub repository (https://github.com/LanceLRQ/Rocket-Recovery-Simulator) with a brief description of the intended use. Upon verification, a **free written non-GPL license** may be granted.
+4. **Separation of Source Code and Third-Party Data / Assets**  
+   GPL-3.0 applies to the original source code of this project. Third-party open-source libraries, fonts, textures, 3D meshes, and planetary/space science datasets remain governed by their respective original licenses (listed in Section 5 below).
+5. **Contribution Licensing**  
+   By submitting a Pull Request or other code contribution to this repository, you confirm that you have the right to submit it and agree that your contribution is licensed under GNU GPL-3.0, subject to the Section 7 Unmodified Embedding & Display Exception above, and may be additionally licensed by the copyright holder under the free education, public outreach, and spaceflight organization special-licensing policy in item 3.
+
+---
+
+## 三、外观样式、涂装与商标权属声明 / Trademarks, Liveries & Intellectual Property Notice
 
 ### 中文
 
@@ -43,11 +79,11 @@ All rocket exterior designs, liveries, site and recovery platform markings, vehi
 
 ---
 
-## 三、主要公开参考资料 / Public References
+## 四、主要公开参考资料 / Public References
 
-火箭、场站与回收平台的 3D 模型和涂装贴图，均依据公开可见特征由代码程序化重构。仓库不分发这些视觉参考的第三方图片原文件。地球远景使用 NASA Blue Marble 底图（美国政府公有领域）及 `three-globe` 水域遮罩（MIT License），详见下文第四节。
+火箭、场站与回收平台的 3D 模型和涂装贴图，均依据公开可见特征由代码程序化重构。仓库不分发这些视觉参考的第三方图片原文件。地球远景使用 NASA Blue Marble 底图（美国政府公有领域）及 `three-globe` 水域遮罩（MIT License），详见下文第五节。
 
-The 3D models and livery textures for the vehicles, sites, and recovery platforms are reconstructed entirely in code from publicly visible features. The repository does not distribute the original third-party reference images for those models. The distant Earth view uses NASA Blue Marble imagery (U.S. Government Public Domain) and the `three-globe` water mask (MIT License); see Section 4 below.
+The 3D models and livery textures for the vehicles, sites, and recovery platforms are reconstructed entirely in code from publicly visible features. The repository does not distribute the original third-party reference images for those models. The distant Earth view uses NASA Blue Marble imagery (U.S. Government Public Domain) and the `three-globe` water mask (MIT License); see Section 5 below.
 
 - **通用与算法 / General & GNC**
   - Blackmore, L. (2016). *Autonomous Precision Landing of Space Rockets*. The Bridge, National Academy of Engineering. https://www.nae.edu/164207/Autonomous-Precision-Landing-of-Space-Rockets
@@ -82,7 +118,7 @@ The 3D models and livery textures for the vehicles, sites, and recovery platform
 
 ---
 
-## 四、第三方开源组件、字体与贴图许可 / Third-Party Open-Source Components, Fonts & Textures
+## 五、第三方开源组件、字体与贴图许可 / Third-Party Open-Source Components, Fonts & Textures
 
 以下第三方运行时组件、字体及贴图资源按各自原始协议分发，其版权归各自权利人所有：
 
@@ -92,7 +128,7 @@ The following third-party runtime libraries, fonts, and texture assets are distr
 |---|---|---|
 | `three` | https://github.com/mrdoob/three.js | MIT License |
 | `lucide` | https://github.com/lucide-icons/lucide | ISC License |
-| `@fontsource/barlow-semi-condensed` (Barlow Semi Condensed) | https://github.com/fontsource/font-files | SIL Open Font License 1.1 (OFL-1.1) |
+| `@fontsource/chakra-petch` (Chakra Petch) | https://github.com/fontsource/font-files | SIL Open Font License 1.1 (OFL-1.1) |
 | `@fontsource/jetbrains-mono` (JetBrains Mono) | https://github.com/fontsource/font-files | SIL Open Font License 1.1 (OFL-1.1) |
 | `public/textures/earth-bluemarble.jpg` | NASA Earth Observatory · Blue Marble Next Generation (`world.topo.bathy.200407`) — https://visibleearth.nasa.gov/collection/1484/blue-marble | U.S. Government Public Domain |
 | `public/textures/earth-water.jpg` | Derived from `three-globe` (`example/img/earth-water.png`, Copyright (c) Vasco Asturiano) — https://github.com/vasturiano/three-globe | MIT License |
