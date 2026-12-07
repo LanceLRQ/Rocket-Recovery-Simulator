@@ -1,6 +1,7 @@
 /** 底栏主播控与倍速。更多播控通过飞行控制 HUD 提供。 */
 
 import { bi, type BilingualText } from '@/i18n'
+import type { AutoWarpSnapshot } from '@/sim/autoWarp'
 import {
   ChevronLeft,
   ChevronRight,
@@ -11,6 +12,7 @@ import {
   Square,
 } from './icons'
 import type { UiCallbacks } from './index'
+import { createAutoWarpToggle } from './autoWarpControls'
 import { bindLocale, el } from './localizedDom'
 import { attachTooltip } from './tooltip'
 
@@ -33,6 +35,7 @@ export interface ControlBarStatus {
   /** 已停机（触地或失败）。此时推进无意义，只剩重跑可用。 */
   stopped: boolean
   timeScale: number
+  autoWarp?: AutoWarpSnapshot
 }
 
 export interface ControlBarPanel {
@@ -71,7 +74,7 @@ function createGroupToggle(
 }
 
 export function createControlBar(
-  callbacks: Pick<UiCallbacks, 'onTogglePause' | 'onTimeScaleChange'>,
+  callbacks: Pick<UiCallbacks, 'onTogglePause' | 'onTimeScaleChange' | 'autoWarp'>,
 ): ControlBarPanel {
   const element = el('div', 'ui-controlbar')
   const playback = el('div', 'ui-controlbar__playback')
@@ -126,6 +129,8 @@ export function createControlBar(
     updateScales()
   })
   scaleGroup.append(scalesToggle.button)
+  const autoWarp = callbacks.autoWarp && createAutoWarpToggle(callbacks.autoWarp.onToggle)
+  if (autoWarp) scaleGroup.append(autoWarp.element)
   element.append(playback, scaleGroup)
 
   let timeScale = 1
@@ -169,6 +174,7 @@ export function createControlBar(
       timeScale = status.timeScale
       updateScales()
     }
+    autoWarp?.update(status.autoWarp)
   }
 
   return { element, update }

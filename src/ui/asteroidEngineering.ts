@@ -4,6 +4,7 @@ import { defaultAsteroidSimConfig, TIANWEN2_SPEC } from '@/vehicle/tianwen2'
 import { formatClock } from '@/core/missionClock'
 import type { AsteroidFlightEvent, AsteroidSimConfig } from '@/core/asteroid/types'
 import type { TimelineAlarm } from '@/sim/alarmClock'
+import type { AutoWarpSnapshot } from '@/sim/autoWarp'
 import { createAlarmPanel } from './alarmPanel'
 import { createAsteroidCharts } from './asteroidCharts'
 import { createAsteroidExportButtons } from './asteroidDecisionLogModal'
@@ -79,7 +80,7 @@ function createThrusterLayout() {
   } }
 }
 
-export function createAsteroidEngineering(id: string, callbacks: Pick<AsteroidHudCallbacks, 'onConfigChange' | 'alarms'>,
+export function createAsteroidEngineering(id: string, callbacks: Pick<AsteroidHudCallbacks, 'onConfigChange' | 'alarms' | 'autoWarp'>,
   getFlight: () => AsteroidFlight | undefined, onClose: () => void, openLog: (trigger: HTMLElement) => void,
   resetTuning: (trigger: HTMLElement) => void, view: HTMLElement) {
   const element = el('aside', 'ui-drawer tw2-drawer')
@@ -177,7 +178,7 @@ export function createAsteroidEngineering(id: string, callbacks: Pick<AsteroidHu
   const count = el('output')
   exportCard.append(el('h3', undefined, ['飞行遥测导出', 'Flight telemetry export']), count, createAsteroidExportButtons(getFlight))
   panes[2]!.append(charts.element, exportCard)
-  const alarmsPanel = createAlarmPanel(callbacks.alarms)
+  const alarmsPanel = createAlarmPanel(callbacks.alarms, callbacks.autoWarp)
   const editor = createAsteroidParamEditor(defaultAsteroidSimConfig(), callbacks.onConfigChange, id + '-tuning')
   const tuning = asteroidButton(['复位重跑', 'Reset and rerun'], () => resetTuning(tuning))
   tuning.setAttribute('aria-haspopup', 'dialog')
@@ -185,9 +186,13 @@ export function createAsteroidEngineering(id: string, callbacks: Pick<AsteroidHu
   let editorConfig: AsteroidSimConfig | undefined
   let lastEvent: AsteroidFlightEvent | undefined
   let latestAlarms: readonly Readonly<TimelineAlarm>[] = []
+  let latestAutoWarp: AutoWarpSnapshot | undefined
 
-  function update(force = false, alarms?: readonly Readonly<TimelineAlarm>[]) {
-    if (alarms) latestAlarms = alarms
+  function update(force = false, alarms?: readonly Readonly<TimelineAlarm>[], autoWarp?: AutoWarpSnapshot) {
+    if (alarms) {
+      latestAlarms = alarms
+      latestAutoWarp = autoWarp
+    }
     const flight = getFlight()
     if (element.hidden || !flight) return
     const { state, actuator, derived, command, config, telemetry } = flight
@@ -224,7 +229,7 @@ export function createAsteroidEngineering(id: string, callbacks: Pick<AsteroidHu
       charts.update(samples, events, config, force)
       setText(count, bi(`采样 ${samples.length} · 决策 ${events.length}`, `Samples ${samples.length} · Decisions ${events.length}`))
     } else {
-      alarmsPanel.update(latestAlarms, state.t)
+      alarmsPanel.update(latestAlarms, state.t, latestAutoWarp)
       if (force || config !== editorConfig) {
         editor.element.hidden = tuning.hidden = config.profile === 'TW2_REHEARSAL_REPLAY'
         if (!tuning.hidden) editor.update(config)

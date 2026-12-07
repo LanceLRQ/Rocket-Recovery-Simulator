@@ -1,7 +1,9 @@
-import { bi } from '@/i18n'
+import { bi, type BilingualText } from '@/i18n'
 import type { TimelineAlarm } from '@/sim/alarmClock'
+import type { AutoWarpSnapshot } from '@/sim/autoWarp'
+import { autoWarpStatus, type AutoWarpCallbacks } from './autoWarpControls'
 import { createIcon, Plus, RotateCcw, Trash2 } from './icons'
-import { bindLocale } from './localizedDom'
+import { bindLocale, setText } from './localizedDom'
 import { el } from './panels'
 import { attachTooltip } from './tooltip'
 import './alarmPanel.css'
@@ -14,6 +16,7 @@ export interface AlarmCallbacks {
 }
 
 const TIME_ERROR = ['请输入时:分:秒、分:秒或非负秒数，例如 2:09 或 129。', 'Enter h:m:s, min:sec, or non-negative seconds, such as 2:09 or 129.'] as const
+let nextWarpPanelId = 0
 
 function formatAlarmTime(timeS: number): string {
   const total = Math.floor(timeS)
@@ -23,7 +26,72 @@ function formatAlarmTime(timeS: number): string {
   return hours > 0 ? `T+${String(hours).padStart(2, '0')}:${minutes}:${seconds}` : `T+${minutes}:${seconds}`
 }
 
-export function createAlarmPanel(callbacks?: AlarmCallbacks) {
+function createAutoWarpSettings(callbacks: AutoWarpCallbacks) {
+  const id = `alarm-warp-${++nextWarpPanelId}`
+  const element = el('div', 'ui-alarm__autowarp')
+  const row = el('div', 'ui-alarm__warp-row')
+  const toggle = el('input')
+  toggle.id = id
+  toggle.type = 'checkbox'
+  toggle.setAttribute('role', 'switch')
+  toggle.addEventListener('change', callbacks.onToggle)
+  const label = el('label', 'ui-alarm__warp-switch')
+  label.htmlFor = toggle.id
+  label.append(toggle, el('span', undefined, ['自动加速', 'Auto-Warp']))
+  const status = el('span', 'ui-alarm__warp-status')
+  row.append(label, status)
+  const settings = el('div', 'ui-alarm__warp-settings')
+  settings.hidden = true
+  element.append(row, settings)
+
+  function select(name: string, copy: BilingualText) {
+    const wrap = el('div')
+    const label = el('label', undefined, copy)
+    const field = el('select')
+    field.name = name
+    field.id = `${id}-${name}`
+    label.htmlFor = field.id
+    wrap.append(label, field)
+    settings.append(wrap)
+    return field
+  }
+
+  const max = select('maxRate', ['上限', 'Max'])
+  const watch = select('watchRate', ['观察', 'Watch'])
+  const hold = select('holdSeconds', ['停留', 'Hold'])
+  hold.append(...[5, 15, 30, 60].map(seconds => new Option(`${seconds} s`, String(seconds))))
+  max.addEventListener('change', () => callbacks.onConfigChange({ maxRate: max.value ? Number(max.value) : null }))
+  watch.addEventListener('change', () => callbacks.onConfigChange({ watchRate: Number(watch.value) }))
+  hold.addEventListener('change', () => callbacks.onConfigChange({ holdSeconds: Number(hold.value) }))
+
+  let previousSpeeds: readonly number[] | undefined
+  let previousWatchRate: number | undefined
+  function update(warp?: AutoWarpSnapshot) {
+    toggle.checked = warp?.config.enabled ?? false
+    settings.hidden = !toggle.checked
+    setText(status, autoWarpStatus(warp))
+    if (!warp || !toggle.checked) return
+    const { availableSpeeds, config } = warp
+    if (previousSpeeds !== availableSpeeds) {
+      watch.replaceChildren(...[0.5, 1, 2].filter(rate => availableSpeeds.includes(rate)).map(rate => new Option(`${rate}×`, String(rate))))
+    }
+    if (previousSpeeds !== availableSpeeds || previousWatchRate !== config.watchRate) {
+      const autoMax = el('option', undefined, ['自动最高', 'Auto max'])
+      autoMax.value = ''
+      max.replaceChildren(autoMax, ...availableSpeeds.filter(rate => rate > config.watchRate).map(rate => new Option(`${rate}×`, String(rate))))
+    }
+    previousSpeeds = availableSpeeds
+    previousWatchRate = config.watchRate
+    const maxValue = config.maxRate === null ? '' : String(config.maxRate)
+    if (max.value !== maxValue) max.value = maxValue
+    if (watch.value !== String(config.watchRate)) watch.value = String(config.watchRate)
+    if (hold.value !== String(config.holdSeconds)) hold.value = String(config.holdSeconds)
+  }
+  update()
+  return { element, update }
+}
+
+export function createAlarmPanel(callbacks?: AlarmCallbacks, autoWarp?: AutoWarpCallbacks) {
   const element = el('section', 'ui-panel ui-alarm')
   const header = el('header', 'ui-alarm__header')
   const title = el('h2', 'ui-panel__title', ['时间线闹钟', 'Timeline Alarms'])
@@ -35,6 +103,7 @@ export function createAlarmPanel(callbacks?: AlarmCallbacks) {
   restore.disabled = !callbacks
   restore.addEventListener('click', () => callbacks?.restore())
   header.append(title, restore)
+  const warpSettings = autoWarp && createAutoWarpSettings(autoWarp)
 
   const list = el('ul', 'ui-alarm__list')
   list.setAttribute('role', 'list')
@@ -56,7 +125,9 @@ export function createAlarmPanel(callbacks?: AlarmCallbacks) {
   attachTooltip(add, ['添加自定义时间线闹钟', 'Add Custom Timeline Alarm'])
   time.disabled = label.disabled = add.disabled = !callbacks
   form.append(time, label, add)
-  element.append(header, list, empty, form)
+  element.append(header)
+  if (warpSettings) element.append(warpSettings.element)
+  element.append(list, empty, form)
 
   time.addEventListener('input', () => time.setCustomValidity(''))
   form.addEventListener('submit', (event) => {
@@ -104,7 +175,8 @@ export function createAlarmPanel(callbacks?: AlarmCallbacks) {
   }
 
   const rows = new Map<string, ReturnType<typeof makeRow>>()
-  function update(alarms: readonly Readonly<TimelineAlarm>[], elapsedS: number): void {
+  function update(alarms: readonly Readonly<TimelineAlarm>[], elapsedS: number, warp?: AutoWarpSnapshot): void {
+    warpSettings?.update(warp)
     const ids = new Set(alarms.map(alarm => alarm.id))
     for (const [id, row] of rows) {
       if (!ids.has(id)) {

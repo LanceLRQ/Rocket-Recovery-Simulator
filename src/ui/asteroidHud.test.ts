@@ -6,19 +6,21 @@ import { createAsteroidSimulation } from '@/sim/asteroidSimulation'
 import { createAsteroidReplay } from '@/sim/asteroidReplay'
 import { defaultAsteroidSimConfig } from '@/vehicle/tianwen2'
 import { getNavCameraHudTelemetry } from '@/render/asteroid/asteroidSceneController'
+import { AutoWarp } from '@/sim/autoWarp'
 import { createAsteroidHud, type AsteroidHudCallbacks } from './asteroidHud'
 import { triggerDownload } from './download'
 
 vi.mock('./download', () => ({ triggerDownload: vi.fn() }))
 
-function mount(profile: 'TW2_SAMPLING' | 'TW2_REHEARSAL_300M' | 'TW2_REHEARSAL_REPLAY' = 'TW2_SAMPLING') {
+function mount(profile: 'TW2_SAMPLING' | 'TW2_REHEARSAL_300M' | 'TW2_REHEARSAL_REPLAY' = 'TW2_SAMPLING',
+  autoWarp?: AsteroidHudCallbacks['autoWarp']) {
   const replay = profile === 'TW2_REHEARSAL_REPLAY' ? createAsteroidReplay() : undefined
   const sim = replay ?? createAsteroidSimulation(defaultAsteroidSimConfig(profile))
   const callbacks = {
     onHome: vi.fn(), onTogglePause: vi.fn(), onStep: vi.fn(), onRestart: vi.fn(), onRewind: vi.fn(),
     onCameraChange: vi.fn(), onResetView: vi.fn(), onConfigChange: vi.fn(), onTrajectoryFrame: vi.fn(), onGuidesVisible: vi.fn(),
     onToggleQuality: vi.fn(), onDisclaimer: vi.fn(), onTrajectoryVisible: vi.fn(), onNavFilter: vi.fn(), onMonteCarlo: vi.fn(),
-    onSeek: vi.fn(), onGuideVisibility: vi.fn(),
+    onSeek: vi.fn(), onGuideVisibility: vi.fn(), autoWarp,
   } satisfies AsteroidHudCallbacks
   const hud = createAsteroidHud(callbacks)
   const { element } = hud
@@ -46,6 +48,43 @@ afterEach(() => {
 })
 
 describe('天问二号任务 HUD', () => {
+  it('回放播控显示双语自动加速和可跳过的实时观察提示', () => {
+    const autoWarp = { onToggle: vi.fn(), onConfigChange: vi.fn(), onSkipObservation: vi.fn() }
+    const { element, hud, sim, replay, callbacks } = mount('TW2_REHEARSAL_REPLAY', autoWarp)
+    const toggle = element.querySelector<HTMLButtonElement>('.tw2-playback .ui-autowarp-toggle')!
+    const toast = element.querySelector('.ui-alarm-toast')!
+    const next = { id: 'next', timeS: 200, label: '悬停', enabled: true, triggered: false }
+    const now = { ...next, id: 'now', timeS: 25, label: '下降', labelEn: 'Descent', triggered: true }
+    const alarms = [now, next]
+    const warp = new AutoWarp([1, 2, 4, 8, 16, 32, 64, 128, 256, 512], { watchRate: 2 })
+    const update = (message?: readonly [string, string]) => hud.update(sim, 60,
+      getNavCameraHudTelemetry(sim.state, sim.derived), replay?.rehearsal, alarms, message, warp.snapshot)
+    update(['既有提示', 'Original toast'])
+    expect(toast.textContent).toBe('既有提示')
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    toggle.click()
+    expect(autoWarp.onToggle).toHaveBeenCalledOnce()
+    warp.setEnabled(true)
+    warp.onAlarmTriggered(now, 23)
+    warp.tick({ timeS: 23, wallDt: 0, alarms })
+    update()
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    expect(toast.textContent).toContain('到达节点：下降 · 2× 观察中（15s 后继续加速）')
+    const skip = toast.querySelector('button')!
+    expect(skip.textContent).toBe('立即加速')
+    setLocale('en')
+    expect(toggle.textContent).toBe('Auto')
+    expect(toast.textContent).toContain('Reached Descent · 2× holding (15s to resume warp)')
+    expect(skip.textContent).toBe('Skip wait')
+    skip.click()
+    expect(autoWarp.onSkipObservation).toHaveBeenCalledOnce()
+    expect(callbacks.onConfigChange).not.toHaveBeenCalled()
+    next.enabled = false
+    update()
+    expect(toast.querySelector('button')).toBeNull()
+    hud.dispose()
+  })
+
   it('复盘剖面即时跳段和拖动，显示 UTC、反演帧、512 倍速及全部遥测导出', () => {
     const { element, callbacks, click, hud } = mount('TW2_REHEARSAL_REPLAY')
     expect(element.querySelector('.tw2-rehearsal-timeline time')?.textContent).toContain('08:57:02')

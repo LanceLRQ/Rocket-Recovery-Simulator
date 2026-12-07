@@ -955,7 +955,7 @@ body {
 }
 
 .ui-controlbar__scale-slot > button { flex-shrink: 0; }
-.ui-controlbar__scales .ui-deck-toggle { margin-inline-start: 4px; }
+.ui-controlbar__scales :is(.ui-deck-toggle, .ui-autowarp-toggle) { margin-inline-start: 4px; }
 .ui-controlbar__scale-custom:empty { display: none; }
 
 .ui-root .ui-overlay-bottom .ui-deck-toggle {
@@ -1021,6 +1021,12 @@ body {
 }
 
 .ui-root .ui-overlay-bottom .ui-button--scale[aria-pressed='true'] {
+  color: var(--ink);
+  border-color: var(--hot);
+  background: rgba(255, 106, 26, 0.24);
+}
+
+.ui-root .ui-controlbar__scales .ui-autowarp-toggle[aria-pressed='true'] {
   color: var(--ink);
   border-color: var(--hot);
   background: rgba(255, 106, 26, 0.24);
@@ -1518,18 +1524,18 @@ body {
 
 /* 现代 Chromium 统一暗色磨砂下拉选择器，消除原生白边错位弹层。 */
 @supports (appearance: base-select) {
-  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select) {
+  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select, .ui-alarm__warp-settings select) {
     appearance: base-select;
     align-items: center;
     padding-right: 10px;
     background-image: none;
   }
-  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select)::picker-icon {
+  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select, .ui-alarm__warp-settings select)::picker-icon {
     color: rgb(207 224 245 / 0.85);
     margin-inline-start: auto;
     transition: rotate 140ms ease;
   }
-  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select):open::picker-icon {
+  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select, .ui-alarm__warp-settings select):open::picker-icon {
     rotate: 180deg;
   }
   .home-lobby .lobby-masthead__actions .lobby-preview__select {
@@ -1540,7 +1546,7 @@ body {
     border: 0;
   }
   .home-lobby .lobby-masthead__actions .lobby-preview__select::picker-icon { display: none; }
-  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select, .lobby-preview__select)::picker(select) {
+  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select, .ui-alarm__warp-settings select, .lobby-preview__select)::picker(select) {
     appearance: base-select;
     margin-block: 6px;
     padding: 4px;
@@ -1550,18 +1556,18 @@ body {
     color: var(--ink);
     box-shadow: 0 14px 36px rgb(0 0 0 / 0.55);
   }
-  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select, .lobby-preview__select) option {
+  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select, .ui-alarm__warp-settings select, .lobby-preview__select) option {
     padding: 5px 10px;
     border-radius: 6px;
     color: var(--ink-2);
     font: 500 12px/1.35 var(--font-display);
     cursor: pointer;
   }
-  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select, .lobby-preview__select) option:hover {
+  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select, .ui-alarm__warp-settings select, .lobby-preview__select) option:hover {
     background: rgb(255 255 255 / 0.12);
     color: var(--ink);
   }
-  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select, .lobby-preview__select) option:checked {
+  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select, .ui-alarm__warp-settings select, .lobby-preview__select) option:checked {
     background: rgb(56 160 255 / 0.24);
     color: var(--ink);
   }

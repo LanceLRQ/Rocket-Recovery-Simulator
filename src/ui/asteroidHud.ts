@@ -4,6 +4,7 @@ import type { AsteroidProfileId, AsteroidTelemetrySample } from '@/core/asteroid
 import { findClosestRehearsalFrame, formatRehearsalUtc, type sampleRehearsalAt } from '@/core/asteroid/ho3Rehearsal'
 import type { AsteroidGuideVisibility, AsteroidTrajectoryFrame } from '@/render/asteroid'
 import type { TimelineAlarm } from '@/sim/alarmClock'
+import type { AutoWarpSnapshot } from '@/sim/autoWarp'
 import { defaultAsteroidSimConfig, TIANWEN2_SPEC } from '@/vehicle/tianwen2'
 import {
   ASTEROID_CAMERAS, ASTEROID_PHASES, ASTEROID_PROFILES, asteroidButton as button, asteroidClock,
@@ -26,11 +27,12 @@ import { createAsteroidDecisionLogModal, createAsteroidExportButtons } from './a
 import { createAsteroidSpecModal } from './asteroidSpecModal'
 import { createInfoModal } from './infoModal'
 import { ASTEROID_VERDICT_LABELS } from './asteroidVerdicts'
+import { createAlarmToast, createAutoWarpToggle } from './autoWarpControls'
+import { ASTEROID_PLAYBACK_SPEEDS, ASTEROID_SPEEDS as SPEEDS } from './playback'
 import './asteroidHud.css'
 
 export type { AsteroidHudCallbacks } from './asteroidUi'
 
-const SPEEDS = [0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512] as const
 const PINNED_SPEEDS: Partial<Record<AsteroidProfileId, readonly number[]>> = {
   TW2_REHEARSAL_300M: [1, 4, 16, 64, 256],
   TW2_REHEARSAL_REPLAY: [1, 4, 16, 64, 512],
@@ -145,10 +147,11 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   let rehearsal: Pick<ReturnType<typeof sampleRehearsalAt>, 'frame' | 'frameIndex'> | undefined
   let latestAlarms: readonly Readonly<TimelineAlarm>[] = []
   let latestAlarmToast: BilingualText | undefined
+  let latestAutoWarp: AutoWarpSnapshot | undefined
   let fps = 0, camera = 0, previousTime = -1
   let frame: AsteroidTrajectoryFrame = 'INERTIAL'
   let lastProfile: AsteroidProfileId | undefined
-  let availableSpeeds: readonly number[] = SPEEDS.slice(0, 6)
+  let availableSpeeds = ASTEROID_PLAYBACK_SPEEDS.TW2_SAMPLING
   let pinnedSpeeds: readonly number[] = availableSpeeds
   let collapsed = false
   const guides: AsteroidGuideVisibility = { trajectory: true, los: true, sun: true, momentum: true, axes: true, site: true }
@@ -264,10 +267,8 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   specTrigger.setAttribute('aria-controls', spec.element.id)
   disclaimerTrigger.setAttribute('aria-haspopup', 'dialog')
   topActions.append(drawerToggle, visibility.menu, tools, createLanguageToggle(), specTrigger, disclaimerTrigger)
-  const alarmToast = el('div', 'ui-alarm-toast')
-  alarmToast.setAttribute('role', 'status')
-  alarmToast.setAttribute('aria-atomic', 'true')
-  header.append(left, topActions, alarmToast)
+  const alarmToast = createAlarmToast(callbacks.autoWarp?.onSkipObservation, viewport)
+  header.append(left, topActions, alarmToast.element)
 
   const guidance = createGuidanceOverlay(() => visibility.setVisible('leftTelemetry', false))
   const nav = el('div', 'tw2-nav')
@@ -321,6 +322,8 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   const speedButtons = SPEEDS.map(rate => button([`${rate}×`, `${rate}×`], () => setSpeed(rate)))
   const quickRates = el('div', 'tw2-rates__quick')
   playback.append(play, quickRates, speedMenu, speedSelect)
+  const autoWarp = callbacks.autoWarp && createAutoWarpToggle(callbacks.autoWarp.onToggle)
+  if (autoWarp) playback.append(autoWarp.element)
 
   const cameras = el('div', 'tw2-cameras tw2-actions')
   const cameraGrid = el('div', 'ui-controlhud__cameras')
@@ -655,7 +658,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       lastProfile = config.profile
       if (replay && !narrow) compare.element.open = true
       compareToggle.setAttribute('aria-pressed', String(compare.element.open && !compare.element.hidden))
-      availableSpeeds = replay ? SPEEDS.slice(1) : SPEEDS.slice(0, config.profile === 'TW2_SAMPLING' ? 6 : -1)
+      availableSpeeds = ASTEROID_PLAYBACK_SPEEDS[config.profile]
       pinnedSpeeds = PINNED_SPEEDS[config.profile] ?? availableSpeeds
       speedSelect.replaceChildren(...availableSpeeds.map(rate => new Option(`${rate}×`, String(rate))))
       const quickButtons = pinnedSpeeds.map(rate => speedButtons[SPEEDS.indexOf(rate as typeof SPEEDS[number])]!)
@@ -738,8 +741,9 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     compare.setActive(compareVisible)
     if (!tumble.element.hidden && tumble.element.open) tumble.update(flight.derived.asteroid.spinRateDegMin)
     renderNav()
-    setText(alarmToast, latestAlarmToast ? bi(...latestAlarmToast) : '')
-    drawer.update(force || (!replay && t < previousTime), latestAlarms)
+    autoWarp?.update(latestAutoWarp)
+    alarmToast.update(latestAlarmToast, latestAutoWarp)
+    drawer.update(force || (!replay && t < previousTime), latestAlarms, latestAutoWarp)
     log.update(force)
     previousTime = t
   }
@@ -778,7 +782,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
           const rate = flight.config.timeScale
           const available = availableSpeeds
           const target = action === 'speedUp' ? available.find(n => n > rate) : available.filter(n => n < rate).at(-1)
-          if (target !== undefined) setSpeed(target)
+          if (target !== undefined || latestAutoWarp?.config.enabled) setSpeed(target ?? rate)
           break
         }
         default: return false
@@ -793,13 +797,14 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       }
     },
     update(snapshot: AsteroidFlight, frameRate: number, telemetry: AsteroidNavTelemetry, frame?: typeof rehearsal,
-      alarms: readonly Readonly<TimelineAlarm>[] = latestAlarms, toast?: BilingualText) {
+      alarms: readonly Readonly<TimelineAlarm>[] = latestAlarms, toast?: BilingualText, warp?: AutoWarpSnapshot) {
       flight = snapshot
       fps = frameRate
       navTelemetry = telemetry
       rehearsal = frame
       latestAlarms = alarms
       latestAlarmToast = toast
+      latestAutoWarp = warp
       refresh()
     },
     get modelViewCanvas() {
@@ -816,7 +821,8 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       arc.closePopover()
       revealControls(false)
       latestAlarmToast = undefined
-      setText(alarmToast, '')
+      latestAutoWarp = undefined
+      alarmToast.update()
       previousTime = -1
     },
     dispose() {

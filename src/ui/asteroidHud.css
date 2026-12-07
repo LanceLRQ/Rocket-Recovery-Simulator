@@ -154,6 +154,11 @@
 .tw2-control-rail :is(button, select, details) { pointer-events: auto; }
 .tw2-hud .tw2-control-rail .ui-button { min-height: 31px; padding-inline: 7px; }
 .tw2-hud .tw2-control-rail .ui-button--icon-only { min-width: 31px; }
+.tw2-hud .tw2-playback .ui-autowarp-toggle[aria-pressed='true'] {
+  border-color: var(--brand);
+  background: rgb(56 160 255 / .21);
+  color: var(--ink);
+}
 .tw2-rates { position: relative; }
 .tw2-rates summary { display: inline-flex; align-items: center; gap: 4px; list-style: none; cursor: pointer; }
 .tw2-rates summary[data-active='true'] { border-color: var(--brand); background: rgb(56 160 255 / .21); color: var(--ink); }

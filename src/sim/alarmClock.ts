@@ -2,19 +2,18 @@ import { MISSION_MILESTONE_TIMES } from '@/core/missionMilestones'
 import { NET_CATCH_LABEL, NET_RECOVERY_BURN_LABEL, type BilingualText } from '@/i18n'
 import { PHASES, type MissionId, type Phase } from '@/types'
 
-export interface TimelineAlarm {
-  readonly id: string
-  readonly timeS: number
-  readonly label: string
-  readonly labelEn?: string
-  enabled: boolean
-  triggered: boolean
-}
-
 export interface AlarmPreset {
   readonly timeS: number
   readonly label: string
   readonly labelEn?: string
+  readonly holdS?: number
+  readonly terminalHold?: boolean
+}
+
+export interface TimelineAlarm extends AlarmPreset {
+  readonly id: string
+  enabled: boolean
+  triggered: boolean
 }
 
 const PRESET_LABELS: Partial<Record<Phase, BilingualText>> = {
@@ -29,6 +28,13 @@ const PRESET_LABELS: Partial<Record<Phase, BilingualText>> = {
   CATCH: ['塔臂捕获', 'Tower Catch'],
 }
 
+const PRESET_HOLDS: Partial<Record<Phase, Pick<AlarmPreset, 'holdS' | 'terminalHold'>>> = {
+  LANDING_FLIP: { holdS: 20 },
+  LANDING_BURN: { terminalHold: true },
+  TOUCHDOWN: { terminalHold: true },
+  CATCH: { terminalHold: true },
+}
+
 export class AlarmClock {
   private readonly entries: TimelineAlarm[] = []
   private nextId = 1
@@ -37,8 +43,12 @@ export class AlarmClock {
   get alarms(): readonly TimelineAlarm[] { return this.entries }
 
   addAlarm(timeS: number, label: string, labelEn?: string): TimelineAlarm {
-    if (!Number.isFinite(timeS) || timeS < 0) throw new RangeError('闹钟时间必须是非负有限数值')
-    const alarm = { id: String(this.nextId++), timeS, label, labelEn, enabled: true, triggered: false }
+    return this.insertAlarm({ timeS, label, labelEn })
+  }
+
+  private insertAlarm(preset: AlarmPreset): TimelineAlarm {
+    if (!Number.isFinite(preset.timeS) || preset.timeS < 0) throw new RangeError('闹钟时间必须是非负有限数值')
+    const alarm = { ...preset, id: String(this.nextId++), enabled: true, triggered: false }
     this.entries.push(alarm)
     this.entries.sort((a, b) => a.timeS - b.timeS)
     return alarm
@@ -71,7 +81,7 @@ export class AlarmClock {
   presetAlarms(presets: readonly AlarmPreset[]): readonly TimelineAlarm[] {
     this.entries.length = 0
     this.rewindBoundaryS = undefined
-    for (const preset of presets) this.addAlarm(preset.timeS, preset.label, preset.labelEn)
+    for (const preset of presets) this.insertAlarm({ labelEn: undefined, ...preset })
     return this.alarms
   }
 
@@ -83,37 +93,70 @@ export class AlarmClock {
       const timeS = times[phase]
       const label = mission === 'CZ10B_NET_CATCH' && phase === 'CATCH' ? NET_CATCH_LABEL
         : mission === 'CZ10B_NET_CATCH' && phase === 'LANDING_BURN' ? NET_RECOVERY_BURN_LABEL : PRESET_LABELS[phase]
-      if (timeS !== undefined && label !== undefined) presets.push({ timeS, label: label[0], labelEn: label[1] })
+      if (timeS !== undefined && label !== undefined) {
+        presets.push({ timeS, label: label[0], labelEn: label[1], ...PRESET_HOLDS[phase] })
+      }
     }
     return this.presetAlarms(presets)
   }
 
-  /** 高倍速快进前查询本帧内首个应降速的触发时刻，防止单帧跨过目标节点。 */
-  nextTriggerStopTime(prevTimeS: number, maxTimeS: number, timeScale: number, leadSeconds = 2): number | null {
-    if (!(timeScale > 1) || !(maxTimeS > prevTimeS)) return null
+  /** 查询本帧内首个触发时刻，防止单帧跨过目标节点。 */
+  nextTriggerStopTime(prevTimeS: number, maxTimeS: number, timeScale: number, leadSeconds = 2, allowRealTime = false): number | null {
+    if ((!allowRealTime && !(timeScale > 1)) || !(maxTimeS > prevTimeS)) return null
     for (const alarm of this.entries) {
       const stopAt = Math.max(prevTimeS, alarm.timeS - leadSeconds)
       if (stopAt > maxTimeS) break
-      const upcoming = prevTimeS < alarm.timeS
-        || (prevTimeS === 0 && alarm.timeS === 0)
-        || (prevTimeS === this.rewindBoundaryS && Math.abs(prevTimeS - alarm.timeS) <= 1e-9)
-      if (alarm.enabled && !alarm.triggered && upcoming) return stopAt
+      if (this.canTrigger(alarm, prevTimeS, allowRealTime)) return stopAt
     }
     return null
   }
 
-  checkAlarmTrigger(prevTimeS: number, currentTimeS: number, timeScale: number, leadSeconds = 2): TimelineAlarm | null {
-    if (!(timeScale > 1)) return null
+  checkAlarmTrigger(prevTimeS: number, currentTimeS: number, timeScale: number, leadSeconds = 2, allowRealTime = false): TimelineAlarm | null {
+    if (!allowRealTime && !(timeScale > 1)) return null
     for (const alarm of this.entries) {
       if (!(currentTimeS >= alarm.timeS - leadSeconds)) break
-      const upcoming = prevTimeS < alarm.timeS
-        || (prevTimeS === 0 && alarm.timeS === 0)
-        || (prevTimeS === this.rewindBoundaryS && Math.abs(prevTimeS - alarm.timeS) <= 1e-9)
-      if (alarm.enabled && !alarm.triggered && upcoming) {
+      if (this.canTrigger(alarm, prevTimeS, allowRealTime)) {
         alarm.triggered = true
         return alarm
       }
     }
     return null
   }
+
+  private canTrigger(alarm: TimelineAlarm, prevTimeS: number, allowRealTime: boolean): boolean {
+    if (!alarm.enabled || alarm.triggered) return false
+    if (allowRealTime) return alarm.timeS > prevTimeS - 1e-9
+    return prevTimeS < alarm.timeS
+      || (prevTimeS === 0 && alarm.timeS === 0)
+      || (prevTimeS === this.rewindBoundaryS && Math.abs(prevTimeS - alarm.timeS) <= 1e-9)
+  }
+}
+
+interface AlarmPlayback {
+  readonly config: { readonly timeScale: number }
+  advance(wallDt: number): number
+  stepBy(seconds: number): number
+  seekTo?(timeS: number): number
+}
+
+/** 推进运行中的播放。物理仿真在提前量之前的最后一个整步截停，回放可精确截停。 */
+export function advanceToAlarm(clock: AlarmClock, playback: AlarmPlayback, {
+  timeS, wallDt, physicsDt, allowRealTime, leadSeconds,
+}: { timeS: number; wallDt: number; physicsDt: number; allowRealTime: boolean; leadSeconds: number }): TimelineAlarm | null {
+  if (!(wallDt > 0)) return null
+  const { timeScale } = playback.config
+  // advance 可能还持有上一帧不足一个物理步的余量。
+  const maxTimeS = timeS + wallDt * timeScale + (playback.seekTo ? 0 : physicsDt)
+  const stopAt = clock.nextTriggerStopTime(timeS, maxTimeS, timeScale, leadSeconds, allowRealTime)
+  if (stopAt === null) {
+    playback.advance(wallDt)
+    return null
+  }
+  if (playback.seekTo) {
+    if (playback.seekTo(stopAt) < stopAt) return null
+  } else {
+    const steps = Math.floor((stopAt - timeS + 1e-9) / physicsDt)
+    if (steps > 0 && playback.stepBy(steps * physicsDt) < steps) return null
+  }
+  return clock.checkAlarmTrigger(timeS, stopAt, timeScale, leadSeconds, allowRealTime)
 }

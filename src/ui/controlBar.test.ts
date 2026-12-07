@@ -7,6 +7,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest'
+import { AutoWarp } from '@/sim/autoWarp'
 import { createControlBar, type ControlBarStatus } from './controlBar'
 
 function makeCallbacks() {
@@ -74,6 +75,30 @@ describe('控制栏 · 主按钮三态', () => {
 })
 
 describe('控制栏 · 精简操作和倍速', () => {
+  it('自动加速按钮紧邻手动倍速，显示当前状态并独立回调', () => {
+    const warp = new AutoWarp([1, 2, 4, 8, 16])
+    const callbacks = { ...makeCallbacks(), autoWarp: { onToggle: vi.fn(), onConfigChange: vi.fn(), onSkipObservation: vi.fn() } }
+    const { panel } = mount(callbacks)
+    document.body.append(panel.element)
+    const toggle = panel.element.querySelector<HTMLButtonElement>('.ui-controlbar__scales .ui-autowarp-toggle')!
+    panel.update(status({ autoWarp: warp.snapshot }))
+    expect(toggle.textContent).toBe('自动')
+    expect(toggle.querySelector('svg')).not.toBeNull()
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    toggle.click()
+    expect(callbacks.autoWarp.onToggle).toHaveBeenCalledOnce()
+    expect(callbacks.onTimeScaleChange).not.toHaveBeenCalled()
+    warp.setEnabled(true)
+    warp.tick({ timeS: 0, wallDt: 0.1, alarms: [{ id: '1', label: '节点', timeS: 100, enabled: true, triggered: false }] })
+    panel.update(status({ timeScale: 16, autoWarp: warp.snapshot }))
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    toggle.focus()
+    expect(document.querySelector('.ui-tooltip__text')?.textContent).toContain('巡航 16×')
+    panel.element.querySelector<HTMLButtonElement>('[data-speed="4"]')!.click()
+    expect(callbacks.onTimeScaleChange).toHaveBeenCalledExactlyOnceWith(4)
+    panel.element.remove()
+  })
+
   it('播控区只保留主按钮，不重复提供 HUD 开关', () => {
     const { panel } = mount()
     const group = panel.element.querySelector('[data-deck-group="playback"]')!

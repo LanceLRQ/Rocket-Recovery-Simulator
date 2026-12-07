@@ -1,15 +1,17 @@
 /** 深空装配点只在切入小行星域后加载，场景、HUD 与批次任务共用一次生命周期。 */
 import { matchKeyboard, type KeybindingStore } from '@/app/keybindings'
-import { STEP_SECONDS } from '@/ui/playback'
+import { ASTEROID_PLAYBACK_SPEEDS, playbackSpeedShortcut, STEP_SECONDS } from '@/ui/playback'
 import { getHo3RehearsalFrames } from '@/core/asteroid/ho3Rehearsal'
 import { HO3_REHEARSAL_PHASES } from '@/core/asteroid/ho3RehearsalData'
 import type { AsteroidProfileId, AsteroidSimConfig } from '@/core/asteroid/types'
 import type { BilingualText } from '@/i18n'
 import type { AsteroidSceneController } from '@/render/asteroid'
-import { AlarmClock, type AlarmPreset } from '@/sim/alarmClock'
+import { advanceToAlarm, AlarmClock, type AlarmPreset } from '@/sim/alarmClock'
+import { AutoWarp } from '@/sim/autoWarp'
 import { ASTEROID_PHYSICS_DT, createAsteroidSimulation, type AsteroidFlightSession } from '@/sim/asteroidSimulation'
 import { createAsteroidReplay } from '@/sim/asteroidReplay'
 import { createAsteroidHud } from '@/ui/asteroidHud'
+import { alarmReachedText, MANUAL_WARP_EXIT_TOAST } from '@/ui/autoWarpControls'
 import { createAsteroidMonteCarloPanel } from '@/ui/asteroidMonteCarloPanel'
 import { defaultAsteroidSimConfig } from '@/vehicle/tianwen2'
 
@@ -18,21 +20,21 @@ export { defaultAsteroidSimConfig }
 const ASTEROID_ALARM_PRESETS: Record<AsteroidProfileId, readonly AlarmPreset[]> = {
   TW2_SAMPLING: [
     { timeS: 50, label: '随动垂降', labelEn: 'Co-rotating descent' },
-    { timeS: 335.36, label: '接触采样', labelEn: 'Contact sampling' },
+    { timeS: 335.36, label: '接触采样', labelEn: 'Contact sampling', holdS: 25 },
     { timeS: 354.32, label: '复飞', labelEn: 'Ascent recovery' },
-    { timeS: 503.42, label: '完成', labelEn: 'Complete' },
+    { timeS: 503.42, label: '完成', labelEn: 'Complete', terminalHold: true },
   ],
   TW2_REHEARSAL_300M: [
     { timeS: 40, label: '下降至 100 m', labelEn: 'Descend to 100 m' },
     { timeS: 2013.5, label: '100 m 悬停', labelEn: '100 m hover' },
     { timeS: 2053.5, label: '逼近 34 m', labelEn: 'Approach 34 m' },
     { timeS: 3613.72, label: '悬停对准', labelEn: 'Hover alignment' },
-    { timeS: 3793.72, label: '随动垂降', labelEn: 'Co-rotating descent' },
+    { timeS: 3793.72, label: '随动垂降', labelEn: 'Co-rotating descent', holdS: 20 },
     { timeS: 4050.78, label: '复飞', labelEn: 'Ascent recovery' },
-    { timeS: 4453.54, label: '完成', labelEn: 'Complete' },
+    { timeS: 4453.54, label: '完成', labelEn: 'Complete', terminalHold: true },
   ],
-  TW2_REHEARSAL_REPLAY: HO3_REHEARSAL_PHASES.slice(1).map(({ t0, labelZh, labelEn }) =>
-    ({ timeS: t0, label: labelZh, labelEn })),
+  TW2_REHEARSAL_REPLAY: HO3_REHEARSAL_PHASES.slice(1).map(({ t0, labelZh, labelEn, phase }) =>
+    ({ timeS: t0, label: labelZh, labelEn, ...(phase === 'COMPLETE' && { terminalHold: true }) })),
 }
 
 function createSession(config: AsteroidSimConfig) {
@@ -43,6 +45,7 @@ export function createAsteroidMission(
   viewport: HTMLElement, scene: AsteroidSceneController, initialConfig: AsteroidSimConfig,
   onHome: () => void, onFlight: () => void, onToggleQuality: () => void,
   onDisclaimer: (trigger: HTMLElement) => void, bindings: KeybindingStore,
+  autoWarp = new AutoWarp(ASTEROID_PLAYBACK_SPEEDS[initialConfig.profile]),
 ) {
   let flying = false
   let fps = 0
@@ -65,6 +68,7 @@ export function createAsteroidMission(
       const result = sim.rewindTo(seconds)
       if (result.rewound) {
         alarmClock.resetTriggeredAfter(result.t, true)
+        autoWarp.reset()
         alarmToast = undefined
         scene.rewindTo(result.t)
         refreshHud()
@@ -75,10 +79,31 @@ export function createAsteroidMission(
       sim.setPaused(true)
       const target = sim.seekTo(seconds)
       alarmClock.resetTriggeredAfter(target, false)
+      autoWarp.reset()
       alarmToast = undefined
       refreshHud()
     },
-    onConfigChange(patch) { sim.updateConfig(patch); refreshHud() },
+    onConfigChange(patch) {
+      if (patch.timeScale !== undefined && autoWarp.enabled) {
+        autoWarp.disable()
+        alarmToast = { text: MANUAL_WARP_EXIT_TOAST, expiresMs: performance.now() + 3500 }
+      }
+      sim.updateConfig(patch)
+      refreshHud()
+    },
+    autoWarp: {
+      onToggle() {
+        autoWarp.setEnabled(!autoWarp.enabled)
+        alarmToast = undefined
+        refreshHud()
+      },
+      onConfigChange(patch) { autoWarp.updateConfig(patch); refreshHud() },
+      onSkipObservation() {
+        autoWarp.skipObservation()
+        alarmToast = undefined
+        refreshHud()
+      },
+    },
     onResetView: () => scene.resetView(),
     onCameraChange: mode => scene.setCameraMode(mode),
     onTrajectoryFrame: frame => scene.setTrajectoryFrame(frame),
@@ -103,7 +128,7 @@ export function createAsteroidMission(
 
   function refreshHud() {
     hud.update(sim, fps, scene.getNavCameraHudTelemetry(sim.state, sim.derived), 'seekTo' in sim ? sim.rehearsal : undefined,
-      alarmClock.alarms, alarmToast?.text)
+      alarmClock.alarms, alarmToast?.text, autoWarp.snapshot)
   }
 
   function start(config: AsteroidSimConfig, playing: boolean) {
@@ -115,6 +140,7 @@ export function createAsteroidMission(
     } else {
       alarmClock.resetTriggered()
     }
+    autoWarp.reset(ASTEROID_PLAYBACK_SPEEDS[config.profile])
     alarmToast = undefined
     const replay = config.profile === 'TW2_REHEARSAL_REPLAY'
     if (replay === ('seekTo' in sim)) sim.reset(config)
@@ -148,10 +174,7 @@ export function createAsteroidMission(
           (event.key === ' ' && target.closest('button, a, summary, [role="button"]'))) return
     }
     if (dialog && !(action === 'toggleDecisionLog' && dialog.classList.contains('tw2-decision-modal'))) return
-    const speed = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
-      ? event.key === '[' ? 'speedDown' : event.key === ']' ? 'speedUp' : undefined
-      : undefined
-    const command = action ?? speed
+    const command = action ?? playbackSpeedShortcut(event)
     if (command && hud.handleShortcut(command)) event.preventDefault()
   }
   function resetView(event: MouseEvent) {
@@ -167,6 +190,7 @@ export function createAsteroidMission(
       modal.dismiss()
       hud.clearTransient()
       alarmToast = undefined
+      autoWarp.reset()
       flying = false
       sim.setPaused(true)
       hud.setFlightVisible(false)
@@ -178,32 +202,20 @@ export function createAsteroidMission(
       fps = frameRate
       const nowMs = performance.now()
       if (alarmToast && nowMs >= alarmToast.expiresMs) alarmToast = undefined
-      const prevTimeS = sim.state.t
-      const rate = sim.config.timeScale
-      let advanced = 0
-      if (!sim.paused && !sim.outcome && dt > 0) {
-        const maxTimeS = prevTimeS + Math.min(0.1, dt) * rate
-        const stopAt = alarmClock.nextTriggerStopTime(prevTimeS, maxTimeS, rate)
-        if (stopAt !== null) {
-          if ('seekTo' in sim) {
-            const target = stopAt > prevTimeS ? stopAt : Math.min(maxTimeS, prevTimeS + ASTEROID_PHYSICS_DT)
-            advanced = sim.seekTo(target) > prevTimeS ? 1 : 0
-          } else {
-            advanced = sim.stepBy(Math.max(ASTEROID_PHYSICS_DT, stopAt - prevTimeS))
-          }
-        } else {
-          advanced = sim.advance(dt)
+      const timeS = sim.state.t
+      const rate = autoWarp.tick({ timeS, wallDt: dt, alarms: alarmClock.alarms, paused: sim.paused, finished: !!sim.outcome })
+      if (rate !== null && rate !== sim.config.timeScale) sim.updateConfig({ timeScale: rate })
+      if (!sim.paused && !sim.outcome) {
+        const alarm = advanceToAlarm(alarmClock, sim, {
+          timeS, wallDt: 'seekTo' in sim && !autoWarp.enabled ? dt : Math.min(0.1, dt), physicsDt: ASTEROID_PHYSICS_DT,
+          allowRealTime: autoWarp.enabled, leadSeconds: autoWarp.leadInSeconds,
+        })
+        if (alarm) {
+          const watchRate = autoWarp.enabled ? autoWarp.onAlarmTriggered(alarm, sim.state.t) : 1
+          if (sim.config.timeScale !== watchRate) sim.updateConfig({ timeScale: watchRate })
+          alarmToast = { text: alarmReachedText(alarm, watchRate, autoWarp.enabled), expiresMs: nowMs + 3500 }
         }
-        if (advanced > 0) {
-          const alarm = alarmClock.checkAlarmTrigger(prevTimeS, sim.state.t, rate)
-          if (alarm) {
-            sim.updateConfig({ timeScale: 1 })
-            alarmToast = {
-              text: [`到达闹钟节点：${alarm.label}（已自动降回 1×）`, `Alarm reached: ${alarm.labelEn ?? alarm.label} (speed returned to 1×)`],
-              expiresMs: nowMs + 3500,
-            }
-          }
-        }
+        if (autoWarp.enabled && sim.outcome) autoWarp.reset()
       }
       const replay = 'seekTo' in sim ? sim.rehearsal : undefined
       scene.render(sim.state, sim.derived, sim.actuator, dt, replay?.passedFrameCount)

@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest'
+import { resetLocaleForTests, setLocale } from '@/i18n'
+import { AutoWarp } from '@/sim/autoWarp'
 import { createAlarmPanel } from './alarmPanel'
+import { refreshLocalized } from './localizedDom'
 
 it('渲染时间、启用开关与状态，以节点 ID 回传操作', () => {
   const callbacks = { add: vi.fn(), toggle: vi.fn(), remove: vi.fn(), restore: vi.fn() }
@@ -48,4 +51,53 @@ it('接受分:秒和秒数，拒绝无效时间且不更改节点列表', () => 
   expect(time.validity.customError).toBe(true)
   panel.update([{ id: 'h', timeS: 3656, label: '长程节点', enabled: true, triggered: false }], 0)
   expect(panel.element.textContent).toContain('T+01:00:56')
+})
+
+it('自动加速开关和三项设置按剖面显示，并随语言更新', () => {
+  expect(createAlarmPanel().element.querySelector('.ui-alarm__autowarp')).toBeNull()
+  const warp = new AutoWarp([0.5, 1, 2, 4, 8])
+  const callbacks = { onToggle: vi.fn(), onConfigChange: vi.fn(), onSkipObservation: vi.fn() }
+  const panel = createAlarmPanel(undefined, callbacks)
+  document.body.append(panel.element)
+  const block = panel.element.querySelector('.ui-alarm__autowarp')!
+  const toggle = block.querySelector<HTMLInputElement>('[role="switch"]')!
+  const settings = block.querySelector<HTMLElement>('.ui-alarm__warp-settings')!
+  panel.update([], 0, warp.snapshot)
+  expect(block.previousElementSibling?.tagName).toBe('HEADER')
+  expect(toggle.labels?.[0]?.textContent).toBe('自动加速')
+  expect(settings.hidden).toBe(true)
+  expect(block.textContent).toContain('已关闭')
+  toggle.click()
+  expect(callbacks.onToggle).toHaveBeenCalledOnce()
+  warp.updateConfig({ enabled: true, watchRate: 2 })
+  panel.update([], 0, warp.snapshot)
+  expect(toggle.checked).toBe(true)
+  expect(settings.hidden).toBe(false)
+  const [max, watch, hold] = [...settings.querySelectorAll('select')]
+  const options = (select: HTMLSelectElement) => [...select.options].map(option => option.textContent)
+  expect(options(max)).toEqual(['自动最高', '4×', '8×'])
+  expect(options(watch)).toEqual(['0.5×', '1×', '2×'])
+  expect(options(hold)).toEqual(['5 s', '15 s', '30 s', '60 s'])
+  max.value = '8'
+  max.dispatchEvent(new Event('change'))
+  max.value = ''
+  max.dispatchEvent(new Event('change'))
+  watch.value = '0.5'
+  watch.dispatchEvent(new Event('change'))
+  hold.value = '5'
+  hold.dispatchEvent(new Event('change'))
+  expect(callbacks.onConfigChange.mock.calls).toEqual([[{ maxRate: 8 }], [{ maxRate: null }], [{ watchRate: 0.5 }], [{ holdSeconds: 5 }]])
+  setLocale('en')
+  refreshLocalized(panel.element)
+  panel.update([], 0, warp.snapshot)
+  expect(toggle.labels?.[0]?.textContent).toBe('Auto-Warp')
+  expect(max.labels?.[0]?.textContent).toBe('Max')
+  expect(options(max)[0]).toBe('Auto max')
+  expect(block.textContent).toContain('Idle')
+  warp.reset([1, 2, 4, 8, 16, 32, 64, 128, 256, 512])
+  panel.update([], 0, warp.snapshot)
+  expect(options(watch)).toEqual(['1×', '2×'])
+  expect(options(max).at(-1)).toBe('512×')
+  panel.element.remove()
+  resetLocaleForTests()
 })

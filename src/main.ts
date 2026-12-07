@@ -14,7 +14,8 @@ import { siteDatumEquals } from '@/core/sites'
 import { createFlightSession, isMultiVehicleSimulation, type BoosterSnapshot } from '@/sim/multiSimulation'
 import { boosterWorldPose } from '@/sim/boosterWorldPose'
 import { eciToEnu, enuToEci } from '@/physics/frames'
-import { AlarmClock } from '@/sim/alarmClock'
+import { advanceToAlarm, AlarmClock } from '@/sim/alarmClock'
+import { AutoWarp } from '@/sim/autoWarp'
 import { LaunchCountdown } from '@/sim/launchCountdown'
 import { WorkerClient } from '@/sim/workerClient'
 import type { WorkerResult } from '@/sim/workerTasks'
@@ -34,12 +35,13 @@ import { yieldToNextFrame } from '@/render/nextFrame'
 import { defaultRenderQuality } from '@/render/quality'
 import { prefetchVehicleModels } from '@/render/vehicleLoader'
 import { createUi, type UiSnapshot } from '@/ui'
-import { STEP_SECONDS } from '@/ui/controlBar'
+import { STEP_SECONDS, TIME_SCALES } from '@/ui/controlBar'
+import { alarmReachedText, MANUAL_WARP_EXIT_TOAST } from '@/ui/autoWarpControls'
 import type { LobbySolver } from '@/ui/homeLobby'
 import { workerErrorText } from '@/ui/workerError'
 import { missionConfig, missionOf } from '@/vehicle/missions'
 import { vehicleSpec } from '@/vehicle/spec'
-import type { BoosterId, MissionId, SimConfig, Vec3 } from '@/types'
+import type { BoosterId, MissionId, SimConfig, Vec3, VehicleState } from '@/types'
 
 const app = document.querySelector<HTMLDivElement>('#app')
 if (!app) throw new Error('缺少挂载点 #app')
@@ -74,6 +76,7 @@ let prevMach = simulation.derived.mach
 const boosterBooms = new BoosterSonicBoomTracker()
 const alarmClock = new AlarmClock()
 alarmClock.presetAlarmsForMission(missionOf(config))
+const autoWarp = new AutoWarp(TIME_SCALES)
 let initialFuel = { mProp: simulation.state.mProp, mRcs: simulation.state.mRcs }
 let alarmToast: { text: BilingualText; expiresMs: number } | undefined
 let countdown = new LaunchCountdown(config.vehicle, config.countdownDurationS)
@@ -128,6 +131,7 @@ function resetPlayback(): void {
   simulation.setPaused(true)
   countdown.reset()
   alarmClock.resetTriggered()
+  autoWarp.reset(TIME_SCALES)
   alarmToast = undefined
   initialFuel = { mProp: simulation.state.mProp, mRcs: simulation.state.mRcs }
   lastFrameMs = null
@@ -258,7 +262,18 @@ function togglePause(): void {
 }
 
 function setTimeScale(timeScale: number): void {
-  if (view === 'SIMULATION') simulation.updateConfig({ timeScale })
+  if (view !== 'SIMULATION') return
+  if (autoWarp.enabled) {
+    autoWarp.disable()
+    alarmToast = { text: MANUAL_WARP_EXIT_TOAST, expiresMs: (lastFrameMs ?? performance.now()) + 3000 }
+  }
+  simulation.updateConfig({ timeScale })
+}
+
+function alarmTimeS(): number {
+  if (!isMultiVehicleSimulation(simulation) || simulation.coupled) return simulation.state.t
+  const { core, sideLeft, sideRight } = simulation.boosters
+  return Math.max(core.state.t, sideLeft.state.t, sideRight.state.t)
 }
 
 function placementDistance(m: number): string {
@@ -346,6 +361,17 @@ const ui = createUi(app, config, {
     renderer?.setTrajectoryVisible(visible)
   },
   onTimeScaleChange: setTimeScale,
+  autoWarp: {
+    onToggle() {
+      autoWarp.setEnabled(!autoWarp.enabled)
+      alarmToast = undefined
+    },
+    onConfigChange(patch) { autoWarp.updateConfig(patch) },
+    onSkipObservation() {
+      autoWarp.skipObservation()
+      alarmToast = undefined
+    },
+  },
   alarms: {
     add(timeS, label) {
       if (label) alarmClock.addAlarm(timeS, label)
@@ -385,6 +411,7 @@ const ui = createUi(app, config, {
     if (result.t <= 0) countdown.reset()
     else countdown.skip()
     alarmClock.resetTriggeredAfter(result.t)
+    autoWarp.reset()
     alarmToast = undefined
     boosterPredictions.clear()
     lastPredictedPath = undefined
@@ -618,7 +645,7 @@ function navigateDomain(mission: RoutedMission, destination: AppView, replace = 
         })
         try {
           asteroid = assembly.createAsteroidMission(ui.viewportElement, scene, initialConfig,
-            showAsteroidHome, showAsteroidFlight, ui.toggleQuality, ui.openDisclaimer, bindings)
+            showAsteroidHome, showAsteroidFlight, ui.toggleQuality, ui.openDisclaimer, bindings, autoWarp)
         } catch (error) { scene.dispose(); throw error }
       }
       const draft = asteroidDrafts.get(mission) ?? asteroid.defaults(mission)
@@ -653,6 +680,7 @@ function navigateDomain(mission: RoutedMission, destination: AppView, replace = 
     console.error(error)
     asteroid?.dispose()
     asteroid = undefined
+    autoWarp.reset(TIME_SCALES)
     await ui.setAsteroidConfig(null)
     view = 'HOME'
     ui.setView(view)
@@ -746,8 +774,15 @@ const frameTimes: number[] = []
 let lastFpsUpdateMs: number | undefined
 let currentFps = 0
 
-function boosterRenderInput(snapshot: BoosterSnapshot, coupled: boolean): MultiBoosterRenderInput {
-  const { state, derived, worldEnuPosition, worldEnuVelocity, worldEnuFrame, renderInterpolation } = snapshot
+function stateAtAlarmBoundary(state: VehicleState, alarmLeadS?: number): VehicleState {
+  // 仅校正截停帧展示的时间，保留积分和遥测中的原始时间。
+  return alarmLeadS !== undefined && state.t !== alarmLeadS && Math.abs(state.t - alarmLeadS) <= 1e-9
+    ? { ...state, t: alarmLeadS } : state
+}
+
+function boosterRenderInput(snapshot: BoosterSnapshot, coupled: boolean, alarmLeadS?: number): MultiBoosterRenderInput {
+  const { derived, worldEnuPosition, worldEnuVelocity, worldEnuFrame, renderInterpolation } = snapshot
+  const state = stateAtAlarmBoundary(snapshot.state, alarmLeadS)
   const actuator = countdown.applyToActuator(snapshot.actuator, state.t)
   let previous = renderInterpolation
   if (previous) {
@@ -782,26 +817,33 @@ function frame(nowMs: number): void {
   if (!renderer) return
 
   let countdownRemainingS: number | undefined
+  let alarmLeadS: number | undefined
   const countdownPaused = countdown.status === 'paused'
   if (view === 'SIMULATION') {
+    const countingDown = countdown.status === 'running' || countdownPaused
+    const timeS = alarmTimeS()
+    const warpRate = autoWarp.tick({ timeS, wallDt, alarms: alarmClock.alarms, paused: simulation.paused,
+      countingDown, finished: simulation.stopReason !== null })
+    const rate = autoWarp.enabled && countingDown ? 1 : warpRate
+    if (rate !== null && rate !== simulation.config.timeScale) simulation.updateConfig({ timeScale: rate })
     if (countdown.status === 'running') {
       countdown.update(Math.min(wallDt, TIMING.maxFrameTime), simulation.config.timeScale)
       countdownRemainingS = countdown.remainingS
       if (countdownRemainingS === 0) simulation.setPaused(false)
     } else if (countdownPaused) {
       countdownRemainingS = countdown.remainingS
-    } else {
-      const prevTimeS = simulation.state.t
-      if (simulation.advance(wallDt) > 0) {
-        const alarm = alarmClock.checkAlarmTrigger(prevTimeS, simulation.state.t, simulation.config.timeScale)
-        if (alarm) {
-          simulation.updateConfig({ timeScale: 1 })
-          alarmToast = {
-            text: [`到达闹钟节点：${alarm.label}（已自动降回 1×）`, `Alarm reached: ${alarm.labelEn ?? alarm.label} (speed returned to 1×)`],
-            expiresMs: nowMs + 3000,
-          }
-        }
+    } else if (!simulation.paused && simulation.stopReason === null) {
+      const alarm = advanceToAlarm(alarmClock, simulation, {
+        timeS, wallDt: Math.min(wallDt, TIMING.maxFrameTime), physicsDt: TIMING.physicsDt,
+        allowRealTime: autoWarp.enabled, leadSeconds: autoWarp.leadInSeconds,
+      })
+      if (alarm) {
+        alarmLeadS = alarm.timeS - autoWarp.leadInSeconds
+        const watchRate = autoWarp.enabled ? autoWarp.onAlarmTriggered(alarm, alarmTimeS()) : 1
+        if (simulation.config.timeScale !== watchRate) simulation.updateConfig({ timeScale: watchRate })
+        alarmToast = { text: alarmReachedText(alarm, watchRate, autoWarp.enabled), expiresMs: nowMs + 3000 }
       }
+      if (autoWarp.enabled && simulation.stopReason !== null) autoWarp.reset()
     }
     if (isMultiVehicleSimulation(simulation)) {
       const origin = simulation.worldOriginSite
@@ -824,7 +866,8 @@ function frame(nowMs: number): void {
     renderer.setImpactError(Number.isFinite(impactError) ? impactError : null)
   }
 
-  const { state, derived, actuator, command, telemetry, outcome, stopReason, paused, config: activeConfig } = simulation
+  const { derived, actuator, command, telemetry, outcome, stopReason, paused, config: activeConfig } = simulation
+  const state = stateAtAlarmBoundary(simulation.state, alarmLeadS)
   const renderedActuator = countdown.applyToActuator(actuator, state.t)
   let multiInputs: Record<BoosterId, MultiBoosterRenderInput> | undefined
   let multiBooster: UiSnapshot['multiBooster']
@@ -832,9 +875,9 @@ function frame(nowMs: number): void {
     const { boosters, coupled, focusTarget } = simulation
     const separationTimeS = coupled ? null : boosters.sideLeft.telemetry.events().find(event => event.phase === 'SEPARATION')?.t ?? null
     multiInputs = {
-      core: boosterRenderInput(boosters.core, coupled),
-      sideLeft: boosterRenderInput(boosters.sideLeft, coupled),
-      sideRight: boosterRenderInput(boosters.sideRight, coupled),
+      core: boosterRenderInput(boosters.core, coupled, alarmLeadS),
+      sideLeft: boosterRenderInput(boosters.sideLeft, coupled, alarmLeadS),
+      sideRight: boosterRenderInput(boosters.sideRight, coupled, alarmLeadS),
     }
     renderer.renderMulti(multiInputs, coupled, focusTarget, countdownRemainingS, wallDt, separationTimeS)
     const boosterStatus = (id: BoosterId) => {
@@ -957,7 +1000,7 @@ function frame(nowMs: number): void {
     ui.update({
       state, derived, command, telemetry, outcome, stopReason, paused, countdownRemainingS, countdownPaused,
       actuator: displayedActuator, config: activeConfig, thrustN, initialFuel, multiBooster,
-      alarms: alarmClock.alarms, alarmToast: alarmToast?.text,
+      alarms: alarmClock.alarms, alarmToast: alarmToast?.text, autoWarp: autoWarp.snapshot,
     })
   }
 

@@ -5,6 +5,7 @@ import type { AsteroidCameraMode, AsteroidGuideVisibility, AsteroidTrajectoryFra
 import type { AsteroidFlightSession } from '@/sim/asteroidSimulation'
 import type { BilingualText } from '@/i18n'
 import type { AlarmCallbacks } from './alarmPanel'
+import type { AutoWarpCallbacks } from './autoWarpControls'
 import { createIcon } from './icons'
 import { bindLocale, el } from './localizedDom'
 
@@ -31,6 +32,7 @@ export interface AsteroidHudCallbacks {
   onToggleQuality(): void
   onDisclaimer(trigger: HTMLElement): void
   alarms?: AlarmCallbacks
+  autoWarp?: AutoWarpCallbacks
 }
 
 export const ASTEROID_PHASES: Record<AsteroidPhase, BilingualText> = {

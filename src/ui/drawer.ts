@@ -141,7 +141,7 @@ export function createDrawer(
   telemetryExport.append(exportTitle, exportCounts, exportActions)
   paneEls.get('charts')!.append(charts.element, telemetryExport)
 
-  const alarms = createAlarmPanel(callbacks.alarms)
+  const alarms = createAlarmPanel(callbacks.alarms, callbacks.autoWarp)
   const viewSettings = createViewSettings(initialConfig.vehicle, callbacks)
   paneEls.get('timeline')!.append(alarms.element, viewSettings.element)
   setActive('power')
@@ -167,7 +167,7 @@ export function createDrawer(
         break
       }
       case 'timeline':
-        alarms.update(snapshot.alarms, snapshot.state.t)
+        alarms.update(snapshot.alarms, snapshot.state.t, snapshot.autoWarp)
         break
     }
   }

@@ -13,6 +13,83 @@
   border: 0;
 }
 
+.ui-alarm__autowarp {
+  display: grid;
+  gap: 7px;
+  padding-block: 7px;
+  border-block-end: 1px solid var(--hair-2);
+}
+
+.ui-alarm__warp-row,
+.ui-alarm__warp-switch {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.ui-alarm__warp-row { justify-content: space-between; }
+.ui-alarm__warp-switch { min-height: 28px; cursor: pointer; }
+.ui-alarm__warp-switch input {
+  appearance: none;
+  display: grid;
+  align-items: center;
+  width: 30px;
+  height: 17px;
+  margin: 0;
+  padding: 2px;
+  border: 1px solid var(--ink-3);
+  border-radius: 999px;
+  background: var(--scrim);
+  cursor: inherit;
+}
+.ui-alarm__warp-switch input::before {
+  content: '';
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--ink-2);
+}
+.ui-alarm__warp-switch input:checked { border-color: var(--brand); }
+.ui-alarm__warp-switch input:checked::before { justify-self: end; background: var(--brand); }
+@media (forced-colors: active) {
+  .ui-alarm__warp-switch input { appearance: auto; display: revert; }
+  .ui-alarm__warp-switch input::before { content: none; }
+}
+
+.ui-alarm__warp-status {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--hair-3);
+  color: var(--ink-2);
+  font: 500 var(--fs-xs) / 1.5 var(--font-mono);
+}
+
+.ui-alarm__warp-settings:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ui-alarm__warp-settings label {
+  display: block;
+  margin-block-end: 3px;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+}
+
+.ui-alarm__warp-settings select {
+  width: 100%;
+  min-height: 30px;
+  padding-inline: 5px;
+  border: 1px solid var(--hair);
+  border-radius: 5px;
+  color: var(--ink);
+  color-scheme: dark;
+  background: var(--scrim);
+  backdrop-filter: blur(10px);
+  font: 500 var(--fs-xs) var(--font-display);
+}
+
 .ui-alarm__list {
   list-style: none;
   padding: 0;
@@ -100,4 +177,19 @@
   background: var(--scrim);
   border: 1px solid var(--hair);
   border-inline-start-color: var(--alert);
+}
+
+.ui-alarm-toast[data-interactive] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  pointer-events: auto;
+  white-space: normal;
+}
+
+.ui-root .ui-alarm-toast .ui-alarm-toast__skip {
+  min-height: 28px;
+  padding: 3px 8px;
+  white-space: nowrap;
 }

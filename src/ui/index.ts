@@ -31,11 +31,13 @@ import { bi, onLocaleChange, type BilingualText } from '@/i18n'
 import { missionOf } from '@/vehicle/missions'
 import type { CameraMode, RenderQuality } from '@/render'
 import type { TimelineAlarm } from '@/sim/alarmClock'
+import type { AutoWarpSnapshot } from '@/sim/autoWarp'
 import { formatCountdownClock } from '@/sim/launchCountdown'
 import type { TelemetryView } from '@/sim/telemetry'
 import type { StopReason } from '@/sim/simulation'
 import { createStatusBar } from './panels'
 import { createControlBar, TIME_SCALES } from './controlBar'
+import { playbackSpeedShortcut } from './playback'
 import { createControlHud } from './controlHud'
 import { createCornerHud } from './cornerHud'
 import { createEventArc } from './eventArc'
@@ -45,6 +47,7 @@ import { createViewportOverlay } from './viewportOverlay'
 import { createReadouts } from './readouts'
 import { createDrawer } from './drawer'
 import type { AlarmCallbacks } from './alarmPanel'
+import { createAlarmToast, type AutoWarpCallbacks } from './autoWarpControls'
 import { createMonteCarloModal, type MonteCarloCallbacks } from './monteCarloPanel'
 import { createBackdrop } from './backdrop'
 import { CAMERA_BUTTONS, createCameraBar } from './cameraBar'
@@ -129,6 +132,7 @@ export interface UiSnapshot {
   initialFuel: Readonly<Pick<VehicleState, 'mProp' | 'mRcs'>>
   alarms: readonly Readonly<TimelineAlarm>[]
   alarmToast?: string | BilingualText
+  autoWarp?: AutoWarpSnapshot
   /**
    * 仿真当前实际生效的配置。
    *
@@ -161,6 +165,7 @@ export interface UiCallbacks {
   onAudioVolumeChange?(volume: number): void
   onTrajectoryVisibleChange?(visible: boolean): void
   alarms?: AlarmCallbacks
+  autoWarp?: AutoWarpCallbacks
   /**
    * 导出本次飞行数据。
    *
@@ -282,10 +287,8 @@ export function createUi(
   // ---- 电影广播顶栏与终局播报 ----
   const top = el('header', 'ui-top ui-topbar')
   root.appendChild(top)
-  const alarmToast = el('div', 'ui-alarm-toast')
-  alarmToast.setAttribute('role', 'status')
-  alarmToast.setAttribute('aria-atomic', 'true')
-  top.append(alarmToast)
+  const alarmToast = createAlarmToast(callbacks.autoWarp?.onSkipObservation, viewportElement)
+  top.append(alarmToast.element)
 
   const topLeft = el('div', 'ui-top__left')
   const back = el('button', 'ui-button ui-button--with-icon ui-top__return')
@@ -978,7 +981,7 @@ export function createUi(
   function stepTimeScale(direction: -1 | 1): void {
     const current = lastSnapshot?.config.timeScale ?? currentConfig.timeScale
     const next = direction < 0 ? TIME_SCALES.filter(scale => scale < current).at(-1) : TIME_SCALES.find(scale => scale > current)
-    if (next !== undefined) callbacks.onTimeScaleChange(next)
+    if (next !== undefined || lastSnapshot?.autoWarp?.config.enabled) callbacks.onTimeScaleChange(next ?? current)
   }
 
   // ---- 工程观测抽屉 ----
@@ -1178,7 +1181,7 @@ export function createUi(
     const atHome = view === 'HOME'
     home?.setActive(atHome)
     if (view !== 'SIMULATION') {
-      alarmToast.textContent = ''
+      alarmToast.update()
       dismissSummary()
       decisionLogModal.close()
       countdown.dataset.active = 'false'
@@ -1284,7 +1287,7 @@ export function createUi(
       return
     }
     if (summaryDialog.open || isTypingTarget(event.target)) return
-    const action = matchKeyboard(event, bindings.current.keyboard)
+    const action = matchKeyboard(event, bindings.current.keyboard) ?? playbackSpeedShortcut(event)
     if (!action) return
     if (decisionLogModal.isOpen() && action !== 'toggleDecisionLog') return
     if (hud.handleShortcut(action, event.repeat)) {
@@ -1351,9 +1354,7 @@ export function createUi(
       controlHud.setHeavyCameraState(multi)
       drawerPanel.setTriSplitSupported(multi.triSplitSupported)
     }
-    const message = snapshot.alarmToast ?? ''
-    const toast = typeof message === 'string' ? message : bi(...message)
-    if (alarmToast.textContent !== toast) alarmToast.textContent = toast
+    alarmToast.update(snapshot.alarmToast, snapshot.autoWarp)
     const remaining = snapshot.countdownRemainingS
     const countdownActive = (remaining ?? 0) > 0
     const countingDown = countdownActive && !snapshot.countdownPaused
@@ -1400,6 +1401,7 @@ export function createUi(
       atStart,
       stopped: snapshot.stopReason !== null,
       timeScale: snapshot.config.timeScale,
+      autoWarp: snapshot.autoWarp,
     })
     controlHud.update({
       t: snapshot.state.t, phase: snapshot.state.phase, vehicle: snapshot.config.vehicle,
