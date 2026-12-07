@@ -1,0 +1,22 @@
+.ui-info-modal.ui-asteroid-monte { --info-modal-width: 840px; }
+
+.asteroid-batch__metrics,
+.asteroid-batch__counts {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  margin: 0;
+}
+.asteroid-batch__metrics dd,
+.asteroid-batch__counts dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.asteroid-batch__counts { color: var(--ink-2); }
+.asteroid-batch__runs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}

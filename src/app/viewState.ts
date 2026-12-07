@@ -1,11 +1,18 @@
+import type { AsteroidProfileId } from '@/core/asteroid/types'
 import type { MissionId } from '@/types'
 import { MISSIONS } from '@/vehicle/missions'
 
 export type AppView = 'HOME' | 'SIMULATION'
 
+export type RoutedMission = MissionId | AsteroidProfileId
+
+export function isAsteroidProfile(id: string | undefined): id is AsteroidProfileId {
+  return id === 'TW2_SAMPLING' || id === 'TW2_REHEARSAL_300M'
+}
+
 export type ViewLocation =
   | { view: 'HOME'; mission?: undefined; explicitMission: false }
-  | { view: AppView; mission: MissionId; explicitMission: true }
+  | { view: AppView; mission: RoutedMission; explicitMission: true }
 
 export const HOME_VEHICLE_DEFAULT_MISSIONS = [
   'CZ10B_NET_CATCH', 'ZQ3_DOWNRANGE', 'F9_RTLS', 'FH_TRIPLE', 'SH_CATCH', 'SHIP_CATCH',
@@ -31,6 +38,11 @@ export function pickRandomHomeMission(storage?: HomeStorage | null, rng = Math.r
 }
 
 export function readViewLocation(hash: string): ViewLocation {
+  const [, domainView, profile, extraSegment] = hash.split('/')
+  if (hash.startsWith('#/') && extraSegment === undefined && isAsteroidProfile(profile) &&
+      (domainView === 'home' || domainView === 'mission')) {
+    return { view: domainView === 'home' ? 'HOME' : 'SIMULATION', mission: profile, explicitMission: true }
+  }
   const [segment, id, extra] = hash.slice(1).split('/')
   const mission = extra === undefined ? MISSIONS.find(mission => mission === id) : undefined
   if (segment === 'sim') return { view: 'SIMULATION', mission: mission ?? 'CZ10B_NET_CATCH', explicitMission: true }
@@ -38,6 +50,7 @@ export function readViewLocation(hash: string): ViewLocation {
   return { view: 'HOME', explicitMission: false }
 }
 
-export function viewHash(view: AppView, mission: MissionId = 'CZ10B_NET_CATCH'): string {
+export function viewHash(view: AppView, mission: RoutedMission = 'CZ10B_NET_CATCH'): string {
+  if (isAsteroidProfile(mission)) return `#/${view === 'HOME' ? 'home' : 'mission'}/${mission}`
   return view === 'HOME' ? '#home' : `#sim/${mission}`
 }

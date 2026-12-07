@@ -20,7 +20,7 @@ it('默认使用简体中文并忽略无效的存储值', async () => {
   expect(getLocale()).toBe('zh')
   expect(bi('中文', 'English')).toBe('中文')
   expect(document.documentElement.lang).toBe('zh-CN')
-  expect(document.title).toContain('火箭回收三维仿真系统')
+  expect(document.title).toBe('TouchdownLab · 航天着陆实验室')
 })
 
 it('切换语言会立即更新翻译、页面元数据和持久化偏好', async () => {
@@ -30,7 +30,7 @@ it('切换语言会立即更新翻译、页面元数据和持久化偏好', asyn
   expect(getLocale()).toBe('en')
   expect(bi('中文', 'English')).toBe('English')
   expect(document.documentElement.lang).toBe('en')
-  expect(document.title).toContain('Rocket Recovery Simulator')
+  expect(document.title).toBe('TouchdownLab — Spacecraft Landing & Recovery Simulator')
   expect(localStorage.getItem(storageKey)).toBe('en')
 
   vi.resetModules()

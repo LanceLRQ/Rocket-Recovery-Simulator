@@ -7,6 +7,7 @@ import type { FlightOutcome } from '@/types'
 import { missionConfig } from '@/vehicle/missions'
 
 const preview = vi.hoisted(() => ({
+  dispose: vi.fn(),
   render: vi.fn<Renderer['render']>(),
   renderMulti: vi.fn<Renderer['renderMulti']>(),
   getActiveViewportSlots: vi.fn<Renderer['getActiveViewportSlots']>(() => []),
@@ -53,6 +54,16 @@ const worker = vi.hoisted(() => ({ request: vi.fn(), cancel: vi.fn() }))
 const DISCLAIMER_ACK_KEY = 'landing-sim-disclaimer-ack-v1'
 const createRendererAsync = vi.hoisted(() => vi.fn())
 vi.mock('@/render', () => ({ createRendererAsync }))
+const deepScene = vi.hoisted(() => ({
+  render: vi.fn(), renderShowcase: vi.fn(), dispose: vi.fn(), resize: vi.fn(), reset: vi.fn(),
+  setCameraMode: vi.fn(), resetView: vi.fn(), rewindTo: vi.fn(), setQuality: vi.fn(),
+}))
+const createAsteroidScene = vi.hoisted(() => vi.fn())
+vi.mock('@/render/asteroid', async importOriginal => {
+  const { getNavCameraHudTelemetry } = await importOriginal<typeof import('@/render/asteroid')>()
+  createAsteroidScene.mockImplementation(() => ({ ...deepScene, getNavCameraHudTelemetry }))
+  return { createAsteroidSceneController: createAsteroidScene }
+})
 vi.mock('@/audio', () => ({ createRocketAudio: () => audio }))
 vi.mock('@/render/vehicleLoader', () => ({ prefetchVehicleModels: vi.fn() }))
 vi.mock('@/sim/workerClient', () => ({ WorkerClient: class {
@@ -1168,4 +1179,72 @@ it('一次性芯级任务仅为两枚侧箭播放下降音爆', async () => {
   descent.mach = 0.98
   renderFrame(100)
   expect(audio.triggerSonicBoom.mock.calls).toEqual([[200], [300]])
+})
+
+
+it('切域前等候地球异步场景释放，复飞视图与地球首屏共用一个上下文位置', async () => {
+  history.replaceState(null, '', '#home/F9_RTLS')
+  await start()
+  expect(createAsteroidScene).not.toHaveBeenCalled()
+  const loading = deferred<{ applied: boolean }>()
+  preview.applyConfigAsync.mockReturnValueOnce(loading.promise)
+  get<HTMLButtonElement>('[data-vehicle="STARSHIP"]').click()
+  get<HTMLButtonElement>('[role="tab"][data-domain="ASTEROID_SAMPLING"]').click()
+  expect(preview.applyConfigAsync.mock.lastCall![1]?.signal?.aborted).toBe(true)
+  expect(preview.dispose).not.toHaveBeenCalled()
+  loading.resolve({ applied: false })
+  await vi.waitFor(() => expect(location.hash).toBe('#/home/TW2_SAMPLING'))
+  expect(preview.dispose.mock.invocationCallOrder[0]).toBeLessThan(createAsteroidScene.mock.invocationCallOrder[0]!)
+  renderFrame()
+  expect(deepScene.renderShowcase).toHaveBeenCalled()
+  get<HTMLButtonElement>('.asteroid-lobby .lobby-launch').click()
+  expect(location.hash).toBe('#/mission/TW2_SAMPLING')
+  renderFrame()
+  renderFrame(100)
+  expect(deepScene.render.mock.lastCall![0].t).toBeCloseTo(0.1)
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: '3' }))
+  expect(deepScene.setCameraMode).toHaveBeenLastCalledWith('NAV_CAMERA')
+  expect(get('.ui-viewport').classList.contains('viewport--nav-mono')).toBe(true)
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r' }))
+  expect(deepScene.resetView).toHaveBeenCalledOnce()
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
+  renderFrame(100)
+  expect(deepScene.render.mock.lastCall![0].t).toBeCloseTo(0.1)
+  get<HTMLButtonElement>('.tw2-top button').click()
+  expect(location.hash).toBe('#/home/TW2_SAMPLING')
+  get<HTMLButtonElement>('[role="tab"][data-domain="EARTH_ROCKET"]').click()
+  await vi.waitFor(() => expect(location.hash).toBe('#home'))
+  expect(deepScene.dispose.mock.invocationCallOrder[0]).toBeLessThan(createRendererAsync.mock.invocationCallOrder[1]!)
+  expect(focusedVehicle()).toBe('FALCON9')
+  expect(document.querySelector('.tw2-hud, .viewport--nav-mono, .viewport--nav-defocus')).toBeNull()
+})
+
+it('深空演练直链从待机开始，不创建地球渲染器，切换剖面保留同一场景', async () => {
+  history.replaceState(null, '', '#/mission/TW2_REHEARSAL_300M')
+  await import('./main')
+  renderFrame()
+  await vi.waitFor(() => expect(deepScene.render).toHaveBeenCalled())
+  expect(createRendererAsync).not.toHaveBeenCalled()
+  expect(deepScene.render.mock.lastCall![0]).toMatchObject({ phase: 'HOVER_300M', t: 0 })
+  expect(get<HTMLSelectElement>('.tw2-speed').options.length).toBe(10)
+  history.replaceState(null, '', '#/mission/TW2_SAMPLING')
+  window.dispatchEvent(new HashChangeEvent('hashchange'))
+  await vi.waitFor(() => expect(get<HTMLSelectElement>('.tw2-speed').options.length).toBe(6))
+  expect(createAsteroidScene).toHaveBeenCalledOnce()
+  expect(deepScene.dispose).not.toHaveBeenCalled()
+})
+
+it('引擎预热时更新哈希，完成后进入最新任务', async () => {
+  const loading = deferred<typeof preview>()
+  createRendererAsync.mockReturnValueOnce(loading.promise)
+  history.replaceState(null, '', '#home/F9_RTLS')
+  await import('./main')
+  renderFrame()
+  await vi.waitFor(() => expect(createRendererAsync).toHaveBeenCalledOnce())
+  history.replaceState(null, '', '#/mission/TW2_REHEARSAL_300M')
+  window.dispatchEvent(new HashChangeEvent('hashchange'))
+  loading.resolve(preview)
+  await vi.waitFor(() => expect(deepScene.render).toHaveBeenCalled())
+  expect(location.hash).toBe('#/mission/TW2_REHEARSAL_300M')
+  expect(preview.dispose).toHaveBeenCalledOnce()
 })

@@ -1,4 +1,4 @@
-# Rocket Recovery Simulator · 火箭回收三维仿真系统
+# TouchdownLab — Spacecraft Landing & Recovery Simulator
 
 <p align="center">
   <a href="./README.md">中文</a> · <strong>English</strong> · <a href="https://rocket.hutao.wiki/"><strong>Live Demo</strong></a> · <a href="https://lancelrq.github.io/Rocket-Recovery-Simulator/">GitHub Pages Mirror</a>
@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="./docs/images/lobby-cz10b.webp" alt="Rocket Recovery Simulator Lobby — Long March 10B at Hainan Commercial Space Launch Site LC-2" width="100%" /><br />
+  <img src="./docs/images/lobby-cz10b.webp" alt="TouchdownLab lobby — Long March 10B at Hainan Commercial Space Launch Site LC-2" width="100%" /><br />
   <sub>Mission Lobby Showcase · Long March 10B at Hainan Commercial Space Launch Site LC-2</sub>
 </p>
 
@@ -30,7 +30,7 @@
   </tr>
 </table>
 
-A browser-based **6-DOF physics simulation and 3D visualization system for reusable rocket recovery**. It covers **6 vehicles and 11 mission profiles** across Falcon 9 Block 5, Falcon Heavy (4 multi-booster recovery profiles), Super Heavy, Starship, Zhuque-3 (ZQ-3), and Long March 10B (CZ-10B).
+TouchdownLab simulates reusable rocket recovery on Earth and touch-and-go sampling at asteroid 2016 HO3 (469219 Kamoʻoalewa). Its **7 vehicles and 13 profiles** cover 11 recovery missions across Falcon 9, Falcon Heavy, Super Heavy, Starship, Zhuque-3 and Long March 10B, plus two deep-space missions for Tianwen-2.
 
 **It is about closed-loop guidance, not scripted animation.** Every trajectory is integrated in real time with 6-DOF variable-mass rigid-body dynamics, multi-phase closed-loop guidance and attitude control, actuator rate/saturation limits, and a live decision log that exposes *why* the guidance computer commands every maneuver at every cycle—zero scripts, zero keyframes.
 
@@ -86,10 +86,14 @@ pnpm preview      # Preview production build
 | **Zhuque-3 (ZQ-3)** | `ZQ3_RTLS` | Jiuquan LC-96B | Return to Launch Site (Jiuquan Pad) | 9× TQ-12A methalox engines, stainless-steel hull, grid fins, faceted folding landing legs |
 | **Zhuque-3 (ZQ-3)** | `ZQ3_DOWNRANGE` | Jiuquan LC-96B | Downrange Land Recovery (Minqin Pad) | Gobi desert terrain, 60 m × 60 m concrete landing pad, downrange entry & landing gear deploy |
 | **Long March 10B (CZ-10B)** | `CZ10B_NET_CATCH` | Hainan Commercial Space Launch Site LC-2 | Downrange net capture on Linghangzhe in the South China Sea | Platform placement solver, cable cinching, four latching hooks, and damped suspension |
+| **Tianwen-2** | `TW2_SAMPLING` | 34 m above 2016 HO3 | Co-rotating descent, contact sampling and ascent | Monitors boom compression, sample mass and solar array clearance |
+| **Tianwen-2** | `TW2_REHEARSAL_300M` | 300 m above 2016 HO3 | Descend via 100 m and 34 m, turn back at 3.6 m | Full non-contact descent rehearsal |
 
 ---
 
 ## Key Features
+
+- **Asteroid sampling** uses the MIT-licensed shape reconstruction and tumbling reference by Zhuoxiao. Six-degree-of-freedom guidance tracks a site on the moving surface. Inspect thruster firings, contact force and collected mass, or switch among chase, body-fixed, navigation, sampler, selfie and split views with keys 1–6.
 
 ### 1. Deterministic 6-DOF Physics & Multi-Phase Closed-Loop GNC
 

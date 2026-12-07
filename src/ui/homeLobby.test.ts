@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { resetLocaleForTests, setLocale } from '@/i18n'
+import { defaultAsteroidSimConfig } from '@/vehicle/tianwen2'
+import type { AsteroidProfileId, AsteroidSimConfig } from '@/core/asteroid/types'
 import { missionConfig } from '@/vehicle/missions'
 import type { MissionId, SimConfig } from '@/types'
 import { createHomeLobby } from './homeLobby'
@@ -13,6 +15,9 @@ afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup() })
 
 function mount(mission: MissionId = 'F9_RTLS') {
   const callbacks = {
+    onDomainChange: vi.fn<(domain: 'EARTH_ROCKET' | 'ASTEROID_SAMPLING') => void>(),
+    onAsteroidProfileChange: vi.fn<(profile: AsteroidProfileId) => void>(),
+    onAsteroidConfigChange: vi.fn<(patch: Partial<AsteroidSimConfig>) => void>(),
     onMissionChange: vi.fn<(mission: MissionId) => void>(), onConfigChange: vi.fn(),
     onRestoreDefaults: vi.fn(), onLaunch: vi.fn(), onMonteCarlo: vi.fn(), onSolve: vi.fn(),
     onNightModeChange: vi.fn(), onRenderQualityChange: vi.fn(), onCameraShakeChange: vi.fn(),
@@ -458,5 +463,101 @@ it('重型猎鹰整备页禁用蒙特卡洛打靶，切回单箭后恢复可用'
   lobby.update(missionLobbyModel(missionConfig('F9_RTLS')))
   expect(mc.disabled).toBe(false)
   mc.click()
+  expect(callbacks.onMonteCarlo).toHaveBeenCalledOnce()
+})
+
+
+it('任务域 Tab 保留地球选择，双语切换刷新品牌、档案、剖面与无障碍状态', async () => {
+  const { root, lobby, callbacks } = mount('F9_ASDS')
+  const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+  const selected = () => tabs.find(tab => tab.getAttribute('aria-selected') === 'true')!
+  expect(root.querySelector('.lobby-title')?.textContent).toBe('TOUCHDOWNLAB')
+  expect(root.querySelector('.lobby-subtitle')?.textContent).toBe('航天着陆实验室 · 航天器着陆与回收三维仿真系统')
+  expect(selected().textContent).toBe('地球 · 火箭回收')
+  expect(root.querySelector('.asteroid-lobby')).toBeNull()
+  tabs[0]!.focus()
+  press('ArrowRight', tabs[0]!)
+  expect(document.activeElement).toBe(tabs[1])
+  expect(tabs[1]!.tabIndex).toBe(0)
+  expect(callbacks.onDomainChange).not.toHaveBeenCalled()
+  // 原生按钮由 Enter / Space 或指针激活。
+  tabs[1]!.click()
+  expect(callbacks.onDomainChange).toHaveBeenCalledWith('ASTEROID_SAMPLING')
+  expect(callbacks.onMissionChange).not.toHaveBeenCalled()
+  await lobby.setAsteroidConfig(defaultAsteroidSimConfig())
+  const panel = root.querySelector('.asteroid-lobby')!
+  expect(selected().textContent).toBe('小行星 · 天问二号')
+  expect(root.querySelector('.lobby-dock')?.closest<HTMLElement>('[role="tabpanel"]')?.hidden).toBe(true)
+  expect(panel.querySelector('[data-country="CN"]')).not.toBeNull()
+  expect(panel.querySelector('img')?.getAttribute('alt')).toBe('天问二号探测器')
+  expect(panel.textContent).toContain('中国国家航天局 / 中国航天科技集团')
+  expect(panel.textContent).toContain('2016 HO3 (469219 Kamoʻoalewa)')
+  expect(panel.textContent).toContain('29.8 × 19.6 × 13.5 m')
+  expect(panel.textContent).toContain('≥100 g')
+  expect(panel.querySelector('[aria-pressed="true"]')?.textContent).toBe('末段接触采样 · 34 m')
+  press('ArrowLeft')
+  expect(callbacks.onMissionChange).not.toHaveBeenCalled()
+  panel.querySelector<HTMLButtonElement>('[data-profile="TW2_REHEARSAL_300M"]')!.click()
+  expect(callbacks.onAsteroidProfileChange).toHaveBeenCalledWith('TW2_REHEARSAL_300M')
+  await lobby.setAsteroidConfig(defaultAsteroidSimConfig('TW2_REHEARSAL_300M'))
+  expect(panel.textContent).toContain('3.6 m 折返复飞')
+  cleanups.push(resetLocaleForTests)
+  setLocale('en')
+  lobby.refreshLocale()
+  expect(root.querySelector('.lobby-subtitle')?.textContent).toBe('Spacecraft Landing & Recovery Simulator')
+  expect(selected().textContent).toBe('Asteroid · Tianwen-2')
+  expect(panel.textContent).toContain('CNSA / CASC')
+  expect(panel.outerHTML).not.toMatch(/\p{Script=Han}/u)
+  tabs[0]!.click()
+  expect(callbacks.onDomainChange).toHaveBeenLastCalledWith('EARTH_ROCKET')
+  await lobby.setAsteroidConfig(null)
+  expect(root.querySelector('[data-vehicle="FALCON9"]')?.getAttribute('aria-pressed')).toBe('true')
+  expect(root.querySelector('.lobby-dock')?.closest<HTMLElement>('[role="tabpanel"]')?.hidden).toBe(false)
+})
+
+it('深空编辑器校验量纲和边界、转发复位与两种启动操作', async () => {
+  const { root, lobby, callbacks } = mount()
+  let config = defaultAsteroidSimConfig()
+  await lobby.setAsteroidConfig(config)
+  callbacks.onAsteroidConfigChange.mockImplementation(patch => {
+    config = { ...config, ...patch }
+    void lobby.setAsteroidConfig(config)
+  })
+  callbacks.onRestoreDefaults.mockImplementation(() => {
+    config = defaultAsteroidSimConfig(config.profile)
+    void lobby.setAsteroidConfig(config)
+  })
+  const panel = root.querySelector<HTMLElement>('.asteroid-lobby')!
+  const input = (key: string) => panel.querySelector<HTMLInputElement>(`[data-param="${key}"] input`)!
+  function edit(key: string, value: string) {
+    input(key).value = value
+    input(key).dispatchEvent(new Event('change'))
+  }
+  expect(panel.querySelectorAll('input')).toHaveLength(11)
+  for (const [key, value] of Object.entries({
+    thrustScale: 1.2, srpScale: 2, tumbleEstimateErrorPct: -60, siteLateralOffsetM: 3,
+    boomStiffnessNm: 1200, boomDampingNsM: 1300, surfaceFriction: 0.65, targetSampleMassG: 125,
+  })) {
+    edit(key, String(value))
+    expect(callbacks.onAsteroidConfigChange).toHaveBeenLastCalledWith({ [key]: value })
+  }
+  expect(panel.textContent).toContain('≥125 g')
+  callbacks.onAsteroidConfigChange.mockClear()
+  edit('thrustScale', '1.21')
+  edit('tumbleEstimateErrorPct', '-61')
+  edit('siteLateralOffsetM', '')
+  expect(callbacks.onAsteroidConfigChange).not.toHaveBeenCalled()
+  expect(input('thrustScale').value).toBe('1.2')
+  for (const key of ['srpEnabled', 'abortEnabled', 'pwpfEnabled']) {
+    input(key).click()
+    expect(callbacks.onAsteroidConfigChange).toHaveBeenLastCalledWith({ [key]: false })
+  }
+  expect(input('srpScale').disabled).toBe(true)
+  click(panel, '[aria-label="恢复默认参数"]')
+  expect(input('srpScale').disabled).toBe(false)
+  expect(input('thrustScale').value).toBe('1')
+  click(panel, '.lobby-launch')
+  click(panel, '.lobby-monte-carlo')
+  expect(callbacks.onLaunch).toHaveBeenCalledOnce()
   expect(callbacks.onMonteCarlo).toHaveBeenCalledOnce()
 })

@@ -35,12 +35,15 @@ describe('深空控制器', () => {
       setLightingProfile: vi.fn(), dispose: vi.fn(), resize: vi.fn(),
       setNightMode: vi.fn(), setQuality: vi.fn(), steelEnvironment: vi.fn(),
     }
-    const pipeline = { renderViewport: vi.fn(), releaseSlotsFrom: vi.fn(), dispose: vi.fn() }
+    const pipeline = { setQuality: vi.fn(), renderViewport: vi.fn(), releaseSlotsFrom: vi.fn(), dispose: vi.fn() }
     const controller = new AsteroidSceneController(context, pipeline)
     expect(context.setLightingProfile).toHaveBeenCalledWith('DEEP_SPACE', {
       sunDirection: aciToThreeVec3(HO3_PHYSICAL.sunDirectionInertial), sunIntensity: 3.8,
       fillIntensity: 0.025, environmentIntensity: 0.035,
     })
+    controller.setQuality('balanced')
+    expect(pipeline.setQuality).toHaveBeenCalledWith('balanced')
+    expect(context.setQuality).toHaveBeenCalledWith('balanced')
     controller.resize(900, 500)
     controller.setCameraMode('ASTEROID_SPLIT')
     controller.setTrajectoryFrame('BODY')

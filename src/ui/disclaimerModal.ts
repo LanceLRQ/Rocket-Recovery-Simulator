@@ -77,6 +77,21 @@ const REFERENCES: readonly { label: BilingualText; sources: readonly (readonly [
         ['央视新闻《中国造物记》、人民画报等公开新闻与影像', 'CCTV News (China’s Creations), China Pictorial, and Other Public Coverage and Imagery']],
     ],
   },
+  {
+    label: ['天问二号', 'Tianwen-2'],
+    sources: [
+      ['https://www.cnsa.gov.cn/n6758823/n6758838/c10820602/content.html',
+        ['国家航天局 · 天问二号首次小行星采样通报（2026-12-05）', 'CNSA · First asteroid sampling by Tianwen-2 (2026-12-05)']],
+      ['https://www.sastind.gov.cn/video/2026120502.mp4',
+        ['国防科工局 · 采样监视影像（2026-12-05）', 'SASTIND · Sampling monitor footage (2026-12-05)']],
+      ['https://link.springer.com/article/10.1007/s11214-026-01268-9',
+        ['Zhang, R., Zhang, H. 等（2026）· 天问二号任务 · Space Science Reviews 222:11', 'Zhang, R., Zhang, H., et al. (2026) · Tianwen-2 Mission · Space Science Reviews 222:11']],
+      ['https://github.com/exoplanet5/tianwen-2',
+        ['Zhuoxiao · 2016 HO3 形状与翻滚重建（MIT）', 'Zhuoxiao · 2016 HO3 shape and tumbling reconstruction (MIT)']],
+      ['https://mp.weixin.qq.com/s/tIq9hqq1SNBQhxEAlbdqSA',
+        ['中国航天科技集团 · 天问二号 1:1 构型', 'CASC · Full-scale Tianwen-2 configuration']],
+    ],
+  },
 ]
 
 function externalLink(url: string, className?: string): HTMLAnchorElement {
@@ -119,14 +134,22 @@ export function createDisclaimerModal() {
       '本项目定位为航天科普、算法演示与技术交流；源代码按 GNU GPL-3.0 协议以“现状（AS IS）”提供，不附带任何担保。',
       'This project is intended for spaceflight education, algorithm demonstrations, and technical discussion; the source code is provided "AS IS" under GNU GPL-3.0 without warranty of any kind.',
     ]),
+    el('p', undefined, [
+      'GNU GPL-3.0 第 7 条附加许可允许嵌入或展示未修改的原版，须完整保留版权、来源与免责声明，宿主系统可保持闭源。修改或提取源码须遵循 GPL-3.0 或另获书面授权。',
+      'The Section 7 additional permission permits embedding and display of an unmodified build with all copyright, attribution and disclaimer notices visible. The host may remain closed source. Modified or extracted code requires GPL-3.0 compliance or a separate written license.',
+    ]),
+    el('p', undefined, [
+      '高校教学科研团队、公益科技馆及航天研发与商业航天机构可通过项目仓库联系版权持有人，说明闭源集成或定制用途，经核实可获免费书面专项授权。',
+      'University teaching and research teams, nonprofit science museums, and aerospace or commercial spaceflight organizations may contact the copyright holder via the project repository. A free written license for closed-source integration or customization may be granted after review.',
+    ]),
   )
 
   const trademarks = el('section', 'ui-doc-card ui-disclaimer-modal__trademarks')
   trademarks.append(
     el('h3', undefined, ['外观样式、涂装与商标权属声明', 'Trademarks, Liveries & Intellectual Property Notice']),
     el('p', undefined, [
-      '本项目涉及的火箭外观样式、箭体涂装设计、着陆场坪标识、型号名称及企业徽标，包括 SpaceX、Falcon 9、Super Heavy、Starship、蓝箭航天 / LANDSPACE、朱雀三号 / ZQ-3，以及中国航天科技集团（CASC）、中国运载火箭技术研究院（CALT）、中国火箭（CHINAROCKET）、长征十号乙（CZ-10B）、“领航者”号海上回收平台及海南商业航天发射场的相关外观与标识，均归各自原公司及相关权利人所有。本项目与上述机构不存在官方隶属、授权、赞助或背书关系。如权利人认为展示有不当之处，请联系项目维护者及时移除或调整。',
-      'All rocket exterior designs, liveries, landing pad markings, vehicle names, and corporate logos depicted here belong to their respective owners. These include SpaceX, Falcon 9, Super Heavy, Starship, LandSpace, Zhuque-3 / ZQ-3, China Aerospace Science and Technology Corporation (CASC), China Academy of Launch Vehicle Technology (CALT), CHINAROCKET, Long March 10B (CZ-10B), the Linghangzhe offshore recovery platform, and Hainan Commercial Space Launch Site. This project has no official affiliation, authorization, sponsorship, or endorsement from those organizations. Rights holders may contact the project maintainers for prompt removal or adjustment.',
+      '本项目涉及的火箭外观样式、箭体涂装设计、着陆场坪标识、型号名称及企业徽标，包括 SpaceX、Falcon 9、Super Heavy、Starship、蓝箭航天 / LANDSPACE、朱雀三号 / ZQ-3，以及中国航天科技集团（CASC）、中国运载火箭技术研究院（CALT）、中国火箭（CHINAROCKET）、长征十号乙（CZ-10B）、“领航者”号海上回收平台、海南商业航天发射场、天问二号探测器（Tianwen-2）及中国国家航天局（CNSA）的相关外观与标识，均归各自原公司及相关权利人所有。本项目与上述机构不存在官方隶属、授权、赞助或背书关系。如权利人认为展示有不当之处，请联系项目维护者及时移除或调整。',
+      'All rocket exterior designs, liveries, landing pad markings, vehicle names, and corporate logos depicted here belong to their respective owners. These include SpaceX, Falcon 9, Super Heavy, Starship, LandSpace, Zhuque-3 / ZQ-3, China Aerospace Science and Technology Corporation (CASC), China Academy of Launch Vehicle Technology (CALT), CHINAROCKET, Long March 10B (CZ-10B), the Linghangzhe offshore recovery platform, Hainan Commercial Space Launch Site, the Tianwen-2 spacecraft, and the China National Space Administration (CNSA). This project has no official affiliation, authorization, sponsorship, or endorsement from those organizations. Rights holders may contact the project maintainers for prompt removal or adjustment.',
     ]),
   )
 

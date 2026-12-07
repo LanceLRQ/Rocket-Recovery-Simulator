@@ -325,6 +325,8 @@ export function createSceneContext(
     scene.environment = null
     environmentTarget.dispose()
     steelEnvironmentTarget?.dispose()
+    sun.shadow.dispose()
+    renderer.forceContextLoss()
     renderer.dispose()
     if (renderer.domElement.parentElement === container) {
       container.removeChild(renderer.domElement)

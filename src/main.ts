@@ -2,7 +2,9 @@
 import { createCameraInput } from '@/app/cameraInput'
 import { createKeybindings } from '@/app/keybindings'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
-import { pickRandomHomeMission, readViewLocation, rememberHomeMission, viewHash, type AppView } from '@/app/viewState'
+import type { AsteroidProfileId, AsteroidSimConfig } from '@/core/asteroid/types'
+import type { createAsteroidMission } from './asteroidMission'
+import { isAsteroidProfile, type RoutedMission, pickRandomHomeMission, readViewLocation, rememberHomeMission, viewHash, type AppView } from '@/app/viewState'
 import { createRocketAudio, type RocketAudioFrame } from '@/audio'
 import { BoosterSonicBoomTracker } from '@/audio/acoustics'
 import type { BilingualText } from '@/i18n'
@@ -42,10 +44,13 @@ import type { BoosterId, MissionId, SimConfig, Vec3 } from '@/types'
 const app = document.querySelector<HTMLDivElement>('#app')
 if (!app) throw new Error('缺少挂载点 #app')
 
-const initialLocation = readViewLocation(location.hash)
+const initialHash = location.hash
+const initialLocation = readViewLocation(initialHash)
+let booting = true
 let homeStorage: Storage | undefined
 try { homeStorage = window.sessionStorage } catch { /* Storage can be disabled. */ }
-const initialMission = initialLocation.mission ?? pickRandomHomeMission(homeStorage)
+const initialMission = isAsteroidProfile(initialLocation.mission) ? 'CZ10B_NET_CATCH'
+  : initialLocation.mission ?? pickRandomHomeMission(homeStorage)
 let view: AppView = 'HOME'
 let config = missionConfig(initialMission)
 const drafts = new Map<MissionId, SimConfig>([[initialMission, config]])
@@ -75,7 +80,14 @@ let countdown = new LaunchCountdown(config.vehicle, config.countdownDurationS)
 const workerClient = new WorkerClient()
 let solveRequestId: number | undefined
 let batchRequestId: number | undefined
-let renderer: Renderer
+let renderer: Renderer | undefined
+let asteroid: ReturnType<typeof createAsteroidMission> | undefined
+let asteroidProfile: AsteroidProfileId = 'TW2_SAMPLING'
+const asteroidDrafts = new Map<AsteroidProfileId, AsteroidSimConfig>()
+let domainRevision = 0
+let changingDomain = false
+let domainWork = Promise.resolve()
+const pendingSceneLoads = new Set<Promise<{ applied: boolean }>>()
 let trajectoryVisible = true
 let switchToken = 0
 let sceneSwitch: AbortController | undefined
@@ -85,7 +97,8 @@ let lastPredictedPath: readonly Vec3[] | undefined
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
 
 function writeHash(replace = false): void {
-  const hash = viewHash(view, missionOf(config))
+  if (booting) return
+  const hash = viewHash(view, asteroid ? asteroidProfile : missionOf(config))
   if (location.hash === hash) return
   if (replace) history.replaceState(null, '', hash)
   else history.pushState(null, '', hash)
@@ -105,7 +118,7 @@ function cancelBatch(): void {
 }
 
 function resetPlayback(): void {
-  if (isMultiVehicleSimulation(simulation)) renderer.resetDirectorOverride()
+  if (isMultiVehicleSimulation(simulation)) renderer?.resetDirectorOverride()
   rocketAudio.silence(true)
   finalAudioFramePlayed = false
   outcomeFeedbackTriggered = false
@@ -120,7 +133,7 @@ function resetPlayback(): void {
   lastFrameMs = null
   boosterPredictions.clear()
   lastPredictedPath = undefined
-  renderer.resetTrajectory()
+  renderer?.resetTrajectory()
 }
 
 function resetRun(next: SimConfig): void {
@@ -154,13 +167,16 @@ function cancelSceneSwitch(): void {
 }
 
 async function switchScene(next: SimConfig, apply: () => void): Promise<void> {
+  if (!renderer || changingDomain) return
   sceneSwitch?.abort()
   const token = ++switchToken
   const controller = new AbortController()
   sceneSwitch = controller
   ui.setLobbyLoading(true, missionOf(next))
   try {
-    await renderer.applyConfigAsync(next, { signal: controller.signal })
+    const load = renderer.applyConfigAsync(next, { signal: controller.signal })
+    pendingSceneLoads.add(load)
+    try { await load } finally { pendingSceneLoads.delete(load) }
   } catch (error) {
     if (token !== switchToken) return
     console.error(error)
@@ -184,7 +200,7 @@ function offshoreSitesEqual(a: SimConfig, b: SimConfig): boolean {
 
 function updateLobbyDraft(next: SimConfig): void {
   if (offshoreSitesEqual(next, config)) {
-    renderer.applyConfig(next)
+    renderer?.applyConfig(next)
     updateDraft(next)
   } else {
     void switchScene(next, () => updateDraft(next))
@@ -198,7 +214,7 @@ function enterHome(mission: MissionId, onEnter?: () => void): void {
   const apply = () => {
     view = 'HOME'
     updateDraft(next)
-    renderer.setCameraMode('SHOWCASE')
+    renderer?.setCameraMode('SHOWCASE')
     ui.setView(view)
     rememberHomeMission(homeStorage, mission)
     onEnter?.()
@@ -214,8 +230,8 @@ function enterSimulation(launch: boolean, cinematic: boolean): void {
   view = 'SIMULATION'
   const mode = MISSION_MODULES[config.vehicle].defaultCamera
   ui.setCameraMode(mode)
-  if (cinematic && !reducedMotion?.matches) renderer.transitionFromShowcaseTo(mode)
-  else renderer.setCameraMode(mode)
+  if (cinematic && !reducedMotion?.matches) renderer?.transitionFromShowcaseTo(mode)
+  else renderer?.setCameraMode(mode)
   ui.setView(view)
   if (launch) startCountdown()
 }
@@ -320,7 +336,7 @@ const initialRenderQuality = defaultRenderQuality({
 const bindings = createKeybindings()
 const ui = createUi(app, config, {
   onNightModeChange(night: boolean) { renderer?.setNightMode(night) },
-  onRenderQualityChange(quality: RenderQuality) { renderer?.setQuality(quality) },
+  onRenderQualityChange(quality: RenderQuality) { (asteroid?.scene ?? renderer)?.setQuality(quality) },
   onCameraShakeChange(enabled) { renderer?.setCameraShakeEnabled(enabled) },
   onSootEnabledChange(enabled) { renderer?.setSootEnabled(enabled) },
   onAudioMutedChange: rocketAudio.setMuted,
@@ -373,7 +389,7 @@ const ui = createUi(app, config, {
     boosterPredictions.clear()
     lastPredictedPath = undefined
     lastFrameMs = null
-    renderer.rewindTo(result.t)
+    renderer?.rewindTo(result.t)
     simulation.setPaused(true)
   },
   onTogglePause: togglePause,
@@ -383,20 +399,20 @@ const ui = createUi(app, config, {
     simulation.stepBy(STEP_SECONDS)
   },
   onCameraChange(mode: CameraMode) {
-    if (mode === 'DIRECTOR') renderer.resetDirectorOverride()
-    renderer.setCameraMode(mode)
+    if (mode === 'DIRECTOR') renderer?.resetDirectorOverride()
+    renderer?.setCameraMode(mode)
   },
   onFocusTargetChange(target) {
     if (!isMultiVehicleSimulation(simulation)) return
     simulation.setFocusTarget(target)
-    renderer.setDirectorManualMain(target)
+    renderer?.setDirectorManualMain(target)
   },
-  onTriSplitLayoutChange(layout) { renderer.setTriSplitLayout(layout) },
+  onTriSplitLayoutChange(layout) { renderer?.setTriSplitLayout(layout) },
   onSwapDirectorPip() {
     if (!isMultiVehicleSimulation(simulation)) return
-    const pip = renderer.getActiveViewportSlots().find(slot => slot.role === 'pip')
+    const pip = renderer?.getActiveViewportSlots().find(slot => slot.role === 'pip')
     if (pip) {
-      renderer.swapDirectorPip()
+      renderer?.swapDirectorPip()
       simulation.setFocusTarget(pip.boosterId)
     }
   },
@@ -445,7 +461,7 @@ const ui = createUi(app, config, {
       }
       if (missionOf(next) === missionOf(config) && offshoreSitesEqual(config, next)) {
         if (sceneSwitch) cancelSceneSwitch()
-        renderer.applyConfig(next)
+        renderer?.applyConfig(next)
         apply()
       } else void switchScene(next, apply)
     },
@@ -460,8 +476,21 @@ const ui = createUi(app, config, {
   vehicles: Object.values(MISSION_MODULES),
   model: missionLobbyModel(config),
   callbacks: {
+    onDomainChange(domain) {
+      if ((renderer || asteroid) && !changingDomain && (domain === 'ASTEROID_SAMPLING') === Boolean(asteroid)) return
+      void navigateDomain(domain === 'ASTEROID_SAMPLING' ? asteroidProfile : missionOf(config), 'HOME')
+    },
+    onAsteroidProfileChange(profile) {
+      if (profile !== asteroidProfile || changingDomain) void navigateDomain(profile, 'HOME')
+    },
+    onAsteroidConfigChange(patch) {
+      if (!asteroid || changingDomain) return
+      const draft = { ...asteroidDrafts.get(asteroidProfile)!, ...patch }
+      asteroidDrafts.set(asteroidProfile, draft)
+      void ui.setAsteroidConfig(draft)
+    },
     onMissionChange(mission) {
-      if (!renderer || view !== 'HOME') return
+      if (!renderer || changingDomain || view !== 'HOME') return
       cancelPlacement()
       if (mission === missionOf(config)) {
         if (sceneSwitch) cancelSceneSwitch()
@@ -476,23 +505,33 @@ const ui = createUi(app, config, {
     },
     onShowcaseStageChange(stage) { renderer?.setShowcaseStage(stage) },
     onConfigChange(patch) {
-      if (sceneSwitch) return
+      if (sceneSwitch || !renderer || changingDomain) return
       cancelPlacement()
       ui.setSolveStatus(null)
       updateLobbyDraft({ ...config, ...patch })
     },
     onRestoreDefaults() {
-      if (sceneSwitch) return
+      if (sceneSwitch || changingDomain) return
+      if (asteroid) {
+        const draft = asteroid.defaults(asteroidProfile)
+        asteroidDrafts.set(asteroidProfile, draft)
+        void ui.setAsteroidConfig(draft)
+        return
+      }
       cancelPlacement()
       ui.setSolveStatus(null)
       updateLobbyDraft(missionConfig(missionOf(config)))
     },
     onLaunch() {
+      if (changingDomain) return
+      if (asteroid) { asteroid.start(asteroidDrafts.get(asteroidProfile)!, true); return }
       if (!renderer || sceneSwitch) return
       enterSimulation(false, true)
       writeHash()
     },
     onMonteCarlo() {
+      if (changingDomain) return
+      if (asteroid) { asteroid.openBatch(asteroidDrafts.get(asteroidProfile)!); return }
       if (!renderer || sceneSwitch) return
       enterSimulation(false, true)
       writeHash()
@@ -504,6 +543,7 @@ const ui = createUi(app, config, {
 
 const cameraInput = createCameraInput({
   ...ui.cameraInput,
+  getContext(target) { return asteroid || changingDomain ? 'blocked' : ui.cameraInput.getContext(target) },
   applyViewInput(yaw, pitch, zoom) { renderer?.applyViewInput(yaw, pitch, zoom) },
   resetView() { renderer?.resetView() },
   togglePlayback() {
@@ -515,33 +555,168 @@ const cameraInput = createCameraInput({
 const bootLoader = document.querySelector<HTMLElement>('#boot-loader')
 ui.setLobbyLoading(true, initialMission)
 if (bootLoader) app.setAttribute('inert', '')
-if (initialLocation.view === 'HOME') {
-  writeHash(true)
-  if (initialLocation.explicitMission) rememberHomeMission(homeStorage, initialMission)
+if (initialLocation.view === 'HOME' && initialLocation.explicitMission && !isAsteroidProfile(initialLocation.mission)) {
+  rememberHomeMission(homeStorage, initialMission)
+}
+
+async function createEarthScene(next: SimConfig) {
+  const { createRendererAsync } = await import('@/render')
+  const { quality, night, shake, soot } = ui.preferences
+  const earth = await createRendererAsync(ui.viewportElement, next, {
+    onProgress(stage: RenderLoadStage) { if (bootLoader) bootLoader.dataset.stage = stage },
+    initialQuality: quality,
+    onContextLostChange: ui.setContextLost,
+    onCameraModeFallback: ui.setCameraMode,
+  })
+  earth.setCameraMode('SHOWCASE')
+  earth.setTrajectoryVisible(trajectoryVisible)
+  earth.setReducedMotion(reducedMotion?.matches ?? false)
+  earth.setNightMode(night)
+  earth.setCameraShakeEnabled(shake)
+  earth.setSootEnabled(soot ?? false)
+  return earth
+}
+
+function showAsteroidHome() {
+  asteroid!.home()
+  view = 'HOME'
+  ui.setView('HOME')
+  if (!changingDomain) writeHash()
+}
+
+function showAsteroidFlight() {
+  view = 'SIMULATION'
+  ui.setView('ASTEROID')
+  lastFrameMs = null
+  if (!changingDomain) writeHash()
+}
+
+// 异步地球预热期间可能已有上下文。串行交接场景所有权，过期的导航跳过装配。
+function navigateDomain(mission: RoutedMission, destination: AppView, replace = false) {
+  const revision = ++domainRevision
+  changingDomain = true
+  cancelSceneSwitch()
+  cancelPlacement()
+  cancelBatch()
+  rocketAudio.silence(true)
+  simulation.setPaused(true)
+  ui.setLobbyLoading(true)
+  domainWork = domainWork.then(async () => {
+    await Promise.allSettled(pendingSceneLoads)
+    if (revision !== domainRevision) return
+    if (isAsteroidProfile(mission)) {
+      if (!asteroid) {
+        const [render, { createAsteroidSimulation }, assembly] = await Promise.all([
+          import('@/render/asteroid'), import('@/sim/asteroidSimulation'), import('./asteroidMission'),
+        ])
+        if (revision !== domainRevision) return
+        const sim = createAsteroidSimulation(asteroidDrafts.get(mission) ?? assembly.defaultAsteroidSimConfig(mission))
+        renderer?.dispose()
+        renderer = undefined
+        const scene = render.createAsteroidSceneController(ui.viewportElement, {
+          initialQuality: ui.preferences.quality, onContextLostChange: ui.setContextLost,
+        })
+        try {
+          asteroid = assembly.createAsteroidMission(ui.viewportElement, scene, sim,
+            showAsteroidHome, showAsteroidFlight, ui.toggleQuality)
+        } catch (error) { scene.dispose(); throw error }
+      }
+      const draft = asteroidDrafts.get(mission) ?? asteroid.defaults(mission)
+      asteroidDrafts.set(mission, draft)
+      await ui.setAsteroidConfig(draft)
+      if (revision !== domainRevision) return
+      asteroidProfile = mission
+      if (destination === 'SIMULATION') asteroid.start(draft, false)
+      else showAsteroidHome()
+    } else {
+      asteroid?.dispose()
+      asteroid = undefined
+      await ui.setAsteroidConfig(null)
+      const next = drafts.get(mission) ?? missionConfig(mission)
+      if (!renderer) renderer = await createEarthScene(next)
+      else await renderer.applyConfigAsync(next)
+      if (revision !== domainRevision) return
+      updateDraft(next)
+      if (destination === 'SIMULATION') enterSimulation(false, false)
+      else {
+        view = 'HOME'
+        renderer.setCameraMode('SHOWCASE')
+        ui.setView(view)
+        rememberHomeMission(homeStorage, mission)
+      }
+    }
+    writeHash(replace)
+    ui.setLobbyLoading(false)
+    ui.setContextLost(false)
+  }).catch(async error => {
+    if (revision !== domainRevision) return
+    console.error(error)
+    asteroid?.dispose()
+    asteroid = undefined
+    await ui.setAsteroidConfig(null)
+    view = 'HOME'
+    ui.setView(view)
+    if (!renderer) {
+      try { renderer = await createEarthScene(config) }
+      catch (recoveryError) {
+        console.error(recoveryError)
+        ui.setContextLost(true)
+      }
+    }
+    writeHash(true)
+    ui.setLobbyLoading(false, undefined, ['场景加载失败，请重试。', 'Scene load failed. Try again.'])
+  }).finally(() => {
+    if (revision === domainRevision) {
+      changingDomain = false
+      lastFrameMs = null
+    }
+  })
+  return domainWork
+}
+
+function readNavigation() {
+  const route = readViewLocation(location.hash)
+  const mission = route.mission ?? missionOf(config)
+  if (changingDomain || asteroid || isAsteroidProfile(mission)) {
+    return navigateDomain(mission, route.view, true)
+  }
+  if (route.view === view && mission === missionOf(config)) {
+    if (sceneSwitch) cancelSceneSwitch()
+    writeHash(true)
+    return
+  }
+  cancelPlacement()
+  if (route.view === 'HOME') {
+    enterHome(mission, () => writeHash(true))
+  } else {
+    cancelBatch()
+    const next = drafts.get(mission) ?? missionConfig(mission)
+    return switchScene(next, () => {
+      resetRun(next)
+      enterSimulation(false, false)
+      writeHash(true)
+    })
+  }
 }
 
 async function boot(): Promise<void> {
-  const onProgress = (stage: RenderLoadStage) => { if (bootLoader) bootLoader.dataset.stage = stage }
   try {
     await yieldToNextFrame()
-    const { createRendererAsync } = await import('@/render')
-    renderer = await createRendererAsync(ui.viewportElement, config, {
-      onProgress,
-      initialQuality: initialRenderQuality,
-      onContextLostChange: ui.setContextLost,
-      onCameraModeFallback: ui.setCameraMode,
-    })
+    if (isAsteroidProfile(initialLocation.mission)) {
+      await navigateDomain(initialLocation.mission, initialLocation.view, true)
+    } else {
+      renderer = await createEarthScene(config)
+      if (initialLocation.view === 'SIMULATION') enterSimulation(false, false)
+    }
   } catch (error) {
     console.error(error)
     if (bootLoader) bootLoader.dataset.stage = 'failed'
     return
   }
-
-  renderer.setCameraMode('SHOWCASE')
-  renderer.setTrajectoryVisible(trajectoryVisible)
-  renderer.setReducedMotion(reducedMotion?.matches ?? false)
-  if (initialLocation.view === 'SIMULATION') enterSimulation(false, false)
-  writeHash(true)
+  booting = false
+  window.addEventListener('hashchange', readNavigation)
+  if (location.hash !== initialHash) await readNavigation()
+  else writeHash(true)
   frame(performance.now())
   lastFrameMs = null
   ui.setLobbyLoading(false)
@@ -550,42 +725,26 @@ async function boot(): Promise<void> {
     bootLoader.addEventListener('transitionend', () => bootLoader.remove(), { once: true })
     setTimeout(() => bootLoader.remove(), 400)
     app!.removeAttribute('inert')
-    if (initialLocation.view === 'SIMULATION') ui.viewportElement.focus({ preventScroll: true })
+    if (view === 'SIMULATION') ui.viewportElement.focus({ preventScroll: true })
   }
-  prefetchNeighbors()
+  if (renderer) prefetchNeighbors()
   ui.showFirstVisitDisclaimer()
 
-  window.addEventListener('hashchange', () => {
-    const route = readViewLocation(location.hash)
-    const mission = route.mission ?? missionOf(config)
-    if (route.view === view && mission === missionOf(config)) {
-      if (sceneSwitch) cancelSceneSwitch()
-      writeHash(true)
-      return
-    }
-    cancelPlacement()
-    if (route.view === 'HOME') {
-      enterHome(mission, () => writeHash(true))
-    } else {
-      cancelBatch()
-      const next = drafts.get(mission) ?? missionConfig(mission)
-      void switchScene(next, () => {
-        resetRun(next)
-        enterSimulation(false, false)
-        writeHash(true)
-      })
-    }
-  })
   // 工程抽屉也会改变多箭画布宽度，门控与分屏尺寸都以画布为准。
-  if (typeof ResizeObserver !== 'undefined') {
-    new ResizeObserver(() => renderer.resize()).observe(ui.viewportElement)
-  } else window.addEventListener('resize', () => renderer.resize())
-  reducedMotion?.addEventListener('change', event => renderer.setReducedMotion(event.matches))
+  const resize = () => {
+    const viewport = ui.viewportElement
+    if (asteroid) asteroid.scene.resize(Math.max(1, viewport.clientWidth), Math.max(1, viewport.clientHeight))
+    else renderer?.resize()
+  }
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(ui.viewportElement)
+  else window.addEventListener('resize', resize)
+  reducedMotion?.addEventListener('change', event => renderer?.setReducedMotion(event.matches))
 }
 
 const FPS_WINDOW_MS = 500
 const frameTimes: number[] = []
 let lastFpsUpdateMs: number | undefined
+let currentFps = 0
 
 function boosterRenderInput(snapshot: BoosterSnapshot, coupled: boolean): MultiBoosterRenderInput {
   const { state, derived, worldEnuPosition, worldEnuVelocity, worldEnuFrame, renderInterpolation } = snapshot
@@ -606,6 +765,21 @@ function frame(nowMs: number): void {
   cameraInput.update(Math.min(frameDt, 0.1))
   const wallDt = lastFrameMs === null ? 0 : frameDt
   lastFrameMs = nowMs
+
+  requestAnimationFrame(frame)
+  frameTimes.push(nowMs)
+  lastFpsUpdateMs ??= nowMs
+  if (nowMs - lastFpsUpdateMs >= FPS_WINDOW_MS) {
+    const firstRecent = frameTimes.findIndex(time => time >= nowMs - FPS_WINDOW_MS)
+    frameTimes.splice(0, firstRecent)
+    const fps = frameTimes.length > 1 ? (frameTimes.length - 1) * 1000 / (nowMs - frameTimes[0]) : 1 / wallDt
+    currentFps = Math.round(fps)
+    if (renderer) ui.setFps(currentFps)
+    lastFpsUpdateMs = nowMs
+  }
+  if (changingDomain) return
+  if (asteroid) { asteroid.frame(wallDt, currentFps); return }
+  if (!renderer) return
 
   let countdownRemainingS: number | undefined
   const countdownPaused = countdown.status === 'paused'
@@ -787,16 +961,6 @@ function frame(nowMs: number): void {
     })
   }
 
-  frameTimes.push(nowMs)
-  lastFpsUpdateMs ??= nowMs
-  if (nowMs - lastFpsUpdateMs >= FPS_WINDOW_MS) {
-    const firstRecent = frameTimes.findIndex(time => time >= nowMs - FPS_WINDOW_MS)
-    frameTimes.splice(0, firstRecent)
-    const fps = frameTimes.length > 1 ? (frameTimes.length - 1) * 1000 / (nowMs - frameTimes[0]) : 1 / wallDt
-    ui.setFps(Math.round(fps))
-    lastFpsUpdateMs = nowMs
-  }
-  requestAnimationFrame(frame)
 }
 
 void boot()

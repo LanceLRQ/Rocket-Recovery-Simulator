@@ -50,7 +50,7 @@ function stats(values: number[]) {
   return { min, mean: sum / values.length, max }
 }
 
-export function runAsteroidMonteCarlo(request: AsteroidMonteCarloRequest, options: AsteroidMonteCarloOptions = {}) {
+export function* asteroidMonteCarloRuns(request: AsteroidMonteCarloRequest, options: AsteroidMonteCarloOptions = {}): Generator<AsteroidMonteCarloRun> {
   const { baseConfig, samples, seed, dispersion } = request
   if (!Number.isSafeInteger(samples) || samples < 1) throw new RangeError('样本数必须为正整数')
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new RangeError('种子必须为无符号 32 位整数')
@@ -59,14 +59,6 @@ export function runAsteroidMonteCarlo(request: AsteroidMonteCarloRequest, option
   }
 
   const nextSeed = mulberry32(seed)
-  const runs: AsteroidMonteCarloRun[] = []
-  const verdictCounts: Record<AsteroidMonteCarloRun['verdict'], number> = {
-    SAMPLING_SUCCESS: 0, REHEARSAL_COMPLETE: 0, PARTIAL_SAMPLE: 0, ABORTED_SAFE: 0,
-    HARD_CONTACT: 0, SOLAR_ARRAY_STRIKE: 0, OUT_OF_PROPELLANT: 0, NUMERICAL: 0, TIMEOUT: 0,
-  }
-  const radii: number[] = []
-  const compression: number[] = []
-  const mass: number[] = []
   for (let index = 1; index <= samples && !options.shouldCancel?.(); index++) {
     const runSeed = nextSeed()
     const random = mulberry32(runSeed)
@@ -82,25 +74,41 @@ export function runAsteroidMonteCarlo(request: AsteroidMonteCarloRequest, option
     simulation.stepBy(baseConfig.profile === 'TW2_SAMPLING' ? 1000 : 6000)
     const outcome = simulation.outcome
     const run = { index, seed: runSeed, dispersionValues, outcome, verdict: outcome?.verdict ?? 'TIMEOUT' as const }
-    runs.push(run)
+    options.onProgress?.(run)
+    yield run
+  }
+}
+
+export function summarizeAsteroidRuns(runs: readonly AsteroidMonteCarloRun[]) {
+  const verdictCounts: Record<AsteroidMonteCarloRun['verdict'], number> = {
+    SAMPLING_SUCCESS: 0, REHEARSAL_COMPLETE: 0, PARTIAL_SAMPLE: 0, ABORTED_SAFE: 0,
+    HARD_CONTACT: 0, SOLAR_ARRAY_STRIKE: 0, OUT_OF_PROPELLANT: 0, NUMERICAL: 0, TIMEOUT: 0,
+  }
+  const radii: number[] = []
+  const compression: number[] = []
+  const mass: number[] = []
+  for (const run of runs) {
+    const { outcome } = run
     verdictCounts[run.verdict]++
     if (outcome) {
       if (outcome.touchdown) radii.push(outcome.touchdown.siteErrorM)
       compression.push(outcome.maxBoomCompressionM)
       mass.push(outcome.sampleMassG)
     }
-    options.onProgress?.(run)
   }
   radii.sort((a, b) => a - b)
   const middle = Math.floor(radii.length / 2)
   const cep50M = radii.length ? (radii[middle]! + radii[Math.floor((radii.length - 1) / 2)]!) / 2 : null
   const successCount = verdictCounts.SAMPLING_SUCCESS + verdictCounts.REHEARSAL_COMPLETE
   return {
-    runs, cancelled: runs.length < samples,
-    summary: {
-      total: runs.length, successCount, successRate: runs.length ? successCount / runs.length : 0,
-      verdictCounts, touchdownCount: radii.length, cep50M,
-      maxBoomCompressionM: stats(compression), sampleMassG: stats(mass),
-    },
+    total: runs.length, successCount, successRate: runs.length ? successCount / runs.length : 0,
+    verdictCounts, touchdownCount: radii.length, cep50M,
+    cep90M: radii.length ? radii[Math.ceil(0.9 * radii.length) - 1]! : null,
+    maxBoomCompressionM: stats(compression), sampleMassG: stats(mass),
   }
+}
+
+export function runAsteroidMonteCarlo(request: AsteroidMonteCarloRequest, options: AsteroidMonteCarloOptions = {}) {
+  const runs = Array.from(asteroidMonteCarloRuns(request, options))
+  return { runs, cancelled: runs.length < request.samples, summary: summarizeAsteroidRuns(runs) }
 }

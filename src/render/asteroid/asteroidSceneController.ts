@@ -3,6 +3,7 @@ import { Q, V } from '@/core/math'
 import { HO3_INITIAL_STATES, HO3_PHYSICAL } from '@/core/asteroid/ho3Constants'
 import type { AsteroidActuatorState, ProbeDerivedState, ProbeState } from '@/core/asteroid/types'
 import { createSceneContext, type SceneContext, type SceneOptions } from '../scene'
+import type { RenderQuality } from '../quality'
 import { PostProcessingPipeline } from '../postprocessing'
 import { aciToThreeVec3 } from './coords'
 import { AsteroidCameraRig, type AsteroidCameraMode } from './asteroidCameras'
@@ -49,7 +50,7 @@ export class AsteroidSceneController {
   private mode: AsteroidCameraMode = 'ASTEROID_CHASE'
 
   constructor(private readonly context: SceneContext,
-    private readonly pipeline: Pick<PostProcessingPipeline, 'renderViewport' | 'releaseSlotsFrom' | 'dispose'> =
+    private readonly pipeline: Pick<PostProcessingPipeline, 'renderViewport' | 'releaseSlotsFrom' | 'setQuality' | 'dispose'> =
       new PostProcessingPipeline(context.renderer, context.scene)) {
     this.cameras = new AsteroidCameraRig(this.model, context.renderer.domElement)
     context.setLightingProfile('DEEP_SPACE', {
@@ -104,6 +105,12 @@ export class AsteroidSceneController {
     this.pipeline.releaseSlotsFrom(views.length)
   }
 
+  setQuality(quality: RenderQuality): void {
+    this.context.setQuality(quality)
+    this.pipeline.setQuality(quality)
+    this.context.shadowRig.invalidate()
+  }
+
   setCameraMode(mode: AsteroidCameraMode): void {
     this.mode = mode
     this.cameras.setCameraMode(mode)
@@ -140,9 +147,20 @@ export class AsteroidSceneController {
 
 export function createAsteroidSceneController(container: HTMLElement, options?: SceneOptions) {
   const context = createSceneContext(container, options)
-  const pipeline = new PostProcessingPipeline(context.renderer, context.scene)
-  if (options?.initialQuality) pipeline.setQuality(options.initialQuality)
-  const controller = new AsteroidSceneController(context, pipeline)
-  controller.resize(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight))
-  return controller
+  let pipeline: PostProcessingPipeline | undefined
+  let controller: AsteroidSceneController | undefined
+  try {
+    pipeline = new PostProcessingPipeline(context.renderer, context.scene)
+    if (options?.initialQuality) pipeline.setQuality(options.initialQuality)
+    controller = new AsteroidSceneController(context, pipeline)
+    controller.resize(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight))
+    return controller
+  } catch (error) {
+    if (controller) controller.dispose()
+    else {
+      pipeline?.dispose()
+      context.dispose()
+    }
+    throw error
+  }
 }

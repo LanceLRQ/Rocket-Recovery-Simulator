@@ -63,7 +63,7 @@ The source code of this project is released under the [GNU General Public Licens
 
 ### 中文
 
-本项目涉及的火箭外观样式、箭体涂装设计、场站与回收平台标识、型号名称及企业徽标均归各自原机构及相关权利人所有，涉及 SpaceX、Falcon 9、Falcon Heavy、Super Heavy、Starship、蓝箭航天 / LANDSPACE、朱雀三号 / ZQ-3、中国航天科技集团（CASC）、中国运载火箭技术研究院（CALT）、中国火箭（CHINAROCKET）、长征十号乙（CZ-10B）、“领航者”号海上回收平台及海南商业航天发射场。
+本项目涉及的火箭外观样式、箭体涂装设计、场站与回收平台标识、型号名称及企业徽标均归各自原机构及相关权利人所有，涉及 SpaceX、Falcon 9、Falcon Heavy、Super Heavy、Starship、蓝箭航天 / LANDSPACE、朱雀三号 / ZQ-3、中国航天科技集团（CASC）、中国运载火箭技术研究院（CALT）、中国火箭（CHINAROCKET）、长征十号乙（CZ-10B）、“领航者”号海上回收平台、海南商业航天发射场、天问二号探测器（Tianwen-2）及中国国家航天局（CNSA）。
 
 - 本项目与上述任何机构**不存在**官方隶属、授权、赞助或背书关系。
 - GNU GPL-3.0 协议仅适用于本项目的原创源代码，**不授予**任何第三方商标、商号、企业徽标或受保护外观/涂装的商业使用许可。严禁利用本项目中的相关外观样式、涂装或名称从事商业宣传、商业分发或引人误解的用途。
@@ -71,7 +71,7 @@ The source code of this project is released under the [GNU General Public Licens
 
 ### English
 
-All rocket exterior designs, liveries, site and recovery platform markings, vehicle names, and corporate logos depicted in this project belong to their respective owners. These include SpaceX, Falcon 9, Falcon Heavy, Super Heavy, Starship, LandSpace, Zhuque-3 / ZQ-3, China Aerospace Science and Technology Corporation (CASC), China Academy of Launch Vehicle Technology (CALT), CHINAROCKET, Long March 10B (CZ-10B), the Linghangzhe offshore recovery platform, and Hainan Commercial Space Launch Site.
+All rocket exterior designs, liveries, site and recovery platform markings, vehicle names, and corporate logos depicted in this project belong to their respective owners. These include SpaceX, Falcon 9, Falcon Heavy, Super Heavy, Starship, LandSpace, Zhuque-3 / ZQ-3, China Aerospace Science and Technology Corporation (CASC), China Academy of Launch Vehicle Technology (CALT), CHINAROCKET, Long March 10B (CZ-10B), the Linghangzhe offshore recovery platform, Hainan Commercial Space Launch Site, the Tianwen-2 spacecraft, and the China National Space Administration (CNSA).
 
 - This project has **no** official affiliation, authorization, sponsorship, or endorsement from any of those organizations.
 - The GNU GPL-3.0 license applies solely to the original source code of this project and does **not** grant any trademark, trade dress, or commercial usage rights to third-party brands, liveries, or logos. Any commercial, promotional, or misleading use of third-party names, logos, or liveries depicted herein is strictly unauthorized.
@@ -116,7 +116,11 @@ The 3D models and livery textures for the vehicles, sites, and recovery platform
   - [B站 @云上天镜SpaceLens · 长征十号乙构型参数与科普 / Bilibili @云上天镜SpaceLens · Long March 10B Configuration and Explainers](https://www.bilibili.com/video/BV1F5Nc6nEgY/)
   - [央视新闻《中国造物记》、人民画报等公开新闻与影像 / CCTV News (China’s Creations), China Pictorial, and Other Public Coverage and Imagery](https://news.cctv.com/)
 - **天问二号与小行星 2016 HO3 / Tianwen-2 & Asteroid 2016 HO3 (469219 Kamoʻoalewa)**
-  - 中国国家航天局（CNSA）2026-07-02 抵近探测通稿与 2026-12-05 首次成功触地采样通稿及公开影像参考（仓库不分发原始视频与帧图）/ CNSA official mission releases (2026-07-02 rendezvous & 2026-12-05 first touch-and-go sampling; no raw CNSA footage or frames are distributed in this repository)
+  - 中国国家航天局（CNSA）2026-07-02 抵近探测通稿 / CNSA rendezvous release (2026-07-02)
+  - [国家航天局 · 天问二号首次小行星采样通报（2026-12-05） / CNSA · First asteroid sampling by Tianwen-2 (2026-12-05)](https://www.cnsa.gov.cn/n6758823/n6758838/c10820602/content.html)
+  - [国防科工局 · 采样监视影像（2026-12-05） / SASTIND · Sampling monitor footage (2026-12-05)](https://www.sastind.gov.cn/video/2026120502.mp4)
+  - [Zhang, R., Zhang, H. 等（2026）· 天问二号任务 · Space Science Reviews 222:11 / Zhang, R., Zhang, H., et al. (2026) · Tianwen-2 Mission · Space Science Reviews 222:11](https://link.springer.com/article/10.1007/s11214-026-01268-9)
+  - [中国航天科技集团 · 天问二号 1:1 构型 / CASC · Full-scale Tianwen-2 configuration](https://mp.weixin.qq.com/s/tIq9hqq1SNBQhxEAlbdqSA)
   - Zhuoxiao (`exoplanet5/tianwen-2`, v2, 2026-12-06): Reconstructed 3D shape mesh, tumbling dynamics & descent rehearsal trajectory of 469219 Kamoʻoalewa — https://github.com/exoplanet5/tianwen-2 (MIT License, see Section 5 below)
   - Zhang, H., Ge, D., et al. (2025). *System Modeling and Simulation of TianWen-2 Sampling on an Asteroid Regolith Surface*. Space: Science & Technology.
 

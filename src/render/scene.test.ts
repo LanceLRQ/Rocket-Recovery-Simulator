@@ -92,6 +92,7 @@ vi.mock('three', async importOriginal => {
     ...three,
     WebGLRenderer: class {
       domElement = document.createElement('canvas')
+      forceContextLoss = vi.fn()
       shadowMap = {}
       setPixelRatio() {}
       dispose() {}
@@ -148,4 +149,5 @@ it('深空使用黑背景和定向白光，返回地球时恢复原有环境和�
   ctx.setNightMode(true)
   expect(scene.environmentIntensity).toBe(0.05)
   ctx.dispose()
+  expect(ctx.renderer.forceContextLoss).toHaveBeenCalledOnce()
 })

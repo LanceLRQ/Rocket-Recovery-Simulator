@@ -130,7 +130,7 @@ it('打开时可实时切换中英文 AI 仿真条款、五个模型名称和确
   expect(sponsor.rel).toBe('noopener noreferrer')
   for (const text of [...models, '@cycsics', 'AI 订阅支持', '全程由 AI 辅助与生成', '动力学方程', '推力与比冲曲线', '气动升阻表', '制导控制律',
     '大气与重力模型', '地理高程', '实际发射场测控遥测', '真实火箭内部设计参数', '商业或涉密数据',
-    '不适用于任何真实航天工程设计、安全评估或决策', '现状（AS IS）', '我已知晓并进入']) {
+    '不适用于任何真实航天工程设计、安全评估或决策', '现状（AS IS）', '第 7 条', '免费书面专项授权', '我已知晓并进入']) {
     expect(dialog.textContent).toContain(text)
   }
   const language = dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!
@@ -159,7 +159,7 @@ it('独立的权属章节实时显示中英文权利人、关系与联系条款'
     expect(section?.textContent).toContain(text)
   }
   for (const text of ['中国航天科技集团（CASC）', '中国运载火箭技术研究院（CALT）', '中国火箭（CHINAROCKET）',
-    '长征十号乙（CZ-10B）', '“领航者”号海上回收平台', '海南商业航天发射场']) expect(section?.textContent).toContain(text)
+    '长征十号乙（CZ-10B）', '“领航者”号海上回收平台', '海南商业航天发射场', '天问二号探测器（Tianwen-2）', '中国国家航天局（CNSA）']) expect(section?.textContent).toContain(text)
   const language = dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!
   language.click()
   expect(dialog.open).toBe(true)
@@ -167,18 +167,18 @@ it('独立的权属章节实时显示中英文权利人、关系与联系条款'
   for (const text of ['landing pad markings', 'their respective owners', 'affiliation, authorization, sponsorship, or endorsement',
     'contact the project maintainers', 'prompt removal or adjustment']) expect(section?.textContent).toContain(text)
   for (const text of ['China Aerospace Science and Technology Corporation (CASC)', 'China Academy of Launch Vehicle Technology (CALT)',
-    'CHINAROCKET', 'Long March 10B (CZ-10B)', 'Linghangzhe offshore recovery platform', 'Hainan Commercial Space Launch Site']) {
+    'CHINAROCKET', 'Long March 10B (CZ-10B)', 'Linghangzhe offshore recovery platform', 'Hainan Commercial Space Launch Site', 'Tianwen-2 spacecraft', 'China National Space Administration (CNSA)']) {
     expect(section?.textContent).toContain(text)
   }
   language.click()
   expect(section?.querySelector('h3')?.textContent).toBe(title)
 })
 
-it('五个参考标签页切换对应外链，并在切换语言后保留选中项', () => {
+it('六个参考标签页切换对应外链，并在切换语言后保留选中项', () => {
   const { trigger, dialog } = mount()
   trigger('.home-lobby').click()
   const tabs = [...dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-  expect(tabs.map(tab => tab.textContent)).toEqual(['通用与算法', '猎鹰 9 号', '超重与星舰', '朱雀三号', '长征十号乙'])
+  expect(tabs.map(tab => tab.textContent)).toEqual(['通用与算法', '猎鹰 9 号', '超重与星舰', '朱雀三号', '长征十号乙', '天问二号'])
   expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
   const urls = [
     ['https://www.nae.edu/164207/Autonomous-Precision-Landing-of-Space-Rockets', 'https://doi.org/10.2514/6.1997-3709',
@@ -191,6 +191,11 @@ it('五个参考标签页切换对应外链，并在切换语言后保留选中�
     ['https://zh.wikipedia.org/wiki/%E9%95%BF%E5%BE%81%E5%8D%81%E5%8F%B7%E8%BF%90%E8%BD%BD%E7%81%AB%E7%AE%AD',
       'https://sat.huijiwiki.com/', 'https://www.news.cn/', 'https://www.people.com.cn/',
       'https://weibo.com/', 'https://weibo.com/u/5658451754', 'https://www.bilibili.com/video/BV1F5Nc6nEgY/', 'https://news.cctv.com/'],
+    ['https://www.cnsa.gov.cn/n6758823/n6758838/c10820602/content.html',
+      'https://www.sastind.gov.cn/video/2026120502.mp4',
+      'https://link.springer.com/article/10.1007/s11214-026-01268-9',
+      'https://github.com/exoplanet5/tianwen-2',
+      'https://mp.weixin.qq.com/s/tIq9hqq1SNBQhxEAlbdqSA'],
   ]
   for (const [index, tab] of tabs.entries()) {
     tab.click()
@@ -202,7 +207,7 @@ it('五个参考标签页切换对应外链，并在切换语言后保留选中�
     expect(panel.getAttribute('aria-labelledby')).toBe(tab.id)
     const links = [...panel.querySelectorAll('a')]
     expect(links.map(link => link.getAttribute('href'))).toEqual(urls[index])
-    if (index >= 3) {
+    if (index === 3 || index === 4) {
       for (const source of ['灰机百科', '@人民日报', '@空天逐梦', '@卡尔达瓦里希', '@云上天镜SpaceLens']) {
         expect(panel.textContent).toContain(source)
       }
@@ -217,15 +222,15 @@ it('五个参考标签页切换对应外链，并在切换语言后保留选中�
     }
   }
   dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
-  expect(tabs.map(tab => tab.textContent)).toEqual(['General & GNC', 'Falcon 9', 'Super Heavy & Starship', 'Zhuque-3', 'Long March 10B'])
-  expect(tabs[4]!.getAttribute('aria-selected')).toBe('true')
-  expect(dialog.querySelector('[role="tabpanel"]:not([hidden])')?.textContent).toContain('Linghangzhe')
+  expect(tabs.map(tab => tab.textContent)).toEqual(['General & GNC', 'Falcon 9', 'Super Heavy & Starship', 'Zhuque-3', 'Long March 10B', 'Tianwen-2'])
+  expect(tabs[5]!.getAttribute('aria-selected')).toBe('true')
+  expect(dialog.querySelector('[role="tabpanel"]:not([hidden])')?.textContent).toContain('Tianwen-2 Mission')
   expect(dialog.textContent).not.toMatch(/\p{Script=Han}/u)
-  tabs[4]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+  tabs[5]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
   expect(document.activeElement).toBe(tabs[0])
   expect(tabs[0]!.tabIndex).toBe(0)
   expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
-  expect(tabs[4]!.tabIndex).toBe(-1)
+  expect(tabs[5]!.tabIndex).toBe(-1)
 })
 
 it('GitHub 入口展示 Octocat、GPL-3.0 徽标、仓库外链及双语状态', () => {

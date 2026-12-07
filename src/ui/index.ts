@@ -54,6 +54,7 @@ import { createInfoModal } from './infoModal'
 import { createDisclaimerModal } from './disclaimerModal'
 import { createVehicleSpecModal } from './vehicleSpecModal'
 import { createHudVisibility } from './hudVisibility'
+import type { AsteroidSimConfig } from '@/core/asteroid/types'
 import { createHomeLobby, type HomeLobbyModel, type HomeLobbyOptions, type SolveStatus, type ViewPreferences } from './homeLobby'
 import {
   Activity,
@@ -171,7 +172,7 @@ export interface UiCallbacks {
 
 export type { ExportKind }
 
-type ViewMode = 'HOME' | 'SIMULATION'
+type ViewMode = 'HOME' | 'SIMULATION' | 'ASTEROID'
 const CLEAN_CONTROLS_HIDE_MS = 3000
 const TOPBAR_AUTO_HIDE_MS = 3000
 const TOPBAR_HOTSPOT_PX = 60
@@ -184,6 +185,8 @@ export interface UiRoot {
    * 3D 视口容器。UI 负责整页布局（含为视口预留的区域），装配层把它交给
    * createRenderer 挂载 canvas。这样布局只有一处实现，不会 UI 与渲染各画一半。
    */
+  readonly preferences: Readonly<ViewPreferences>
+  toggleQuality(): void
   readonly viewportElement: HTMLElement
   readonly cameraInput: CameraInputUi
   /** 每个渲染帧调用一次。必须是幂等的纯展示更新，不得有副作用。 */
@@ -193,6 +196,7 @@ export interface UiRoot {
   showFirstVisitDisclaimer(): void
   setCameraMode(mode: CameraMode): void
   setContextLost(lost: boolean): void
+  setAsteroidConfig(config: AsteroidSimConfig | null): Promise<void>
   setLobbyLoading(loading: boolean, mission?: MissionId, error?: BilingualText): void
   setSolveStatus(status: SolveStatus | null): void
   openMonteCarlo(): void
@@ -1080,7 +1084,7 @@ export function createUi(
 
   let lastTrajectoryVisible: boolean | undefined
   function renderHud(): void {
-    const atHome = view === 'HOME'
+    const atHome = view !== 'SIMULATION'
     const focused = document.activeElement
     if (boosterBar && viewportOverlay) {
       boosterBar.element.hidden = viewportOverlay.element.hidden = atHome || hud.clean
@@ -1170,7 +1174,7 @@ export function createUi(
     root.dataset.view = view
     const atHome = view === 'HOME'
     home?.setActive(atHome)
-    if (atHome) {
+    if (view !== 'SIMULATION') {
       alarmToast.textContent = ''
       dismissSummary()
       decisionLogModal.close()
@@ -1247,6 +1251,7 @@ export function createUi(
       else if (!event.repeat) acceptReset()
       return
     }
+    if (view === 'ASTEROID' || (home?.element.dataset.domain === 'ASTEROID_SAMPLING' && root.querySelector('dialog[open]') && !openModal)) return
     const shortcut = matchKeyboard(event, bindings.current.keyboard)
     if (shortcut !== 'toggleHelp' && shortcut !== 'toggleHelpAlt') return
     if (usesNativeActivation(event) || (isTypingTarget(event.target) && event.key !== 'F1')) return
@@ -1321,7 +1326,7 @@ export function createUi(
   window.addEventListener('resize', onResize)
 
   function update(snapshot: UiSnapshot): void {
-    if (view === 'HOME') return
+    if (view !== 'SIMULATION') return
     if (snapshot.config.vehicle !== currentConfig.vehicle &&
         (snapshot.config.vehicle === 'FALCON_HEAVY' || currentConfig.vehicle === 'FALCON_HEAVY')) {
       applyConfig(snapshot.config)
@@ -1508,9 +1513,11 @@ export function createUi(
 
   return {
     viewportElement,
+    get preferences() { return preferences },
+    toggleQuality: () => onRenderQualityChange(preferences.quality === 'high' ? 'balanced' : 'high'),
     cameraInput: {
       getContext(target) {
-        if (root.closest('[inert]')) return 'blocked'
+        if (view === 'ASTEROID' || root.closest('[inert]')) return 'blocked'
         if (help.element.open) return view === 'HOME' ? 'lobbyOverlay' : 'overlay'
         if (resetDialog.element.open) return 'confirmReset'
         if (inputOverlayDismissal()) return view === 'HOME' ? 'lobbyOverlay' : 'overlay'
@@ -1536,6 +1543,7 @@ export function createUi(
     showFirstVisitDisclaimer() { disclaimer.openOnFirstVisit(view === 'HOME' ? lobbyDisclaimer : simulatorDisclaimer) },
     setCameraMode,
     setContextLost,
+    async setAsteroidConfig(config) { await home?.setAsteroidConfig(config) },
     setLobbyLoading(loading, mission, error) { home?.setLoading(loading, mission, error) },
     setSolveStatus(status) { home?.setSolveStatus(status) },
     openMonteCarlo: monteCarloModal.open,

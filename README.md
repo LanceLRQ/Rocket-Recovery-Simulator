@@ -1,4 +1,6 @@
-# 火箭回收三维仿真系统 · Rocket Recovery Simulator
+# TouchdownLab · 航天着陆实验室
+
+航天器着陆与回收三维仿真系统 · Spacecraft Landing & Recovery Simulator
 
 <p align="center">
   <strong>中文</strong> · <a href="./README.en.md">English</a> · <a href="https://rocket.hutao.wiki/"><strong>在线体验（主站）</strong></a> · <a href="https://lancelrq.github.io/Rocket-Recovery-Simulator/">GitHub Pages 镜像</a>
@@ -13,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="./docs/images/lobby-cz10b.webp" alt="火箭回收三维仿真系统首页大厅 · 长征十号乙与海南商业航天发射场 LC-2" width="100%" /><br />
+  <img src="./docs/images/lobby-cz10b.webp" alt="TouchdownLab 火箭回收大厅 · 长征十号乙与海南商业航天发射场 LC-2" width="100%" /><br />
   <sub>首页展台大厅 · 长征十号乙与海南商业航天发射场 LC-2</sub>
 </p>
 
@@ -30,7 +32,7 @@
   </tr>
 </table>
 
-运行在浏览器中的**可复用火箭回收全流程 6-DOF 物理仿真与三维可视化系统**。支持 **6 款载具、11 个任务剖面**，覆盖猎鹰 9 号（Falcon 9 Block 5）、重型猎鹰（Falcon Heavy 四构型三箭协同回收）、超重助推器（Super Heavy）、星舰飞船（Starship）、朱雀三号（Zhuque-3 / ZQ-3）和长征十号乙（CZ-10B）。
+TouchdownLab 在浏览器中模拟地球火箭回收和小行星接触采样。**7 款载具、13 个任务剖面**包括猎鹰 9 号、重型猎鹰、超重助推器、星舰、朱雀三号、长征十号乙的 11 个回收任务，以及天问二号在小行星 2016 HO3（469219 Kamoʻoalewa）的 2 个深空任务。
 
 **核心不是动画，是闭环算法**——完整六自由度变质量刚体动力学、多段闭环制导与姿态控制、真实执行机构延迟与饱和约束，以及**把制导每个周期的在线决策过程实时摊开给你看**。全程无脚本、无预设关键帧：箭体在哪里、姿态是多少、何时点火、烧多少推进剂，全部由物理积分与闭环制导实时求解。
 
@@ -60,7 +62,7 @@ pnpm preview      # 预览生产构建产物
 
 ---
 
-## 支持箭型与任务剖面
+## 支持载具与任务剖面
 
 <table>
   <tr>
@@ -73,7 +75,7 @@ pnpm preview      # 预览生产构建产物
   </tr>
 </table>
 
-| 箭型 | 任务 ID | 发射 / 起点 | 回收方式与目标 | 关键特征 |
+| 载具 | 任务 ID | 发射 / 起点 | 回收方式与目标 | 关键特征 |
 |---|---|---|---|---|
 | **猎鹰 9 号 Block 5**<br>Falcon 9 | `F9_RTLS` | LC-39A | 陆地返场（LZ-1） | 9 台梅林 1D、四片钛合金栅格舵、折叠式碳纤维着陆腿、hoverslam 着陆 |
 | **猎鹰 9 号 Block 5**<br>Falcon 9 | `F9_ASDS` | LC-39A | 海上无人回收船（ASDS） | 下程海面回收、在线船位布放、波浪海面与驳船甲板着陆 |
@@ -86,10 +88,14 @@ pnpm preview      # 预览生产构建产物
 | **朱雀三号**<br>Zhuque-3 (ZQ-3) | `ZQ3_RTLS` | 酒泉 LC-96B | 陆地返场（酒泉返场坪） | 9 台天鹊-12A 液氧甲烷发动机、不锈钢箭体、四片栅格舵、倒 U 形切口着陆支架 |
 | **朱雀三号**<br>Zhuque-3 (ZQ-3) | `ZQ3_DOWNRANGE` | 酒泉 LC-96B | 下程陆地回收（民勤着陆坪） | 戈壁荒漠地貌、60 m × 60 m 方形混凝土场坪、下程再入与着陆支架展开 |
 | **长征十号乙**<br>Long March 10B (CZ-10B) | `CZ10B_NET_CATCH` | 海南商业航天发射场 LC-2 | 下程飞往南海“领航者”号，海上网系捕获 | 平台位置解算、井字拦阻索收紧、四挂钩锁扣、悬吊缓冲 |
+| **天问二号** | `TW2_SAMPLING` | 2016 HO3 上方 34 m | 随动垂降、接触采样、复飞 | 采样臂缓冲、采样量与太阳翼净空监测 |
+| **天问二号** | `TW2_REHEARSAL_300M` | 2016 HO3 上方 300 m | 经 100 m、34 m 下降至 3.6 m 后复飞 | 完整非接触下降演练 |
 
 ---
 
 ## 核心特性
+
+- **小行星随动采样**采用 Zhuoxiao 的 MIT 许可形状重建与翻滚基准。六自由度制导跟随星体表面靶点，工程抽屉可查看推力器点火、接触力与采样量。追踪、固连、导航、采样、自拍和分屏六种机位可用数字键 1–6 切换。
 
 ### 1. 确定性 6-DOF 物理与多段闭环制导
 
