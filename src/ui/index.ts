@@ -194,6 +194,7 @@ export interface UiRoot {
   applyConfig(config: SimConfig, model?: HomeLobbyModel): void
   setView(view: ViewMode, focus?: boolean): void
   showFirstVisitDisclaimer(): void
+  openDisclaimer(trigger: HTMLElement): void
   setCameraMode(mode: CameraMode): void
   setContextLost(lost: boolean): void
   setAsteroidConfig(config: AsteroidSimConfig | null): Promise<void>
@@ -1541,6 +1542,7 @@ export function createUi(
     applyConfig,
     setView,
     showFirstVisitDisclaimer() { disclaimer.openOnFirstVisit(view === 'HOME' ? lobbyDisclaimer : simulatorDisclaimer) },
+    openDisclaimer: disclaimer.open,
     setCameraMode,
     setContextLost,
     async setAsteroidConfig(config) { await home?.setAsteroidConfig(config) },

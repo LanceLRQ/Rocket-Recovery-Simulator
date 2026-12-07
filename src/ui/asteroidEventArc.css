@@ -1,0 +1,11 @@
+.tw2-hud .tw2-event-arc { grid-area: auto; align-self: end; }
+.tw2-event-arc .ui-arc__svg { --arc-svg-scale: 3.5; }
+.tw2-event-arc .ui-arc__clock-time { margin-top: 0; font-family: var(--font-mono); font-size: clamp(20px, 6.2cqi, 36px); }
+.tw2-event-arc .ui-arc__clock-task { letter-spacing: .08em; }
+.tw2-event-arc .ui-arc__label { font-size: clamp(22px, 2.1cqi, 27px); }
+.tw2-event-arc .ui-arc__clock-time { display: block; }
+.tw2-event-arc .ui-arc__cursor { pointer-events: none; }
+@media (max-height: 460px) and (orientation: landscape) {
+  .tw2-hud .tw2-event-arc { display: block; }
+  .tw2-event-arc .ui-arc__clock-task { display: block; }
+}

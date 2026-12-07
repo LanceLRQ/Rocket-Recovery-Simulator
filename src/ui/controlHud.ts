@@ -3,7 +3,7 @@ import { bi, NET_CATCH_LABEL, NET_RECOVERY_BURN_LABEL, type BilingualText } from
 import type { CameraMode } from '@/render'
 import type { Phase, RecoveryMode, VehicleId } from '@/types'
 import { CAMERA_BUTTONS, createHeavyCameraControls, NET_PLATFORM_CAMERA_HINT, NET_PLATFORM_CAMERA_LABEL } from './cameraBar'
-import { STEP_SECONDS } from './controlBar'
+import { parseRewindTime, REWIND_PAUSE_HINT, REWIND_PRESETS, STEP_SECONDS } from './playback'
 import { createIcon, Rewind, RotateCcw, SlidersHorizontal, StepForward, X } from './icons'
 import type { UiCallbacks } from './index'
 import { bindLocale, el, refreshLocalized, setText } from './localizedDom'
@@ -11,8 +11,7 @@ import { phaseLabel } from './panels'
 import { attachTooltip } from './tooltip'
 import './controlHud.css'
 
-export const REWIND_PAUSE_HINT: BilingualText = ['回退后将暂停，需重新实时演算', 'Pauses on rewind; future flight re-simulates']
-export const REWIND_PRESETS = [5, 15, 30, 60] as const
+export { REWIND_PAUSE_HINT, REWIND_PRESETS } from './playback'
 
 interface ControlHudStatus {
   t: number
@@ -23,12 +22,6 @@ interface ControlHudStatus {
   stopped: boolean
 }
 
-function parseRewindTime(value: string): number {
-  const text = value.trim()
-  if (/^\d+(?:\.\d+)?$/.test(text)) return Number(text)
-  const match = /^(\d+):([0-5]\d(?:\.\d+)?)$/.exec(text)
-  return match ? Number(match[1]) * 60 + Number(match[2]) : NaN
-}
 
 export function createControlHud(
   callbacks: Pick<UiCallbacks, 'onStep' | 'onReset' | 'onRewindTo' | 'onCameraChange' | 'onTriSplitLayoutChange'>,

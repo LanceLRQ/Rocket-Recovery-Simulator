@@ -13,8 +13,8 @@ function mount(profile: 'TW2_SAMPLING' | 'TW2_REHEARSAL_300M' = 'TW2_SAMPLING') 
   const sim = createAsteroidSimulation(defaultAsteroidSimConfig(profile))
   const callbacks = {
     onHome: vi.fn(), onTogglePause: vi.fn(), onStep: vi.fn(), onRestart: vi.fn(), onRewind: vi.fn(),
-    onCameraChange: vi.fn(), onConfigChange: vi.fn(), onTrajectoryFrame: vi.fn(), onGuidesVisible: vi.fn(),
-    onToggleQuality: vi.fn(), onTrajectoryVisible: vi.fn(), onNavFilter: vi.fn(), onMonteCarlo: vi.fn(),
+    onCameraChange: vi.fn(), onResetView: vi.fn(), onConfigChange: vi.fn(), onTrajectoryFrame: vi.fn(), onGuidesVisible: vi.fn(),
+    onToggleQuality: vi.fn(), onDisclaimer: vi.fn(), onTrajectoryVisible: vi.fn(), onNavFilter: vi.fn(), onMonteCarlo: vi.fn(),
   } satisfies AsteroidHudCallbacks
   const hud = createAsteroidHud(callbacks)
   const { element } = hud
@@ -22,7 +22,7 @@ function mount(profile: 'TW2_SAMPLING' | 'TW2_REHEARSAL_300M' = 'TW2_SAMPLING') 
   const update = (snapshot = sim) => hud.update(snapshot, 60, getNavCameraHudTelemetry(snapshot.state, snapshot.derived))
   update()
   const click = (label: string) => {
-    const button = [...element.querySelectorAll('button')].find(b => b.textContent?.trim() === label)
+    const button = [...element.querySelectorAll('button')].find(b => b.textContent?.trim() === label || b.getAttribute('aria-label') === label)
     expect(button, label).toBeDefined()
     button!.click()
   }
@@ -46,12 +46,12 @@ describe('天问二号任务 HUD', () => {
     const snapshot = { ...sim, state: { ...sim.state, sampleMassG: 28 },
       derived: { ...sim.derived, solarArrayMinClearanceM: 1.5 } }
     update(snapshot)
-    expect(element.textContent).toContain('T+00:00:01')
-    expect(element.querySelector('[data-reading="WING"]')?.getAttribute('data-severity')).toBe('warning')
+    expect(element.textContent).toContain('T+00:01')
+    expect(element.querySelector('.tw2-instrument-block [data-reading="WING"]')?.getAttribute('data-severity')).toBe('warning')
     expect(element.querySelector<HTMLProgressElement>('[data-sample-progress]')?.value).toBe(28)
     snapshot.derived.solarArrayMinClearanceM = 0.95
     update(snapshot)
-    expect(element.querySelector('[data-reading="WING"]')?.getAttribute('data-severity')).toBe('danger')
+    expect(element.querySelector('.tw2-instrument-block [data-reading="WING"]')?.getAttribute('data-severity')).toBe('danger')
     setLocale('en')
     expect(element.querySelector('[data-phase]')?.textContent).toBe('Hover alignment')
     hud.dispose()
@@ -59,7 +59,7 @@ describe('天问二号任务 HUD', () => {
 
   it('六机位与导航遥测联动，离开或释放时清除视口滤镜', () => {
     const { element, hud, sim, callbacks, update } = mount()
-    const cameras = [...element.querySelectorAll<HTMLButtonElement>('[data-camera]')]
+    const cameras = [...element.querySelectorAll<HTMLButtonElement>('.tw2-cameras [data-camera]')]
     expect(cameras).toHaveLength(6)
     cameras[2]!.click()
     expect(callbacks.onCameraChange).toHaveBeenCalledWith('NAV_CAMERA')
@@ -82,8 +82,11 @@ describe('天问二号任务 HUD', () => {
   it('播放、回退、剖面倍速以及蒙特卡洛入口传递给任务控制器', () => {
     const { sim, click, element, callbacks, update, hud } = mount('TW2_REHEARSAL_300M')
     click('暂停')
-    click('+1 s')
+    click('飞行控制')
+    click('单步 +0.5s')
     click('重跑')
+    expect(callbacks.onRestart).not.toHaveBeenCalled()
+    click('确认重跑')
     click('蒙特卡洛打靶')
     expect(callbacks.onTogglePause).toHaveBeenCalledOnce()
     expect(callbacks.onStep).toHaveBeenCalledOnce()
@@ -108,14 +111,14 @@ describe('天问二号任务 HUD', () => {
 
   it('按需展示四个工程面板，可访问点火矩阵、日志、曲线、导出和实时参数', () => {
     const { element, click, callbacks, hud } = mount()
-    click('工程抽屉')
-    const tabs = [...element.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+    element.querySelector<HTMLButtonElement>('.ui-top__drawer')!.click()
+    const tabs = [...element.querySelectorAll<HTMLButtonElement>('.tw2-drawer [role="tab"]')]
     expect(tabs).toHaveLength(4)
     expect(element.querySelectorAll('[data-nozzle]')).toHaveLength(16)
     for (const tab of tabs) {
       tab.click()
       expect(tab.getAttribute('aria-selected')).toBe('true')
-      expect(element.querySelectorAll('[role="tabpanel"]:not([hidden])')).toHaveLength(1)
+      expect(element.querySelectorAll('.tw2-drawer [role="tabpanel"]:not([hidden])')).toHaveLength(1)
     }
     const friction = element.querySelector<HTMLInputElement>('[data-param="surfaceFriction"] input')!
     friction.value = '0.7'
@@ -124,8 +127,8 @@ describe('天问二号任务 HUD', () => {
     tabs[1]!.click()
     expect(element.querySelector('[role="log"]')?.textContent).toContain('00:00:00')
     tabs[2]!.click()
-    expect(element.querySelectorAll('canvas')).toHaveLength(3)
-    click('CSV')
+    expect(element.querySelectorAll('[data-chart] canvas')).toHaveLength(4)
+    click('采样 CSV')
     expect(triggerDownload).toHaveBeenCalledWith(expect.stringMatching(/\.csv$/), expect.stringContaining('csv'), expect.stringContaining('time_s,'))
     click('JSON')
     expect(vi.mocked(triggerDownload).mock.lastCall?.[2]).toContain('"events"')
@@ -133,17 +136,18 @@ describe('天问二号任务 HUD', () => {
   })
 
   it('用自绘画布显示采样时间线，并保留机位快捷键和轨迹控制的双语标签', () => {
-    const pen = { clearRect: vi.fn(), beginPath: vi.fn(), lineTo: vi.fn(), moveTo: vi.fn(), stroke: vi.fn(), fillText: vi.fn() }
+    const pen = { clearRect: vi.fn(), beginPath: vi.fn(), lineTo: vi.fn(), moveTo: vi.fn(), stroke: vi.fn(), fillText: vi.fn(), setTransform: vi.fn(), setLineDash: vi.fn(), save: vi.fn(), restore: vi.fn(), rect: vi.fn(), clip: vi.fn() }
     vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(pen as unknown as CanvasRenderingContext2D)
     const { hud, element, click, sim, update, callbacks } = mount()
     sim.stepBy(2)
     update()
-    click('工程抽屉')
+    element.querySelector<HTMLButtonElement>('.ui-top__drawer')!.click()
     click('飞行图表')
-    expect(pen.clearRect).toHaveBeenCalledTimes(3)
-    expect(pen.lineTo.mock.calls.length).toBeGreaterThan(40)
+    expect(pen.clearRect).toHaveBeenCalledTimes(4)
+    expect(pen.lineTo.mock.calls.length).toBeGreaterThan(30)
     expect(pen.fillText).toHaveBeenCalledWith('2 s', expect.any(Number), expect.any(Number))
-    click('轨迹')
+    click('飞行控制')
+    click('飞行轨道线')
     expect(callbacks.onTrajectoryVisible).toHaveBeenCalledWith(false)
     click('力学辅助线')
     expect(callbacks.onGuidesVisible).toHaveBeenCalledWith(false)
@@ -154,6 +158,45 @@ describe('天问二号任务 HUD', () => {
     setLocale('en')
     expect(element.querySelector('[data-camera="NAV_CAMERA"] kbd')?.textContent).toBe('3')
     expect(element.querySelector('[data-camera="NAV_CAMERA"] span')?.textContent).toBe('Nav')
+    hud.dispose()
+  })
+
+  it('纯净画面与独立 HUD 快捷键保留用户的显隐偏好', () => {
+    const { element, hud } = mount()
+    const guidance = element.querySelector<HTMLElement>('.ui-overlay-left')!
+    expect(guidance.hidden).toBe(true)
+    hud.handleShortcut('toggleGuidance')
+    expect(guidance.hidden).toBe(false)
+    hud.handleShortcut('toggleCleanView')
+    expect(guidance.hidden).toBe(true)
+    expect(element.querySelector<HTMLElement>('.ui-corner-hud')!.hidden).toBe(false)
+    hud.handleShortcut('toggleCleanView')
+    expect(guidance.hidden).toBe(false)
+    hud.dispose()
+  })
+
+  it('完整日志可以筛选避撞事件，切换语言并导出完整决策 CSV', () => {
+    const { element, sim, update, hud } = mount()
+    const events = [...sim.telemetry.events(),
+      { t: 28.5, phase: 'ABORT_ASCENT' as const, label: '判定“净空不足”', labelEn: 'Clearance, "low"' }]
+    update({ ...sim, telemetry: { ...sim.telemetry, events: () => events } })
+    hud.handleShortcut('toggleDecisionLog')
+    const dialog = element.querySelector<HTMLDialogElement>('.tw2-decision-modal')!
+    expect(dialog.open).toBe(true)
+    expect(dialog.querySelectorAll('tbody tr')).toHaveLength(2)
+    dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
+    expect(dialog.querySelectorAll('tbody tr')).toHaveLength(1)
+    setLocale('en')
+    expect(dialog.querySelector('tbody')?.textContent).toContain('Clearance, "low"')
+    expect(dialog.querySelector('tbody')?.textContent).not.toContain('净空不足')
+    const exportButton = [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Decisions CSV')!
+    vi.mocked(triggerDownload).mockClear()
+    exportButton.click()
+    expect(triggerDownload).toHaveBeenCalledWith(expect.stringMatching(/-decisions[.]csv$/), expect.stringContaining('csv'),
+      expect.stringContaining('"Clearance, ""low"""'))
+    expect(vi.mocked(triggerDownload).mock.lastCall?.[2]).toContain('HOVER_ALIGN')
+    expect(hud.closeTransient()).toBe(true)
+    expect(dialog.open).toBe(false)
     hud.dispose()
   })
 

@@ -14,8 +14,7 @@ import type { UiCallbacks } from './index'
 import { bindLocale, el } from './localizedDom'
 import { attachTooltip } from './tooltip'
 
-/** 单步一次推进的仿真时间。取 0.5 s：看得见姿态变化，又不会一步跨过一个阶段切换。 */
-export const STEP_SECONDS = 0.5
+export { STEP_SECONDS } from './playback'
 
 export const TIME_SCALES: readonly number[] = [0.25, 0.5, 0.75, 1, 2, 4, 8, 16]
 const COMPACT_TIME_SCALES = new Set([1, 2, 4])
