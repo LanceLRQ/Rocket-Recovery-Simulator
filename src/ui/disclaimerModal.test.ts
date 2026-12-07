@@ -38,7 +38,7 @@ it('首页与模拟器顶栏共用声明弹层，关闭按钮和 Escape 将焦�
   expect(home.closest('.lobby-masthead__secondary')).not.toBeNull()
   const github = home.nextElementSibling as HTMLAnchorElement | null
   expect(github?.classList.contains('lobby-masthead__github')).toBe(true)
-  expect(github?.getAttribute('href')).toBe('https://github.com/LanceLRQ/Rocket-Recovery-Simulator')
+  expect(github?.getAttribute('href')).toBe('https://github.com/LanceLRQ/TouchdownLab')
   expect(github?.target).toBe('_blank')
   expect(github?.rel).toBe('noopener noreferrer')
   home.click()
@@ -262,7 +262,7 @@ it('GitHub 入口展示 Octocat、GPL-3.0 徽标、仓库外链及双语状态',
   const card = dialog.querySelector<HTMLAnchorElement>('a.ui-disclaimer-modal__github')!
   expect(card.querySelector('svg path')).not.toBeNull()
   expect(card.querySelector('.ui-disclaimer-modal__license')?.textContent).toBe('GPL-3.0')
-  expect(card.getAttribute('href')).toBe('https://github.com/LanceLRQ/Rocket-Recovery-Simulator')
+  expect(card.getAttribute('href')).toBe('https://github.com/LanceLRQ/TouchdownLab')
   expect(card.target).toBe('_blank')
   expect(card.rel).toBe('noopener noreferrer')
   expect(card.textContent).toContain('以 GNU GPL-3.0 协议开源 · 查看 GitHub 仓库')

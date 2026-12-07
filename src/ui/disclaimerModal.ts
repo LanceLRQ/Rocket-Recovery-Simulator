@@ -6,7 +6,7 @@ import { attachTooltip } from './tooltip'
 import './disclaimerModal.css'
 
 // 填入公开的 GitHub 仓库地址即可启用入口。
-export const PROJECT_GITHUB_URL: string = 'https://github.com/LanceLRQ/Rocket-Recovery-Simulator'
+export const PROJECT_GITHUB_URL: string = 'https://github.com/LanceLRQ/TouchdownLab'
 export const PROJECT_LICENSE = 'GPL-3.0'
 
 const ACK_KEY = 'landing-sim-disclaimer-ack-v1'

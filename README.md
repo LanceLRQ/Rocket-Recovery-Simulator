@@ -3,7 +3,7 @@
 航天器着陆与回收三维仿真系统 · Spacecraft Landing & Recovery Simulator
 
 <p align="center">
-  <strong>中文</strong> · <a href="./README.en.md">English</a> · <a href="https://rocket.hutao.wiki/"><strong>在线体验（主站）</strong></a> · <a href="https://lancelrq.github.io/Rocket-Recovery-Simulator/">GitHub Pages 镜像</a>
+  <strong>中文</strong> · <a href="./README.en.md">English</a> · <a href="https://rocket.hutao.wiki/"><strong>在线体验（主站）</strong></a> · <a href="https://lancelrq.github.io/TouchdownLab/">GitHub Pages 镜像</a>
 </p>
 
 <p align="center">
