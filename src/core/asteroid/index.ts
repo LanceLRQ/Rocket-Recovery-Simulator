@@ -8,3 +8,5 @@ export {
   type PolyhedronMeshData,
   type PolyhedronTerrainField,
 } from './polyhedronTerrain'
+
+export type * from './types'
