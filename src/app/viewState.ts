@@ -7,7 +7,7 @@ export type AppView = 'HOME' | 'SIMULATION'
 export type RoutedMission = MissionId | AsteroidProfileId
 
 export function isAsteroidProfile(id: string | undefined): id is AsteroidProfileId {
-  return id === 'TW2_SAMPLING' || id === 'TW2_REHEARSAL_300M'
+  return id === 'TW2_SAMPLING' || id === 'TW2_REHEARSAL_300M' || id === 'TW2_REHEARSAL_REPLAY'
 }
 
 export type ViewLocation =

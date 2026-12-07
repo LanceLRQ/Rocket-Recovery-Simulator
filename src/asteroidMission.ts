@@ -1,22 +1,29 @@
 /** 深空装配点只在切入小行星域后加载，场景、HUD 与批次任务共用一次生命周期。 */
 import { matchKeyboard, type KeybindingStore } from '@/app/keybindings'
 import { STEP_SECONDS } from '@/ui/playback'
+import { getHo3RehearsalFrames } from '@/core/asteroid/ho3Rehearsal'
 import type { AsteroidSimConfig } from '@/core/asteroid/types'
 import type { AsteroidSceneController } from '@/render/asteroid'
-import type { createAsteroidSimulation } from '@/sim/asteroidSimulation'
+import { createAsteroidSimulation, type AsteroidFlightSession } from '@/sim/asteroidSimulation'
+import { createAsteroidReplay } from '@/sim/asteroidReplay'
 import { createAsteroidHud } from '@/ui/asteroidHud'
 import { createAsteroidMonteCarloPanel } from '@/ui/asteroidMonteCarloPanel'
 import { defaultAsteroidSimConfig } from '@/vehicle/tianwen2'
 
 export { defaultAsteroidSimConfig }
 
+function createSession(config: AsteroidSimConfig) {
+  return config.profile === 'TW2_REHEARSAL_REPLAY' ? createAsteroidReplay(config) : createAsteroidSimulation(config)
+}
+
 export function createAsteroidMission(
-  viewport: HTMLElement, scene: AsteroidSceneController, sim: ReturnType<typeof createAsteroidSimulation>,
+  viewport: HTMLElement, scene: AsteroidSceneController, initialConfig: AsteroidSimConfig,
   onHome: () => void, onFlight: () => void, onToggleQuality: () => void,
   onDisclaimer: (trigger: HTMLElement) => void, bindings: KeybindingStore,
 ) {
   let flying = false
   let fps = 0
+  let sim: AsteroidFlightSession | ReturnType<typeof createAsteroidReplay> = createSession(initialConfig)
   const modal = createAsteroidMonteCarloPanel(config => start(config, false))
   const navFilter = (mono: boolean, defocus: boolean) => {
     viewport.classList.toggle('viewport--nav-mono', mono)
@@ -31,28 +38,41 @@ export function createAsteroidMission(
       const result = sim.rewindTo(seconds)
       if (result.rewound) { scene.rewindTo(result.t); refreshHud() }
     },
+    onSeek(seconds) {
+      if (!('seekTo' in sim)) return
+      sim.setPaused(true)
+      sim.seekTo(seconds)
+      refreshHud()
+    },
     onConfigChange(patch) { sim.updateConfig(patch); refreshHud() },
     onResetView: () => scene.resetView(),
     onCameraChange: mode => scene.setCameraMode(mode),
     onTrajectoryFrame: frame => scene.setTrajectoryFrame(frame),
     onTrajectoryVisible: visible => scene.setTrajectoryVisible(visible),
     onGuidesVisible: visible => scene.setGuidesVisible(visible),
+    onGuideVisibility: guides => scene.setGuideVisibility(guides),
     onNavFilter: navFilter,
-    onMonteCarlo() { modal.open(sim.config) },
+    onMonteCarlo() { if (sim.config.profile !== 'TW2_REHEARSAL_REPLAY') modal.open(sim.config) },
   }, bindings, viewport)
   hud.element.hidden = true
   viewport.parentElement!.append(hud.element, modal.element)
 
   function refreshHud() {
-    hud.update(sim, fps, scene.getNavCameraHudTelemetry(sim.state, sim.derived))
+    hud.update(sim, fps, scene.getNavCameraHudTelemetry(sim.state, sim.derived), 'seekTo' in sim ? sim.rehearsal.frame : undefined)
   }
 
   function start(config: AsteroidSimConfig, playing: boolean) {
     modal.dismiss()
     hud.clearTransient()
-    sim.reset(config)
+    const replay = config.profile === 'TW2_REHEARSAL_REPLAY'
+    if (replay === ('seekTo' in sim)) sim.reset(config)
+    else sim = createSession(config)
     sim.setPaused(!playing)
     scene.reset()
+    if (replay) {
+      const frames = getHo3RehearsalFrames()
+      scene.setReplayPath(frames.map(frame => frame.probeInertial), frames.map(frame => frame.probeBody))
+    }
     flying = true
     hud.element.hidden = false
     onFlight()
@@ -69,8 +89,12 @@ export function createAsteroidMission(
       return
     }
     const target = event.target
-    if (target instanceof Element && (target.closest('input, textarea, select, [contenteditable="true"]') ||
-        (event.key === ' ' && target.closest('button, a, summary, [role="button"]')))) return
+    if (target instanceof Element) {
+      const editing = target.closest('input, textarea, select, [contenteditable="true"]')
+      const nonText = editing?.matches('input[type="checkbox"], input[type="range"], select')
+      if ((editing && !(nonText && action === 'toggleCleanView')) ||
+          (event.key === ' ' && target.closest('button, a, summary, [role="button"]'))) return
+    }
     if (dialog && !(action === 'toggleDecisionLog' && dialog.classList.contains('tw2-decision-modal'))) return
     const speed = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
       ? event.key === '[' ? 'speedDown' : event.key === ']' ? 'speedUp' : undefined
@@ -95,13 +119,18 @@ export function createAsteroidMission(
       hud.element.hidden = true
       navFilter(false, false)
     },
-    openBatch(config: AsteroidSimConfig) { modal.open(config) },
+    openBatch(config: AsteroidSimConfig) { if (config.profile !== 'TW2_REHEARSAL_REPLAY') modal.open(config) },
     frame(dt: number, frameRate: number) {
       if (!flying) { scene.renderShowcase(dt); return }
       fps = frameRate
       sim.advance(dt)
-      scene.render(sim.state, sim.derived, sim.actuator, dt)
+      const replay = 'seekTo' in sim ? sim.rehearsal : undefined
+      scene.render(sim.state, sim.derived, sim.actuator, dt, replay?.passedFrameCount)
       refreshHud()
+      const modelView = hud.modelViewCanvas
+      if (modelView) scene.renderModelView(modelView, { frame: replay?.frame, state: sim.state, useReconstructedPose: !!replay })
+      const tumble = hud.tumbleView
+      if (tumble) scene.renderTumbleInset(tumble.canvas, sim.state.asteroidQ, tumble.angles)
     },
     dispose() {
       window.removeEventListener('keydown', keyDown)

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetLocaleForTests, setLocale } from '@/i18n'
 import { createAsteroidSimulation } from '@/sim/asteroidSimulation'
+import { createAsteroidReplay } from '@/sim/asteroidReplay'
 import { defaultAsteroidSimConfig } from '@/vehicle/tianwen2'
 import { getNavCameraHudTelemetry } from '@/render/asteroid/asteroidSceneController'
 import { createAsteroidHud, type AsteroidHudCallbacks } from './asteroidHud'
@@ -9,17 +10,20 @@ import { triggerDownload } from './download'
 
 vi.mock('./download', () => ({ triggerDownload: vi.fn() }))
 
-function mount(profile: 'TW2_SAMPLING' | 'TW2_REHEARSAL_300M' = 'TW2_SAMPLING') {
-  const sim = createAsteroidSimulation(defaultAsteroidSimConfig(profile))
+function mount(profile: 'TW2_SAMPLING' | 'TW2_REHEARSAL_300M' | 'TW2_REHEARSAL_REPLAY' = 'TW2_SAMPLING') {
+  const replay = profile === 'TW2_REHEARSAL_REPLAY' ? createAsteroidReplay() : undefined
+  const sim = replay ?? createAsteroidSimulation(defaultAsteroidSimConfig(profile))
   const callbacks = {
     onHome: vi.fn(), onTogglePause: vi.fn(), onStep: vi.fn(), onRestart: vi.fn(), onRewind: vi.fn(),
     onCameraChange: vi.fn(), onResetView: vi.fn(), onConfigChange: vi.fn(), onTrajectoryFrame: vi.fn(), onGuidesVisible: vi.fn(),
     onToggleQuality: vi.fn(), onDisclaimer: vi.fn(), onTrajectoryVisible: vi.fn(), onNavFilter: vi.fn(), onMonteCarlo: vi.fn(),
+    onSeek: vi.fn(), onGuideVisibility: vi.fn(),
   } satisfies AsteroidHudCallbacks
   const hud = createAsteroidHud(callbacks)
   const { element } = hud
   document.body.append(element)
-  const update = (snapshot = sim) => hud.update(snapshot, 60, getNavCameraHudTelemetry(snapshot.state, snapshot.derived))
+  const update = (snapshot: Parameters<typeof hud.update>[0] = sim) => hud.update(snapshot, 60,
+    getNavCameraHudTelemetry(snapshot.state, snapshot.derived), replay?.rehearsal.frame)
   update()
   const click = (label: string) => {
     const button = [...element.querySelectorAll('button')].find(b => b.textContent?.trim() === label || b.getAttribute('aria-label') === label)
@@ -36,9 +40,76 @@ afterEach(() => {
   document.body.replaceChildren()
   resetLocaleForTests()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('天问二号任务 HUD', () => {
+  it('复盘剖面即时跳段和拖动，显示 UTC、反演帧、512 倍速及全部遥测导出', () => {
+    const { element, callbacks, click, hud } = mount('TW2_REHEARSAL_REPLAY')
+    expect(element.querySelector('.tw2-rehearsal-timeline time')?.textContent).toContain('08:57:02')
+    expect(element.querySelector('.tw2-compare-dock')?.textContent).toContain('实拍帧 #001')
+    click('终末下降')
+    expect(callbacks.onSeek).toHaveBeenLastCalledWith(13310)
+    const slider = element.querySelector<HTMLInputElement>('.tw2-rehearsal-timeline input[type="range"]')!
+    slider.value = '4500'
+    slider.dispatchEvent(new Event('input'))
+    expect(callbacks.onSeek).toHaveBeenLastCalledWith(4500)
+    expect([...element.querySelectorAll<HTMLOptionElement>('[data-speed] option')].map(option => option.value))
+      .toEqual(['1', '2', '4', '8', '16', '32', '64', '128', '256', '512'])
+    expect([...element.querySelectorAll('button')].find(button => button.textContent === '蒙特卡洛打靶')?.disabled).toBe(true)
+    element.querySelector<HTMLButtonElement>('.ui-top__drawer')!.click()
+    click('飞行图表')
+    expect(element.querySelectorAll('.tw2-charts canvas')).toHaveLength(4)
+    expect(element.querySelector('[data-chart="mechanics"]')?.textContent).toContain('复盘速度剖面')
+    click('JSON')
+    const payload = JSON.parse(vi.mocked(triggerDownload).mock.lastCall![2] as string)
+    expect(payload.samples).toHaveLength(548)
+    expect(payload.events).toHaveLength(8)
+    hud.dispose()
+  })
+
+  it('对照栏避让工程抽屉，图例逐项切换且随纯净画面隐藏', () => {
+    const { element, callbacks, hud } = mount()
+    const dock = element.querySelector<HTMLDetailsElement>('.tw2-compare-dock')!
+    const legend = element.querySelector<HTMLDetailsElement>('.tw2-guides-legend')!
+    const drawerButton = element.querySelector<HTMLButtonElement>('.ui-top__drawer')!
+    expect(dock.textContent).toContain('参考匹配 · REF')
+    legend.querySelector<HTMLInputElement>('input[name="sun"]')!.click()
+    expect(callbacks.onGuideVisibility).toHaveBeenCalledWith({ sun: false })
+    expect(legend.querySelector<HTMLInputElement>('input[name="los"]')!.checked).toBe(true)
+    drawerButton.click()
+    expect(dock.hidden).toBe(true)
+    drawerButton.click()
+    expect(dock.hidden).toBe(false)
+    hud.handleShortcut('toggleCleanView')
+    expect(legend.hidden).toBe(true)
+    expect(dock.hidden).toBe(true)
+    hud.handleShortcut('toggleCleanView')
+    setLocale('en')
+    expect(legend.hidden).toBe(false)
+    expect(dock.textContent).toContain('Current simulated navigation view')
+    hud.dispose()
+  })
+
+  it('窄屏默认折叠翻滚小窗，展开后拖动观察角并双击复位', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    const { element, hud } = mount()
+    const inset = element.querySelector<HTMLDetailsElement>('.tw2-tumble-inset')!
+    expect(inset.open).toBe(false)
+    expect(hud.tumbleView).toBeUndefined()
+    inset.open = true
+    const { canvas, angles } = hud.tumbleView!
+    const initial = { ...angles }
+    canvas.setPointerCapture = vi.fn()
+    canvas.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, clientX: 10, clientY: 10 }))
+    canvas.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 20, clientY: 15 }))
+    expect(angles.azimuth).toBeCloseTo(initial.azimuth - 0.15)
+    expect(angles.elevation).toBeCloseTo(initial.elevation + 0.075)
+    canvas.dispatchEvent(new MouseEvent('dblclick'))
+    expect(angles).toEqual(initial)
+    hud.dispose()
+  })
+
   it('刷新净空警戒、任务时钟、阶段翻译和采样进度', () => {
     const { element, sim, hud, update } = mount()
     expect(element.querySelector('[data-phase]')?.textContent).toBe('悬停对准')

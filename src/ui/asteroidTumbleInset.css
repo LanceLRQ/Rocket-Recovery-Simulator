@@ -1,0 +1,35 @@
+.tw2-tumble-inset { margin-top: auto; }
+.tw2-tumble-inset__body { padding: 5px 6px; }
+.tw2-tumble-inset__dimensions { margin-bottom: 3px; color: var(--ink-2); font: 500 10px/1.25 var(--font-mono); }
+.tw2-tumble-inset__view { position: relative; }
+.tw2-tumble-inset__view canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 4px;
+  background: #040810;
+  cursor: grab;
+  touch-action: none;
+}
+.tw2-tumble-inset__view canvas:active { cursor: grabbing; }
+.tw2-tumble-inset__axes {
+  position: absolute;
+  inset: auto 4px 4px;
+  display: flex;
+  justify-content: space-between;
+  color: #e2e7f3;
+  font: 600 9px var(--font-mono);
+  pointer-events: none;
+}
+.tw2-tumble-inset__axes span:first-child { color: #7f8cff; }
+.tw2-tumble-inset__axes span:nth-child(2) { color: #ffa65a; }
+.tw2-tumble-inset__stats {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 3px;
+  margin: 4px 0 0;
+  color: var(--ink-2);
+  font: 500 9px/1.25 var(--font-mono);
+}
+.tw2-tumble-inset__stats dd { margin: 0; text-align: right; color: var(--ink); }
+.tw2-tumble-inset__stats .tw2-tumble-inset__rate { color: #a3acff; }

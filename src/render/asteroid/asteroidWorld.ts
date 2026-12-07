@@ -1,10 +1,19 @@
 import * as THREE from 'three'
-import { getHo3Mesh, getHo3Terrain, HO3_SAMPLING_SITE } from '@/core/asteroid'
-import type { Quat } from '@/types'
+import { getHo3Mesh, getHo3Terrain, HO3_PHYSICAL, HO3_SAMPLING_SITE } from '@/core/asteroid'
+import type { Quat, Vec3 } from '@/types'
 import { hash2 } from '../textures'
 import type { WorldEnvironment } from '../worldEnvironment'
 import { createRegolithDetailTextures } from './asteroidTextures'
 import { aciQuatToThree, aciToThreeVec3, threeToAciVec3 } from './coords'
+
+export interface AsteroidGuideVisibility {
+  trajectory: boolean
+  los: boolean
+  sun: boolean
+  momentum: boolean
+  axes: boolean
+  site: boolean
+}
 
 function createSurface() {
   const source = getHo3Mesh()
@@ -89,6 +98,24 @@ function guideLine(name: string, points: THREE.Vector3[], color: number) {
   return line
 }
 
+function guideVector(name: string, tip: THREE.Vector3, color: number) {
+  const direction = tip.clone().normalize()
+  const side = new THREE.Vector3(0, 0, 1).cross(direction).normalize()
+  const base = tip.clone().addScaledVector(direction, -1.5)
+  return guideLine(name, [new THREE.Vector3(), tip, base.clone().addScaledVector(side, 0.75),
+    tip, base.addScaledVector(side, -0.75)], color)
+}
+
+function createLos() {
+  const geometry = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()])
+  geometry.setAttribute('lineDistance', new THREE.Float32BufferAttribute([0, 0], 1))
+  const line = new THREE.Line(geometry, new THREE.LineDashedMaterial({ color: 0xff5e82,
+    dashSize: 1.2, gapSize: 0.9, transparent: true, opacity: 0.82, depthWrite: false, toneMapped: false }))
+  line.name = 'probe-los'
+  line.frustumCulled = false
+  return line
+}
+
 export class AsteroidWorldEnvironment implements WorldEnvironment {
   readonly kind = 'ASTEROID'
   readonly object = new THREE.Group()
@@ -96,9 +123,17 @@ export class AsteroidWorldEnvironment implements WorldEnvironment {
   private readonly surface = createSurface()
   private readonly stars = createStars()
   private readonly bodyGuides = new THREE.Group()
-  private readonly momentum = guideLine('angular-momentum', [
-    new THREE.Vector3(0, -20, 0), new THREE.Vector3(0, 20, 0),
-  ], 0x59c7d1)
+  private readonly guides = {
+    los: createLos(),
+    sun: guideVector('sun-direction', aciToThreeVec3(HO3_PHYSICAL.sunDirectionInertial).multiplyScalar(43), 0xffb84d),
+    momentum: guideVector('angular-momentum', new THREE.Vector3(0, 25, 0), 0x7f8cff),
+    axes: new THREE.Group(),
+    site: new THREE.Group(),
+  }
+  private readonly tumbleAxes = new THREE.Group()
+  private readonly tumbleMomentum = guideLine('tumble-angular-momentum', [new THREE.Vector3(0, -18, 0),
+    new THREE.Vector3(0, 18, 0), new THREE.Vector3(-0.8, 16.3, 0), new THREE.Vector3(0, 18, 0),
+    new THREE.Vector3(0.8, 16.3, 0)], 0x7f8cff)
 
   constructor() {
     this.asteroid.name = 'ho3-body'
@@ -120,21 +155,29 @@ export class AsteroidWorldEnvironment implements WorldEnvironment {
     }
     const tip = site.clone().addScaledVector(normal, 0.65)
     const base = tip.clone().addScaledVector(normal, -0.12)
-    this.bodyGuides.add(guideLine('sampling-site-ring', ring, 0xf4b96e),
+    const { axes, site: siteGuides, momentum, sun, los } = this.guides
+    siteGuides.add(guideLine('sampling-site-ring', ring, 0xf4b96e),
       guideLine('sampling-site-normal', [site, tip, base.clone().addScaledVector(tangent, 0.05),
         tip, base.addScaledVector(tangent, -0.05)], 0xf4b96e))
-    const axisColors = [0xcc756d, 0x86ba8f, 0x8fa9d7]
+    const axisColors = [0xffa65a, 0x86ba8f, 0x8fa9d7]
     for (let i = 0; i < 3; i++) {
-      const direction = new THREE.Vector3().setComponent(i, 1)
-      const radius = terrain.mesh.maxRadiusM + 1
-      const hit = terrain.raycast(direction.clone().multiplyScalar(radius), direction.clone().negate())
-      if (!hit) continue
-      const start = aciToThreeVec3(hit.point)
-      this.bodyGuides.add(guideLine('principal-axis-' + 'xyz'[i], [start,
-        start.clone().addScaledVector(aciToThreeVec3(direction), 1.45)], axisColors[i]))
+      const axis = aciToThreeVec3(new THREE.Vector3().setComponent(i, 1))
+      const tick = aciToThreeVec3(new THREE.Vector3().setComponent((i + 1) % 3, 0.65))
+      const start = axis.clone().multiplyScalar(HO3_PHYSICAL.boundsMinM[i]!)
+      const end = axis.clone().multiplyScalar(HO3_PHYSICAL.boundsMaxM[i]!)
+      const name = 'principal-axis-' + 'xyz'[i]
+      axes.add(guideLine(name, [start.clone().addScaledVector(axis, -2), end.clone().addScaledVector(axis, 2)], axisColors[i]!))
+      const ruler = guideLine('tumble-' + name, [start.clone().sub(tick), start.clone().add(tick), start, end,
+        end.clone().sub(tick), end.clone().add(tick)], i === 0 ? 0xffa65a : 0xe2e7f3)
+      ruler.material.depthTest = false
+      ruler.material.opacity = i === 0 ? 0.96 : 0.72
+      ruler.renderOrder = 1
+      this.tumbleAxes.add(ruler)
     }
-    this.asteroid.add(this.surface, this.bodyGuides)
-    this.object.add(this.stars, this.asteroid, this.momentum)
+    this.bodyGuides.add(axes, siteGuides)
+    this.tumbleAxes.visible = this.tumbleMomentum.visible = false
+    this.asteroid.add(this.surface, this.bodyGuides, this.tumbleAxes)
+    this.object.add(this.stars, this.asteroid, momentum, sun, los, this.tumbleMomentum)
   }
 
   syncAsteroid(q: Quat): void {
@@ -145,8 +188,37 @@ export class AsteroidWorldEnvironment implements WorldEnvironment {
     camera.getWorldPosition(this.stars.position)
   }
 
+  syncProbe(r: Vec3): void {
+    const { los } = this.guides
+    if (!los.visible) return
+    const { position, lineDistance } = los.geometry.attributes
+    position!.setXYZ(0, r.x, r.z, -r.y)
+    lineDistance!.setX(1, Math.hypot(r.x, r.y, r.z))
+    position!.needsUpdate = lineDistance!.needsUpdate = true
+  }
+
   setGuidesVisible(visible: boolean): void {
-    this.bodyGuides.visible = this.momentum.visible = visible
+    for (const guide of Object.values(this.guides)) guide.visible = visible
+  }
+
+  setGuideVisibility(guides: Partial<AsteroidGuideVisibility>): void {
+    for (const key of Object.keys(this.guides) as (keyof typeof this.guides)[]) {
+      if (guides[key] !== undefined) this.guides[key].visible = guides[key]
+    }
+  }
+
+  isolateRock(q: Quat, showRulers: boolean): () => void {
+    const orientation = this.asteroid.quaternion.clone()
+    const hidden = [this.stars, this.bodyGuides, this.guides.los, this.guides.sun, this.guides.momentum]
+    const visibility = hidden.map(object => object.visible)
+    hidden.forEach(object => { object.visible = false })
+    this.tumbleAxes.visible = this.tumbleMomentum.visible = showRulers
+    this.syncAsteroid(q)
+    return () => {
+      this.asteroid.quaternion.copy(orientation)
+      this.tumbleAxes.visible = this.tumbleMomentum.visible = false
+      hidden.forEach((object, i) => { object.visible = visibility[i]! })
+    }
   }
 
   /** 世界 +Y 方向看到的最上层岩面；射线错过整个小行星时，此列没有地表。 */

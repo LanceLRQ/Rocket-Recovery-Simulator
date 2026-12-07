@@ -39,6 +39,6 @@ export function defaultAsteroidSimConfig(profile: AsteroidProfileId = 'TW2_SAMPL
     profile, dryMassKg: TIANWEN2_SPEC.dryMassKg, initialPropellantKg: TIANWEN2_SPEC.initialPropellantKg,
     thrustScale: 1, srpEnabled: true, srpScale: 1, tumbleEstimateErrorPct: 0, siteLateralOffsetM: 0,
     surfaceFriction: 0.5, boomStiffnessNm: 1000, boomDampingNsM: 1100, targetSampleMassG: 100,
-    abortEnabled: true, pwpfEnabled: true, timeScale: 1,
+    abortEnabled: true, pwpfEnabled: true, timeScale: profile === 'TW2_REHEARSAL_REPLAY' ? 64 : 1,
   }
 }

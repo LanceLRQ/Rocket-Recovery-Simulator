@@ -15,7 +15,7 @@ const KEYFRAME_TICKS = 500
 const MAX_SAMPLES = 8192
 const MAX_PERIODIC_KEYFRAMES = 1024
 
-function idleActuators(): AsteroidActuatorState {
+export function idleActuators(): AsteroidActuatorState {
   return {
     thrusterDuty: Array<number>(16).fill(0), thrustBodyN: V.zero(), torqueBodyNm: V.zero(),
     firing: false, massFlowKgS: 0, saturated: false,
@@ -241,3 +241,5 @@ export function createAsteroidSimulation(config = defaultAsteroidSimConfig()) {
     },
   }
 }
+
+export type AsteroidFlightSession = ReturnType<typeof createAsteroidSimulation>

@@ -1,14 +1,16 @@
-import { Quaternion, Vector3, MathUtils } from 'three'
+import { Camera, MathUtils, OrthographicCamera, PerspectiveCamera, Quaternion, SRGBColorSpace, Vector3, WebGLRenderTarget } from 'three'
 import { Q, V } from '@/core/math'
 import { HO3_INITIAL_STATES, HO3_PHYSICAL } from '@/core/asteroid/ho3Constants'
+import type { Ho3RehearsalFrame } from '@/core/asteroid/ho3Rehearsal'
 import type { AsteroidActuatorState, ProbeDerivedState, ProbeState } from '@/core/asteroid/types'
+import type { Quat, Vec3 } from '@/types'
 import { createSceneContext, type SceneContext, type SceneOptions } from '../scene'
 import type { RenderQuality } from '../quality'
 import { PostProcessingPipeline } from '../postprocessing'
 import { aciToThreeVec3 } from './coords'
-import { AsteroidCameraRig, type AsteroidCameraMode } from './asteroidCameras'
+import { AsteroidCameraRig, getRehearsalCameraPose, type AsteroidCameraMode } from './asteroidCameras'
 import { AsteroidTrajectoryTrail, type AsteroidTrajectoryFrame } from './asteroidTrajectory'
-import { AsteroidWorldEnvironment } from './asteroidWorld'
+import { AsteroidWorldEnvironment, type AsteroidGuideVisibility } from './asteroidWorld'
 import { Tianwen2Model } from './tianwen2Model'
 
 /** 导航相机模拟读数。25 Hz 帧号由仿真时钟驱动，暂停与回放得到相同读数。 */
@@ -32,6 +34,24 @@ const PREVIEW_GIMBAL = Math.atan2(previewSun.x, previewSun.z)
 const IDLE_ACTUATOR = { thrusterDuty: Array<number>(16).fill(0) }
 const PRECESSION_AXIS = new Vector3(0, 0, 1)
 const BODY_SPIN_AXIS = new Vector3(1, 0, 0)
+const MODEL_SIZE = 256, TUMBLE_SIZE = 160, TUMBLE_INTERVAL_MS = 55
+
+interface OffscreenView {
+  target: WebGLRenderTarget
+  pixels: Uint8Array
+  image?: ImageData
+}
+
+function createOffscreenView(size: number): OffscreenView {
+  return { target: new WebGLRenderTarget(size, size, { colorSpace: SRGBColorSpace }), pixels: new Uint8Array(size * size * 4) }
+}
+
+function attitudeChanged(a: Quat, b: Quat): boolean {
+  const dot = a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z
+  return Math.abs(dot) < Math.cos(MathUtils.degToRad(0.05) / 2)
+}
+
+export interface AsteroidTumbleViewAngles { azimuth: number; elevation: number }
 
 /** 独占一个场景上下文，包括画布和后处理资源。 */
 export class AsteroidSceneController {
@@ -48,6 +68,12 @@ export class AsteroidSceneController {
   private showcaseTime = 0
   private trajectoryVisible = true
   private mode: AsteroidCameraMode = 'ASTEROID_CHASE'
+  private readonly modelCamera = new PerspectiveCamera(MathUtils.radToDeg(HO3_PHYSICAL.navCameraFovRad), 1, 0.018, 2000)
+  private readonly tumbleCamera = new OrthographicCamera(-20, 20, 20, -20, 0.1, 160)
+  private modelView?: OffscreenView
+  private tumbleView?: OffscreenView
+  private modelPose?: { canvas: HTMLCanvasElement; frame?: Ho3RehearsalFrame; state: ProbeState }
+  private tumblePose?: { canvas: HTMLCanvasElement; q: Quat; angles: AsteroidTumbleViewAngles; time: number }
 
   constructor(private readonly context: SceneContext,
     private readonly pipeline: Pick<PostProcessingPipeline, 'renderViewport' | 'releaseSlotsFrom' | 'setQuality' | 'dispose'> =
@@ -64,11 +90,12 @@ export class AsteroidSceneController {
     context.scene.add(this.world.object, this.model.object, this.trajectory.object)
   }
 
-  render(state: ProbeState, derived: ProbeDerivedState, actuator: AsteroidActuatorState, _wallDt: number): void {
+  render(state: ProbeState, derived: ProbeDerivedState, actuator: AsteroidActuatorState, _wallDt: number, replayPassedCount?: number): void {
     this.world.syncAsteroid(state.asteroidQ)
+    this.world.syncProbe(state.r)
     this.model.update(state, derived, actuator)
     this.trajectory.setVisible(this.trajectoryVisible)
-    this.trajectory.update(state.t, state.r, state.asteroidQ)
+    this.trajectory.update(state.t, state.r, state.asteroidQ, replayPassedCount)
     this.cameras.update(state.asteroidQ)
     this.model.getSamplerTipWorld(this.tip)
     aciToThreeVec3(derived.sitePosInertial, this.focus)
@@ -83,6 +110,7 @@ export class AsteroidSceneController {
     this.previewQ.setFromAxisAngle(PRECESSION_AXIS, t * 0.042).multiply(this.previewBase)
       .multiply(this.spin.setFromAxisAngle(BODY_SPIN_AXIS, t * 0.068))
     this.world.syncAsteroid(this.previewQ)
+    this.world.syncProbe(PREVIEW_POSITION)
     this.model.update({ t, r: PREVIEW_POSITION, q: PREVIEW_ATTITUDE },
       { solarArrayGimbalRad: PREVIEW_GIMBAL,
         boomCompressionM: 0, contactForceN: 0 }, IDLE_ACTUATOR)
@@ -105,6 +133,76 @@ export class AsteroidSceneController {
     this.pipeline.releaseSlotsFrom(views.length)
   }
 
+  renderModelView(canvas: HTMLCanvasElement, options: { frame?: Ho3RehearsalFrame; state: ProbeState; useReconstructedPose: boolean }): void {
+    const { state } = options
+    const frame = options.useReconstructedPose ? options.frame : undefined
+    const previous = this.modelPose
+    if (previous?.canvas === canvas && previous.frame === frame && (frame ||
+        (V.lengthSq(V.sub(previous.state.r, state.r)) < Math.max(0.002, V.length(state.r) * 0.00025) ** 2 &&
+          !attitudeChanged(previous.state.q, state.q) && !attitudeChanged(previous.state.asteroidQ, state.asteroidQ)))) return
+    if (!canvas.isConnected || !canvas.getClientRects().length) return
+    const drawing = canvas.getContext('2d')
+    if (!drawing) return
+    const { position, target, up } = frame ? getRehearsalCameraPose(frame) : this.model.getNavCameraPose()
+    this.modelCamera.position.copy(position)
+    this.modelCamera.up.copy(up)
+    this.modelCamera.lookAt(target)
+    this.drawOffscreen(this.modelView ??= createOffscreenView(MODEL_SIZE), canvas, drawing, this.modelCamera,
+      frame ? Q.normalize(frame.asteroidQ) : state.asteroidQ, false)
+    this.modelPose = { canvas, frame, state }
+  }
+
+  renderTumbleInset(canvas: HTMLCanvasElement, asteroidQ: Quat, viewAngles: AsteroidTumbleViewAngles): void {
+    const { azimuth, elevation } = viewAngles
+    const time = performance.now()
+    const previous = this.tumblePose
+    if (previous?.canvas === canvas && (time - previous.time < TUMBLE_INTERVAL_MS ||
+        (azimuth === previous.angles.azimuth && elevation === previous.angles.elevation && !attitudeChanged(previous.q, asteroidQ)))) return
+    if (!canvas.isConnected || !canvas.getClientRects().length) return
+    const drawing = canvas.getContext('2d')
+    if (!drawing) return
+    const horizontal = 62 * Math.cos(elevation)
+    this.tumbleCamera.position.set(horizontal * Math.sin(azimuth), 62 * Math.sin(elevation), horizontal * Math.cos(azimuth))
+    this.tumbleCamera.lookAt(0, 0, 0)
+    this.drawOffscreen(this.tumbleView ??= createOffscreenView(TUMBLE_SIZE), canvas, drawing, this.tumbleCamera, asteroidQ, true)
+    this.tumblePose = { canvas, q: Q.normalize(asteroidQ), angles: { ...viewAngles }, time }
+  }
+
+  private drawOffscreen(view: OffscreenView, canvas: HTMLCanvasElement, drawing: CanvasRenderingContext2D,
+    camera: Camera, asteroidQ: Quat, showRulers: boolean): void {
+    const { renderer, scene } = this.context
+    const { target, pixels } = view
+    const previousTarget = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel()
+    const autoClear = renderer.autoClear, shadows = renderer.shadowMap.enabled
+    const modelVisible = this.model.object.visible, trailVisible = this.trajectory.object.visible
+    const restoreRock = this.world.isolateRock(asteroidQ, showRulers)
+    this.model.object.visible = this.trajectory.object.visible = false
+    renderer.autoClear = true
+    // 小窗沿用深空光源，主视口已有的阴影贴图与小窗姿态不同。
+    renderer.shadowMap.enabled = false
+    try {
+      renderer.setRenderTarget(target)
+      renderer.render(scene, camera)
+      renderer.readRenderTargetPixels(target, 0, 0, target.width, target.height, pixels)
+    } finally {
+      renderer.setRenderTarget(previousTarget, face, mip)
+      renderer.autoClear = autoClear
+      renderer.shadowMap.enabled = shadows
+      this.model.object.visible = modelVisible
+      this.trajectory.object.visible = trailVisible
+      restoreRock()
+    }
+    const { width, height } = target
+    if (canvas.width !== width) canvas.width = width
+    if (canvas.height !== height) canvas.height = height
+    const image = view.image ??= drawing.createImageData(width, height)
+    const stride = width * 4
+    for (let row = 0; row < height; row++) {
+      image.data.set(pixels.subarray(row * stride, (row + 1) * stride), (height - 1 - row) * stride)
+    }
+    drawing.putImageData(image, 0, 0)
+  }
+
   setQuality(quality: RenderQuality): void {
     this.context.setQuality(quality)
     this.pipeline.setQuality(quality)
@@ -119,6 +217,11 @@ export class AsteroidSceneController {
   resetView(): void { this.cameras.resetView() }
   getActiveCameras() { return this.cameras.getActiveCameras() }
   setGuidesVisible(visible: boolean): void { this.world.setGuidesVisible(visible) }
+  setGuideVisibility(guides: Partial<AsteroidGuideVisibility>): void {
+    if (guides.trajectory !== undefined) this.setTrajectoryVisible(guides.trajectory)
+    this.world.setGuideVisibility(guides)
+  }
+  setReplayPath(pointsInertial: readonly Vec3[], pointsBody: readonly Vec3[]): void { this.trajectory.setReplayPath(pointsInertial, pointsBody) }
   setTrajectoryFrame(frame: AsteroidTrajectoryFrame): void { this.trajectory.setFrame(frame) }
   setTrajectoryVisible(visible: boolean): void {
     this.trajectoryVisible = visible
@@ -127,6 +230,7 @@ export class AsteroidSceneController {
   rewindTo(t: number): void { this.trajectory.rewindTo(t) }
   reset(): void {
     this.trajectory.reset()
+    this.modelPose = this.tumblePose = undefined
     this.showcaseTime = 0
     this.resetView()
     this.context.shadowRig.invalidate()
@@ -136,6 +240,9 @@ export class AsteroidSceneController {
     this.cameras.resize(w, h)
   }
   dispose(): void {
+    this.modelView?.target.dispose()
+    this.tumbleView?.target.dispose()
+    this.modelView = this.tumbleView = this.modelPose = this.tumblePose = undefined
     this.cameras.dispose()
     this.pipeline.dispose()
     this.world.dispose()

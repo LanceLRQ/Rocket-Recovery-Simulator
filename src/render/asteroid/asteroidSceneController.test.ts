@@ -1,10 +1,10 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
-import { HO3_PHYSICAL, HO3_SAMPLING_SITE } from '@/core/asteroid'
+import { getHo3RehearsalFrames, HO3_PHYSICAL, HO3_SAMPLING_SITE } from '@/core/asteroid'
 import { Q, V } from '@/core/math'
 import type { AsteroidActuatorState, ProbeDerivedState, ProbeState } from '@/core/asteroid/types'
 import { ShadowRig } from '../shadowRig'
-import { aciToThreeVec3 } from './coords'
+import { aciQuatToThree, aciToThreeVec3, threeToAciVec3 } from './coords'
 import { AsteroidSceneController, getNavCameraHudTelemetry } from './asteroidSceneController'
 
 const site = HO3_SAMPLING_SITE
@@ -81,5 +81,95 @@ describe('深空控制器', () => {
         rangeToComM: derived.rangeToComM, surfaceAltitudeM: height, spinRateDegMin: 8.2 })
       expect(telemetry.exposureMs).toBeGreaterThan(0)
     }
+  })
+
+  it('在同一渲染器中以实拍相机正交基出图，恢复主场景并释放两个目标', () => {
+    const frame = getHo3RehearsalFrames()[0]!
+    const scene = new THREE.Scene(), sun = new THREE.DirectionalLight()
+    const shadowRig = new ShadowRig(sun, aciToThreeVec3(HO3_PHYSICAL.sunDirectionInertial))
+    const priorTarget = new THREE.WebGLRenderTarget(1, 1)
+    const targets = new Set<THREE.WebGLRenderTarget>()
+    let contextTarget: THREE.WebGLRenderTarget | null = priorTarget
+    const renderer = {
+      shadowMap: { enabled: true }, autoClear: false,
+      getRenderTarget: () => contextTarget, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
+      setRenderTarget: (target: THREE.WebGLRenderTarget | null) => { contextTarget = target },
+      render: vi.fn(),
+      readRenderTargetPixels(target: THREE.WebGLRenderTarget, _x: number, _y: number,
+        width: number, height: number, pixels: Uint8Array) {
+        targets.add(target)
+        pixels[0] = 19
+        pixels[(height - 1) * width * 4] = 73
+      },
+    }
+    const context = { scene, sun, shadowRig, renderer: renderer as unknown as THREE.WebGLRenderer,
+      setLightingProfile: vi.fn(), dispose: vi.fn(), resize: vi.fn(), setNightMode: vi.fn(),
+      setQuality: vi.fn(), steelEnvironment: vi.fn() }
+    const pipeline = { setQuality: vi.fn(), renderViewport: vi.fn(), releaseSlotsFrom: vi.fn(), dispose: vi.fn() }
+    const controller = new AsteroidSceneController(context, pipeline)
+    const drawing = { createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: vi.fn() }
+    const canvas = { isConnected: true, getClientRects: () => [1], getContext: () => drawing } as unknown as HTMLCanvasElement
+    renderer.render.mockImplementationOnce((root: THREE.Scene, camera: THREE.PerspectiveCamera) => {
+      expect(root).toBe(scene)
+      expect(controller.model.object.visible).toBe(false)
+      expect(controller.trajectory.object.visible).toBe(false)
+      expect(scene.getObjectByName('deep-space-stars')!.visible).toBe(false)
+      const q = Q.normalize(frame.asteroidQ)
+      expect(controller.world.asteroid.quaternion.angleTo(aciQuatToThree(q))).toBeLessThan(1e-7)
+      expect(camera.fov).toBeCloseTo(6.4577, 3)
+      expect(camera.aspect).toBe(1)
+      expect(camera.position.distanceTo(aciToThreeVec3(Q.rotate(q, frame.probeBody)))).toBeLessThan(1e-8)
+      const forward = camera.getWorldDirection(new THREE.Vector3())
+      expect(camera.up.dot(forward)).toBeCloseTo(0, 10)
+      const toOpenCv = (v: THREE.Vector3) => Q.rotate(Q.normalize(frame.cameraQBody), Q.rotateInverse(q, threeToAciVec3(v)))
+      expect(toOpenCv(forward)).toEqual({ x: expect.closeTo(0, 9), y: expect.closeTo(0, 9), z: expect.closeTo(1, 9) })
+      expect(toOpenCv(camera.up)).toEqual({ x: expect.closeTo(0, 9), y: expect.closeTo(-1, 9), z: expect.closeTo(0, 9) })
+    })
+    controller.renderModelView(canvas, { state, frame, useReconstructedPose: true })
+    controller.renderModelView(canvas, { state, frame, useReconstructedPose: true })
+    expect(renderer.render).toHaveBeenCalledOnce()
+    expect(drawing.putImageData.mock.calls[0]![0].data[0]).toBe(73)
+    expect(contextTarget).toBe(priorTarget)
+    expect(renderer.shadowMap.enabled).toBe(true)
+    expect(renderer.autoClear).toBe(false)
+    expect(controller.model.object.visible).toBe(true)
+    expect(controller.world.asteroid.quaternion.angleTo(new THREE.Quaternion())).toBe(0)
+
+    controller.renderTumbleInset(canvas, frame.asteroidQ, { azimuth: 0.6, elevation: 0.2 })
+    expect(renderer.render).toHaveBeenCalledTimes(2)
+    expect([...targets].map(target => target.width)).toEqual([256, 160])
+    const disposals = [...targets].map(target => vi.fn().mockImplementation(() => expect(target.width).toBeGreaterThan(0)))
+    ;[...targets].forEach((target, i) => target.addEventListener('dispose', disposals[i]!))
+    controller.dispose()
+    disposals.forEach(dispose => expect(dispose).toHaveBeenCalledOnce())
+    expect(context.dispose).toHaveBeenCalledOnce()
+    priorTarget.dispose()
+  })
+
+  it('只切换图例所选辅助线，并支持来回调整复盘轨迹分界', () => {
+    const scene = new THREE.Scene(), sun = new THREE.DirectionalLight()
+    const shadowRig = new ShadowRig(sun, aciToThreeVec3(HO3_PHYSICAL.sunDirectionInertial))
+    const context = { scene, sun, shadowRig, renderer: { shadowMap: {} } as THREE.WebGLRenderer,
+      setLightingProfile: vi.fn(), dispose: vi.fn(), resize: vi.fn(), setNightMode: vi.fn(),
+      setQuality: vi.fn(), steelEnvironment: vi.fn() }
+    const pipeline = { setQuality: vi.fn(), renderViewport: vi.fn(), releaseSlotsFrom: vi.fn(), dispose: vi.fn() }
+    const controller = new AsteroidSceneController(context, pipeline)
+    controller.setGuideVisibility({ sun: false, los: true })
+    expect(scene.getObjectByName('sun-direction')?.visible).toBe(false)
+    expect(scene.getObjectByName('probe-los')?.visible).toBe(true)
+    expect(scene.getObjectByName('angular-momentum')?.visible).toBe(true)
+    const points = [V.create(22, 0, 0), V.create(25, 0, 0), V.create(29, 0, 0)]
+    controller.setReplayPath(points, points)
+    controller.render(state, derived, actuator, 0, 2)
+    const flown = scene.getObjectByName('replay-inertial-flown') as THREE.Line
+    const upcoming = scene.getObjectByName('replay-inertial-upcoming') as THREE.Line
+    expect(flown.geometry.drawRange).toEqual({ start: 0, count: 3 })
+    expect(upcoming.geometry.drawRange).toEqual({ start: 2, count: 2 })
+    controller.render({ ...state, t: 10 }, derived, actuator, 0, 1)
+    expect(flown.geometry.drawRange).toEqual({ start: 0, count: 2 })
+    expect(upcoming.geometry.drawRange).toEqual({ start: 1, count: 3 })
+    expect(upcoming.geometry.getAttribute('position').getX(2)).toBe(25)
+    controller.dispose()
   })
 })

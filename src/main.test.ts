@@ -57,6 +57,7 @@ vi.mock('@/render', () => ({ createRendererAsync }))
 const deepScene = vi.hoisted(() => ({
   render: vi.fn(), renderShowcase: vi.fn(), dispose: vi.fn(), resize: vi.fn(), reset: vi.fn(),
   setCameraMode: vi.fn(), resetView: vi.fn(), rewindTo: vi.fn(), setQuality: vi.fn(),
+  setReplayPath: vi.fn(), renderModelView: vi.fn(), renderTumbleInset: vi.fn(),
 }))
 const createAsteroidScene = vi.hoisted(() => vi.fn())
 vi.mock('@/render/asteroid', async importOriginal => {
@@ -1250,6 +1251,44 @@ it('深空演练直链从待机开始，不创建地球渲染器，切换剖面�
   await vi.waitFor(() => expect(get<HTMLSelectElement>('.tw2-speed').options.length).toBe(6))
   expect(createAsteroidScene).toHaveBeenCalledOnce()
   expect(deepScene.dispose).not.toHaveBeenCalled()
+})
+
+it('从复盘大厅启动，前后跳段并切回物理仿真时复用场景', async () => {
+  history.replaceState(null, '', '#/home/TW2_REHEARSAL_REPLAY')
+  await import('./main')
+  renderFrame()
+  await vi.waitFor(() => expect(deepScene.renderShowcase).toHaveBeenCalled())
+  const lobby = get('.asteroid-lobby')
+  expect(lobby.querySelectorAll('[data-profile]')).toHaveLength(3)
+  expect(lobby.querySelector('.lobby-group')?.hasAttribute('hidden')).toBe(true)
+  expect(get<HTMLButtonElement>('.asteroid-lobby .lobby-monte-carlo').disabled).toBe(true)
+  get<HTMLButtonElement>('.asteroid-lobby .lobby-launch').click()
+  expect(location.hash).toBe('#/mission/TW2_REHEARSAL_REPLAY')
+  expect(get<HTMLSelectElement>('.tw2-speed').value).toBe('64')
+  expect(deepScene.setReplayPath.mock.lastCall?.map(points => points.length)).toEqual([548, 548])
+  const timeline = get('.tw2-rehearsal-timeline')
+  const final = [...timeline.querySelectorAll('button')].find(button => button.textContent === '终末下降')!
+  final.click()
+  renderFrame()
+  expect(deepScene.render.mock.lastCall![0]).toMatchObject({ t: 13310, phase: 'CO_ROTATING_DESCENT' })
+  expect(deepScene.renderModelView.mock.lastCall![1]).toMatchObject({ frame: { seq: 472 }, useReconstructedPose: true })
+  const slider = get<HTMLInputElement>('.tw2-rehearsal-timeline input')
+  slider.value = '100.5'
+  slider.dispatchEvent(new Event('input', { bubbles: true }))
+  renderFrame()
+  expect(deepScene.render.mock.lastCall![0]).toMatchObject({ t: 100.5, phase: 'HOVER_300M' })
+  slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', bubbles: true }))
+  expect(get('.tw2-guides-legend').hasAttribute('hidden')).toBe(true)
+  slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', bubbles: true }))
+
+  history.replaceState(null, '', '#/mission/TW2_REHEARSAL_300M')
+  window.dispatchEvent(new HashChangeEvent('hashchange'))
+  await vi.waitFor(() => expect(timeline.hasAttribute('hidden')).toBe(true))
+  renderFrame()
+  expect(deepScene.render.mock.lastCall![0]).toMatchObject({ t: 0, phase: 'HOVER_300M' })
+  expect(deepScene.renderModelView.mock.lastCall![1]).toMatchObject({ useReconstructedPose: false })
+  expect(createAsteroidScene).toHaveBeenCalledOnce()
+  expect(createRendererAsync).not.toHaveBeenCalled()
 })
 
 it('引擎预热时更新哈希，完成后进入最新任务', async () => {

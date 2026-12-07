@@ -1,11 +1,13 @@
 import * as THREE from 'three'
 import { HO3_PHYSICAL } from '@/core/asteroid/ho3Constants'
 import { getHo3Terrain } from '@/core/asteroid/polyhedronTerrain'
+import type { Ho3RehearsalFrame } from '@/core/asteroid/ho3Rehearsal'
+import { Q, V } from '@/core/math'
 import type { Quat } from '@/types'
 import { TIANWEN2_SPEC } from '@/vehicle/tianwen2'
 import type { ActiveCamera } from '../cameras'
-import { aciQuatToThree, threeToAciVec3 } from './coords'
-import type { Tianwen2Model } from './tianwen2Model'
+import { aciQuatToThree, aciToThreeVec3, threeToAciVec3 } from './coords'
+import type { ProbeCameraPose, Tianwen2Model } from './tianwen2Model'
 
 export type AsteroidCameraMode = 'ASTEROID_CHASE' | 'ASTEROID_FIXED' | 'NAV_CAMERA'
   | 'SAMPLER_CAM' | 'SELFIE_CAM' | 'ASTEROID_SPLIT'
@@ -19,6 +21,15 @@ function cameraView(fov: number): ActiveCamera {
 const fullFov = 46
 const samplerFov = 52
 const navFov = HO3_PHYSICAL.navCameraFovRad * 180 / Math.PI
+
+export function getRehearsalCameraPose(frame: Ho3RehearsalFrame): ProbeCameraPose {
+  const camera = Q.normalize(frame.cameraQBody), asteroid = Q.normalize(frame.asteroidQ)
+  // 逆旋转相机 +Z / −Y 等价于读取旋转矩阵第 3 行和第 2 行的负向。
+  const forward = Q.rotateInverse(camera, V.create(0, 0, 1))
+  const up = Q.rotateInverse(camera, V.create(0, -1, 0))
+  const position = aciToThreeVec3(Q.rotate(asteroid, frame.probeBody))
+  return { position, target: aciToThreeVec3(Q.rotate(asteroid, forward)).add(position), up: aciToThreeVec3(Q.rotate(asteroid, up)) }
+}
 
 export class AsteroidCameraRig {
   private readonly main = cameraView(fullFov)

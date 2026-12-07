@@ -23,6 +23,7 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('/node_modules/three/')) return 'vendor-three'
+          if (id.endsWith('/src/core/asteroid/ho3RehearsalData.ts')) return 'ho3RehearsalData'
           // 两域共用的顶层基础模块合包，天体专属子目录仍由动态入口分割。
           if (/\/src\/core\/[^/]+\.ts$/.test(id)) return 'core'
         },

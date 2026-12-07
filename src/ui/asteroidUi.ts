@@ -1,12 +1,13 @@
 import type { AsteroidPhase, AsteroidProfileId, AsteroidSimConfig } from '@/core/asteroid/types'
+import { HO3_REHEARSAL_PHASES } from '@/core/asteroid/ho3RehearsalData'
 import { formatClock } from '@/core/missionClock'
-import type { AsteroidCameraMode, AsteroidTrajectoryFrame, getNavCameraHudTelemetry } from '@/render/asteroid'
-import type { createAsteroidSimulation } from '@/sim/asteroidSimulation'
+import type { AsteroidCameraMode, AsteroidGuideVisibility, AsteroidTrajectoryFrame, getNavCameraHudTelemetry } from '@/render/asteroid'
+import type { AsteroidFlightSession } from '@/sim/asteroidSimulation'
 import type { BilingualText } from '@/i18n'
 import { createIcon } from './icons'
 import { bindLocale, el } from './localizedDom'
 
-export type AsteroidFlight = Pick<ReturnType<typeof createAsteroidSimulation>,
+export type AsteroidFlight = Pick<AsteroidFlightSession,
   'state' | 'derived' | 'command' | 'actuator' | 'config' | 'outcome' | 'telemetry' | 'paused'>
 export type AsteroidNavTelemetry = ReturnType<typeof getNavCameraHudTelemetry>
 
@@ -16,12 +17,14 @@ export interface AsteroidHudCallbacks {
   onStep(): void
   onRestart(): void
   onRewind(seconds: number): void
+  onSeek(seconds: number): void
   onConfigChange(patch: Partial<AsteroidSimConfig>): void
   onCameraChange(mode: AsteroidCameraMode): void
   onResetView(): void
   onTrajectoryFrame(frame: AsteroidTrajectoryFrame): void
   onTrajectoryVisible(visible: boolean): void
   onGuidesVisible(visible: boolean): void
+  onGuideVisibility(guides: Partial<AsteroidGuideVisibility>): void
   onNavFilter(mono: boolean, defocus: boolean): void
   onMonteCarlo(): void
   onToggleQuality(): void
@@ -40,6 +43,7 @@ export const ASTEROID_PROFILES: Record<AsteroidProfileId, readonly AsteroidPhase
   TW2_SAMPLING: ['HOVER_ALIGN', 'CO_ROTATING_DESCENT', 'SAMPLING_CONTACT', 'ASCENT_RECOVERY', 'COMPLETE'],
   TW2_REHEARSAL_300M: ['HOVER_300M', 'DESCENT_100M', 'HOVER_100M', 'APPROACH_34M',
     'HOVER_ALIGN', 'CO_ROTATING_DESCENT', 'ASCENT_RECOVERY', 'COMPLETE'],
+  TW2_REHEARSAL_REPLAY: HO3_REHEARSAL_PHASES.map(span => span.phase),
 }
 
 export const ASTEROID_CAMERAS = [

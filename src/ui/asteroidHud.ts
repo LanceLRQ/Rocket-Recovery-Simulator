@@ -1,7 +1,8 @@
 import { createKeybindings, type KeybindingStore, type KeyboardAction } from '@/app/keybindings'
 import { type BilingualText, bi, onLocaleChange } from '@/i18n'
 import type { AsteroidProfileId, AsteroidTelemetrySample } from '@/core/asteroid/types'
-import type { AsteroidTrajectoryFrame } from '@/render/asteroid'
+import { findClosestRehearsalFrame, formatRehearsalUtc, type Ho3RehearsalFrame } from '@/core/asteroid/ho3Rehearsal'
+import type { AsteroidGuideVisibility, AsteroidTrajectoryFrame } from '@/render/asteroid'
 import { defaultAsteroidSimConfig, TIANWEN2_SPEC } from '@/vehicle/tianwen2'
 import {
   ASTEROID_CAMERAS, ASTEROID_PHASES, ASTEROID_PROFILES, asteroidButton as button, asteroidClock,
@@ -16,6 +17,10 @@ import { createAsteroidInstruments, wingSeverity } from './asteroidInstruments'
 import { asteroidTimeline, createAsteroidEventArc } from './asteroidEventArc'
 import { createAsteroidControlHud } from './asteroidControlHud'
 import { createAsteroidEngineering } from './asteroidEngineering'
+import { createAsteroidCompareDock } from './asteroidCompareDock'
+import { createAsteroidGuidesLegend } from './asteroidGuidesLegend'
+import { createAsteroidRehearsalTimeline } from './asteroidRehearsalTimeline'
+import { createAsteroidTumbleInset } from './asteroidTumbleInset'
 import { createAsteroidDecisionLogModal, createAsteroidExportButtons } from './asteroidDecisionLogModal'
 import { createAsteroidSpecModal } from './asteroidSpecModal'
 import { createInfoModal } from './infoModal'
@@ -24,7 +29,7 @@ import './asteroidHud.css'
 
 export type { AsteroidHudCallbacks } from './asteroidUi'
 
-const SPEEDS = [0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256] as const
+const SPEEDS = [0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512] as const
 const CAM_ACTIONS: readonly KeyboardAction[] = ['cameraChase', 'cameraOnboard', 'cameraPad', 'cameraOrbit', 'cameraSplit', 'cameraTower']
 let nextId = 0
 
@@ -87,7 +92,7 @@ function createGuidanceOverlay(onClose: () => void) {
   element.append(header, body)
   let latest: AsteroidTelemetrySample | undefined
   let contact = false
-  return { element, update({ command, state, derived, telemetry }: AsteroidFlight, force = false) {
+  return { element, update({ command, state, derived, telemetry, config }: AsteroidFlight, force = false) {
     setText(time.value, numberText(command.debug.tGo, 1))
     setText(position.value, numberText(command.debug.posErrorM, 2))
     setText(slip.value, numberText(derived.lateralSlipMs * 100, 2))
@@ -95,16 +100,18 @@ function createGuidanceOverlay(onClose: () => void) {
     setText(wing.value, numberText(derived.solarArrayMinClearanceM, 2))
     wing.cell.dataset.severity = wingSeverity(derived.solarArrayMinClearanceM)
     const samples = telemetry.samples()
+    const next = config.profile === 'TW2_REHEARSAL_REPLAY' ? samples.findIndex(sample => sample.t > state.t) : -1
+    const end = next === -1 ? samples.length : next
     const nextContact = state.phase === 'SAMPLING_CONTACT' || derived.contactForceN > 0
-    if (!force && latest === samples.at(-1) && nextContact === contact) return
-    latest = samples.at(-1)
+    if (!force && latest === samples[end - 1] && nextContact === contact) return
+    latest = samples[end - 1]
     contact = nextContact
     bindLocale(sparks[1]!.title, contact ? ['接触力 · FORCE', 'Contact force · FORCE'] : ['侧滑速率 · SLIP', 'Lateral slip · SLIP'])
     for (const { canvas, read } of sparks) {
       const surface = asteroidCanvas(canvas, 28)
       if (!surface) continue
       const { ctx, width, height } = surface
-      const values = samples.slice(-96).map(s => read(s, contact)).filter(Number.isFinite)
+      const values = samples.slice(Math.max(0, end - 96), end).map(s => read(s, contact)).filter(Number.isFinite)
       if (!values.length) continue
       const min = Math.min(...values), span = Math.max(1e-9, Math.max(...values) - min)
       const x = (i: number) => 3 + (width - 6) * i / Math.max(1, values.length - 1)
@@ -130,11 +137,13 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   const { signal } = listeners
   let flight: AsteroidFlight | undefined
   let navTelemetry: AsteroidNavTelemetry | undefined
+  let rehearsalFrame: Ho3RehearsalFrame | undefined
   let fps = 0, camera = 0, previousTime = -1
   let frame: AsteroidTrajectoryFrame = 'INERTIAL'
   let lastProfile: AsteroidProfileId | undefined
-  let speedCount = 6
-  let collapsed = false, guidesVisible = true
+  let availableSpeeds: readonly number[] = SPEEDS.slice(0, 6)
+  let collapsed = false
+  const guides: AsteroidGuideVisibility = { trajectory: true, los: true, sun: true, momentum: true, axes: true, site: true }
   const visibility = createHudVisibility(false, renderVisibility, bindings)
   visibility.menu.querySelector('[name="countdown"]')?.parentElement?.remove()
   visibility.menu.querySelector('[name="backdrop"]')?.parentElement?.remove()
@@ -143,8 +152,46 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   guidesCheck.name = 'guides'
   const guidesLabel = el('label')
   guidesLabel.append(guidesCheck, el('span', undefined, ['力学辅助线', 'Mechanics guides']))
-  visibility.menu.querySelector('.ui-top__hud-options')!.append(guidesLabel)
+  const hudOptions = visibility.menu.querySelector('.ui-top__hud-options')!
+  hudOptions.append(guidesLabel)
   guidesCheck.onchange = () => setGuides(guidesCheck.checked)
+  const narrow = window.matchMedia?.('(max-width: 720px), (max-height: 540px)').matches ?? false
+  const compare = createAsteroidCompareDock(id + '-compare', !narrow)
+  const tumble = createAsteroidTumbleInset(id + '-tumble', !narrow)
+  const legend = createAsteroidGuidesLegend(id + '-legend', (guide, enabled) => {
+    if (guide === 'trajectory') visibility.setVisible('trajectory', enabled)
+    else {
+      guides[guide] = enabled
+      callbacks.onGuideVisibility({ [guide]: enabled })
+      syncGuideControls()
+    }
+  })
+  const [compareCheck, tumbleCheck, legendCheck] = ([
+    ['compareDock', ['实拍与模型对照', 'Camera & model comparison']],
+    ['tumbleInset', ['翻滚状态小窗', 'Tumble inset']],
+    ['guidesLegend', ['力学辅助线图例', 'Mechanics guides legend']],
+  ] as const).map(([name, label]) => {
+    const check = el('input')
+    check.type = 'checkbox'
+    check.name = name
+    check.checked = true
+    check.onchange = renderVisibility
+    const row = el('label')
+    row.append(check, el('span', undefined, label))
+    hudOptions.append(row)
+    return check
+  }) as [HTMLInputElement, HTMLInputElement, HTMLInputElement]
+  const sidePanels = el('div', 'tw2-side-panels')
+  sidePanels.append(compare.element, tumble.element)
+  const visibleCanvases = new Set<Element>()
+  const panelObserver = typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver(entries => {
+    for (const { target, intersectionRatio } of entries) {
+      if (intersectionRatio > 0) visibleCanvases.add(target)
+      else visibleCanvases.delete(target)
+    }
+  }, { root: sidePanels })
+  panelObserver?.observe(compare.canvas)
+  panelObserver?.observe(tumble.canvas)
 
   const log = createAsteroidDecisionLogModal(() => flight)
   const spec = createAsteroidSpecModal()
@@ -230,11 +277,12 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     }
     if (!mono || !navTelemetry || !flight) return
     const n = navTelemetry
+    const frame = rehearsalFrame
     setText(navText, [
-      'SEQ ' + n.frameNumber.toString().padStart(7, '0'), 'FOCUS ' + n.focusSetting,
-      'EXP ' + n.exposureMs.toFixed(1) + ' ms', 'RANGE ' + n.rangeToComM.toFixed(2) + ' m',
+      'SEQ ' + (frame?.seq ?? n.frameNumber).toString().padStart(7, '0'), 'FOCUS ' + (frame ? `F${frame.gear}` : n.focusSetting),
+      'EXP ' + (frame ? frame.exposureMs.toFixed(3) : n.exposureMs.toFixed(1)) + ' ms', 'RANGE ' + n.rangeToComM.toFixed(2) + ' m',
       'ALT ' + n.surfaceAltitudeM.toFixed(2) + ' m', 'SPIN ' + n.spinRateDegMin.toFixed(2) + ' °/min',
-      asteroidClock(flight.state.t),
+      frame ? formatRehearsalUtc(flight.state.t).slice(11) + ' UTC' : asteroidClock(flight.state.t),
     ].join('\n'))
   }
 
@@ -261,8 +309,6 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   }
   const speedButtons = SPEEDS.map(rate => button([`${rate}×`, `${rate}×`], () => setSpeed(rate)))
   const quickRates = el('div', 'tw2-rates__quick')
-  quickRates.append(...speedButtons.slice(0, 6))
-  moreRates.append(...speedButtons.slice(6))
   playback.append(play, quickRates, speedMenu, speedSelect)
 
   const cameras = el('div', 'tw2-cameras tw2-actions')
@@ -308,15 +354,21 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     return select
   }
   function setGuides(visible: boolean) {
-    guidesVisible = visible
-    guidesCheck.checked = visible
-    for (const b of guideButtons) b.setAttribute('aria-pressed', String(visible))
+    guides.los = guides.sun = guides.momentum = guides.axes = guides.site = visible
     callbacks.onGuidesVisible(visible)
+    syncGuideControls()
+  }
+  function syncGuideControls() {
+    const mechanics = [guides.los, guides.sun, guides.momentum, guides.axes, guides.site]
+    guidesCheck.checked = mechanics.some(Boolean)
+    guidesCheck.indeterminate = guidesCheck.checked && !mechanics.every(Boolean)
+    for (const b of guideButtons) b.setAttribute('aria-pressed', String(guidesCheck.checked))
+    legend.update(guides, lastProfile === 'TW2_REHEARSAL_REPLAY')
   }
   function createViewOptions(quality = false) {
     const view = el('div', 'tw2-actions')
     const trail = button(['飞行轨道线', 'Flight trajectory'], () => toggle('trajectory'))
-    const guides = button(['力学辅助线', 'Mechanics guides'], () => setGuides(!guidesVisible))
+    const guides = button(['力学辅助线', 'Mechanics guides'], () => setGuides(!guidesCheck.checked))
     trailButtons.push(trail)
     guideButtons.push(guides)
     view.append(createFrameSelect(), trail, guides)
@@ -324,6 +376,14 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     return view
   }
   const railRight = el('div', 'tw2-rail-right tw2-actions')
+  const compareToggle = button(['实拍与模型对照', 'Camera & model comparison'], () => {
+    const open = Boolean(compare.element.hidden) || !compare.element.open
+    compareCheck.checked = open
+    compare.element.open = open
+    if (open && visibility.isVisible('drawer')) visibility.setVisible('drawer', false)
+    else renderVisibility()
+  }, PanelRight, true)
+  compareToggle.setAttribute('aria-controls', compare.element.id)
   const controlToggle = button(['飞行控制', 'Flight controls'], () => toggle('controlHud'), SlidersHorizontal)
   controlToggle.classList.add('tw2-control-toggle')
   bindLocale(controlToggle, ['飞行控制', 'Flight controls'], 'aria-label')
@@ -334,7 +394,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     renderVisibility()
   }, ChevronDown, true)
   collapse.setAttribute('aria-controls', id + '-instruments')
-  railRight.append(cameras, createFrameSelect(), controlToggle, collapse)
+  railRight.append(cameras, createFrameSelect(), compareToggle, controlToggle, collapse)
   rail.append(playback, railRight)
 
   const strip = el('div', 'ui-arcbar tw2-broadcast-strip')
@@ -344,6 +404,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   const readouts = createMainReadings()
   instrumentBlock.append(instruments.element, readouts.element)
   const arc = createAsteroidEventArc(callbacks.onRewind)
+  let timeline: ReturnType<typeof createAsteroidRehearsalTimeline> | undefined
   strip.append(instrumentBlock, arc.element)
   const corner = el('div', 'ui-corner-hud tw2-corner')
   bindLocale(corner, ['极简角标', 'Minimal corner HUD'], 'aria-label')
@@ -444,7 +505,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     for (const menu of menus) if (!menu.contains(event.target)) menu.open = false
   }, { signal })
 
-  element.append(header, nav, footer, guidance.element, control.element, drawer.element, result, cleanControls, visibility.hint,
+  element.append(header, nav, legend.element, sidePanels, footer, guidance.element, control.element, drawer.element, result, cleanControls, visibility.hint,
     ...dialogs.map(dialog => dialog.element))
   const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
     const height = footer.getBoundingClientRect().height
@@ -452,6 +513,11 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     if (!element.hidden) refresh(true)
   })
   resize?.observe(footer)
+  compare.element.addEventListener('toggle', () => {
+    compareToggle.setAttribute('aria-pressed', String(!compare.element.hidden && compare.element.open))
+    refresh()
+  }, { signal })
+  tumble.element.addEventListener('toggle', () => refresh(), { signal })
   let trailVisible: boolean | undefined
   function toggle(module: Parameters<typeof visibility.setVisible>[0]) {
     visibility.setVisible(module, !visibility.isVisible(module))
@@ -465,6 +531,11 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     strip.hidden = !visibility.isVisible('eventArc')
     instrumentBlock.hidden = collapsed
     drawer.element.hidden = !visibility.isVisible('drawer')
+    compare.element.hidden = clean || !compareCheck.checked || !drawer.element.hidden
+    tumble.element.hidden = clean || !tumbleCheck.checked || !drawer.element.hidden
+    legend.element.hidden = clean || !legendCheck.checked
+    sidePanels.hidden = compare.element.hidden && tumble.element.hidden
+    compareToggle.setAttribute('aria-pressed', String(!compare.element.hidden && compare.element.open))
     element.dataset.drawer = drawer.element.hidden ? 'closed' : 'open'
     element.dataset.topbar = header.hidden ? 'hidden' : 'visible'
     element.dataset.clean = String(clean)
@@ -492,9 +563,9 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     const trajectory = visibility.isVisible('trajectory')
     if (trailVisible !== undefined && trajectory !== trailVisible) callbacks.onTrajectoryVisible(trajectory)
     trailVisible = trajectory
-    guidesCheck.checked = guidesVisible
+    guides.trajectory = trajectory
     for (const b of trailButtons) b.setAttribute('aria-pressed', String(trajectory))
-    for (const b of guideButtons) b.setAttribute('aria-pressed', String(guidesVisible))
+    syncGuideControls()
     refresh(true)
   }
 
@@ -502,11 +573,12 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     if (!flight) return
     const { state, config, paused, outcome, telemetry, command } = flight
     const t = state.t
-    const phaseCopy = bi(...ASTEROID_PHASES[state.phase])
-    setText(phase, phaseCopy)
     const events = telemetry.events()
     const nominal = ASTEROID_PROFILES[config.profile]
     const stage = nominal.indexOf(state.phase)
+    const replay = config.profile === 'TW2_REHEARSAL_REPLAY'
+    const phaseCopy = replay && events[stage] ? bi(events[stage].label, events[stage].labelEn) : bi(...ASTEROID_PHASES[state.phase])
+    setText(phase, phaseCopy)
     const path = stage < 0 || events.some(event => event.phase === 'ABORT_ASCENT')
       ? asteroidTimeline(config.profile, state.phase, t, command.debug.tGo, events).map(node => node.phase) : nominal
     setText(count, `PHASE ${path.indexOf(state.phase) + 1}/${path.length}`)
@@ -523,14 +595,28 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     play.disabled = Boolean(outcome)
     if (config.profile !== lastProfile) {
       lastProfile = config.profile
-      speedCount = config.profile === 'TW2_SAMPLING' ? 6 : SPEEDS.length
-      speedSelect.replaceChildren(...SPEEDS.slice(0, speedCount).map(rate => new Option(`${rate}×`, String(rate))))
-      speedMenu.hidden = speedCount === 6
+      availableSpeeds = replay ? SPEEDS.slice(1) : SPEEDS.slice(0, config.profile === 'TW2_SAMPLING' ? 6 : -1)
+      speedSelect.replaceChildren(...availableSpeeds.map(rate => new Option(`${rate}×`, String(rate))))
+      const buttons = speedButtons.filter((_, i) => availableSpeeds.includes(SPEEDS[i]!))
+      quickRates.replaceChildren(...buttons.slice(0, 6))
+      moreRates.replaceChildren(...buttons.slice(6))
+      speedMenu.hidden = availableSpeeds.length === 6
+      batch.disabled = replay
+      bindLocale(batch, replay ? ['复盘使用固定反演轨迹，蒙特卡洛仅用于物理仿真', 'Replay uses a fixed trajectory. Monte Carlo is available in physics simulations.']
+        : ['蒙特卡洛打靶', 'Monte Carlo'], 'title')
+      arc.element.hidden = replay
+      if (replay && !timeline) {
+        timeline = createAsteroidRehearsalTimeline(callbacks.onSeek)
+        strip.append(timeline.element)
+      }
+      if (timeline) timeline.element.hidden = !replay
+      syncGuideControls()
     }
+    setText(live, replay ? bi('复盘', 'REPLAY') : 'LIVE')
     const rate = String(config.timeScale)
     if (speedSelect.value !== rate) {
       speedSelect.querySelector('[data-current-rate]')?.remove()
-      if (!SPEEDS.slice(0, speedCount).some(preset => preset === config.timeScale)) {
+      if (!availableSpeeds.includes(config.timeScale)) {
         const option = new Option(rate + '×', rate)
         option.dataset.currentRate = ''
         speedSelect.prepend(option)
@@ -545,17 +631,18 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     if (!control.element.hidden || force) control.update(flight)
     if (!guidance.element.hidden) guidance.update(flight, force)
     if (!strip.hidden) {
-      arc.update(config.profile, state.phase, t, command.debug.tGo, events)
+      if (replay) timeline?.update(t, state.phase)
+      else arc.update(config.profile, state.phase, t, command.debug.tGo, events)
       if (!collapsed) { instruments.update(flight); readouts.update(flight) }
     }
     if (!corner.hidden) {
-      setText(cornerTime, asteroidClock(t))
+      setText(cornerTime, replay ? formatRehearsalUtc(t).slice(11) + ' UTC' : asteroidClock(t))
       setText(cornerPhase, phaseCopy)
       mini.update(flight)
       cornerReadouts.update(flight)
     }
-    result.hidden = !outcome || visibility.clean
-    if (outcome) {
+    result.hidden = replay || !outcome || visibility.clean
+    if (outcome && !replay) {
       result.dataset.verdict = outcome.verdict
       const [zh, en] = ASTEROID_VERDICT_LABELS[outcome.verdict]
       setText(verdict, bi(zh, en))
@@ -569,8 +656,13 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       setText(peakCompression.value, numberText(outcome.maxBoomCompressionM * 100, 1))
       setText(duration.value, numberText(outcome.contactDurationS, 1))
     } else delete result.dataset.verdict
+    if (!compare.element.hidden && compare.element.open) {
+      compare.update(rehearsalFrame, replay ? undefined : findClosestRehearsalFrame(state.phase,
+        flight.derived.rangeToComM, flight.derived.surfaceAltitudeM))
+    }
+    if (!tumble.element.hidden && tumble.element.open) tumble.update(flight.derived.asteroid.spinRateDegMin)
     renderNav()
-    drawer.update(force || t < previousTime)
+    drawer.update(force || (!replay && t < previousTime))
     log.update(force)
     previousTime = t
   }
@@ -607,7 +699,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
         case 'speedUp': {
           if (!flight) break
           const rate = flight.config.timeScale
-          const available = SPEEDS.slice(0, speedCount)
+          const available = availableSpeeds
           const target = action === 'speedUp' ? available.find(n => n > rate) : available.filter(n => n < rate).at(-1)
           if (target !== undefined) setSpeed(target)
           break
@@ -616,12 +708,22 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       }
       return true
     },
-    update(snapshot: AsteroidFlight, frameRate: number, telemetry: AsteroidNavTelemetry) {
+    update(snapshot: AsteroidFlight, frameRate: number, telemetry: AsteroidNavTelemetry, frame?: Ho3RehearsalFrame) {
       flight = snapshot
       fps = frameRate
       navTelemetry = telemetry
+      rehearsalFrame = frame
       refresh()
     },
+    get modelViewCanvas() {
+      if (!element.hidden && !compare.element.hidden && compare.element.open &&
+          (!panelObserver || visibleCanvases.has(compare.canvas))) return compare.canvas
+    },
+    get tumbleView() {
+      if (!element.hidden && !tumble.element.hidden && tumble.element.open &&
+          (!panelObserver || visibleCanvases.has(tumble.canvas))) return tumble
+    },
+    setCameraFrameVisual: compare.setCameraFrameVisual,
     clearTransient() {
       for (const dialog of dialogs) dialog.close()
       for (const menu of menus) menu.open = false
@@ -631,6 +733,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     },
     dispose() {
       resize?.disconnect()
+      panelObserver?.disconnect()
       listeners.abort()
       window.clearTimeout(hideTimer)
       unbind()

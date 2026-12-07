@@ -219,7 +219,8 @@ export function createAsteroidEngineering(id: string, callbacks: Pick<AsteroidHu
       charts.update(samples, events, config, force)
       setText(count, bi(`采样 ${samples.length} · 决策 ${events.length}`, `Samples ${samples.length} · Decisions ${events.length}`))
     } else if (force || config !== editorConfig) {
-      editor.update(config)
+      editor.element.hidden = tuning.hidden = config.profile === 'TW2_REHEARSAL_REPLAY'
+      if (!tuning.hidden) editor.update(config)
       editorConfig = config
     }
   }

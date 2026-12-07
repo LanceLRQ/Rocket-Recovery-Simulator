@@ -6,17 +6,29 @@ export type AsteroidTrajectoryFrame = 'INERTIAL' | 'BODY'
 const CAPACITY = 8192
 const SAMPLE_INTERVAL_S = 0.25
 
-function createTrail(color: number) {
+function createTrail(color: number, capacity = CAPACITY, opacity = 0.7) {
   const geometry = new THREE.BufferGeometry()
-  const positions = new THREE.BufferAttribute(new Float32Array(CAPACITY * 3), 3)
+  const positions = new THREE.BufferAttribute(new Float32Array(capacity * 3), 3)
     .setUsage(THREE.DynamicDrawUsage)
   positions.onUpload(() => positions.clearUpdateRanges())
   geometry.setAttribute('position', positions)
   geometry.setDrawRange(0, 0)
-  const material = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.7, toneMapped: false, depthWrite: false })
+  const material = new THREE.LineBasicMaterial({ color, transparent: true, opacity, toneMapped: false, depthWrite: false })
   const line = new THREE.Line(geometry, material)
   line.frustumCulled = false
   return { line, positions }
+}
+
+function createReplayTrail(name: string, points: readonly Vec3[]) {
+  const flown = createTrail(0x58bfff, points.length + 1, 0.95)
+  const upcoming = createTrail(0x4572a2, points.length + 1, 0.38)
+  flown.line.name = `replay-${name}-flown`
+  upcoming.line.name = `replay-${name}-upcoming`
+  points.forEach((p, i) => {
+    flown.positions.setXYZ(i, p.x, p.z, -p.y)
+    upcoming.positions.setXYZ(i + 1, p.x, p.z, -p.y)
+  })
+  return { flown, upcoming, points }
 }
 
 /** 固连轨迹逐点存入采样时刻的本体系；显示时整条线只乘当前小行星姿态。 */
@@ -29,6 +41,9 @@ export class AsteroidTrajectoryTrail {
   private readonly point = new THREE.Vector3()
   private readonly inverse = new THREE.Quaternion()
   private count = 0
+  private frame: AsteroidTrajectoryFrame = 'INERTIAL'
+  private replay?: { inertial: ReturnType<typeof createReplayTrail>; body: ReturnType<typeof createReplayTrail>;
+    passed: number; t: number }
 
   constructor() {
     this.inertial.line.name = 'inertial-trail'
@@ -38,15 +53,58 @@ export class AsteroidTrajectoryTrail {
   }
 
   setFrame(frame: AsteroidTrajectoryFrame): void {
-    this.inertial.line.visible = frame === 'INERTIAL'
-    this.body.line.visible = frame === 'BODY'
+    this.frame = frame
+    this.inertial.line.visible = !this.replay && frame === 'INERTIAL'
+    this.body.line.visible = !this.replay && frame === 'BODY'
+    if (this.replay) {
+      const { inertial, body } = this.replay
+      inertial.flown.line.visible = inertial.upcoming.line.visible = frame === 'INERTIAL'
+      body.flown.line.visible = body.upcoming.line.visible = frame === 'BODY'
+    }
   }
 
   setVisible(visible: boolean): void {
     this.object.visible = visible
   }
 
-  update(t: number, r: Vec3, asteroidQ: Quat): void {
+  setReplayPath(pointsInertial: readonly Vec3[], pointsBody: readonly Vec3[]): void {
+    this.reset()
+    const inertial = createReplayTrail('inertial', pointsInertial)
+    const body = createReplayTrail('body', pointsBody)
+    this.replay = { inertial, body, passed: 0, t: -Infinity }
+    this.object.add(inertial.upcoming.line, inertial.flown.line, body.upcoming.line, body.flown.line)
+    this.setFrame(this.frame)
+  }
+
+  update(t: number, r: Vec3, asteroidQ: Quat, replayPassedCount?: number): void {
+    if (this.replay && replayPassedCount !== undefined) {
+      const replay = this.replay
+      if (t === replay.t) return
+      const q = aciQuatToThree(asteroidQ, this.inverse)
+      replay.body.flown.line.quaternion.copy(q)
+      replay.body.upcoming.line.quaternion.copy(q)
+      const p = aciToThreeVec3(r, this.point)
+      for (const path of [replay.inertial, replay.body]) {
+        const { points, flown, upcoming } = path
+        const old = replay.passed, next = replayPassedCount
+        if (old > 0 && old < points.length && old !== next) {
+          const end = points[old]!, start = points[old - 1]!
+          flown.positions.setXYZ(old, end.x, end.z, -end.y)
+          upcoming.positions.setXYZ(old, start.x, start.z, -start.y)
+        }
+        if (next < points.length) {
+          flown.positions.setXYZ(next, p.x, p.y, p.z)
+          upcoming.positions.setXYZ(next, p.x, p.y, p.z)
+        }
+        flown.positions.needsUpdate = upcoming.positions.needsUpdate = true
+        flown.line.geometry.setDrawRange(0, Math.min(next + 1, points.length))
+        upcoming.line.geometry.setDrawRange(next, next === points.length ? 0 : points.length + 1 - next)
+        p.applyQuaternion(q.invert())
+      }
+      replay.passed = replayPassedCount
+      replay.t = t
+      return
+    }
     if (this.count && t < this.times[this.count - 1]) this.rewindTo(t)
     const last = this.count - 1
     // 最新端点始终跟随探测器；每隔 0.25 仿真秒固定一个历史点。
@@ -92,9 +150,20 @@ export class AsteroidTrajectoryTrail {
 
   reset(): void {
     this.rewindTo(-Infinity)
+    if (this.replay) {
+      const { inertial, body } = this.replay
+      for (const { line } of [inertial.flown, inertial.upcoming, body.flown, body.upcoming]) {
+        line.geometry.dispose()
+        line.material.dispose()
+        line.removeFromParent()
+      }
+      this.replay = undefined
+      this.setFrame(this.frame)
+    }
   }
 
   dispose(): void {
+    this.reset()
     for (const { line } of [this.inertial, this.body]) {
       line.geometry.dispose()
       line.material.dispose()

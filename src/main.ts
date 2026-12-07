@@ -606,18 +606,18 @@ function navigateDomain(mission: RoutedMission, destination: AppView, replace = 
     if (revision !== domainRevision) return
     if (isAsteroidProfile(mission)) {
       if (!asteroid) {
-        const [render, { createAsteroidSimulation }, assembly] = await Promise.all([
-          import('@/render/asteroid'), import('@/sim/asteroidSimulation'), import('./asteroidMission'),
+        const [render, assembly] = await Promise.all([
+          import('@/render/asteroid'), import('./asteroidMission'),
         ])
         if (revision !== domainRevision) return
-        const sim = createAsteroidSimulation(asteroidDrafts.get(mission) ?? assembly.defaultAsteroidSimConfig(mission))
+        const initialConfig = asteroidDrafts.get(mission) ?? assembly.defaultAsteroidSimConfig(mission)
         renderer?.dispose()
         renderer = undefined
         const scene = render.createAsteroidSceneController(ui.viewportElement, {
           initialQuality: ui.preferences.quality, onContextLostChange: ui.setContextLost,
         })
         try {
-          asteroid = assembly.createAsteroidMission(ui.viewportElement, scene, sim,
+          asteroid = assembly.createAsteroidMission(ui.viewportElement, scene, initialConfig,
             showAsteroidHome, showAsteroidFlight, ui.toggleQuality, ui.openDisclaimer, bindings)
         } catch (error) { scene.dispose(); throw error }
       }

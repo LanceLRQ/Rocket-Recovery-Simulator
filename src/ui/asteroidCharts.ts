@@ -27,12 +27,13 @@ const CONTACT_LIMITS: readonly Limit[] = [
 
 export function asteroidChartSeries(samples: readonly AsteroidTelemetrySample[],
   { profile, initialPropellantKg }: Pick<AsteroidSimConfig, 'profile' | 'initialPropellantKg'>) {
-  const contact = profile === 'TW2_SAMPLING' || samples.some(s =>
-    s.state.phase === 'SAMPLING_CONTACT' || s.derived.contactForceN > 0 || s.derived.boomCompressionM > 0 || s.state.sampleMassG > 0)
+  const replay = profile === 'TW2_REHEARSAL_REPLAY'
+  const contact = !replay && (profile === 'TW2_SAMPLING' || samples.some(s =>
+    s.state.phase === 'SAMPLING_CONTACT' || s.derived.contactForceN > 0 || s.derived.boomCompressionM > 0 || s.state.sampleMassG > 0))
   const distance: [Point[], Point[]] = [[], []]
   const envelope: [Point[], Point[]] = [[], []]
   const attitude: [Point[], Point[]] = [[], []]
-  const mechanics: Point[][] = contact ? [[], [], []] : [[], []]
+  const mechanics: Point[][] = contact || replay ? [[], [], []] : [[], []]
   for (const { t, state, derived: d, actuator } of samples) {
     distance[0].push([t, d.rangeToComM])
     distance[1].push([t, d.surfaceAltitudeM])
@@ -40,7 +41,11 @@ export function asteroidChartSeries(samples: readonly AsteroidTelemetrySample[],
     envelope[1].push([d.surfaceAltitudeM, d.lateralSlipMs])
     attitude[0].push([t, d.solarArrayMinClearanceM])
     attitude[1].push([t, d.tiltAngleRad * RAD])
-    if (contact) {
+    if (replay) {
+      mechanics[0]!.push([t, d.radialSpeedMs])
+      mechanics[1]!.push([t, d.inertialSpeedMs])
+      mechanics[2]!.push([t, Math.hypot(d.radialSpeedMs, d.lateralSlipMs)])
+    } else if (contact) {
       mechanics[0]!.push([t, d.contactForceN])
       mechanics[1]!.push([t, d.boomCompressionM * 100])
       mechanics[2]!.push([t, state.sampleMassG])
@@ -49,7 +54,7 @@ export function asteroidChartSeries(samples: readonly AsteroidTelemetrySample[],
       mechanics[1]!.push([t, Math.max(0, initialPropellantKg - state.mProp)])
     }
   }
-  return { distance, envelope, attitude, mechanics, contact }
+  return { distance, envelope, attitude, mechanics, contact, replay }
 }
 
 export function asteroidCanvas(canvas: HTMLCanvasElement, fallbackHeight: number) {
@@ -206,6 +211,8 @@ const ENVELOPE = [trace(['径向速度绝对值', '|V_rad|'], 'm/s', 0), trace([
 const ATTITUDE = [trace(['翼缘净空', 'Wing'], 'm', 0), trace(['倾角', 'Tilt'], '°', 1, 1)]
 const CONTACT = [trace(['接触力', 'Force'], 'N', 0), trace(['压缩', 'Stroke'], 'cm', 1, 1), trace(['样品', 'Sample'], 'g', 2, 2)]
 const PROPULSION = [trace(['总推力', 'Thrust'], 'N', 0), trace(['推进剂消耗', 'Propellant used'], 'kg', 1, 1)]
+const REPLAY_VELOCITY = [trace(['径向速', 'Radial'], 'm/s', 0), trace(['惯性速', 'Inertial'], 'm/s', 1),
+  trace(['表面相对速', 'Surface-relative'], 'm/s', 2)]
 
 export function createAsteroidCharts() {
   const element = el('div', 'tw2-charts')
@@ -216,7 +223,7 @@ export function createAsteroidCharts() {
   const mechanicsTitle = mechanics.caption.querySelector('strong')!
   let logarithmic = false
   let last = -Infinity
-  let contactMode: boolean | undefined
+  let lastTraces: readonly Trace[] | undefined
   let data: { samples: readonly AsteroidTelemetrySample[]; events: readonly AsteroidFlightEvent[]; config: AsteroidSimConfig } | undefined
   const logAxis = el('span', 'tw2-chart__scale-note', ['仅显示正距离', 'Positive distances only'])
   logAxis.hidden = true
@@ -251,16 +258,18 @@ export function createAsteroidCharts() {
   function update(samples: readonly AsteroidTelemetrySample[], events: readonly AsteroidFlightEvent[],
     config: AsteroidSimConfig, force = false) {
     const now = performance.now()
-    if (!force && now - last < REDRAW_INTERVAL) return
+    if (!force && (now - last < REDRAW_INTERVAL || (config.profile === 'TW2_REHEARSAL_REPLAY' && data?.samples === samples))) return
     last = now
     data = { samples, events, config }
     const model = asteroidChartSeries(samples, config)
-    const traces = model.contact ? CONTACT : PROPULSION
+    const traces = model.replay ? REPLAY_VELOCITY : model.contact ? CONTACT : PROPULSION
     const limits = model.contact ? CONTACT_LIMITS : []
-    if (model.contact !== contactMode) {
-      contactMode = model.contact
-      bindLocale(mechanicsTitle, model.contact ? ['接触力学与采样', 'Contact mechanics & sample'] : ['推进剖面', 'Propulsion profile'])
-      bindLocale(mechanics.canvas, model.contact ? ['接触力学与采样', 'Contact mechanics & sample'] : ['推进剖面', 'Propulsion profile'], 'aria-label')
+    if (traces !== lastTraces) {
+      lastTraces = traces
+      const title: BilingualText = model.replay ? ['复盘速度剖面', 'Reconstructed velocity']
+        : model.contact ? ['接触力学与采样', 'Contact mechanics & sample'] : ['推进剖面', 'Propulsion profile']
+      bindLocale(mechanicsTitle, title)
+      bindLocale(mechanics.canvas, title, 'aria-label')
       legend(mechanics, traces, limits)
     }
     const timeMarkers = events.slice(1).map(event => ({ x: event.t, phase: event.phase }))

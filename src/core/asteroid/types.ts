@@ -1,6 +1,6 @@
 import type { Quat, Vec3 } from '@/types'
 
-export type AsteroidProfileId = 'TW2_SAMPLING' | 'TW2_REHEARSAL_300M'
+export type AsteroidProfileId = 'TW2_SAMPLING' | 'TW2_REHEARSAL_300M' | 'TW2_REHEARSAL_REPLAY'
 
 export type AsteroidPhase =
   | 'HOVER_300M' | 'DESCENT_100M' | 'HOVER_100M' | 'APPROACH_34M' | 'HOVER_ALIGN'

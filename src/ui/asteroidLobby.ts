@@ -21,6 +21,13 @@ const profiles = {
     description: (): BilingualText => ['2026-11-20 · 300 m → 100 m → 34 m → 3.6 m 折返复飞',
       '2026-11-20 · 300 m → 100 m → 34 m → turn and ascend at 3.6 m'],
   },
+  TW2_REHEARSAL_REPLAY: {
+    title: ['11·20 实拍全过程复盘 · 4h', '11-20 Rehearsal Replay · 4h'],
+    description: (): BilingualText => [
+      '2026-11-20 08:57–13:01 · 548 帧实拍反演 300 m → 3.6 m → 270 m 全程同步复盘',
+      '2026-11-20 08:57–13:01 · 548 reconstructed frames from 300 m to 3.6 m and back to 270 m',
+    ],
+  },
 } as const
 
 export function createAsteroidLobby(config: AsteroidSimConfig, callbacks: HomeLobbyOptions['callbacks'], id: string) {
@@ -70,13 +77,17 @@ export function createAsteroidLobby(config: AsteroidSimConfig, callbacks: HomeLo
     return choice
   })
   const params = el('details', 'lobby-group')
+  const replayHint = el('p', 'asteroid-lobby__profile', [
+    '采用 548 帧实拍反演轨迹，无需物理调参', 'Uses the trajectory reconstructed from 548 frames. Physical tuning is unnecessary.',
+  ])
   const editor = createAsteroidParamEditor(config, patch => callbacks.onAsteroidConfigChange?.(patch), id + '-tw2')
   params.append(el('summary', 'lobby-group__title', ['关键参数', 'Mission parameters']), editor.element)
-  scroll.append(dossier, choices, description, params)
+  scroll.append(dossier, choices, description, replayHint, params)
   const actions = el('footer', 'lobby-actions')
   const launch = el('button', 'lobby-launch ui-button--with-icon')
   launch.type = 'button'
-  launch.append(createIcon(Rocket, { size: 16 }), el('span', undefined, ['启动模拟 · LAUNCH', 'LAUNCH']))
+  const launchLabel = el('span')
+  launch.append(createIcon(Rocket, { size: 16 }), launchLabel)
   launch.addEventListener('click', callbacks.onLaunch)
   const mc = el('button', 'lobby-monte-carlo ui-button--with-icon')
   mc.type = 'button'
@@ -88,7 +99,15 @@ export function createAsteroidLobby(config: AsteroidSimConfig, callbacks: HomeLo
   function update(next: AsteroidSimConfig) {
     for (const choice of buttons) choice.setAttribute('aria-pressed', String(choice.dataset.profile === next.profile))
     bindLocale(description, profiles[next.profile].description(next.targetSampleMassG))
-    editor.update(next)
+    const replay = next.profile === 'TW2_REHEARSAL_REPLAY'
+    if (replay) params.open = false
+    params.hidden = reset.hidden = replay
+    replayHint.hidden = !replay
+    mc.disabled = replay
+    bindLocale(mc, replay ? ['复盘使用固定反演轨迹，蒙特卡洛仅用于物理仿真', 'Replay uses a fixed trajectory. Monte Carlo is available in physics simulations.']
+      : ['蒙特卡洛打靶', 'Monte Carlo'], 'title')
+    bindLocale(launchLabel, replay ? ['开始复盘', 'Start replay'] : ['启动模拟 · LAUNCH', 'LAUNCH'])
+    if (!replay) editor.update(next)
   }
   update(config)
   return { element, launch, update }
