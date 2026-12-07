@@ -167,7 +167,7 @@ export function createDrawer(
         break
       }
       case 'timeline':
-        alarms.update(snapshot.alarms, snapshot.state.t, snapshot.autoWarp)
+        alarms.update(snapshot.alarms, snapshot.missionTimeS, snapshot.autoWarp)
         break
     }
   }

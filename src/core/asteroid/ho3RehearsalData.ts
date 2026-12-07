@@ -20,7 +20,8 @@ export interface Ho3RehearsalPhaseSpan {
   readonly rateMs: number
 }
 
-export const HO3_REHEARSAL_EPOCH_UTC = "2026-11-20T08:57:02Z"
+// 原片钟面。固定日历基准用于跨时区得到相同的日期和时间字符串。
+export const HO3_REHEARSAL_CLOCK_START_MS = Date.UTC(2026, 10, 20, 8, 57, 2)
 export const HO3_REHEARSAL_DURATION_S = 14650
 export const HO3_REHEARSAL_FRAME_COUNT = 548
 

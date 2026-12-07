@@ -88,7 +88,6 @@
   height: 2px;
   background: linear-gradient(90deg, #58bfff 50%, #4572a2 50%);
 }
-.tw2-hud:has(.tw2-flight-control:not([hidden]), .tw2-guidance:not([hidden])) .tw2-side-panels { visibility: hidden; pointer-events: none; }
 .tw2-hud[data-drawer='open'] .tw2-guides-legend { visibility: hidden; pointer-events: none; }
 
 .tw2-hud .tw2-guidance {
@@ -473,7 +472,6 @@
 .tw2-result h2 { margin: 0 0 10px; color: var(--ok); font: 700 clamp(19px, 3vw, 29px) var(--font-display); }
 .tw2-result:is([data-verdict='HARD_CONTACT'], [data-verdict='SOLAR_ARRAY_STRIKE'], [data-verdict='OUT_OF_PROPELLANT'], [data-verdict='NUMERICAL']) h2 { color: var(--danger); }
 .tw2-result .tw2-actions { margin-top: 14px; }
-.tw2-hud:has(.tw2-result:not([hidden])) .tw2-side-panels { display: none; }
 .tw2-hud:has(.tw2-flight-control:not([hidden])) .tw2-result { display: none; }
 
 @media (max-width: 1120px) {
@@ -527,7 +525,7 @@
   .tw2-hud .tw2-rates__quick, .tw2-hud .tw2-rates { display: none; }
   .tw2-hud .tw2-speed { position: static; width: auto; height: auto; opacity: 1; clip-path: none; }
   .tw2-hud[data-drawer='open'] .tw2-drawer { width: 100%; bottom: 0; }
-  .tw2-hud[data-drawer='open'] :is(.tw2-bottom, .tw2-flight-control, .tw2-guidance, .tw2-result, .tw2-side-panels) { visibility: hidden; }
+  .tw2-hud[data-drawer='open'] :is(.tw2-bottom, .tw2-flight-control, .tw2-guidance, .tw2-result) { visibility: hidden; }
   .tw2-hud:has(.tw2-flight-control:not([hidden])) .tw2-guidance { width: min(210px, calc(37% - 10px)); }
   .tw2-hud:has(.tw2-guidance:not([hidden])) .tw2-flight-control { max-width: calc(63% - 8px); }
 }

@@ -81,7 +81,7 @@
   align-items: center;
   gap: 4px;
 }
-.tw2-compare-dock__controls { flex-wrap: nowrap; }
+.tw2-compare-dock__controls { flex-wrap: wrap; }
 .tw2-compare-dock__actions { margin-left: auto; flex: none; }
 .tw2-compare-dock__opacity { min-width: 0; flex: 1 1 64px; font: 500 10px var(--font-mono); color: var(--ink-2); }
 .tw2-compare-dock__opacity input { width: 100%; min-width: 0; accent-color: var(--brand); }
@@ -110,7 +110,7 @@
     max-width: min(100%, var(--tw2-pip-size));
     margin-inline: auto;
   }
-  .tw2-tumble-inset { width: max(258px, min(100%, calc(var(--tw2-pip-size) + 116px))); }
+  .tw2-tumble-inset { width: clamp(min(258px, 100%), calc(var(--tw2-pip-size) + 116px), 100%); }
 }
 @media (max-width: 720px) {
   .tw2-hud { --tw2-pip-size: clamp(112px, 35vw, 162px); }

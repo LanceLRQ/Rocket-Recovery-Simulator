@@ -1,5 +1,5 @@
 /** 深空装配点只在切入小行星域后加载，场景、HUD 与批次任务共用一次生命周期。 */
-import { matchKeyboard, type KeybindingStore } from '@/app/keybindings'
+import { matchKeyboard, usesNativeActivation, type KeybindingStore } from '@/app/keybindings'
 import { ASTEROID_PLAYBACK_SPEEDS, playbackSpeedShortcut, STEP_SECONDS } from '@/ui/playback'
 import { getHo3RehearsalFrames } from '@/core/asteroid/ho3Rehearsal'
 import { HO3_REHEARSAL_PHASES } from '@/core/asteroid/ho3RehearsalData'
@@ -67,8 +67,9 @@ export function createAsteroidMission(
     onRewind(seconds) {
       const result = sim.rewindTo(seconds)
       if (result.rewound) {
-        alarmClock.resetTriggeredAfter(result.t, true)
+        alarmClock.resetTriggeredAfter(result.t)
         autoWarp.reset()
+        updateAutoWarp()
         alarmToast = undefined
         scene.rewindTo(result.t)
         refreshHud()
@@ -78,8 +79,9 @@ export function createAsteroidMission(
       if (!('seekTo' in sim)) return
       sim.setPaused(true)
       const target = sim.seekTo(seconds)
-      alarmClock.resetTriggeredAfter(target, false)
+      alarmClock.seekTo(target)
       autoWarp.reset()
+      updateAutoWarp()
       alarmToast = undefined
       refreshHud()
     },
@@ -94,6 +96,7 @@ export function createAsteroidMission(
     autoWarp: {
       onToggle() {
         autoWarp.setEnabled(!autoWarp.enabled)
+        updateAutoWarp()
         alarmToast = undefined
         refreshHud()
       },
@@ -131,6 +134,12 @@ export function createAsteroidMission(
       alarmClock.alarms, alarmToast?.text, autoWarp.snapshot)
   }
 
+  function updateAutoWarp(wallDt = 0) {
+    const rate = autoWarp.tick({ timeS: sim.state.t, wallDt, alarms: alarmClock.alarms, paused: sim.paused,
+      finished: !!sim.outcome, terminalPhase: sim.state.phase === 'COMPLETE' })
+    if (rate !== null && rate !== sim.config.timeScale) sim.updateConfig({ timeScale: rate })
+  }
+
   function start(config: AsteroidSimConfig, playing: boolean) {
     modal.dismiss()
     hud.clearTransient()
@@ -166,12 +175,12 @@ export function createAsteroidMission(
       if ((!dialog || hud.element.contains(dialog)) && hud.closeTransient()) event.preventDefault()
       return
     }
+    if (usesNativeActivation(event)) return
     const target = event.target
     if (target instanceof Element) {
       const editing = target.closest('input, textarea, select, [contenteditable="true"]')
       const nonText = editing?.matches('input[type="checkbox"], input[type="range"], select')
-      if ((editing && !(nonText && action === 'toggleCleanView')) ||
-          (event.key === ' ' && target.closest('button, a, summary, [role="button"]'))) return
+      if (editing && !(nonText && action === 'toggleCleanView')) return
     }
     if (dialog && !(action === 'toggleDecisionLog' && dialog.classList.contains('tw2-decision-modal'))) return
     const command = action ?? playbackSpeedShortcut(event)
@@ -203,11 +212,11 @@ export function createAsteroidMission(
       const nowMs = performance.now()
       if (alarmToast && nowMs >= alarmToast.expiresMs) alarmToast = undefined
       const timeS = sim.state.t
-      const rate = autoWarp.tick({ timeS, wallDt: dt, alarms: alarmClock.alarms, paused: sim.paused, finished: !!sim.outcome })
-      if (rate !== null && rate !== sim.config.timeScale) sim.updateConfig({ timeScale: rate })
+      const wallDt = Math.min(0.1, dt)
+      updateAutoWarp(wallDt)
       if (!sim.paused && !sim.outcome) {
         const alarm = advanceToAlarm(alarmClock, sim, {
-          timeS, wallDt: 'seekTo' in sim && !autoWarp.enabled ? dt : Math.min(0.1, dt), physicsDt: ASTEROID_PHYSICS_DT,
+          timeS, wallDt, physicsDt: ASTEROID_PHYSICS_DT,
           allowRealTime: autoWarp.enabled, leadSeconds: autoWarp.leadInSeconds,
         })
         if (alarm) {

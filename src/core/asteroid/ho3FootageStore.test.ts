@@ -60,6 +60,7 @@ function stubBitmaps() {
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -94,6 +95,53 @@ describe('TW2P', () => {
 })
 
 describe('HO3 footage store', () => {
+  it.each([undefined, '', '  '])('未配置远程地址 %j 时不发请求，清缓存后仍可用本地入口', async base => {
+    vi.stubEnv('VITE_HO3_MEDIA_BASE_URL', base)
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    const { cache } = cacheStorage()
+    const store = createHo3FootageStore({ fetch, cache })
+    expect(store.requestFrame(0)).toBeUndefined()
+    expect(store.status.state).toBe('unavailable')
+    store.prefetchRemaining()
+    await store.clearCache()
+    expect(cache.delete).toHaveBeenCalledWith(CACHE)
+    expect(store.requestFrame(1)).toBeUndefined()
+    expect(store.status.state).toBe('unavailable')
+    expect(fetch).not.toHaveBeenCalled()
+    store.dispose()
+  })
+
+  it.each(['env', 'override'] as const)('从 %s 延迟读取清单和分包并缓存', async source => {
+    const base = 'https://media.example.com/cnsa-ho3-rehearsal'
+    const pack = makePack(0, 0)
+    const file = 'pack-300m.tw2pack'
+    const sha256 = '1234567890abcdef'
+    const manifest = { version: 1, format: 'TW2P', frameCount: 1, totalBytes: pack.byteLength,
+      chunks: [{ id: '300m', file, sha256, start: 0, end: 0, bytes: pack.byteLength }] }
+    const fetch = vi.fn<typeof globalThis.fetch>(async url => String(url).endsWith('manifest.json')
+      ? Response.json(manifest) : new Response(pack))
+    const { cache, put } = cacheStorage()
+    stubBitmaps()
+    vi.stubEnv('VITE_HO3_MEDIA_BASE_URL', source === 'env' ? ` ${base} ` : 'https://unused.example.com/')
+    const store = createHo3FootageStore({ baseUrl: source === 'override' ? base : undefined, fetch, cache })
+    expect(fetch).not.toHaveBeenCalled()
+    expect(await store.requestFrame(0)).toMatchObject({ kind: 'image' })
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([`${base}/manifest.json`, `${base}/${file}?v=${sha256}`])
+    expect(put).toHaveBeenCalledTimes(2)
+    expect(store.status.state).toBe('ready')
+    store.dispose()
+  })
+
+  it('显式传入空地址覆盖环境变量', () => {
+    vi.stubEnv('VITE_HO3_MEDIA_BASE_URL', BASE)
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    const store = createHo3FootageStore({ baseUrl: '', fetch, cache: null })
+    expect(store.requestFrame(0)).toBeUndefined()
+    expect(store.status.state).toBe('unavailable')
+    expect(fetch).not.toHaveBeenCalled()
+    store.dispose()
+  })
+
   it('优先请求当前阶段，去重同包请求，在空闲时串行预取余包', async () => {
     const { fetch, urls, totalBytes } = scenario()
     const { decode } = stubBitmaps()

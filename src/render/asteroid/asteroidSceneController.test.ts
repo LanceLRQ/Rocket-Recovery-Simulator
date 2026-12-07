@@ -1,7 +1,8 @@
 import * as THREE from 'three'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { getHo3RehearsalFrames, HO3_PHYSICAL, HO3_SAMPLING_SITE } from '@/core/asteroid'
 import { Q, V } from '@/core/math'
+import { createAsteroidReplay } from '@/sim/asteroidReplay'
 import type { AsteroidActuatorState, ProbeDerivedState, ProbeState } from '@/core/asteroid/types'
 import { ShadowRig } from '../shadowRig'
 import { aciQuatToThree, aciToThreeVec3, threeToAciVec3 } from './coords'
@@ -187,5 +188,46 @@ describe('深空控制器', () => {
     expect(upcoming.geometry.drawRange).toEqual({ start: 1, count: 3 })
     expect(upcoming.geometry.getAttribute('position').getX(2)).toBe(25)
     controller.dispose()
+  })
+
+  it.each([16, 100])('512× 回放连续 100 帧，墙钟帧间隔 %i ms 时两个小窗都持续读回', wallMs => {
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    onTestFinished(() => clock.mockRestore())
+    const scene = new THREE.Scene(), sun = new THREE.DirectionalLight()
+    const shadowRig = new ShadowRig(sun, aciToThreeVec3(HO3_PHYSICAL.sunDirectionInertial))
+    const readback = vi.fn()
+    const context = { scene, sun, shadowRig, renderer: { shadowMap: {}, getRenderTarget: () => null,
+      getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget() {}, render() {},
+      readRenderTargetPixels: readback } as unknown as THREE.WebGLRenderer,
+      setLightingProfile: vi.fn(), dispose: vi.fn(), resize: vi.fn(),
+      setNightMode: vi.fn(), setQuality: vi.fn(), steelEnvironment: vi.fn() }
+    const pipeline = { setQuality: vi.fn(), renderViewport: vi.fn(), releaseSlotsFrom: vi.fn(), dispose: vi.fn() }
+    const controller = new AsteroidSceneController(context, pipeline)
+    onTestFinished(() => controller.dispose())
+    const drawing = { createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} }
+    const canvas = () => ({ isConnected: true, getClientRects: () => [1], getContext: () => drawing }) as unknown as HTMLCanvasElement
+    const model = canvas(), tumble = canvas()
+    const replay = createAsteroidReplay()
+    replay.updateConfig({ timeScale: 512 })
+    if (wallMs === 16) replay.seekTo(13310)
+    const times = new Map([[256, [] as number[]], [160, [] as number[]]])
+    for (let tick = 0; tick < 100; tick++) {
+      now += wallMs
+      replay.advance(wallMs / 1000)
+      controller.render(replay.state, replay.derived, replay.actuator, wallMs / 1000)
+      controller.renderModelView(model, { frame: replay.rehearsal.frame, state: replay.state, useReconstructedPose: true })
+      controller.renderTumbleInset(tumble, replay.state.asteroidQ, { azimuth: 0.6, elevation: 0.2 })
+      if (tick > 0) expect(readback.mock.calls.length).toBeLessThanOrEqual(1)
+      for (const [target] of readback.mock.calls) times.get(target.width)!.push(now)
+      readback.mockClear()
+    }
+    for (const [width, reads] of times) {
+      expect(reads.length).toBeGreaterThan(100 * wallMs / 250)
+      expect(now - reads.at(-1)!).toBeLessThanOrEqual(250)
+      const gaps = reads.slice(1).map((time, i) => time - reads[i]!)
+      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(width === 256 ? 85 : 100)
+      expect(Math.max(...gaps)).toBeLessThanOrEqual(300)
+    }
   })
 })

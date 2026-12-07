@@ -110,10 +110,10 @@ export function createDisclaimerModal() {
     '模拟数据绝不代表真实航天飞行环境、实际发射场测控遥测、真实火箭内部设计参数或任何商业或涉密数据。本项目不保证仿真精度与工程适用性，不适用于任何真实航天工程设计、安全评估或决策，使用风险由使用者自行承担。',
     'Simulation data do not represent real spaceflight environments, actual launch-site tracking and telemetry, internal rocket design parameters, or any commercial or classified data. This project makes no guarantee of accuracy or engineering suitability and is not suitable for real aerospace engineering design, safety assessment, or operational decisions; use is at your own risk.',
   ]))
-  const footageNotice = el('p', undefined, [
-    '国家航天局与国防科工局的实拍对照帧为非 GPL 影像，版权归原权利人所有。权属和发行条款见 NOTICE.md。',
-    'CNSA and SASTIND reference frames are non-GPL imagery. Copyright remains with the original rights holders. See NOTICE.md for distribution terms.',
-  ])
+  const thirdPartyLicenses = externalLink('./THIRD-PARTY-LICENSES.txt')
+  bindLocale(thirdPartyLicenses, ['第三方许可证全文', 'Third-party licenses'])
+  const licenses = el('p')
+  licenses.append(thirdPartyLicenses)
   disclaimer.append(
     noticeTitle,
     el('p', undefined, [
@@ -133,7 +133,11 @@ export function createDisclaimerModal() {
       '高校教学科研团队、公益科技馆及航天研发与商业航天机构可通过项目仓库联系版权持有人，说明闭源集成或定制用途，经核实可获免费书面专项授权。',
       'University teaching and research teams, nonprofit science museums, and aerospace or commercial spaceflight organizations may contact the copyright holder via the project repository. A free written license for closed-source integration or customization may be granted after review.',
     ]),
-    footageNotice,
+    el('p', undefined, [
+      '本仓库不附带国家航天局（CNSA）及国防科工局的对照影像，版权归原权利人所有。对照栏可导入本地 MP4，部署时也可通过 VITE_HO3_MEDIA_BASE_URL 读取在源码发行包之外托管的影像。',
+      'This repository does not bundle CNSA or SASTIND reference footage. Copyright remains with the original rights holders. Import a local MP4 in the comparison panel, or set VITE_HO3_MEDIA_BASE_URL at build time to load footage hosted outside the source distribution.',
+    ]),
+    licenses,
   )
 
   const trademarks = el('section', 'ui-doc-card ui-disclaimer-modal__trademarks')
@@ -246,8 +250,7 @@ export function createDisclaimerModal() {
 
   let footageDetails: Promise<void> | undefined
   function loadFootageDetails() {
-    footageDetails ??= import('./asteroidFootageCredits').then(({ CNSA_FOOTAGE_NOTICE, TIANWEN2_REFERENCES }) => {
-      bindLocale(footageNotice, CNSA_FOOTAGE_NOTICE)
+    footageDetails ??= import('./asteroidFootageCredits').then(({ TIANWEN2_REFERENCES }) => {
       const panel = panels.at(-1)!
       panel.append(el('p', undefined, TIANWEN2_REFERENCES.note))
       appendSources(panel, TIANWEN2_REFERENCES.sources)

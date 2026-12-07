@@ -80,6 +80,7 @@ export class AsteroidSceneController {
   private tumblePose?: { canvas: HTMLCanvasElement; q: Quat; angles: AsteroidTumbleViewAngles; time: number }
   private offscreenTick = 0
   private lastModelReadTick = -1
+  private tumbleDeferredTick = -2
 
   constructor(private readonly context: SceneContext,
     private readonly pipeline: Pick<PostProcessingPipeline, 'renderViewport' | 'releaseSlotsFrom' | 'setQuality' | 'dispose'> =
@@ -145,10 +146,12 @@ export class AsteroidSceneController {
     const frame = options.useReconstructedPose ? options.frame : undefined
     const time = performance.now()
     const previous = this.modelPose
-    if (previous?.canvas === canvas && previous.frame === frame && (frame ||
-        (V.lengthSq(V.sub(previous.state.r, state.r)) < Math.max(0.002, V.length(state.r) * 0.00025) ** 2 &&
-          !attitudeChanged(previous.state.q, state.q) && !attitudeChanged(previous.state.asteroidQ, state.asteroidQ)))) return
-    if (previous?.canvas === canvas && !frame && !previous.frame && time - previous.time < MODEL_INTERVAL_MS) return
+    if (previous?.canvas === canvas && Boolean(previous.frame) === Boolean(frame)) {
+      if (time - previous.time < MODEL_INTERVAL_MS || this.tumbleDeferredTick === this.offscreenTick - 1) return
+      if (frame ? previous.frame === frame :
+          V.lengthSq(V.sub(previous.state.r, state.r)) < Math.max(0.002, V.length(state.r) * 0.00025) ** 2 &&
+          !attitudeChanged(previous.state.q, state.q) && !attitudeChanged(previous.state.asteroidQ, state.asteroidQ)) return
+    }
     if (!canvas.isConnected || !canvas.getClientRects().length) return
     const drawing = canvas.getContext('2d')
     if (!drawing) return
@@ -188,11 +191,15 @@ export class AsteroidSceneController {
     const time = performance.now()
     const previous = this.tumblePose
     const dragged = previous !== undefined && (azimuth !== previous.angles.azimuth || elevation !== previous.angles.elevation)
-    if (previous?.canvas === canvas && !dragged && (time - previous.time < TUMBLE_INTERVAL_MS ||
-        this.lastModelReadTick === this.offscreenTick || !attitudeChanged(previous.q, asteroidQ))) return
+    if (previous?.canvas === canvas && !dragged && (time - previous.time < TUMBLE_INTERVAL_MS || !attitudeChanged(previous.q, asteroidQ))) return
     if (!canvas.isConnected || !canvas.getClientRects().length) return
     const drawing = canvas.getContext('2d')
     if (!drawing) return
+    if (previous?.canvas === canvas && !dragged && this.lastModelReadTick === this.offscreenTick) {
+      // 本帧已完成模型读回，下一帧留给已经到期的翻滚小窗。
+      this.tumbleDeferredTick = this.offscreenTick
+      return
+    }
     const horizontal = 62 * Math.cos(elevation)
     this.tumbleCamera.position.set(horizontal * Math.sin(azimuth), 62 * Math.sin(elevation), horizontal * Math.cos(azimuth))
     this.tumbleCamera.lookAt(0, 0, 0)

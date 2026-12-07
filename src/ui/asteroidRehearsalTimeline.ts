@@ -1,4 +1,4 @@
-import { formatRehearsalUtc, getHo3RehearsalFrames, HO3_REHEARSAL_DURATION_S, HO3_REHEARSAL_PHASES,
+import { formatRehearsalClock, getHo3RehearsalFrames, HO3_REHEARSAL_DURATION_S, HO3_REHEARSAL_PHASES,
   type AsteroidPhase } from '@/core/asteroid'
 import { V } from '@/core/math'
 import { asteroidButton, asteroidSvg as svg } from './asteroidUi'
@@ -16,6 +16,7 @@ export function createAsteroidRehearsalTimeline(onSeek: (time: number) => void) 
   bindLocale(element, ['4 小时距离与时间剖面', 'Four-hour range and altitude timeline'], 'aria-label')
   const header = el('header', 'tw2-rehearsal-timeline__header')
   const clock = el('time')
+  bindLocale(clock, ['影像时钟', 'Footage clock'], 'aria-label')
   const key = el('div', 'tw2-rehearsal-timeline__key')
   key.append(el('span', undefined, ['质心距', 'Range']), el('span', undefined, ['表面高', 'Altitude']))
   header.append(clock, key)
@@ -64,10 +65,10 @@ export function createAsteroidRehearsalTimeline(onSeek: (time: number) => void) 
   let previousTime = -1
   return { element, update(t: number, phase: AsteroidPhase) {
     if (t !== previousTime) {
-      const utc = formatRehearsalUtc(t)
-      setText(clock, utc + ' UTC')
-      clock.dateTime = utc.replace(' ', 'T') + 'Z'
-      slider.setAttribute('aria-valuetext', clock.textContent!)
+      const footageTime = formatRehearsalClock(t)
+      setText(clock, footageTime)
+      clock.dateTime = footageTime.replace(' ', 'T')
+      slider.setAttribute('aria-valuetext', footageTime)
       if (Math.abs(slider.valueAsNumber - t) > 0.049) slider.value = String(t)
       cursor.style.left = `${100 * t / HO3_REHEARSAL_DURATION_S}%`
       previousTime = t

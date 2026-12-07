@@ -19,6 +19,9 @@ pnpm-debug.log*
 .env.*
 !.env.example
 
+# 天问二号本地对照影像包
+public/media/cnsa-ho3-rehearsal/
+
 # 编辑器
 .idea/
 .vscode/*

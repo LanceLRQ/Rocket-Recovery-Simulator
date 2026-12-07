@@ -1,7 +1,7 @@
 import { clamp, lerp, Q, V } from '@/core/math'
 import type { Quat, Vec3 } from '@/types'
 import {
-  HO3_REHEARSAL_BASE64, HO3_REHEARSAL_DURATION_S, HO3_REHEARSAL_EPOCH_UTC,
+  HO3_REHEARSAL_BASE64, HO3_REHEARSAL_CLOCK_START_MS, HO3_REHEARSAL_DURATION_S,
   HO3_REHEARSAL_FRAME_COUNT, HO3_REHEARSAL_PHASES,
 } from './ho3RehearsalData'
 import type { AsteroidPhase } from './types'
@@ -54,9 +54,8 @@ export function getHo3RehearsalFrames(): readonly Ho3RehearsalFrame[] {
   return cachedFrames ??= decodeHo3RehearsalFrames()
 }
 
-const epochMs = Date.parse(HO3_REHEARSAL_EPOCH_UTC)
-export function formatRehearsalUtc(t: number): string {
-  return new Date(epochMs + Math.floor(t) * 1000).toISOString().slice(0, 19).replace('T', ' ')
+export function formatRehearsalClock(t: number): string {
+  return new Date(HO3_REHEARSAL_CLOCK_START_MS + Math.floor(t) * 1000).toISOString().slice(0, 19).replace('T', ' ')
 }
 
 let tangents: readonly Vec3[] | undefined
@@ -94,7 +93,7 @@ export function sampleRehearsalAt(time: number) {
     altitudeM: lerp(a.altitudeM, b.altitudeM, u), radialSpeedMs: lerp(a.radialSpeedMs, b.radialSpeedMs, u),
     inertialSpeedMs: lerp(a.inertialSpeedMs, b.inertialSpeedMs, u), surfaceSpeedMs: lerp(a.surfaceSpeedMs, b.surfaceSpeedMs, u),
     spinRateDegMin: lerp(a.spinRateDegMin, b.spinRateDegMin, u),
-    phaseSpan: HO3_REHEARSAL_PHASES.find(span => t < span.t1) ?? HO3_REHEARSAL_PHASES.at(-1)!, utc: formatRehearsalUtc(t),
+    phaseSpan: HO3_REHEARSAL_PHASES.find(span => t < span.t1) ?? HO3_REHEARSAL_PHASES.at(-1)!, clock: formatRehearsalClock(t),
   }
 }
 

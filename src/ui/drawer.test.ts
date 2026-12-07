@@ -130,8 +130,10 @@ function makeTelemetryView(overrides: Partial<TelemetryView> = {}): TelemetryVie
 }
 
 function makeSnapshot(overrides: Partial<UiSnapshot> = {}): UiSnapshot {
+  const state = overrides.state ?? makeVehicleState()
   return {
-    state: makeVehicleState(),
+    state,
+    missionTimeS: state.t,
     derived: makeDerivedState(),
     actuator: makeActuatorState(),
     command: makeCommand(),

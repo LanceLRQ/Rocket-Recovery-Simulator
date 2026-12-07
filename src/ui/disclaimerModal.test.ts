@@ -234,26 +234,26 @@ it('六个参考标签页切换对应外链，并在切换语言后保留选中�
   expect(tabs[5]!.tabIndex).toBe(-1)
 })
 
-it('开源声明与天问二号参考资料都标明实拍影像权属和 GPL-3.0 排除条款', async () => {
+it('开源声明说明影像由用户提供或外部托管，并链接第三方许可证全文', async () => {
   const { trigger, dialog } = mount()
   trigger('.home-lobby').click()
   const tab = [...dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')].at(-1)!
   tab.click()
   const panel = dialog.querySelector('[role="tabpanel"]:not([hidden])')!
   await vi.waitFor(() => expect(panel.textContent).toContain('548 帧'))
-  for (const copy of ['版权归原权利人所有', '排除在本仓库 GPL-3.0', '仅供非营利科普研究对照', 'public/media/cnsa-ho3-rehearsal/']) {
+  for (const copy of ['版权归原权利人所有', '本仓库不附带', '本地 MP4', 'VITE_HO3_MEDIA_BASE_URL']) {
     expect(dialog.textContent).toContain(copy)
   }
-  expect(panel.textContent).toContain('非 GPL')
+  expect(panel.textContent).toContain('国家航天局')
   expect(panel.textContent).toContain('548 帧')
-  expect(panel.textContent).toContain('MIT License')
+  expect(dialog.querySelector('a[href="./THIRD-PARTY-LICENSES.txt"]')?.textContent).toContain('第三方许可证')
   dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
-  for (const copy of ['original rights holders', 'excluded from this repository’s GPL-3.0', 'non-commercial educational', 'public/media/cnsa-ho3-rehearsal/']) {
+  for (const copy of ['original rights holders', 'does not bundle', 'local MP4', 'VITE_HO3_MEDIA_BASE_URL']) {
     expect(dialog.textContent).toContain(copy)
   }
-  expect(panel.textContent).toContain('non-GPL')
+  expect(panel.textContent).toContain('CNSA')
   expect(panel.textContent).toContain('548-frame')
-  expect(panel.textContent).toContain('MIT License')
+  expect(dialog.querySelector('a[href="./THIRD-PARTY-LICENSES.txt"]')?.textContent).toContain('Third-party licenses')
 })
 
 it('GitHub 入口展示 Octocat、GPL-3.0 徽标、仓库外链及双语状态', () => {

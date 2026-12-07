@@ -9,7 +9,7 @@
 
 import { MISSION_PHASES } from '@/app/missionModules'
 import type { CameraInputUi } from '@/app/cameraInput'
-import { ariaChord, createKeybindings, matchKeyboard, type KeyboardAction, type XboxAction } from '@/app/keybindings'
+import { ariaChord, createKeybindings, matchKeyboard, usesNativeActivation, type KeyboardAction, type XboxAction } from '@/app/keybindings'
 import type {
   ActuatorState,
   BoosterId,
@@ -128,6 +128,8 @@ export interface UiSnapshot {
   thrustN: number
   /** 本次运行起始装载量 (kg)，用于计算当前余量比例。 */
   initialFuel: Readonly<Pick<VehicleState, 'mProp' | 'mRcs'>>
+  /** 各助推器共用的任务时间，用于闹钟与回退。 */
+  missionTimeS: number
   alarms: readonly Readonly<TimelineAlarm>[]
   alarmToast?: string | BilingualText
   autoWarp?: AutoWarpSnapshot
@@ -973,7 +975,7 @@ export function createUi(
   }
 
   function rewind15s(): void {
-    callbacks.onRewindTo(Math.max(0, (lastSnapshot?.state.t ?? 0) - 15))
+    callbacks.onRewindTo(Math.max(0, (lastSnapshot?.missionTimeS ?? 0) - 15))
   }
 
   function stepTimeScale(direction: -1 | 1): void {
@@ -1199,12 +1201,6 @@ export function createUi(
     return target instanceof HTMLElement && (target.matches('input, select, textarea') || target.isContentEditable)
   }
 
-  function usesNativeActivation(event: KeyboardEvent): boolean {
-    return !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
-      (event.key === ' ' || event.key === 'Enter') &&
-      event.target instanceof HTMLElement && !!event.target.closest('button, summary')
-  }
-
   function inputOverlayDismissal(): (() => void) | undefined {
     const info = infoDialogs.find(modal => modal.element.open)
     if (info) return info.dismiss
@@ -1402,7 +1398,7 @@ export function createUi(
       autoWarp: snapshot.autoWarp,
     })
     controlHud.update({
-      t: snapshot.state.t, phase: snapshot.state.phase, vehicle: snapshot.config.vehicle,
+      t: snapshot.missionTimeS, phase: snapshot.state.phase, vehicle: snapshot.config.vehicle,
       paused: snapshot.paused, countingDown: countdownActive, stopped: snapshot.stopReason !== null,
     })
 

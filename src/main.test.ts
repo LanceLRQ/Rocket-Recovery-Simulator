@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { createKeybindings, KEYBINDINGS_STORAGE_KEY } from '@/app/keybindings'
 import type { Renderer } from '@/render'
 import type { RocketAudioController } from '@/audio'
 import { computeMonteCarloSummary, type MonteCarloProgress, type MonteCarloRunResult } from '@/sim/monteCarlo'
@@ -111,6 +112,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   localStorage.removeItem(DISCLAIMER_ACK_KEY)
+  localStorage.removeItem(KEYBINDINGS_STORAGE_KEY)
 })
 
 const listener = {
@@ -865,12 +867,51 @@ it('地球自动加速在倒计时后接管，实时截停、暂停观察、跳�
   expect(selectedSpeed()).toBe('8×')
 })
 
+it('地球已进入着陆点火时，关闭终段闹钟也能在回退和重启自动加速后保持观察倍速', async () => {
+  history.replaceState(null, '', '#sim/F9_RTLS')
+  const sessions = await import('@/sim/multiSimulation')
+  const sim = sessions.createFlightSession(missionConfig('F9_RTLS'))
+  vi.spyOn(sessions, 'createFlightSession').mockReturnValue(sim)
+  await start()
+  sim.stepBy(530)
+  expect(sim.state.phase).toBe('LANDING_BURN')
+  expect(sim.stopReason).toBeNull()
+  get<HTMLButtonElement>('.ui-drawer [role="tab"]:last-child').click()
+  renderFrame()
+  for (const row of document.querySelectorAll('.ui-alarm li')) {
+    if (['着陆点火', '着陆'].includes(row.querySelector('.ui-alarm__name')!.textContent!)) {
+      row.querySelector<HTMLInputElement>('[role="switch"]')!.click()
+    }
+  }
+  const time = get<HTMLInputElement>('.ui-alarm [name="time"]')
+  time.value = '900'
+  time.form!.dispatchEvent(new Event('submit', { cancelable: true }))
+  const auto = get<HTMLButtonElement>('.ui-controlbar .ui-autowarp-toggle')
+  auto.click()
+  renderFrame()
+  expect(get('.ui-alarm__autowarp').textContent).toContain('终段保持')
+
+  get<HTMLButtonElement>('[data-group-toggle="camera"]').click()
+  const target = get<HTMLInputElement>('#ui-rewind-time')
+  target.value = '529'
+  target.form!.querySelector<HTMLButtonElement>('button')!.click()
+  expect(sim.state.t).toBeCloseTo(529, 8)
+  renderFrame()
+  expect(get('.ui-alarm__autowarp').textContent).toContain('终段保持')
+  get<HTMLButtonElement>('.ui-button[data-speed="16"]').click()
+  renderFrame()
+  expect(auto.getAttribute('aria-pressed')).toBe('false')
+  auto.click()
+  get<HTMLButtonElement>('.ui-controlbar__play').click()
+  expect(renderFrame(100)[0].t).toBeCloseTo(529.1, 8)
+  expect(selectedSpeed()).toBe('1×')
+}, 30_000)
+
 it('重型猎鹰手动高倍速在节点提前量处截停，保留原提示', async () => {
   history.replaceState(null, '', '#sim/FH_TRIPLE')
   const sessions = await import('@/sim/multiSimulation')
   const sim = sessions.createMultiVehicleSimulation(missionConfig('FH_TRIPLE'))
   vi.spyOn(sessions, 'createFlightSession').mockReturnValue(sim)
-  const step = vi.spyOn(sim, 'stepBy')
   await import('./main')
   renderFrame()
   await vi.waitFor(() => expect(preview.renderMulti).toHaveBeenCalled())
@@ -882,11 +923,53 @@ it('重型猎鹰手动高倍速在节点提前量处截停，保留原提示', a
   get<HTMLButtonElement>('.ui-button[data-speed="16"]').click()
   renderFrame()
   renderFrame(100)
-  expect(step).toHaveBeenCalledOnce()
   expect(sim.state.t).toBeCloseTo(0.075, 9)
   expect(selectedSpeed()).toBe('1×')
   expect(get('.ui-alarm-toast').textContent).toBe('到达闹钟节点：自定义节点（已自动降回 1×）')
 })
+
+it('侧助推器停稳后，闹钟和回退控件继续使用重型猎鹰任务钟', async () => {
+  history.replaceState(null, '', '#sim/FH_TRIPLE')
+  createKeybindings().setKeyboard('rewind15s', 'B')
+  const sessions = await import('@/sim/multiSimulation')
+  const sim = sessions.createMultiVehicleSimulation(missionConfig('FH_TRIPLE'))
+  vi.spyOn(sessions, 'createFlightSession').mockReturnValue(sim)
+  await import('./main')
+  renderFrame()
+  await vi.waitFor(() => expect(preview.renderMulti).toHaveBeenCalled())
+  sim.stepBy(710)
+  get<HTMLButtonElement>('.ui-booster-bar [data-target="sideLeft"]').click()
+  renderFrame()
+  const missionTime = sim.boosters.core.state.t
+  expect(sim.boosters.sideLeft.stopReason).toBe('TOUCHDOWN')
+  expect(sim.state.t).toBeLessThan(missionTime - 5)
+  const alarm = get<HTMLInputElement>('.ui-alarm [name="time"]')
+  alarm.value = String(Math.floor(missionTime - 2))
+  alarm.form!.dispatchEvent(new Event('submit', { cancelable: true }))
+  get<HTMLButtonElement>('.ui-drawer [role="tab"]:last-child').click()
+  renderFrame()
+  const row = [...document.querySelectorAll('.ui-alarm li')].find(node => node.textContent?.includes('自定义节点'))!
+  expect(row.textContent).toContain('已错过')
+
+  get<HTMLButtonElement>('[data-group-toggle="camera"]').click()
+  get<HTMLButtonElement>('.ui-controlhud [data-rewind-seconds="5"]').click()
+  expect(preview.rewindTo.mock.lastCall?.[0]).toBeCloseTo(missionTime - 5, 8)
+  renderFrame()
+  const target = get<HTMLInputElement>('#ui-rewind-time')
+  const submit = target.form!.querySelector<HTMLButtonElement>('button')!
+  target.value = String(sim.boosters.core.state.t)
+  submit.click()
+  expect(target.getAttribute('aria-invalid')).toBe('true')
+  target.value = String(Math.floor(missionTime - 6))
+  submit.click()
+  expect(target.hasAttribute('aria-invalid')).toBe(false)
+  expect(preview.rewindTo.mock.lastCall?.[0]).toBeCloseTo(Number(target.value), 8)
+  renderFrame()
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+  const elapsed = sim.boosters.core.state.t
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b' }))
+  expect(preview.rewindTo.mock.lastCall?.[0]).toBeCloseTo(elapsed - 15, 8)
+}, 30_000)
 
 it('星舰由用户启动 3 秒再入接入倒计时，跳过与返回都能结束倒计时', async () => {
   history.replaceState(null, '', '#home/F9_RTLS')
@@ -1356,7 +1439,7 @@ it('天问二号物理仿真在 0.5× 进入观察，手动选择倍速后退出
   expect(toast.textContent).toBe('已手动调整倍速，自动加速已关闭')
 })
 
-it('天问二号回放截停在终段前，拖动清除保持，切换剖面保留并修正设置', async () => {
+it('天问二号回放在终段截停，跳转、回退和重启自动加速恢复终段保持', async () => {
   history.replaceState(null, '', '#/mission/TW2_REHEARSAL_REPLAY')
   await import('./main')
   renderFrame()
@@ -1385,6 +1468,23 @@ it('天问二号回放截停在终段前，拖动清除保持，切换剖面保�
   expect(deepScene.render.mock.lastCall![0].t).toBeCloseTo(14497, 8)
   expect(settings.textContent).toContain('终段保持')
   expect(get<HTMLSelectElement>('.tw2-speed').value).toBe('2')
+  seek('14540')
+  expect(settings.textContent).toContain('终段保持')
+  warp.click()
+  const speed = get<HTMLSelectElement>('.tw2-speed')
+  speed.value = '512'
+  speed.dispatchEvent(new Event('change'))
+  warp.click()
+  expect(settings.textContent).toContain('终段保持')
+  get<HTMLButtonElement>('.tw2-control-toggle').click()
+  get<HTMLButtonElement>('.tw2-flight-control .ui-controlhud__shortcuts button').click()
+  renderFrame()
+  expect(deepScene.render.mock.lastCall![0].t).toBe(14535)
+  expect(settings.textContent).toContain('终段保持')
+  get<HTMLButtonElement>('.tw2-playback [aria-keyshortcuts="Space"]').click()
+  renderFrame(100)
+  expect(deepScene.render.mock.lastCall![0].t).toBeCloseTo(14535.2, 8)
+  expect(speed.value).toBe('2')
   seek('100')
   expect(settings.textContent).toContain('待机')
   expect(get('.tw2-hud .ui-alarm-toast').textContent).toBe('')
@@ -1395,6 +1495,71 @@ it('天问二号回放截停在终段前，拖动清除保持，切换剖面保�
   expect(settings.querySelector<HTMLSelectElement>('[name="maxRate"]')!.value).toBe('')
   expect(settings.querySelector<HTMLSelectElement>('[name="watchRate"]')!.value).toBe('2')
   expect(settings.querySelector<HTMLSelectElement>('[name="holdSeconds"]')!.value).toBe('30')
+})
+
+it('显式跳到回放节点会标记经过的闹钟，后续节点保持待触发', async () => {
+  history.replaceState(null, '', '#/mission/TW2_REHEARSAL_REPLAY')
+  await import('./main')
+  renderFrame()
+  await vi.waitFor(() => expect(deepScene.render).toHaveBeenCalled())
+  renderFrame()
+  const slider = get<HTMLInputElement>('.tw2-rehearsal-timeline input')
+  const seek = (time: number) => {
+    slider.value = String(time)
+    slider.dispatchEvent(new Event('input'))
+  }
+  get<HTMLButtonElement>('.tw2-hud .ui-top__drawer').click()
+  get<HTMLButtonElement>('.tw2-drawer [role="tab"]:last-child').click()
+  get<HTMLButtonElement>('.tw2-playback .ui-autowarp-toggle').click()
+  const rows = [...document.querySelectorAll('.tw2-hud .ui-alarm li')]
+  for (const from of [0, 5630]) {
+    seek(from)
+    seek(3656)
+    expect(rows.map(row => row.hasAttribute('data-triggered'))).toEqual([true, false, false, false, false, false, false])
+    get<HTMLButtonElement>('.tw2-playback [aria-keyshortcuts="Space"]').click()
+    renderFrame(100)
+    expect(deepScene.render.mock.lastCall![0].t).toBeGreaterThan(3656)
+    expect(get('.tw2-hud .ui-alarm-toast').textContent).toBe('')
+  }
+})
+
+it('4 小时回放从后台恢复时只推进最近 100 ms', async () => {
+  history.replaceState(null, '', '#/mission/TW2_REHEARSAL_REPLAY')
+  await import('./main')
+  renderFrame()
+  await vi.waitFor(() => expect(deepScene.render).toHaveBeenCalled())
+  renderFrame()
+  const speed = get<HTMLSelectElement>('.tw2-speed')
+  speed.value = '512'
+  speed.dispatchEvent(new Event('change'))
+  get<HTMLButtonElement>('.tw2-playback [aria-keyshortcuts="Space"]').click()
+  renderFrame(300_000)
+  expect(deepScene.render.mock.lastCall![0].t).toBeCloseTo(51.2, 8)
+})
+
+it('深空播放绑定 Enter 时，交互控件保留原生键盘激活', async () => {
+  history.replaceState(null, '', '#/mission/TW2_REHEARSAL_REPLAY')
+  expect(createKeybindings().setKeyboard('togglePause', 'Enter')).toBe(true)
+  await import('./main')
+  renderFrame()
+  await vi.waitFor(() => expect(deepScene.render).toHaveBeenCalled())
+  const hud = get('.tw2-hud')
+  const link = document.createElement('a')
+  link.href = '#reference'
+  const toggle = document.createElement('button')
+  toggle.setAttribute('role', 'switch')
+  hud.append(link, toggle)
+  for (const control of [get('.tw2-rail-right [data-camera]'), hud.querySelector('summary')!, link, toggle]) {
+    control.focus()
+    const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    control.dispatchEvent(event)
+    expect(event.defaultPrevented, control.outerHTML).toBe(false)
+    renderFrame(100)
+    expect(deepScene.render.mock.lastCall![0].t).toBe(0)
+  }
+  get('.ui-viewport').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  renderFrame(100)
+  expect(deepScene.render.mock.lastCall![0].t).toBeGreaterThan(0)
 })
 
 it('从复盘大厅启动，前后跳段并切回物理仿真时复用场景', async () => {

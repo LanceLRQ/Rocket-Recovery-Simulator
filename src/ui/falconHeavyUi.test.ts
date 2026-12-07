@@ -37,7 +37,7 @@ function flight() {
     boosters: { sideLeft: { ...booster }, core: { ...booster }, sideRight: { ...booster } },
     multiOutcome: null, viewportSlots: [], triSplitLayout: 'hero-two', triSplitSupported: true }
   const { state, derived, actuator, command, telemetry } = sim
-  const snapshot: UiSnapshot = { config, state, derived, actuator, command, telemetry, paused: false,
+  const snapshot: UiSnapshot = { config, state, derived, actuator, command, telemetry, paused: false, missionTimeS: state.t,
     stopReason: null, outcome: null, thrustN: 0, initialFuel: state, alarms: [], multiBooster: multi }
   const show = (next: Multi) => ui.update({ ...snapshot, multiBooster: next })
   show(multi)

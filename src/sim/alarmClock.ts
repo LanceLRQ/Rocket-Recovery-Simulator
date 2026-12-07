@@ -69,12 +69,17 @@ export class AlarmClock {
     for (const alarm of this.entries) alarm.triggered = false
   }
 
-  resetTriggeredAfter(timeS: number, includeBoundary = true): void {
-    this.rewindBoundaryS = includeBoundary ? timeS : undefined
-    const threshold = includeBoundary ? timeS - 1e-9 : timeS + 1e-9
+  resetTriggeredAfter(timeS: number): void {
+    this.rewindBoundaryS = timeS
     for (const alarm of this.entries) {
-      if (alarm.timeS >= threshold) alarm.triggered = false
+      if (alarm.timeS >= timeS - 1e-9) alarm.triggered = false
     }
+  }
+
+  /** 显式跳转将目标节点视为已经经过，和此前的播放历史无关。 */
+  seekTo(timeS: number): void {
+    this.rewindBoundaryS = undefined
+    for (const alarm of this.entries) alarm.triggered = alarm.timeS <= timeS + 1e-9
   }
 
   /** 用一组任务预设节点替换当前闹钟。 */
@@ -134,8 +139,8 @@ export class AlarmClock {
 
 interface AlarmPlayback {
   readonly config: { readonly timeScale: number }
+  readonly accumulatedTimeS?: number
   advance(wallDt: number): number
-  stepBy(seconds: number): number
   seekTo?(timeS: number): number
 }
 
@@ -145,8 +150,8 @@ export function advanceToAlarm(clock: AlarmClock, playback: AlarmPlayback, {
 }: { timeS: number; wallDt: number; physicsDt: number; allowRealTime: boolean; leadSeconds: number }): TimelineAlarm | null {
   if (!(wallDt > 0)) return null
   const { timeScale } = playback.config
-  // advance 可能还持有上一帧不足一个物理步的余量。
-  const maxTimeS = timeS + wallDt * timeScale + (playback.seekTo ? 0 : physicsDt)
+  const accumulated = playback.accumulatedTimeS ?? 0
+  const maxTimeS = timeS + (wallDt * timeScale + accumulated)
   const stopAt = clock.nextTriggerStopTime(timeS, maxTimeS, timeScale, leadSeconds, allowRealTime)
   if (stopAt === null) {
     playback.advance(wallDt)
@@ -156,7 +161,8 @@ export function advanceToAlarm(clock: AlarmClock, playback: AlarmPlayback, {
     if (playback.seekTo(stopAt) < stopAt) return null
   } else {
     const steps = Math.floor((stopAt - timeS + 1e-9) / physicsDt)
-    if (steps > 0 && playback.stepBy(steps * physicsDt) < steps) return null
+    // 只消费到最后一个完整物理步，并让 advance 同时消费上一帧余量。
+    if (steps > 0 && playback.advance(Math.min(wallDt, (steps * physicsDt - accumulated) / timeScale)) < steps) return null
   }
   return clock.checkAlarmTrigger(timeS, stopAt, timeScale, leadSeconds, allowRealTime)
 }

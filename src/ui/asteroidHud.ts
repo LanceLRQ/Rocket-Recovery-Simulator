@@ -1,7 +1,7 @@
 import { createKeybindings, type KeybindingStore, type KeyboardAction } from '@/app/keybindings'
 import { type BilingualText, bi, onLocaleChange } from '@/i18n'
 import type { AsteroidProfileId, AsteroidTelemetrySample } from '@/core/asteroid/types'
-import { findClosestRehearsalFrame, formatRehearsalUtc, type sampleRehearsalAt } from '@/core/asteroid/ho3Rehearsal'
+import { findClosestRehearsalFrame, formatRehearsalClock, type sampleRehearsalAt } from '@/core/asteroid/ho3Rehearsal'
 import type { AsteroidGuideVisibility, AsteroidTrajectoryFrame } from '@/render/asteroid'
 import type { TimelineAlarm } from '@/sim/alarmClock'
 import type { AutoWarpSnapshot } from '@/sim/autoWarp'
@@ -167,6 +167,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   hudOptions.append(guidesLabel)
   guidesCheck.onchange = () => setGuides(guidesCheck.checked)
   const narrow = window.matchMedia?.('(max-width: 720px), (max-height: 540px)').matches ?? false
+  const compactDrawer = window.matchMedia?.('(max-width: 720px)')
   const compare = createAsteroidCompareDock(id + '-compare', !narrow)
   const tumble = createAsteroidTumbleInset(id + '-tumble', !narrow)
   const legend = createAsteroidGuidesLegend(id + '-legend', (guide, enabled) => {
@@ -192,6 +193,10 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     hudOptions.append(row)
     return check
   }) as [HTMLInputElement, HTMLInputElement, HTMLInputElement]
+  compareCheck.onchange = () => {
+    if (compareCheck.checked && compare.element.open) dismissComparisonOverlays()
+    renderVisibility()
+  }
   const sidePanels = el('div', 'tw2-side-panels')
   sidePanels.append(compare.element, tumble.element)
   const hiddenCanvases = new Set<Element>()
@@ -294,7 +299,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       'SEQ ' + (frame?.seq ?? n.frameNumber).toString().padStart(7, '0'), 'FOCUS ' + (frame ? `F${frame.gear}` : n.focusSetting),
       'EXP ' + (frame ? frame.exposureMs.toFixed(3) : n.exposureMs.toFixed(1)) + ' ms', 'RANGE ' + n.rangeToComM.toFixed(2) + ' m',
       'ALT ' + n.surfaceAltitudeM.toFixed(2) + ' m', 'SPIN ' + n.spinRateDegMin.toFixed(2) + ' °/min',
-      frame ? formatRehearsalUtc(flight.state.t).slice(11) + ' UTC' : asteroidClock(flight.state.t),
+      frame ? formatRehearsalClock(flight.state.t).slice(11) : asteroidClock(flight.state.t),
     ].join('\n'))
   }
 
@@ -369,28 +374,73 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     const details = el('details', 'tw2-frame-menu')
     details.dataset.placement = placement
     const trigger = el('summary', 'ui-button tw2-frame-menu__trigger')
+    trigger.id = `${id}-frame-trigger-${frameMenus.length}`
+    trigger.setAttribute('aria-haspopup', 'menu')
+    trigger.setAttribute('aria-expanded', 'false')
     bindLocale(trigger, ['轨迹参考系', 'Trajectory frame'], 'aria-label')
     bindLocale(trigger, ['切换轨迹参考系（惯性 / 固连）', 'Switch trajectory frame (Inertial / Body fixed)'], 'title')
     const label = el('span', 'tw2-frame-menu__label')
     trigger.append(label, createIcon(ChevronDown, { size: 12 }))
     const options = el('div', 'tw2-frame-menu__options')
+    options.id = `${trigger.id}-options`
     options.setAttribute('role', 'menu')
+    options.setAttribute('aria-labelledby', trigger.id)
+    trigger.setAttribute('aria-controls', options.id)
     const items = new Map<AsteroidTrajectoryFrame, HTMLButtonElement>()
+    function setOpen(open: boolean) {
+      details.open = open
+      trigger.setAttribute('aria-expanded', String(open))
+    }
+    function closeMenu() {
+      setOpen(false)
+      trigger.focus({ preventScroll: true })
+    }
     for (const [value, text] of FRAME_OPTIONS) {
       const item = el('button', 'ui-button tw2-frame-menu__item')
       item.type = 'button'
       item.setAttribute('role', 'menuitemradio')
+      item.tabIndex = -1
       item.dataset.frame = value
       item.append(createIcon(Check, { size: 13, className: 'tw2-frame-menu__check' }), el('span', undefined, text))
       item.addEventListener('click', () => {
         frame = value
-        details.open = false
+        closeMenu()
         syncFrameMenus()
         callbacks.onTrajectoryFrame(frame)
       })
       options.append(item)
       items.set(value, item)
     }
+    const buttons = [...items.values()]
+    trigger.addEventListener('click', event => {
+      event.preventDefault()
+      setOpen(!details.open)
+      if (details.open) buttons[0]!.focus({ preventScroll: true })
+    })
+    details.addEventListener('toggle', () => trigger.setAttribute('aria-expanded', String(details.open)))
+    details.addEventListener('focusout', event => {
+      if (details.open && (!(event.relatedTarget instanceof Node) || !details.contains(event.relatedTarget))) setOpen(false)
+    })
+    details.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && details.open) {
+        event.preventDefault()
+        closeMenu()
+        return
+      }
+      const index = buttons.findIndex(item => item === event.target)
+      const last = buttons.length - 1
+      let next: number
+      switch (event.key) {
+        case 'ArrowDown': next = (index + 1) % buttons.length; break
+        case 'ArrowUp': next = index <= 0 ? last : index - 1; break
+        case 'Home': next = 0; break
+        case 'End': next = last; break
+        default: return
+      }
+      event.preventDefault()
+      setOpen(true)
+      buttons[next]!.focus({ preventScroll: true })
+    })
     details.append(trigger, options)
     frameMenus.push({ details, label, items })
     syncFrameMenus()
@@ -419,13 +469,17 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     return view
   }
   const railRight = el('div', 'tw2-rail-right tw2-actions')
+  function dismissComparisonOverlays() {
+    visibility.setVisible('controlHud', false)
+    visibility.setVisible('leftTelemetry', false)
+  }
   const compareToggle = button(['实拍与模型对照', 'Camera & model comparison'], () => {
     const open = Boolean(compare.element.hidden) || !compare.element.open
     compareCheck.checked = open
     compare.element.open = open
     if (open) hiddenCanvases.delete(compare.canvas)
-    if (open && visibility.isVisible('controlHud')) visibility.setVisible('controlHud', false)
-    else renderVisibility()
+    if (open) dismissComparisonOverlays()
+    renderVisibility()
   }, PanelLeft, true)
   compareToggle.setAttribute('aria-controls', compare.element.id)
   const controlToggle = button(['飞行控制', 'Flight controls'], () => toggle('controlHud'), SlidersHorizontal)
@@ -563,9 +617,9 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     })
   })
   resize?.observe(footer)
+  compactDrawer?.addEventListener?.('change', renderVisibility, { signal })
   compare.element.addEventListener('toggle', () => {
     if (compare.element.open) hiddenCanvases.delete(compare.canvas)
-    compareToggle.setAttribute('aria-pressed', String(!compare.element.hidden && compare.element.open))
     refresh()
   }, { signal })
   tumble.element.addEventListener('toggle', () => {
@@ -578,6 +632,21 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   function toggle(module: Parameters<typeof visibility.setVisible>[0]) {
     visibility.setVisible(module, !visibility.isVisible(module))
   }
+  function syncSidePanels() {
+    const blocked = element.hidden || visibility.clean || !guidance.element.hidden || !control.element.hidden || !result.hidden ||
+      (compactDrawer?.matches && !drawer.element.hidden)
+    if (!blocked && compareCheck.checked && compare.element.hidden) hiddenCanvases.delete(compare.canvas)
+    if (!blocked && tumbleCheck.checked && tumble.element.hidden) hiddenCanvases.delete(tumble.canvas)
+    compare.element.hidden = blocked || !compareCheck.checked
+    tumble.element.hidden = blocked || !tumbleCheck.checked
+    sidePanels.hidden = compare.element.hidden && tumble.element.hidden
+    const compareVisible = !compare.element.hidden && compare.element.open
+    const pressed = String(compareVisible)
+    if (compareToggle.getAttribute('aria-pressed') !== pressed) compareToggle.setAttribute('aria-pressed', pressed)
+    if (!compareVisible) compare.setActive(false)
+    return compareVisible
+  }
+
   function renderVisibility() {
     const clean = visibility.clean
     header.hidden = !visibility.isVisible('topBar')
@@ -587,11 +656,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     strip.hidden = !visibility.isVisible('eventArc')
     instrumentBlock.hidden = collapsed
     drawer.element.hidden = !visibility.isVisible('drawer')
-    compare.element.hidden = clean || !compareCheck.checked
-    tumble.element.hidden = clean || !tumbleCheck.checked
     legend.element.hidden = clean || !legendCheck.checked || !drawer.element.hidden
-    sidePanels.hidden = compare.element.hidden && tumble.element.hidden
-    compareToggle.setAttribute('aria-pressed', String(!compare.element.hidden && compare.element.open))
     element.dataset.drawer = drawer.element.hidden ? 'closed' : 'open'
     element.dataset.topbar = header.hidden ? 'hidden' : 'visible'
     element.dataset.clean = String(clean)
@@ -631,7 +696,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   }
 
   function refresh(force = false) {
-    if (!flight) return
+    if (!flight) { syncSidePanels(); return }
     const { state, config, paused, outcome, telemetry, command } = flight
     const t = state.t
     const events = telemetry.events()
@@ -657,7 +722,6 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     if (config.profile !== lastProfile) {
       lastProfile = config.profile
       if (replay && !narrow) compare.element.open = true
-      compareToggle.setAttribute('aria-pressed', String(compare.element.open && !compare.element.hidden))
       availableSpeeds = ASTEROID_PLAYBACK_SPEEDS[config.profile]
       pinnedSpeeds = PINNED_SPEEDS[config.profile] ?? availableSpeeds
       speedSelect.replaceChildren(...availableSpeeds.map(rate => new Option(`${rate}×`, String(rate))))
@@ -704,15 +768,23 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       if (!collapsed) { instruments.update(flight); readouts.update(flight) }
     }
     if (!corner.hidden) {
-      setText(cornerTime, replay ? formatRehearsalUtc(t).slice(11) + ' UTC' : asteroidClock(t))
+      if (replay) {
+        const footageTime = formatRehearsalClock(t)
+        setText(cornerTime, footageTime.slice(11))
+        cornerTime.dateTime = footageTime.replace(' ', 'T')
+      } else {
+        setText(cornerTime, asteroidClock(t))
+        cornerTime.removeAttribute('datetime')
+      }
       setText(cornerPhase, phaseCopy)
       mini.update(flight)
       cornerReadouts.update(flight)
     }
     const hasOutcome = Boolean(outcome && !replay)
-    if (hasOutcome && !hadOutcome && visibility.isVisible('controlHud')) visibility.setVisible('controlHud', false)
+    const outcomeArrived = hasOutcome && !hadOutcome
     hadOutcome = hasOutcome
-    result.hidden = replay || !outcome || visibility.clean
+    result.hidden = !hasOutcome || visibility.clean
+    if (outcomeArrived) visibility.setVisible('controlHud', false)
     if (outcome && !replay) {
       result.dataset.verdict = outcome.verdict
       const [zh, en] = ASTEROID_VERDICT_LABELS[outcome.verdict]
@@ -727,8 +799,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       setText(peakCompression.value, numberText(outcome.maxBoomCompressionM * 100, 1))
       setText(duration.value, numberText(outcome.contactDurationS, 1))
     } else delete result.dataset.verdict
-    const compareVisible = !element.hidden && !compare.element.hidden && compare.element.open
-    if (compareVisible) {
+    if (syncSidePanels()) {
       let contactTime: number | undefined
       if (config.profile === 'TW2_SAMPLING') {
         const start = events.find(event => event.phase === 'SAMPLING_CONTACT')
@@ -737,8 +808,8 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       }
       compare.update(replay ? rehearsal : findClosestRehearsalFrame(state.phase,
         flight.derived.rangeToComM, flight.derived.surfaceAltitudeM), contactTime)
+      compare.setActive(true)
     }
-    compare.setActive(compareVisible)
     if (!tumble.element.hidden && tumble.element.open) tumble.update(flight.derived.asteroid.spinRateDegMin)
     renderNav()
     autoWarp?.update(latestAutoWarp)
@@ -758,8 +829,8 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   }
 
   const unbind = onLocaleChange(() => { refreshLocalized(element); visibility.refreshLocale(); compare.refreshLocale(); drawer.refreshLocale(); refresh(true) })
-  renderVisibility()
   result.hidden = nav.hidden = true
+  renderVisibility()
   return {
     element, selectCamera, closeTransient,
     handleShortcut(action: KeyboardAction): boolean {
@@ -791,10 +862,8 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     },
     setFlightVisible(visible: boolean) {
       element.hidden = !visible
-      if (!visible) {
-        compare.setActive(false)
-        lastProfile = undefined
-      }
+      if (!visible) lastProfile = undefined
+      syncSidePanels()
     },
     update(snapshot: AsteroidFlight, frameRate: number, telemetry: AsteroidNavTelemetry, frame?: typeof rehearsal,
       alarms: readonly Readonly<TimelineAlarm>[] = latestAlarms, toast?: BilingualText, warp?: AutoWarpSnapshot) {
@@ -808,11 +877,11 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       refresh()
     },
     get modelViewCanvas() {
-      if (!element.hidden && !compare.element.hidden && compare.element.open &&
+      if (!compare.element.hidden && compare.element.open &&
           !hiddenCanvases.has(compare.canvas)) return compare.canvas
     },
     get tumbleView() {
-      if (!element.hidden && !tumble.element.hidden && tumble.element.open &&
+      if (!tumble.element.hidden && tumble.element.open &&
           !hiddenCanvases.has(tumble.canvas)) return tumble
     },
     clearTransient() {

@@ -26,6 +26,7 @@ interface AutoWarpFrame {
   paused?: boolean
   countingDown?: boolean
   finished?: boolean
+  terminalPhase?: boolean
 }
 
 export class AutoWarp {
@@ -34,6 +35,7 @@ export class AutoWarp {
   private rate = 1
   private holdRemainingS = 0
   private observedAlarm: Readonly<TimelineAlarm> | null = null
+  private skippedFinalHold = false
   private timeS = 0
   private alarms: readonly Readonly<TimelineAlarm>[] = []
   readonly leadInSeconds: number
@@ -90,6 +92,7 @@ export class AutoWarp {
     this.sanitizeRates()
     this.timeS = 0
     this.alarms = []
+    this.skippedFinalHold = false
     this.clearObservation()
   }
 
@@ -97,7 +100,10 @@ export class AutoWarp {
     const previous = this.settings
     this.settings = { ...previous, ...patch }
     this.sanitizeRates()
-    if (previous.enabled !== this.enabled) this.clearObservation()
+    if (previous.enabled !== this.enabled) {
+      this.skippedFinalHold = false
+      this.clearObservation()
+    }
     if (this.rate === previous.watchRate) this.rate = this.settings.watchRate
   }
 
@@ -105,6 +111,7 @@ export class AutoWarp {
   disable(): void { this.setEnabled(false) }
 
   skipObservation(): void {
+    if (this.phase === 'HOLD_FINAL') this.skippedFinalHold = true
     if (this.phase === 'OBSERVING' || this.phase === 'HOLD_FINAL') this.clearObservation()
   }
 
@@ -121,7 +128,7 @@ export class AutoWarp {
   }
 
   /** 返回本帧接管的倍速。暂停、倒计时和手动播放时返回 null。 */
-  tick({ timeS, wallDt, alarms, paused, countingDown, finished }: AutoWarpFrame): number | null {
+  tick({ timeS, wallDt, alarms, paused, countingDown, finished, terminalPhase }: AutoWarpFrame): number | null {
     this.timeS = timeS
     this.alarms = alarms
     if (!this.enabled) return null
@@ -129,8 +136,19 @@ export class AutoWarp {
       this.clearObservation()
       return null
     }
-    if (paused || countingDown) return null
+    if (countingDown) return null
     const { watchRate } = this.settings
+    if (this.phase !== 'HOLD_FINAL' && !this.skippedFinalHold) {
+      const terminal = alarms.find(alarm => alarm.enabled && alarm.terminalHold &&
+        alarm.timeS - this.leadInSeconds <= timeS + 1e-9)
+      if (terminal || terminalPhase) {
+        this.phase = 'HOLD_FINAL'
+        this.rate = watchRate
+        this.holdRemainingS = 0
+        this.observedAlarm = terminal ?? null
+      }
+    }
+    if (paused) return null
     if (this.phase === 'HOLD_FINAL') return watchRate
     if (this.phase === 'OBSERVING') {
       this.holdRemainingS = Math.max(0, this.holdRemainingS - Math.max(0, Math.min(wallDt, 0.1)))

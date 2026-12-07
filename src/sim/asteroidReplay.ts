@@ -94,13 +94,14 @@ export function createAsteroidReplay(initialConfig = defaults()) {
     get outcome() { return finished() ? completion : null },
     get stopReason() { return finished() ? completion.verdict : null },
     get paused() { return paused },
+    accumulatedTimeS: 0,
     get rehearsal() { return rehearsal },
     actuator,
     telemetry: { samples: () => samples, events: () => events, latest: () => current },
     setPaused(value: boolean) { paused = value },
     step: () => { stepBy(ASTEROID_PHYSICS_DT) },
     stepBy, reset, seekTo,
-    advance(wallDt: number) { return paused ? 0 : stepBy(wallDt * config.timeScale) },
+    advance(wallDt: number) { return paused ? 0 : stepBy(Math.min(0.1, wallDt) * config.timeScale) },
     rewindTo(targetTimeS: number) {
       const t = clamp(targetTimeS, 0, current.t)
       if (!(t < current.t)) return { rewound: false, t: current.t }

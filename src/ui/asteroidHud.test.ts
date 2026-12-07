@@ -37,6 +37,7 @@ function mount(profile: 'TW2_SAMPLING' | 'TW2_REHEARSAL_300M' | 'TW2_REHEARSAL_R
 }
 
 beforeEach(() => {
+  vi.stubEnv('VITE_HO3_MEDIA_BASE_URL', '')
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 404 })))
 })
@@ -45,6 +46,7 @@ afterEach(() => {
   resetLocaleForTests()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
 describe('天问二号任务 HUD', () => {
@@ -85,9 +87,16 @@ describe('天问二号任务 HUD', () => {
     hud.dispose()
   })
 
-  it('复盘剖面即时跳段和拖动，显示 UTC、反演帧、512 倍速及全部遥测导出', () => {
+  it('复盘剖面即时跳段和拖动，显示影像时钟、反演帧、512 倍速及全部遥测导出', () => {
     const { element, callbacks, click, hud } = mount('TW2_REHEARSAL_REPLAY')
-    expect(element.querySelector('.tw2-rehearsal-timeline time')?.textContent).toContain('08:57:02')
+    const clock = element.querySelector<HTMLTimeElement>('.tw2-rehearsal-timeline time')!
+    expect(clock.textContent).toBe('2026-11-20 08:57:02')
+    expect(clock.dateTime).toBe('2026-11-20T08:57:02')
+    hud.selectCamera(2)
+    expect(element.querySelector('[data-nav]')?.textContent).toMatch(/\n08:57:02$/)
+    hud.handleShortcut('toggleCleanView')
+    expect(element.querySelector('.ui-corner-hud__clock')?.textContent).toBe('08:57:02')
+    hud.handleShortcut('toggleCleanView')
     const stripChildren = [...element.querySelector('.tw2-broadcast-strip')!.children]
     expect(stripChildren.indexOf(element.querySelector('.tw2-rehearsal-timeline')!))
       .toBeLessThan(stripChildren.indexOf(element.querySelector('.tw2-instrument-block')!))
@@ -125,7 +134,7 @@ describe('天问二号任务 HUD', () => {
     expect(stripChildren[0]!.classList.contains('tw2-event-arc')).toBe(true)
     expect(stripChildren[1]!.classList.contains('tw2-instrument-block')).toBe(true)
     expect(dock.open).toBe(true)
-    expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/manifest.json'), expect.anything())
+    expect(fetch).not.toHaveBeenCalled()
     expect(dock.textContent).toContain('参考匹配 · REF')
     expect(dock.textContent).toContain('国家航天局（CNSA）')
     expect(dock.textContent).not.toMatch(/GPL|授权|许可|MB|离线可用/i)
@@ -150,6 +159,7 @@ describe('天问二号任务 HUD', () => {
   })
 
   it('复盘默认打开并加载实拍帧，在同一张画布上切换叠层透明度和清除缓存', async () => {
+    vi.stubEnv('VITE_HO3_MEDIA_BASE_URL', 'https://media.example.com/tw2')
     vi.stubGlobal('matchMedia', () => ({ matches: true }))
     const filename = 'pack-300m.tw2pack'
     const pack = Uint8Array.of(84, 87, 50, 80, 1, 0, 2, 0,
@@ -207,7 +217,7 @@ describe('天问二号任务 HUD', () => {
     hud.dispose()
   })
 
-  it('支持选择和拖入本地 MP4，并在切回内置影像或离开时回收对象 URL', async () => {
+  it('远程地址未配置时支持选择和拖入本地 MP4，移除或离开时回收对象 URL', async () => {
     const createUrl = vi.fn().mockReturnValueOnce('blob:official-a').mockReturnValueOnce('blob:official-b')
     const revokeUrl = vi.fn()
     vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: createUrl, revokeObjectURL: revokeUrl }))
@@ -217,7 +227,7 @@ describe('天问二号任务 HUD', () => {
     vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(pen as unknown as CanvasRenderingContext2D)
     const { element, click, hud, replay, update } = mount('TW2_REHEARSAL_REPLAY')
     const dock = element.querySelector<HTMLDetailsElement>('.tw2-compare-dock')!
-    await vi.waitFor(() => expect(dock.textContent).toContain('未检测到内置实拍包'))
+    expect(dock.textContent).toContain('拖入本地 MP4')
     const file = new File(['official'], '接近小行星.mp4', { type: 'video/mp4' })
     const picker = dock.querySelector<HTMLInputElement>('input[type="file"]')!
     const choose = vi.spyOn(picker, 'click').mockImplementation(() => {})
@@ -237,7 +247,7 @@ describe('天问二号任务 HUD', () => {
     replay!.seekTo(13310)
     update()
     expect(video.currentTime).toBeCloseTo(replay!.rehearsal.frameIndex / 547 * 10)
-    click('内置影像')
+    click('移除本地 MP4')
     expect(revokeUrl).toHaveBeenCalledWith('blob:official-a')
 
     const dropped = new File(['official'], '采样作业.mp4', { type: 'video/mp4' })
@@ -246,12 +256,13 @@ describe('天问二号任务 HUD', () => {
     dock.querySelector('canvas[aria-label="相机画面"]')!.dispatchEvent(drop)
     expect(drop.defaultPrevented).toBe(true)
     expect(createUrl).toHaveBeenLastCalledWith(dropped)
-    expect(fetch).toHaveBeenCalledOnce()
+    expect(fetch).not.toHaveBeenCalled()
     hud.dispose()
     expect(revokeUrl).toHaveBeenLastCalledWith('blob:official-b')
   })
 
   it('关闭对照栏或返回大厅时取消请求', () => {
+    vi.stubEnv('VITE_HO3_MEDIA_BASE_URL', 'https://media.example.com/tw2')
     const fetch = vi.fn<typeof globalThis.fetch>((_url, options) => new Promise((_resolve, reject) => {
       options?.signal?.addEventListener('abort', () => reject(options.signal?.reason), { once: true })
     }))
@@ -267,6 +278,51 @@ describe('天问二号任务 HUD', () => {
     expect(fetch.mock.calls[1]![1]?.signal?.aborted).toBe(true)
     update()
     expect(fetch).toHaveBeenCalledTimes(2)
+    hud.dispose()
+  })
+
+  it('对照栏与制导、飞控互斥，抽屉遮挡或纯净画面会停掉请求与读回', () => {
+    vi.stubEnv('VITE_HO3_MEDIA_BASE_URL', 'https://media.example.com/tw2')
+    let narrow = false
+    const compact = Object.defineProperty(new EventTarget(), 'matches', { get: () => narrow })
+    vi.stubGlobal('matchMedia', (query: string) => query === '(max-width: 720px)' ? compact : { matches: false })
+    const fetch = vi.fn<typeof globalThis.fetch>(() => new Promise(() => {}))
+    vi.stubGlobal('fetch', fetch)
+    const { hud, element, click, update } = mount()
+    const panels = element.querySelector<HTMLElement>('.tw2-side-panels')!
+    const toggle = element.querySelector<HTMLButtonElement>('.tw2-rail-right [aria-controls$="-compare"]')!
+    const expectHidden = () => {
+      expect(panels.hidden).toBe(true)
+      expect(toggle.getAttribute('aria-pressed')).toBe('false')
+      expect(hud.modelViewCanvas).toBeUndefined()
+      expect(hud.tumbleView).toBeUndefined()
+      expect(fetch.mock.lastCall?.[1]?.signal?.aborted).toBe(true)
+      const requests = fetch.mock.calls.length
+      update()
+      expect(fetch).toHaveBeenCalledTimes(requests)
+    }
+    expect(fetch).toHaveBeenCalledOnce()
+    hud.handleShortcut('toggleGuidance')
+    expectHidden()
+    click('飞行控制')
+    expectHidden()
+    toggle.click()
+    expect(element.querySelector<HTMLElement>('.tw2-guidance')!.hidden).toBe(true)
+    expect(element.querySelector<HTMLElement>('.tw2-flight-control')!.hidden).toBe(true)
+    expect(panels.hidden).toBe(false)
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    expect(hud.modelViewCanvas).toBeDefined()
+    expect(hud.tumbleView).toBeDefined()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    element.querySelector<HTMLButtonElement>('.ui-top__drawer')!.click()
+    expect(panels.hidden).toBe(false)
+    narrow = true
+    compact.dispatchEvent(new Event('change'))
+    expectHidden()
+    element.querySelector<HTMLButtonElement>('.ui-top__drawer')!.click()
+    expect(panels.hidden).toBe(false)
+    hud.handleShortcut('toggleCleanView')
+    expectHidden()
     hud.dispose()
   })
 
@@ -417,7 +473,7 @@ describe('天问二号任务 HUD', () => {
   })
 
   it('用自绘画布显示采样时间线，并保留机位快捷键和轨迹控制的双语标签', () => {
-    const pen = { clearRect: vi.fn(), beginPath: vi.fn(), lineTo: vi.fn(), moveTo: vi.fn(), stroke: vi.fn(), fillText: vi.fn(), setTransform: vi.fn(), setLineDash: vi.fn(), save: vi.fn(), restore: vi.fn(), rect: vi.fn(), clip: vi.fn() }
+    const pen = { clearRect: vi.fn(), beginPath: vi.fn(), lineTo: vi.fn(), moveTo: vi.fn(), stroke: vi.fn(), fillText: vi.fn(), setTransform: vi.fn(), setLineDash: vi.fn(), save: vi.fn(), restore: vi.fn(), rect: vi.fn(), clip: vi.fn(), arc: vi.fn(), fill: vi.fn() }
     vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(pen as unknown as CanvasRenderingContext2D)
     const { hud, element, click, sim, update, callbacks } = mount()
     sim.stepBy(2)
@@ -442,6 +498,38 @@ describe('天问二号任务 HUD', () => {
     expect(frameTrigger.textContent).toBe('Body fixed')
     expect(element.querySelector('[data-camera="NAV_CAMERA"] kbd')?.textContent).toBe('3')
     expect(element.querySelector('[data-camera="NAV_CAMERA"] span')?.textContent).toBe('Nav')
+    hud.dispose()
+  })
+
+  it('轨迹参考系支持方向键、首尾键、选择和 Escape 后焦点返回', () => {
+    const { element, callbacks, hud } = mount()
+    const menu = element.querySelector<HTMLDetailsElement>('.tw2-rail-right .tw2-frame-menu')!
+    const trigger = menu.querySelector<HTMLElement>('.tw2-frame-menu__trigger')!
+    const [inertial, body] = menu.querySelectorAll<HTMLButtonElement>('.tw2-frame-menu__item')
+    const press = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    trigger.focus()
+    press('ArrowDown')
+    expect(menu.open).toBe(true)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(inertial)
+    press('ArrowUp')
+    expect(document.activeElement).toBe(body)
+    press('ArrowDown')
+    expect(document.activeElement).toBe(inertial)
+    press('End')
+    expect(document.activeElement).toBe(body)
+    press('Home')
+    expect(document.activeElement).toBe(inertial)
+    press('Escape')
+    expect(menu.open).toBe(false)
+    expect(document.activeElement).toBe(trigger)
+    press('ArrowUp')
+    expect(document.activeElement).toBe(body)
+    body!.click()
+    expect(menu.open).toBe(false)
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger)
+    expect(callbacks.onTrajectoryFrame).toHaveBeenCalledExactlyOnceWith('BODY')
     hud.dispose()
   })
 
@@ -495,6 +583,9 @@ describe('天问二号任务 HUD', () => {
     update({ ...sim, state: { ...sim.state, t: 90, phase: 'COMPLETE' }, outcome })
     const result = element.querySelector<HTMLElement>('[data-result]')!
     expect(result.hidden).toBe(false)
+    expect(element.querySelector<HTMLElement>('.tw2-side-panels')!.hidden).toBe(true)
+    expect(hud.modelViewCanvas).toBeUndefined()
+    expect(hud.tumbleView).toBeUndefined()
     expect(result.textContent).toContain('采样成功')
     expect(result.textContent).toContain('0.082')
     expect(result.textContent).toContain('105.2')

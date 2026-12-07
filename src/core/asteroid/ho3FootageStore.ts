@@ -114,8 +114,8 @@ async function decodeImage(bytes: Uint8Array<ArrayBuffer>, signal: AbortSignal):
 }
 
 export function createHo3FootageStore(options: Ho3FootageOptions = {}) {
-  const baseUrl = options.baseUrl ?? `${import.meta.env.BASE_URL}media/cnsa-ho3-rehearsal/`
-  const base = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`
+  const baseUrl = options.baseUrl !== undefined ? options.baseUrl : (import.meta.env.VITE_HO3_MEDIA_BASE_URL ?? '').trim()
+  const base = baseUrl && !baseUrl.endsWith('/') ? `${baseUrl}/` : baseUrl
   const fetchMedia = options.fetch ?? globalThis.fetch.bind(globalThis)
   const storage = options.cache === undefined ? browserCacheStorage() : options.cache
   const subscribers = new Set<(status: Ho3FootageStatus) => void>()
@@ -147,7 +147,7 @@ export function createHo3FootageStore(options: Ho3FootageOptions = {}) {
       ? chunk.bytes : pendingChunks.get(chunk.id)?.progress.bytes ?? 0), 0)
     const failed = (targetChunk !== undefined && failedChunks.has(targetChunk)) ||
       (targetFrame !== undefined && failedImages.has(targetFrame))
-    const state = manifestFailure ? (manifestFailure === 'error' ? 'error' : 'unavailable')
+    const state = !base ? 'unavailable' : manifestFailure ? (manifestFailure === 'error' ? 'error' : 'unavailable')
       : manifestRequest || pendingChunks.size ? 'loading' : failed ? 'error' : packs.size ? 'ready' : 'idle'
     const activeChunkId = targetChunk !== undefined && pendingChunks.has(targetChunk) ? targetChunk
       : pendingChunks.keys().next().value ?? targetChunk
@@ -331,7 +331,7 @@ export function createHo3FootageStore(options: Ho3FootageOptions = {}) {
   function requestFrame(index: number, consumer?: AbortSignal): Ho3FootageFrame | Promise<DecodedFrame | undefined> | undefined {
     if (disposed || clearing || consumer?.aborted) return
     if (local) return local
-    if (!Number.isInteger(index) || index < 0) return
+    if (!base || !Number.isInteger(index) || index < 0) return
     const previousFrame = targetFrame
     targetFrame = index
     const { signal } = controller
@@ -432,7 +432,7 @@ export function createHo3FootageStore(options: Ho3FootageOptions = {}) {
       publish()
       return true
     },
-    useBuiltInFootage() {
+    clearLocalVideo() {
       releaseLocalVideo()
       publish()
     },

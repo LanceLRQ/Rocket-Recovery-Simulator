@@ -117,6 +117,7 @@ export interface Simulation {
   /** 暂停/恢复。暂停时 advance 不消费累加器。 */
   setPaused(paused: boolean): void
   readonly paused: boolean
+  readonly accumulatedTimeS: number
 
   /**
    * 原地更新配置。增益、倍速、风场等可在飞行中即时生效。
@@ -881,6 +882,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
   }
 
   return {
+    get accumulatedTimeS() { return accumulator },
     get renderInterpolation() {
       return canInterpolate ? renderFrom : null
     },

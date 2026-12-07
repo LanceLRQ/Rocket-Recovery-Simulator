@@ -185,6 +185,12 @@ export function matchKeyboard(event: KeyboardEvent, keyboard: Keybindings['keybo
   }
 }
 
+export function usesNativeActivation(event: KeyboardEvent): boolean {
+  return !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+    (event.key === ' ' || event.key === 'Enter') && event.target instanceof Element &&
+    !!event.target.closest('button, a[href], summary, [role="button"], [role="switch"]')
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }

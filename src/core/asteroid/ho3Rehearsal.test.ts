@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Q, V } from '@/core/math'
-import { decodeHo3RehearsalFrames, findClosestRehearsalFrame, formatRehearsalUtc,
+import { decodeHo3RehearsalFrames, findClosestRehearsalFrame, formatRehearsalClock,
   getHo3RehearsalFrames, sampleRehearsalAt } from './index'
 
 describe('11·20 实拍反演数据', () => {
@@ -18,10 +18,10 @@ describe('11·20 实拍反演数据', () => {
     expect(getHo3RehearsalFrames()).toBe(getHo3RehearsalFrames())
   })
 
-  it('夹紧两端并在实测边界切换阶段和 UTC', () => {
-    expect(sampleRehearsalAt(-10)).toMatchObject({ t: 0, frameIndex: 0, utc: '2026-11-20 08:57:02' })
-    expect(sampleRehearsalAt(20000)).toMatchObject({ t: 14650, frameIndex: 547, utc: '2026-11-20 13:01:12' })
-    expect(formatRehearsalUtc(13310)).toBe('2026-11-20 12:38:52')
+  it('夹紧两端并在实测边界切换阶段，保留影像钟面', () => {
+    expect(sampleRehearsalAt(-10)).toMatchObject({ t: 0, frameIndex: 0, clock: '2026-11-20 08:57:02' })
+    expect(sampleRehearsalAt(20000)).toMatchObject({ t: 14650, frameIndex: 547, clock: '2026-11-20 13:01:12' })
+    expect(formatRehearsalClock(13310)).toBe('2026-11-20 12:38:52')
     expect(sampleRehearsalAt(13309.9).phaseSpan.phase).toBe('HOVER_ALIGN')
     expect(sampleRehearsalAt(13310)).toMatchObject({ phaseSpan: { phase: 'CO_ROTATING_DESCENT' }, frame: { seq: 472 } })
   })

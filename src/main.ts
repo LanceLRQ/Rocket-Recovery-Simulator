@@ -41,7 +41,9 @@ import type { LobbySolver } from '@/ui/homeLobby'
 import { workerErrorText } from '@/ui/workerError'
 import { missionConfig, missionOf } from '@/vehicle/missions'
 import { vehicleSpec } from '@/vehicle/spec'
-import type { BoosterId, MissionId, SimConfig, Vec3, VehicleState } from '@/types'
+import type { BoosterId, MissionId, Phase, SimConfig, Vec3, VehicleState } from '@/types'
+
+const TERMINAL_PHASES: readonly Phase[] = ['LANDING_BURN', 'LEG_DEPLOY', 'TOUCHDOWN', 'CATCH']
 
 const app = document.querySelector<HTMLDivElement>('#app')
 if (!app) throw new Error('缺少挂载点 #app')
@@ -271,9 +273,7 @@ function setTimeScale(timeScale: number): void {
 }
 
 function alarmTimeS(): number {
-  if (!isMultiVehicleSimulation(simulation) || simulation.coupled) return simulation.state.t
-  const { core, sideLeft, sideRight } = simulation.boosters
-  return Math.max(core.state.t, sideLeft.state.t, sideRight.state.t)
+  return isMultiVehicleSimulation(simulation) ? simulation.missionTimeS : simulation.state.t
 }
 
 function placementDistance(m: number): string {
@@ -822,8 +822,11 @@ function frame(nowMs: number): void {
   if (view === 'SIMULATION') {
     const countingDown = countdown.status === 'running' || countdownPaused
     const timeS = alarmTimeS()
+    const terminalPhase = autoWarp.enabled && (isMultiVehicleSimulation(simulation) && !simulation.coupled
+      ? Object.values(simulation.boosters).some(booster => booster.stopReason === null && TERMINAL_PHASES.includes(booster.state.phase))
+      : TERMINAL_PHASES.includes(simulation.state.phase))
     const warpRate = autoWarp.tick({ timeS, wallDt, alarms: alarmClock.alarms, paused: simulation.paused,
-      countingDown, finished: simulation.stopReason !== null })
+      countingDown, finished: simulation.stopReason !== null, terminalPhase })
     const rate = autoWarp.enabled && countingDown ? 1 : warpRate
     if (rate !== null && rate !== simulation.config.timeScale) simulation.updateConfig({ timeScale: rate })
     if (countdown.status === 'running') {
@@ -1000,7 +1003,7 @@ function frame(nowMs: number): void {
     ui.update({
       state, derived, command, telemetry, outcome, stopReason, paused, countdownRemainingS, countdownPaused,
       actuator: displayedActuator, config: activeConfig, thrustN, initialFuel, multiBooster,
-      alarms: alarmClock.alarms, alarmToast: alarmToast?.text, autoWarp: autoWarp.snapshot,
+      alarms: alarmClock.alarms, missionTimeS: alarmTimeS(), alarmToast: alarmToast?.text, autoWarp: autoWarp.snapshot,
     })
   }
 

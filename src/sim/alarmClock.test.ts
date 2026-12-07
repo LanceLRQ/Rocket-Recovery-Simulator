@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { MissionId } from '@/types'
-import { AlarmClock } from './alarmClock'
+import { TIMING } from '@/core/constants'
+import { missionConfig } from '@/vehicle/missions'
+import { advanceToAlarm, AlarmClock } from './alarmClock'
+import { createSimulation } from './simulation'
 
 describe('AlarmClock', () => {
   it('回退重新武装边界和未来的闹钟，保留过去与禁用状态', () => {
@@ -100,8 +103,49 @@ describe('AlarmClock', () => {
     expect(clock.nextTriggerStopTime(38.5, 50, 64)).toBe(38.5)
     expect(clock.nextTriggerStopTime(35, 60, 1)).toBeNull()
 
-    clock.resetTriggeredAfter(3656, false)
+    clock.seekTo(3656)
     expect(clock.nextTriggerStopTime(3656, 3700, 64)).toBeNull()
     expect(clock.checkAlarmTrigger(3656, 3660, 64)).toBeNull()
+  })
+
+  it('显式跳转覆盖先前触发历史，并包含目标时刻的浮点边界', () => {
+    const clock = new AlarmClock()
+    const past = clock.addAlarm(10, '过去')
+    const boundary = clock.addAlarm(20 + 5e-10, '目标')
+    const future = clock.addAlarm(20 + 2e-9, '下一节点')
+    for (const alarm of [past, boundary, future]) {
+      expect(clock.checkAlarmTrigger(alarm.timeS - 1, alarm.timeS, 4, 0)).toBe(alarm)
+    }
+    clock.resetTriggeredAfter(20)
+    clock.seekTo(20)
+    expect(clock.alarms.map(alarm => alarm.triggered)).toEqual([true, true, false])
+    expect(clock.checkAlarmTrigger(20, 21, 4, 0, true)).toBe(future)
+  })
+
+  it('1 ms 不足以推进 5 ms，余量达到整步才推进并在节点截停', () => {
+    const clock = new AlarmClock()
+    const sim = createSimulation({ ...missionConfig('F9_RTLS'), timeScale: 1 })
+    const alarm = clock.addAlarm(TIMING.physicsDt, '节点')
+    const advance = (wallDt: number) => advanceToAlarm(clock, sim, {
+      timeS: sim.state.t, wallDt, physicsDt: TIMING.physicsDt, allowRealTime: true, leadSeconds: 0,
+    })
+    expect(advance(0.001)).toBeNull()
+    expect(sim.state.t).toBe(0)
+    expect(alarm.triggered).toBe(false)
+    expect(advance(0.004)).toBe(alarm)
+    expect(sim.state.t).toBe(TIMING.physicsDt)
+    expect(advance(0.004)).toBeNull()
+    expect(sim.state.t).toBe(TIMING.physicsDt)
+  })
+
+  it('跨越非整步的节点时只推进到节点之前，包含上一帧余量', () => {
+    const clock = new AlarmClock()
+    const sim = createSimulation({ ...missionConfig('F9_RTLS'), timeScale: 1 })
+    const alarm = clock.addAlarm(0.009, '非整步节点')
+    sim.advance(0.004)
+    expect(advanceToAlarm(clock, sim, {
+      timeS: sim.state.t, wallDt: 0.006, physicsDt: TIMING.physicsDt, allowRealTime: true, leadSeconds: 0,
+    })).toBe(alarm)
+    expect(sim.state.t).toBe(TIMING.physicsDt)
   })
 })

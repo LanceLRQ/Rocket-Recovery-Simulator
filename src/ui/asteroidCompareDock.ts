@@ -68,10 +68,9 @@ export function createAsteroidCompareDock(id: string, defaultOpen = true) {
   picker.hidden = true
   const clear = button(['清除缓存', 'Clear cache'], () => void clearCache(), Trash2, true)
   const importVideo = button(['导入本地 MP4', 'Import local MP4'], () => picker.click(), Video, true)
-  const builtIn = button(['内置影像', 'Built-in'], () => useBuiltIn())
-  bindLocale(builtIn, ['切回内置 256px 影像', 'Switch to built-in 256px footage'], 'title')
+  const removeVideo = button(['移除本地 MP4', 'Remove local MP4'], () => clearLocalVideo())
   const actions = el('div', 'tw2-compare-dock__actions')
-  actions.append(builtIn, importVideo, clear, picker)
+  actions.append(removeVideo, importVideo, clear, picker)
   controls.append(modes, opacityControl, actions)
   opacity.addEventListener('input', updateOpacity)
 
@@ -130,15 +129,15 @@ export function createAsteroidCompareDock(id: string, defaultOpen = true) {
     }
     clear.disabled = clearing || (!loadedBytes && !cachedBytes && !localVideoName && state !== 'loading')
     importVideo.disabled = clearing
-    builtIn.hidden = !localVideoName
+    removeVideo.hidden = !localVideoName
     frameMeta.hidden = !!localVideoName
     let message: string
     if (localProblem) message = bi(...localProblem)
     else if (localVideoName) message = bi(`本地 MP4 · ${localVideoName}`, `Local MP4 · ${localVideoName}`)
     else if (clearing) message = bi('正在清除缓存…', 'Clearing cache…')
-    else if (state === 'unavailable') message = bi('未检测到内置实拍包，可拖入本地 MP4', 'Built-in footage unavailable; drop a local MP4')
     else if (state === 'error') message = bi('实拍影像加载失败，可导入本地 MP4', 'Footage failed to load; import a local MP4')
     else if (cleared) message = bi('缓存已清除 · 切帧可重新加载', 'Cache cleared · Change frames to reload')
+    else if (state === 'unavailable') message = bi('参考影像未提供 · 国家航天局（CNSA）/ 国防科工局', 'Reference footage unavailable · CNSA / SASTIND')
     else message = bi('影像来源：国家航天局（CNSA）/ 国防科工局', 'Footage source: CNSA / SASTIND')
     setText(footer, message)
   }
@@ -240,7 +239,7 @@ export function createAsteroidCompareDock(id: string, defaultOpen = true) {
         video.addEventListener('seeked', () => { drawVideo(); seekVideo() }, options)
         const fail = () => {
           localProblem = ['无法读取此 MP4，请选取其他文件。', 'This MP4 could not be read. Choose another file.']
-          useBuiltIn(true)
+          clearLocalVideo(true)
         }
         video.addEventListener('error', fail, options)
         if (video.error) fail()
@@ -263,10 +262,10 @@ export function createAsteroidCompareDock(id: string, defaultOpen = true) {
     renderStatus()
   }
 
-  function useBuiltIn(keepError = false) {
+  function clearLocalVideo(keepError = false) {
     if (!keepError) localProblem = undefined
     detachVideo()
-    store.useBuiltInFootage()
+    store.clearLocalVideo()
     erase()
     requestedIndex = undefined
     showFrame()

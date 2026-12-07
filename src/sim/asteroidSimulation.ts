@@ -179,6 +179,7 @@ export function createAsteroidSimulation(config = defaultAsteroidSimConfig()) {
     get outcome() { return outcome },
     get stopReason() { return outcome?.verdict ?? null },
     get paused() { return paused },
+    get accumulatedTimeS() { return accumulator },
     telemetry: {
       samples: (): readonly AsteroidTelemetrySample[] => samples,
       events: (): readonly AsteroidFlightEvent[] => events,

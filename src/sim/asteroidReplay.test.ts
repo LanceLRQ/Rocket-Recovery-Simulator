@@ -26,9 +26,17 @@ describe('11·20 深空复盘会话', () => {
     replay.updateConfig({ timeScale: 512 })
     replay.setPaused(false)
     replay.advance(0.125)
-    expect(replay.state.t).toBe(3720.25)
+    expect(replay.state.t).toBeCloseTo(3707.45, 9)
     replay.reset()
     expect(replay.state.t).toBe(0)
+  })
+
+  it('后台停留 300 秒后只消费 0.1 秒墙钟', () => {
+    const replay = createAsteroidReplay()
+    replay.updateConfig({ timeScale: 512 })
+    replay.advance(300)
+    expect(replay.state.t).toBeCloseTo(51.2, 9)
+    expect(replay.outcome).toBeNull()
   })
 
   it('以 -Z 对准质心并让 Y 轴垂直太阳，在近表面仍给出有限净空和翻滚遥测', () => {

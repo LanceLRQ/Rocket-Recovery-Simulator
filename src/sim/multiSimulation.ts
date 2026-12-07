@@ -92,6 +92,7 @@ export interface MultiVehicleSimulation extends Simulation {
   readonly coupledState: CoupledAscentSnapshot | null
   readonly worldOriginSite: GeodeticSite
   readonly multiOutcome: MultiFlightOutcome | null
+  readonly missionTimeS: number
   /** twin 时单箭兼容属性指向 sideLeft。 */
   readonly focusTarget: FocusTarget
   setFocusTarget(target: FocusTarget): void
@@ -1000,6 +1001,12 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
     return computeMecoPropellantBudget(sideDerived, sideBudgetCtx).budget * SIDE_BECO_BUDGET_FACTOR
   }
 
+  function missionTimeS(): number {
+    if (coupled) return coupledState.t
+    const { core, sideLeft, sideRight } = runtimes!
+    return Math.max(core.snapshot.state.t, sideLeft.snapshot.state.t, sideRight.snapshot.state.t)
+  }
+
   function captureKeyframe(): MultiKeyframe {
     if (coupled) {
       return {
@@ -1031,7 +1038,7 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
       }
     }
     return {
-      t: runtimes!.core.snapshot.state.t,
+      t: missionTimeS(),
       tick,
       coupled: false,
       cfg: structuredClone(cfg),
@@ -1464,7 +1471,7 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
   }
 
   function rewindTo(targetTimeS: number): { rewound: boolean; t: number } {
-    const currentT = coupled ? coupledState.t : runtimes!.core.snapshot.state.t
+    const currentT = missionTimeS()
     const target = clamp(targetTimeS, 0, currentT)
     const halfStep = TIMING.physicsDt * 0.5
     if (!(target < currentT - halfStep)) return { rewound: false, t: currentT }
@@ -1540,10 +1547,9 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
       }
     }
 
-    const timeNow = () => (coupled ? coupledState.t : runtimes!.core.snapshot.state.t)
-    while (timeNow() < target - halfStep && stopReason === null) step()
+    while (missionTimeS() < target - halfStep && stopReason === null) step()
     paused = true
-    return { rewound: true, t: timeNow() }
+    return { rewound: true, t: missionTimeS() }
   }
 
   function advance(wallDtSeconds: number): number {
@@ -1640,6 +1646,7 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
       }
     },
     get multiOutcome() { return multiOutcome },
+    get missionTimeS() { return missionTimeS() },
     get focusTarget() { return focusTarget },
     setFocusTarget(target: FocusTarget) {
       focusTarget = target
@@ -1688,6 +1695,7 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
       paused = p
     },
     get paused() { return paused },
+    get accumulatedTimeS() { return accumulator },
 
     updateConfig(patch: Partial<SimConfig>) {
       const merged: SimConfig = { ...cfg, ...patch }

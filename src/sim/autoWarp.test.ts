@@ -137,4 +137,33 @@ describe('自动加速', () => {
     warp.setEnabled(true)
     expect(warp.snapshot).toMatchObject({ phase: 'IDLE', rate: 2, config: { holdSeconds: 30 } })
   })
+
+  it('回退或重新启用后，仍在终段闹钟的提前窗口内时恢复观察倍速', () => {
+    const warp = new AutoWarp(speeds, { enabled: true, watchRate: 2 })
+    const terminal = alarm(50, { terminalHold: true, triggered: true })
+    const alarms = [terminal, alarm(400)]
+    warp.onAlarmTriggered(terminal, 48)
+    warp.reset()
+    expect(warp.tick({ timeS: 49, wallDt: 0, alarms, paused: true })).toBeNull()
+    expect(warp.snapshot).toMatchObject({ phase: 'HOLD_FINAL', rate: 2, observedAlarm: terminal })
+    warp.disable()
+    expect(warp.tick({ timeS: 49, wallDt: 0.1, alarms })).toBeNull()
+    warp.setEnabled(true)
+    expect(warp.tick({ timeS: 49, wallDt: 0.1, alarms })).toBe(2)
+    expect(warp.snapshot.phase).toBe('HOLD_FINAL')
+    warp.reset()
+    expect(warp.tick({ timeS: 10, wallDt: 0.1, alarms })).toBeGreaterThan(2)
+    expect(warp.snapshot.phase).toBe('CRUISING')
+  })
+
+  it('飞行已经进入终段时，即使关闭了终段闹钟也保持观察倍速', () => {
+    const warp = new AutoWarp(speeds)
+    const frame = { timeS: 100, wallDt: 0.1, terminalPhase: true,
+      alarms: [alarm(120, { terminalHold: true, enabled: false }), alarm(500)] }
+    warp.setEnabled(true)
+    expect(warp.tick(frame)).toBe(1)
+    expect(warp.snapshot).toMatchObject({ phase: 'HOLD_FINAL', observedAlarm: null })
+    expect(warp.tick({ ...frame, finished: true })).toBeNull()
+    expect(warp.snapshot.phase).toBe('IDLE')
+  })
 })
