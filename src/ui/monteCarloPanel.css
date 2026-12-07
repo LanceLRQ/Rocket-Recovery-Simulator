@@ -72,10 +72,12 @@
   white-space: nowrap;
 }
 
-.ui-monte-carlo__actions .ui-button--primary {
-  --btn-surface: rgb(226 239 255 / 0.96);
-  --btn-surface-hover: rgb(246 251 255 / 0.98);
-  --btn-border: rgb(246 251 255 / 0.75);
+.ui-monte-carlo__actions .ui-button--primary,
+.ui-root .ui-button--primary {
+  --btn-surface: linear-gradient(180deg, rgb(56 160 255 / 0.32), rgb(28 108 196 / 0.30));
+  --btn-surface-hover: linear-gradient(180deg, rgb(72 174 255 / 0.44), rgb(38 126 218 / 0.40));
+  --btn-border: rgb(102 188 255 / 0.78);
+  --btn-ink: #ffffff;
 }
 
 .ui-monte-carlo__progress {

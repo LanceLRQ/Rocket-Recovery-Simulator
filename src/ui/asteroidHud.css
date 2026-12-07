@@ -277,9 +277,10 @@
 .tw2-hud [data-camera] { gap: 4px; }
 .tw2-hud .tw2-cameras button[data-camera] { display: inline-flex; align-items: center; }
 .tw2-hud .ui-button:is([aria-pressed='true'], [aria-selected='true']) {
-  border-color: var(--brand);
-  background: rgb(56 160 255 / .21);
+  border-color: #58b4ff;
+  background: linear-gradient(180deg, rgb(56 160 255 / .30), rgb(34 114 200 / .24));
   color: var(--ink);
+  box-shadow: inset 0 1px 0 rgb(190 230 255 / .30), 0 0 14px rgb(56 160 255 / .22);
 }
 
 .tw2-hud .tw2-broadcast-strip {

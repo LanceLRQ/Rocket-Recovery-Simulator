@@ -189,6 +189,10 @@
 }
 
 .ui-root .ui-alarm-toast .ui-alarm-toast__skip {
+  --btn-surface: linear-gradient(180deg, rgb(56 160 255 / 0.32), rgb(28 108 196 / 0.30));
+  --btn-surface-hover: linear-gradient(180deg, rgb(72 174 255 / 0.44), rgb(38 126 218 / 0.40));
+  --btn-border: rgb(102 188 255 / 0.78);
+  --btn-ink: #ffffff;
   min-height: 28px;
   padding: 3px 8px;
   white-space: nowrap;

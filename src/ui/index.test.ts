@@ -91,7 +91,7 @@ describe('广播界面样式', () => {
     expect(actions.pointerEvents).toBe('auto')
   })
 
-  it('深色操作按钮使用浅底深字，顶栏和底栏的透明按钮无阴影', () => {
+  it('深色操作按钮使用钛蓝幽灵令牌，顶栏和底栏的透明按钮无阴影', () => {
     for (const selector of ['.ui-verdict__actions .ui-button', '.ui-arc__confirm', '.ui-arc__close']) {
       const action = getComputedStyle(container.querySelector(selector)!)
       expect(action.background, selector).toBe('var(--btn-surface)')
