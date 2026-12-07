@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { SITES } from '@/core/constants'
 import { targetSiteFor } from '@/core/sites'
 import { MISSIONS, missionConfig } from '@/vehicle/missions'
-import { MISSION_MODULES, missionLobbyModel } from './missionModules'
+import { MISSION_MODULES, missionModulesByDomain, missionLobbyModel } from './missionModules'
 
 describe('任务模块', () => {
   it('各载具登记缩略图、标称规格、场站和可执行任务', () => {
@@ -89,4 +89,13 @@ describe('任务模块', () => {
     }))
     expect(recoveryHelp.summary).toContain('挂钩')
   })
+})
+
+it('六款现役载具归入地球火箭域，预留域可单独查询', () => {
+  const modules = missionModulesByDomain('EARTH_ROCKET')
+  expect(modules).toEqual(Object.values(MISSION_MODULES))
+  for (const module of modules) expect(module).toMatchObject({ domain: 'EARTH_ROCKET', bodyId: 'EARTH', hudPreset: 'EARTH_ROCKET' })
+  for (const domain of ['ASTEROID_SAMPLING', 'LUNAR_LANDING', 'MARS_EDL'] as const) {
+    expect(missionModulesByDomain(domain)).toEqual([])
+  }
 })

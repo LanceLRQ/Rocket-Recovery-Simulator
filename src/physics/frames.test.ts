@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   earthRotationAngle,
+  createSpheroidFrames,
   altitudeOf,
   localUp,
   siteEciPosition,
@@ -12,6 +13,7 @@ import {
   airRelativeVelocity,
   groundRange,
 } from './frames'
+import { EARTH_BODY, MOON_BODY, MARS_BODY } from '@/core/bodies'
 import { V } from '@/core/math'
 import { EARTH, SITES } from '@/core/constants'
 import type { GeodeticSite, Vec3 } from '@/types'
@@ -189,4 +191,40 @@ describe('groundRange', () => {
     const b1 = siteEciPosition(SITES.droneShip, 999)
     expect(groundRange(a1, b1)).toBeCloseTo(groundRange(a0, b0), 3)
   })
+})
+
+it('地球工厂的十一项变换与原入口逐位一致', () => {
+  const frames = createSpheroidFrames(EARTH_BODY)
+  const site = SITES.launchPad
+  const t = 117.25
+  const r = V.create(3_200_100, -4_801_000, 2_673_000)
+  const v = V.create(-100, 150, 241)
+  const wind = V.create(10, 1, 3)
+  expect(frames.rotationAngle(t)).toBe(earthRotationAngle(t))
+  expect(frames.altitudeOf(r)).toBe(altitudeOf(r))
+  expect(frames.localUp(r)).toEqual(localUp(r))
+  expect(frames.siteEciPosition(site, t)).toEqual(siteEciPosition(site, t))
+  expect(frames.siteEciVelocity(site, t)).toEqual(siteEciVelocity(site, t))
+  expect(frames.eciToEnu(r, site, t)).toEqual(eciToEnu(r, site, t))
+  expect(frames.enuToEci(v, site, t)).toEqual(enuToEci(v, site, t))
+  expect(frames.eciVectorToEnu(v, site, t)).toEqual(eciVectorToEnu(v, site, t))
+  expect(frames.enuVectorToEci(v, site, t)).toEqual(enuVectorToEci(v, site, t))
+  expect(frames.airRelativeVelocity(r, v, wind)).toEqual(airRelativeVelocity(r, v, wind))
+  expect(frames.groundRange(r, v)).toBe(groundRange(r, v))
+})
+
+it.each([MOON_BODY, MARS_BODY])('$id 的站点随天体自转，位置与方向变换可逆', body => {
+  const f = createSpheroidFrames(body)
+  const site = SITES.launchPad
+  const t = 2031
+  expect(f.siteEciPosition(EQUATOR_SITE, 0).x).toBe(body.equatorialRadius)
+  expect(f.altitudeOf(V.create(0, 0, body.polarRadius + 8))).toBe(8)
+  expect(f.rotationAngle(t)).toBe(body.rotationRate * t)
+  const r = f.siteEciPosition(site, t)
+  expect(f.altitudeOf(r)).toBeCloseTo(site.elevation, 6)
+  expect(V.distance(f.localUp(r), f.enuVectorToEci(V.create(0, 0, 1), site, t))).toBeLessThan(1e-12)
+  expect(V.length(f.airRelativeVelocity(r, f.siteEciVelocity(site, t), V.zero()))).toBe(0)
+  const enu = V.create(-127, 463, 928)
+  expect(V.distance(f.eciToEnu(f.enuToEci(enu, site, t), site, t), enu)).toBeLessThan(1e-6)
+  expect(V.distance(f.eciVectorToEnu(f.enuVectorToEci(enu, site, t), site, t), enu)).toBeLessThan(1e-9)
 })

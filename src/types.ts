@@ -37,6 +37,10 @@ export interface Mat3 {
 // 飞行阶段与模式
 // ============================================================
 
+export type CelestialBodyId = 'EARTH' | 'MOON' | 'MARS' | 'ASTEROID_2016HO3'
+export type MissionDomain = 'EARTH_ROCKET' | 'ASTEROID_SAMPLING' | 'LUNAR_LANDING' | 'MARS_EDL'
+export type HudPreset = 'EARTH_ROCKET' | 'ASTEROID_SAMPLING' | 'LUNAR_LANDING' | 'MARS_EDL'
+
 /** 飞行阶段。状态机定义见 docs/02-flight-profile.md 第 4 节。 */
 export type Phase =
   | 'PRELAUNCH'

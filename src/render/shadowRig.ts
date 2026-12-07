@@ -54,9 +54,26 @@ const SHADOW_DEPTH_BIAS = -0.00002
  */
 const SHADOW_PCF_RADIUS = 2
 
-/** 正交阴影相机半宽 (m) = clamp(相机到焦点距离 × 0.6, 40, 400)。 */
-export function shadowHalfExtent(cameraDistanceM: number): number {
-  return Math.min(HALF_EXTENT_MAX_M, Math.max(HALF_EXTENT_MIN_M, cameraDistanceM * HALF_EXTENT_DISTANCE_RATIO))
+export interface ShadowRigOptions {
+  halfExtentMinM?: number
+  halfExtentMaxM?: number
+  lightDistanceM?: number
+  cameraNearM?: number
+  cameraFarM?: number
+  normalBiasTexels?: number
+  depthBias?: number
+  pcfRadius?: number
+}
+
+const EARTH_SHADOW = {
+  halfExtentMinM: HALF_EXTENT_MIN_M, halfExtentMaxM: HALF_EXTENT_MAX_M,
+  lightDistanceM: SHADOW_LIGHT_DISTANCE_M, cameraNearM: SHADOW_CAMERA_NEAR_M, cameraFarM: SHADOW_CAMERA_FAR_M,
+  normalBiasTexels: NORMAL_BIAS_TEXELS, depthBias: SHADOW_DEPTH_BIAS, pcfRadius: SHADOW_PCF_RADIUS,
+} satisfies Required<ShadowRigOptions>
+
+/** 正交阴影相机半宽 (m)，地球默认限制在 40–400 m。 */
+export function shadowHalfExtent(cameraDistanceM: number, minM = HALF_EXTENT_MIN_M, maxM = HALF_EXTENT_MAX_M): number {
+  return Math.min(maxM, Math.max(minM, cameraDistanceM * HALF_EXTENT_DISTANCE_RATIO))
 }
 
 /** 阴影贴图一个纹素在光空间里的边长 (m)。 */
@@ -142,9 +159,7 @@ export function applyShadowFlags(root: THREE.Object3D): void {
 /**
  * 每帧按焦点与观察距离摆放太阳光及其阴影相机。
  *
- * 太阳方向在场景里是常量（scene.ts 构造时定死），这里只平移光源、不改朝向：
- * 光源 = 吸附后的焦点 + 太阳方向 × 2000 m，target = 吸附后的焦点。朝向不变，
- * 阴影相机基底不变，纹素吸附才成立。
+ * 光源沿当前太阳方向从焦点后退；方向或配置改变时，下个视口重新吸附纹素。
  *
  * 调用方须保证 `light.target` 已加入场景（否则 target 的 matrixWorld 不随渲染
  * 更新，阴影相机会对着旧位置）。
@@ -152,20 +167,36 @@ export function applyShadowFlags(root: THREE.Object3D): void {
 export class ShadowRig {
   private readonly direction: THREE.Vector3
   private readonly snapped = new THREE.Vector3()
+  private readonly config = { ...EARTH_SHADOW }
   private dirty = true
 
   constructor(
     private readonly light: THREE.DirectionalLight,
     sunDirection: THREE.Vector3,
+    options: ShadowRigOptions = {},
   ) {
     this.direction = sunDirection.clone().normalize()
     light.castShadow = true
     light.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE)
-    light.shadow.bias = SHADOW_DEPTH_BIAS
-    light.shadow.radius = SHADOW_PCF_RADIUS
-    const camera = light.shadow.camera
-    camera.near = SHADOW_CAMERA_NEAR_M
-    camera.far = SHADOW_CAMERA_FAR_M
+    this.setConfig(options)
+  }
+
+  /** 局部更新配置，省略的字段沿用当前值。 */
+  setConfig(options: ShadowRigOptions): void {
+    Object.assign(this.config, options)
+    const { shadow } = this.light
+    shadow.camera.near = this.config.cameraNearM
+    shadow.camera.far = this.config.cameraFarM
+    shadow.camera.updateProjectionMatrix()
+    shadow.bias = this.config.depthBias
+    shadow.radius = this.config.pcfRadius
+    this.dirty = true
+  }
+
+  setSunDirection(sunDirection: THREE.Vector3): void {
+    this.direction.copy(sunDirection).normalize()
+    this.light.position.copy(this.light.target.position).addScaledVector(this.direction, this.config.lightDistanceM)
+    this.dirty = true
   }
 
   /**
@@ -178,8 +209,9 @@ export class ShadowRig {
   update(focus: THREE.Vector3, cameraDistanceM: number, quantizeExtent = false): boolean {
     const { shadow, target } = this.light
     const camera = shadow.camera
-    let half = shadowHalfExtent(cameraDistanceM)
-    if (quantizeExtent && half > HALF_EXTENT_MIN_M && half < HALF_EXTENT_MAX_M
+    const { halfExtentMinM, halfExtentMaxM, lightDistanceM, normalBiasTexels } = this.config
+    let half = shadowHalfExtent(cameraDistanceM, halfExtentMinM, halfExtentMaxM)
+    if (quantizeExtent && half > halfExtentMinM && half < halfExtentMaxM
       && Math.abs(camera.right - half) <= camera.right * HALF_EXTENT_DEADBAND) {
       half = camera.right
     }
@@ -192,7 +224,7 @@ export class ShadowRig {
     }
     this.dirty = false
     target.position.copy(this.snapped)
-    this.light.position.copy(this.snapped).addScaledVector(this.direction, SHADOW_LIGHT_DISTANCE_M)
+    this.light.position.copy(this.snapped).addScaledVector(this.direction, lightDistanceM)
 
     if (extentChanged) {
       camera.left = -half
@@ -201,7 +233,7 @@ export class ShadowRig {
       camera.bottom = -half
       camera.updateProjectionMatrix()
     }
-    shadow.normalBias = texel * NORMAL_BIAS_TEXELS
+    shadow.normalBias = texel * normalBiasTexels
     return true
   }
 

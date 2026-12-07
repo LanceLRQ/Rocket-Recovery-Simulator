@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { gravityAcceleration, gravityMagnitude } from './gravity'
+import { createSpheroidGravity, gravityAcceleration, gravityMagnitude } from './gravity'
+import { EARTH_BODY, MOON_BODY, MARS_BODY } from '@/core/bodies'
 import { V } from '@/core/math'
 import { EARTH } from '@/core/constants'
 
@@ -54,4 +55,23 @@ describe('gravityAcceleration', () => {
     const a2 = gravityAcceleration(rEci)
     expect(a1).toEqual(a2)
   })
+})
+
+it('地球工厂的平方反比与 J2 结果逐位一致', () => {
+  const gravity = createSpheroidGravity(EARTH_BODY)
+  for (const r of [V.zero(), V.create(6_800_000, 123_456, 234_567)]) {
+    for (const j2 of [false, true]) {
+      expect(gravity.gravityAcceleration(r, j2)).toEqual(gravityAcceleration(r, j2))
+    }
+  }
+  expect(gravity.gravityMagnitude(23_000)).toBe(gravityMagnitude(23_000))
+})
+
+it.each([[MOON_BODY, 1.62], [MARS_BODY, 3.71]] as const)('%o 的表面重力与赤道 J2 修正', (body, approximate) => {
+  const g = createSpheroidGravity(body)
+  expect(Math.abs(g.gravityMagnitude(0) - approximate)).toBeLessThan(0.03)
+  const r = V.create(body.equatorialRadius, 0, 0)
+  const expected = -body.mu / body.equatorialRadius ** 2
+  expect(g.gravityAcceleration(r).x).toBeCloseTo(expected, 12)
+  expect(g.gravityAcceleration(r, true).x).toBeCloseTo(expected * (1 + 1.5 * body.j2), 12)
 })

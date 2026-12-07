@@ -8,6 +8,7 @@
  *    实现时只删除 `void` 行与 `throw`，不要改动签名。
  */
 
+import type { SpheroidBodySpec } from '@/core/bodies'
 import type { Vec3 } from '@/types'
 import { V } from '@/core/math'
 import { EARTH } from '@/core/constants'
@@ -55,4 +56,29 @@ export function gravityAcceleration(rEci: Vec3, j2Enabled = false): Vec3 {
 export function gravityMagnitude(altitude: number): number {
   const r = MEAN_EARTH_RADIUS + altitude
   return EARTH.mu / (r * r)
+}
+
+/** 按天体的 μ、赤道半径与 J2 建立重力场；标量重力沿用平均半径约定。 */
+export function createSpheroidGravity(body: SpheroidBodySpec) {
+  const meanRadius = (2 * body.equatorialRadius + body.polarRadius) / 3
+  return {
+    gravityMagnitude(altitude: number): number {
+      const r = meanRadius + altitude
+      return body.mu / (r * r)
+    },
+    gravityAcceleration(rEci: Vec3, j2Enabled = false): Vec3 {
+      const { x, y, z } = rEci
+      const r = Math.sqrt(x * x + y * y + z * z)
+      if (r < 1e-6) return V.zero()
+      const invR = 1 / r
+      const base = -body.mu * invR * invR * invR
+      if (!j2Enabled) return { x: x * base, y: y * base, z: z * base }
+      const zr = z * invR
+      const reOverR = body.equatorialRadius * invR
+      const j2Term = 1.5 * body.j2 * (reOverR * reOverR)
+      const radial = 1 + j2Term * (1 - 5 * zr * zr)
+      const axial = 1 + j2Term * (3 - 5 * zr * zr)
+      return { x: base * x * radial, y: base * y * radial, z: base * z * axial }
+    },
+  }
 }

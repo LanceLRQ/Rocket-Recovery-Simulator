@@ -259,3 +259,27 @@ describe('applyShadowFlags', () => {
     expect([plume.castShadow, plume.receiveShadow]).toEqual([false, true])
   })
 })
+
+it('小天体阴影窗口可缩到 4 m，静止焦点更换配置或太阳方向也会重绘', () => {
+  const light = new THREE.DirectionalLight()
+  const focus = new THREE.Vector3(0, 0, 0)
+  const rig = new ShadowRig(light, SUN_DIRECTION, {
+    halfExtentMinM: 4, halfExtentMaxM: 12, lightDistanceM: 120, cameraNearM: 0.5, cameraFarM: 300,
+    normalBiasTexels: 0.75, depthBias: -0.00001, pcfRadius: 0,
+  })
+  const { shadow } = light
+  expect(rig.update(focus, 1)).toBe(true)
+  expect(shadow.camera).toMatchObject({ right: 4, near: 0.5, far: 300 })
+  expect(shadow).toMatchObject({ bias: -0.00001, radius: 0, normalBias: 0.75 * 8 / SHADOW_MAP_SIZE })
+  expect(rig.update(focus, 200)).toBe(true)
+  expect(shadow.camera.right).toBe(12)
+  expect(rig.update(focus, 200)).toBe(false)
+  const projection = shadow.camera.projectionMatrix.clone()
+  rig.setConfig({ cameraFarM: 250 })
+  expect(rig.update(focus, 200)).toBe(true)
+  expect(shadow.camera.projectionMatrix.equals(projection)).toBe(false)
+  rig.setSunDirection(new THREE.Vector3(-3, 0, 0))
+  expect(rig.update(focus, 200)).toBe(true)
+  expect(light.position.clone().sub(light.target.position)).toEqual(new THREE.Vector3(-120, 0, 0))
+  expect(rig.update(focus, 200)).toBe(false)
+})

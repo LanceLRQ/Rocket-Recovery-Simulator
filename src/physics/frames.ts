@@ -13,6 +13,7 @@
  *    实现时只删除 `void` 行与 `throw`，不要改动签名。
  */
 
+import type { SpheroidBodySpec } from '@/core/bodies'
 import type { Vec3, GeodeticSite } from '@/types'
 import { V, DEG } from '@/core/math'
 import { EARTH } from '@/core/constants'
@@ -198,4 +199,82 @@ export function airRelativeVelocity(rEci: Vec3, vEci: Vec3, windEci: Vec3): Vec3
 export function groundRange(a: Vec3, b: Vec3): number {
   const angle = V.angleBetween(a, b)
   return MEAN_EARTH_RADIUS * angle
+}
+
+/** 天体惯性系与站心 ENU 的变换。t=0 时惯性系与天体固连系重合。 */
+export function createSpheroidFrames(body: SpheroidBodySpec) {
+  const { equatorialRadius: a, polarRadius: b, rotationRate } = body
+  const e2 = 1 - (b * b) / (a * a)
+  const ep2 = (a * a - b * b) / (b * b)
+  const meanRadius = (2 * a + b) / 3
+  const omega = { x: 0, y: 0, z: rotationRate }
+  const rotationAngle = (t: number) => rotationRate * t
+  const verticalRadius = (sinLat: number) => a / Math.sqrt(1 - e2 * sinLat * sinLat)
+
+  // Bowring 大地纬度；调用处单独处理自转轴上的退化情形。
+  function latitude(p: number, z: number): number {
+    const theta = Math.atan2(z * a, p * b)
+    return Math.atan2(z + ep2 * b * Math.sin(theta) ** 3, p - e2 * a * Math.cos(theta) ** 3)
+  }
+
+  function siteEciPosition(site: GeodeticSite, t: number): Vec3 {
+    const lat = site.latitude * DEG
+    const lon = site.longitude * DEG
+    const sinLat = Math.sin(lat)
+    const n = verticalRadius(sinLat)
+    const horizontal = (n + site.elevation) * Math.cos(lat)
+    return rotateAboutZ({
+      x: horizontal * Math.cos(lon), y: horizontal * Math.sin(lon),
+      z: (n * (1 - e2) + site.elevation) * sinLat,
+    }, rotationAngle(t))
+  }
+
+  function basisAt(site: GeodeticSite, t: number) {
+    const { east, north, up } = siteEcefBasis(site)
+    const angle = rotationAngle(t)
+    return { east: rotateAboutZ(east, angle), north: rotateAboutZ(north, angle), up: rotateAboutZ(up, angle) }
+  }
+
+  function eciVectorToEnu(v: Vec3, site: GeodeticSite, t: number): Vec3 {
+    const { east, north, up } = basisAt(site, t)
+    return { x: V.dot(v, east), y: V.dot(v, north), z: V.dot(v, up) }
+  }
+
+  function enuVectorToEci(v: Vec3, site: GeodeticSite, t: number): Vec3 {
+    const { east, north, up } = basisAt(site, t)
+    return V.add(V.add(V.scale(east, v.x), V.scale(north, v.y)), V.scale(up, v.z))
+  }
+
+  return {
+    rotationAngle, siteEciPosition, eciVectorToEnu, enuVectorToEci,
+    altitudeOf({ x, y, z }: Vec3): number {
+      const p = Math.sqrt(x * x + y * y)
+      if (p < 1e-6) return Math.abs(z) - b
+      const lat = latitude(p, z)
+      return p / Math.cos(lat) - verticalRadius(Math.sin(lat))
+    },
+    localUp({ x, y, z }: Vec3): Vec3 {
+      const p = Math.sqrt(x * x + y * y)
+      if (p < 1e-6) return { x: 0, y: 0, z: Math.sign(z || 1) }
+      const lon = Math.atan2(y, x)
+      const lat = latitude(p, z)
+      const cosLat = Math.cos(lat)
+      return { x: cosLat * Math.cos(lon), y: cosLat * Math.sin(lon), z: Math.sin(lat) }
+    },
+    siteEciVelocity(site: GeodeticSite, t: number): Vec3 {
+      return V.cross(omega, siteEciPosition(site, t))
+    },
+    eciToEnu(r: Vec3, site: GeodeticSite, t: number): Vec3 {
+      return eciVectorToEnu(V.sub(r, siteEciPosition(site, t)), site, t)
+    },
+    enuToEci(r: Vec3, site: GeodeticSite, t: number): Vec3 {
+      return V.add(siteEciPosition(site, t), enuVectorToEci(r, site, t))
+    },
+    airRelativeVelocity(r: Vec3, v: Vec3, wind: Vec3): Vec3 {
+      return V.sub(V.sub(v, V.cross(omega, r)), wind)
+    },
+    groundRange(first: Vec3, second: Vec3): number {
+      return meanRadius * V.angleBetween(first, second)
+    },
+  }
 }

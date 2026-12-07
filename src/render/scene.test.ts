@@ -1,8 +1,9 @@
-import { expect, it } from 'vitest'
-import { Camera, DirectionalLight, Group, Mesh, MeshBasicMaterial, Scene, type WebGLRenderer } from 'three'
+// @vitest-environment jsdom
+import { expect, it, vi } from 'vitest'
+import { Camera, Color, DirectionalLight, HemisphereLight, Vector3, Group, Mesh, MeshBasicMaterial, Scene, type WebGLRenderer } from 'three'
 import { WebGLProperties } from 'three/src/renderers/webgl/WebGLProperties.js'
 import { WebGLRenderLists } from 'three/src/renderers/webgl/WebGLRenderLists.js'
-import { ENVIRONMENT_INTENSITY, SUN_INTENSITY, TONE_MAPPING_EXPOSURE, defaultRenderQuality, orderSurfacePatches, renderPixelRatio, setSunShadowForAltitude } from './scene'
+import { createSceneContext, ENVIRONMENT_INTENSITY, SUN_INTENSITY, TONE_MAPPING_EXPOSURE, defaultRenderQuality, orderSurfacePatches, renderPixelRatio, setSunShadowForAltitude } from './scene'
 
 it('晴天降低直射与曝光，并用天光照亮阴影', () => {
   expect(SUN_INTENSITY).toBe(3.3)
@@ -82,4 +83,69 @@ it('地球和透明地表先于火箭、建筑、云和尾焰绘制', () => {
   }
   solid.dispose()
   blended.dispose()
+})
+
+// Node 中只替换 GPU 渲染与 PMREM 生成，保留真实的灯光、场景和阴影相机。
+vi.mock('three', async importOriginal => {
+  const three = await importOriginal<typeof import('three')>()
+  return {
+    ...three,
+    WebGLRenderer: class {
+      domElement = document.createElement('canvas')
+      shadowMap = {}
+      setPixelRatio() {}
+      dispose() {}
+    },
+    PMREMGenerator: class {
+      fromScene() { return new three.WebGLRenderTarget() }
+      dispose() {}
+    },
+  }
+})
+
+it('深空使用黑背景和定向白光，返回地球时恢复原有环境和日夜照明', () => {
+  const ctx = createSceneContext(document.createElement('div'))
+  const { scene, sun, shadowRig } = ctx
+  const fill = scene.children.find((object): object is HemisphereLight => object instanceof HemisphereLight)!
+  const fog = scene.fog
+  const environment = scene.environment
+  const dayColor = sun.color.clone()
+  const focus = new Vector3()
+  shadowRig.update(focus, 100)
+  const dayPosition = sun.position.clone()
+
+  ctx.setLightingProfile('DEEP_SPACE')
+  expect(scene.fog).toBeNull()
+  expect(scene.background).toEqual(new Color(0))
+  expect(scene.environment).toBeNull()
+  expect(sun.color.getHex()).toBe(0xffffff)
+  expect(sun.intensity).toBe(3.6)
+  expect(scene.environmentIntensity).toBe(0.04)
+  expect(fill.intensity).toBe(0.03)
+  ctx.setLightingProfile('DEEP_SPACE', { sunDirection: new Vector3(-1, 0, 0), sunIntensity: 2, environmentIntensity: 0, fillIntensity: 0 })
+  shadowRig.update(focus, 100)
+  expect(sun.position.clone().normalize().x).toBe(-1)
+  expect(sun.intensity).toBe(2)
+  expect(fill.intensity).toBe(0)
+  expect(scene.environmentIntensity).toBe(0)
+
+  ctx.setLightingProfile('EARTH_NIGHT')
+  expect(scene.fog).toBe(fog)
+  expect(sun.intensity).toBe(0.35)
+  ctx.setLightingProfile('EARTH_DAY')
+  shadowRig.update(focus, 100)
+  expect(sun.position).toEqual(dayPosition)
+  expect(sun.color).toEqual(dayColor)
+  expect(sun.intensity).toBe(SUN_INTENSITY)
+  expect(scene.background).toBeNull()
+  expect(scene.environment).toBe(environment)
+  expect(scene.environmentIntensity).toBe(ENVIRONMENT_INTENSITY)
+  expect(fill.intensity).toBe(0.15)
+  shadowRig.setSunDirection(new Vector3(0, 0, 1))
+  ctx.setLightingProfile('EARTH_NIGHT')
+  shadowRig.update(focus, 100)
+  expect(sun.position).toEqual(dayPosition)
+  ctx.setNightMode(true)
+  expect(scene.environmentIntensity).toBe(0.05)
+  ctx.dispose()
 })

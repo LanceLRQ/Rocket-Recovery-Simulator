@@ -164,6 +164,16 @@ function createEnvironmentTarget(renderer: THREE.WebGLRenderer, steelReflections
   return target
 }
 
+export type SceneLightingProfile = 'EARTH_DAY' | 'EARTH_NIGHT' | 'DEEP_SPACE'
+
+export interface DeepSpaceLightingOptions {
+  /** 世界坐标中从焦点指向太阳的方向。 */
+  sunDirection?: THREE.Vector3
+  sunIntensity?: number
+  fillIntensity?: number
+  environmentIntensity?: number
+}
+
 export interface SceneContext {
   scene: THREE.Scene
   renderer: THREE.WebGLRenderer
@@ -172,6 +182,7 @@ export interface SceneContext {
   shadowRig: ShadowRig
   steelEnvironment(): THREE.Texture
   setNightMode(night: boolean): void
+  setLightingProfile(profile: SceneLightingProfile, options?: DeepSpaceLightingOptions): void
   setQuality(quality: RenderQuality): void
   resize(width: number, height: number): void
   dispose(): void
@@ -258,7 +269,37 @@ export function createSceneContext(
   renderer.domElement.addEventListener('webglcontextlost', onContextLost)
   renderer.domElement.addEventListener('webglcontextrestored', onContextRestored)
 
+  // 深空不采样地球天空贴图，用中性环境光照亮背光面。
+  const spaceAmbient = new THREE.AmbientLight(0xffffff, 0.04)
+  const spaceBackground = new THREE.Color(0x000000)
+  let profile: SceneLightingProfile = 'EARTH_DAY'
+
+  function setLightingProfile(next: SceneLightingProfile, options: DeepSpaceLightingOptions = {}): void {
+    profile = next
+    if (next === 'DEEP_SPACE') {
+      scene.fog = null
+      scene.background = spaceBackground
+      scene.environment = null
+      scene.environmentIntensity = options.environmentIntensity ?? 0.04
+      spaceAmbient.intensity = scene.environmentIntensity
+      if (spaceAmbient.parent !== scene) scene.add(spaceAmbient)
+      sun.color.setHex(0xffffff)
+      sun.intensity = options.sunIntensity ?? 3.6
+      fill.intensity = options.fillIntensity ?? 0.03
+      shadowRig.setSunDirection(options.sunDirection ?? SUN_DIRECTION)
+    } else {
+      scene.remove(spaceAmbient)
+      shadowRig.setSunDirection(SUN_DIRECTION)
+      scene.fog = fog
+      scene.background = null
+      scene.environment = environmentTarget.texture
+      setNightMode(next === 'EARTH_NIGHT')
+    }
+  }
+
   function setNightMode(night: boolean): void {
+    if (profile === 'DEEP_SPACE') return
+    profile = night ? 'EARTH_NIGHT' : 'EARTH_DAY'
     sun.color.copy(night ? NIGHT.moonColor : SUN_COLOR)
     sun.intensity = night ? NIGHT.moonIntensity : SUN_INTENSITY
     fill.intensity = night ? NIGHT.fillIntensity : FILL_INTENSITY
@@ -280,7 +321,7 @@ export function createSceneContext(
   function dispose(): void {
     renderer.domElement.removeEventListener('webglcontextlost', onContextLost)
     renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored)
-    scene.remove(sun, sun.target, fill)
+    scene.remove(sun, sun.target, fill, spaceAmbient)
     scene.environment = null
     environmentTarget.dispose()
     steelEnvironmentTarget?.dispose()
@@ -290,5 +331,5 @@ export function createSceneContext(
     }
   }
 
-  return { scene, renderer, sun, shadowRig, steelEnvironment, setNightMode, setQuality, resize, dispose }
+  return { scene, renderer, sun, shadowRig, steelEnvironment, setNightMode, setLightingProfile, setQuality, resize, dispose }
 }

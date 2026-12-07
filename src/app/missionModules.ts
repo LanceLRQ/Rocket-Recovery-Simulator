@@ -4,7 +4,7 @@ import { HAINAN_LC2, JIUQUAN_LC96B, LINGHANGZHE_SOLVED, targetSiteFor } from '@/
 import { bi, NET_CATCH_MISSION_LABEL, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
 import type { CameraMode } from '@/render'
 import { defaultCountdownDurationS, formatCountdownClock, parseCountdownInput } from '@/sim/launchCountdown'
-import type { HeavyCoreRecoveryMode, HeavySideRecoveryMode, MissionId, Phase, SimConfig, VehicleId } from '@/types'
+import type { CelestialBodyId, HudPreset, MissionDomain, HeavyCoreRecoveryMode, HeavySideRecoveryMode, MissionId, Phase, SimConfig, VehicleId } from '@/types'
 import { missionOf } from '@/vehicle/missions'
 import { vehicleSpec } from '@/vehicle/spec'
 import { parameterHelp, type ParameterId } from './paramHelp'
@@ -47,7 +47,10 @@ interface MissionProfile {
   extraFields?: readonly FieldId[]
 }
 
-interface MissionModule {
+export interface MissionModule {
+  domain: MissionDomain
+  bodyId: CelestialBodyId
+  hudPreset: HudPreset
   vehicle: VehicleId
   title: string
   titleCopy: BilingualText
@@ -63,7 +66,7 @@ interface MissionModule {
   defaultCamera: Exclude<CameraMode, 'SHOWCASE'>
 }
 
-type MissionDefinition = Omit<MissionModule, 'titleCopy' | 'cardSummaryPill' | 'specs' | 'badge' | 'site' | 'profiles' | 'parameterGroups'> & {
+type MissionDefinition = Omit<MissionModule, 'domain' | 'bodyId' | 'hudPreset' | 'titleCopy' | 'cardSummaryPill' | 'specs' | 'badge' | 'site' | 'profiles' | 'parameterGroups'> & {
   cardSummaryPill?: BilingualText
   site: Omit<MissionModule['site'], 'name' | 'nameCopy' | 'description'> & { name: BilingualText; description: BilingualText }
   profiles: readonly (Omit<MissionProfile, 'label' | 'cardLabel' | 'recovery' | 'recoveryCopy' | 'target'> & {
@@ -96,6 +99,7 @@ function makeModule<V extends VehicleId>(
   const engineCount = metadata.vehicle === 'STARSHIP' ? spec.engineLayout.reduce((sum, ring) => sum + ring.count, 0) : ascent
   return {
     ...metadata,
+    domain: 'EARTH_ROCKET', bodyId: 'EARTH', hudPreset: 'EARTH_ROCKET',
     published: PUBLISHED_SPECS[metadata.vehicle],
     titleCopy: [title, metadata.code],
     get cardSummaryPill() { return cardSummaryPill && bi(...cardSummaryPill) },
@@ -318,6 +322,10 @@ export const MISSION_MODULES = {
     defaultCamera: 'CHASE',
   }, ['3 台 Raptor + 3 台真空型', '3 Raptor + 3 vacuum Raptor'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
 } satisfies Record<VehicleId, MissionModule>
+
+export function missionModulesByDomain(domain: MissionDomain): MissionModule[] {
+  return Object.values(MISSION_MODULES).filter(module => module.domain === domain)
+}
 
 type NumberKey = 'throttleMin' | 'thrustScale' | 'windSpeed' | 'windEstimateScale' | 'catchSwitchSpeed' | 'catchDivertOffset' |
   'launchAzimuth' | 'pitchKickAngle' | 'gravityTurnTrigger' | 'dryMass' | 'payloadMass' | 'initialPropellantMass' | 'atmosphereDensityScale'
