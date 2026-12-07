@@ -86,8 +86,11 @@ export function createAsteroidLobby(config: AsteroidSimConfig, callbacks: HomeLo
   const actions = el('footer', 'lobby-actions')
   const launch = el('button', 'lobby-launch ui-button--with-icon')
   launch.type = 'button'
-  const launchLabel = el('span')
-  launch.append(createIcon(Rocket, { size: 16 }), launchLabel)
+  const launchText = el('span', 'lobby-launch__text')
+  const launchMain = el('span', 'lobby-launch__main')
+  const launchSub = el('span', 'lobby-launch__sub')
+  launchText.append(launchMain, launchSub)
+  launch.append(createIcon(Rocket, { size: 16 }), launchText)
   launch.addEventListener('click', callbacks.onLaunch)
   const mc = el('button', 'lobby-monte-carlo ui-button--with-icon')
   mc.type = 'button'
@@ -106,7 +109,8 @@ export function createAsteroidLobby(config: AsteroidSimConfig, callbacks: HomeLo
     mc.disabled = replay
     bindLocale(mc, replay ? ['复盘使用固定反演轨迹，蒙特卡洛仅用于物理仿真', 'Replay uses a fixed trajectory. Monte Carlo is available in physics simulations.']
       : ['蒙特卡洛打靶', 'Monte Carlo'], 'title')
-    bindLocale(launchLabel, replay ? ['开始复盘', 'Start replay'] : ['启动模拟 · LAUNCH', 'LAUNCH'])
+    bindLocale(launchMain, replay ? ['开始复盘', 'START REPLAY'] : ['启动模拟', 'LAUNCH'])
+    bindLocale(launchSub, replay ? ['REPLAY', ''] : ['LAUNCH', ''])
     if (!replay) editor.update(next)
   }
   update(config)

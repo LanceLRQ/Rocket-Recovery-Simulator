@@ -24,6 +24,7 @@ import {
   X,
 } from './icons'
 import { bindLocale, createLanguageToggle, el, refreshLocalized } from './localizedDom'
+import { createBrandWordmarkSvg } from './brandWordmark'
 import { attachTooltip } from './tooltip'
 import './homeLobby.css'
 
@@ -122,13 +123,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   const masthead = el('header', 'lobby-masthead')
   const identity = el('div', 'lobby-masthead__identity')
   const title = el('h1', 'lobby-title')
-  const mark = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  mark.setAttribute('class', 'lobby-title__mark')
-  mark.setAttribute('viewBox', '0 0 40 40')
-  mark.setAttribute('fill', 'none')
-  mark.setAttribute('aria-hidden', 'true')
-  mark.innerHTML = '<polygon points="20,4 35,12.5 35,27.5 20,36 5,27.5 5,12.5" stroke="rgba(244,247,252,0.28)" stroke-width="1.4"/><path d="M20 10 L24 23 L20 20.5 L16 23 Z" fill="#f4f7fc"/><path d="M18 24.5 L20 31 L22 24.5 Z" fill="#ff9a5c"/>'
-  title.append(mark, el('span', 'lobby-title__word', 'Touchdown'), el('span', 'lobby-title__accent', 'Lab'))
+  title.append(createBrandWordmarkSvg(), el('span', 'lobby-title__sr', 'TouchdownLab'))
   const site = el('p', 'lobby-site')
   identity.append(title, el('p', 'lobby-subtitle', ['航天着陆实验室 · 航天器着陆与回收三维仿真系统', 'Spacecraft Landing & Recovery Simulator']), site)
   const preview = el('div', 'lobby-masthead__actions lobby-preview')
@@ -319,7 +314,12 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   const launch = button('lobby-launch ui-button--with-icon', '', () => {
     if (!loading && stage === 'prepare') callbacks.onLaunch()
   })
-  launch.append(createIcon(Rocket, { size: 16 }), el('span', undefined, ['启动模拟 · LAUNCH', 'LAUNCH']))
+  const launchText = el('span', 'lobby-launch__text')
+  launchText.append(
+    el('span', 'lobby-launch__main', ['启动模拟', 'LAUNCH']),
+    el('span', 'lobby-launch__sub', ['LAUNCH', '']),
+  )
+  launch.append(createIcon(Rocket, { size: 16 }), launchText)
   attachTooltip(launch, ['启动模拟', 'Launch Simulation'])
   const monteCarlo = button('lobby-monte-carlo ui-button--with-icon', '', () => {
     if (!loading && stage === 'prepare' && currentModel.vehicle !== 'FALCON_HEAVY') callbacks.onMonteCarlo()
