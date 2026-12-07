@@ -20,17 +20,23 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="./docs/images/superheavy-liftoff.webp" alt="Super Heavy 33-Raptor methalox liftoff from Starbase" width="100%" /><br />
-      <sub>Super Heavy · 33-Raptor methalox liftoff</sub>
+      <img src="./docs/images/tianwen2-sampling.webp" alt="Tianwen-2 co-rotating descent over tumbling asteroid 2016 HO3 with tumble inset and mechanics guides" width="100%" /><br />
+      <sub>Tianwen-2 · Co-Rotating Descent at Asteroid 2016 HO3 &amp; Non-Principal-Axis Tumble Inset</sub>
     </td>
     <td align="center" width="50%">
       <img src="./docs/images/cz10b-net-catch.webp" alt="Long March 10B offshore net capture on Linghangzhe" width="100%" /><br />
       <sub>Long March 10B · Offshore net capture on Linghangzhe</sub>
     </td>
   </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <img src="./docs/images/superheavy-liftoff.webp" alt="Super Heavy 33-Raptor methalox liftoff from Starbase" width="70%" /><br />
+      <sub>Super Heavy · 33-Raptor methalox liftoff</sub>
+    </td>
+  </tr>
 </table>
 
-TouchdownLab simulates reusable rocket recovery on Earth and touch-and-go sampling at asteroid 2016 HO3 (469219 Kamoʻoalewa). Its **7 vehicles and 13 profiles** cover 11 recovery missions across Falcon 9, Falcon Heavy, Super Heavy, Starship, Zhuque-3 and Long March 10B, plus two deep-space missions for Tianwen-2.
+TouchdownLab simulates reusable rocket recovery on Earth and touch-and-go sampling at asteroid 2016 HO3 (469219 Kamoʻoalewa). Its **7 vehicles and 14 profiles** cover 11 Earth recovery missions across Falcon 9, Falcon Heavy, Super Heavy, Starship, Zhuque-3, and Long March 10B, plus 3 deep-space missions for Tianwen-2 (34 m touch-and-go sampling, 300 m descent rehearsal, and a 4-hour 548-frame pose reconstruction replay).
 
 **It is about closed-loop guidance, not scripted animation.** Every trajectory is integrated in real time with 6-DOF variable-mass rigid-body dynamics, multi-phase closed-loop guidance and attitude control, actuator rate/saturation limits, and a live decision log that exposes *why* the guidance computer commands every maneuver at every cycle—zero scripts, zero keyframes.
 
@@ -46,7 +52,7 @@ pnpm install
 pnpm dev          # Listens on 0.0.0.0:5180 by default (local & LAN access)
 ```
 
-> Requirements: Node.js ≥ 20, pnpm ≥ 10 (`packageManager` is pinned to pnpm).
+> Requirements: Node.js ≥ 20, pnpm ≥ 10 (`packageManager` is pinned to pnpm). See [.env.example](./.env.example) for optional `VITE_HO3_MEDIA_BASE_URL` (external static bucket such as Cloudflare R2 for optional 4h comparison packs; when unset, zero remote requests are made and the UI falls back cleanly to 3D model view + local MP4 drag-and-drop).
 
 Common commands:
 
@@ -64,12 +70,13 @@ pnpm preview      # Preview production build
 
 <table>
   <tr>
-    <td align="center" width="16.6%"><img src="./src/assets/vehicles/falcon9.svg" alt="Falcon 9 Block 5" height="92" /><br /><sub><strong>Falcon 9</strong><br />Kerolox · RTLS / ASDS</sub></td>
-    <td align="center" width="16.6%"><img src="./src/assets/vehicles/falcon-heavy.svg" alt="Falcon Heavy" height="92" /><br /><sub><strong>Falcon Heavy</strong><br />27-Engine · Multi-Profile</sub></td>
-    <td align="center" width="16.6%"><img src="./src/assets/vehicles/super-heavy.svg" alt="Super Heavy" height="92" /><br /><sub><strong>Super Heavy</strong><br />Methalox · Tower Catch</sub></td>
-    <td align="center" width="16.6%"><img src="./src/assets/vehicles/starship.svg" alt="Starship" height="92" /><br /><sub><strong>Starship</strong><br />Methalox · Entry Catch</sub></td>
-    <td align="center" width="16.6%"><img src="./src/assets/vehicles/zhuque3.svg" alt="Zhuque-3" height="92" /><br /><sub><strong>Zhuque-3</strong><br />Methalox · RTLS / Land</sub></td>
-    <td align="center" width="16.6%"><img src="./src/assets/vehicles/cz10b.svg" alt="Long March 10B" height="92" /><br /><sub><strong>Long March 10B</strong><br />Kerolox · Net Capture</sub></td>
+    <td align="center" width="14.2%"><img src="./src/assets/vehicles/falcon9.svg" alt="Falcon 9 Block 5" height="86" /><br /><sub><strong>Falcon 9</strong><br />Kerolox · RTLS/ASDS</sub></td>
+    <td align="center" width="14.2%"><img src="./src/assets/vehicles/falcon-heavy.svg" alt="Falcon Heavy" height="86" /><br /><sub><strong>Falcon Heavy</strong><br />27-Engine · 4 Profiles</sub></td>
+    <td align="center" width="14.2%"><img src="./src/assets/vehicles/super-heavy.svg" alt="Super Heavy" height="86" /><br /><sub><strong>Super Heavy</strong><br />Methalox · Tower</sub></td>
+    <td align="center" width="14.2%"><img src="./src/assets/vehicles/starship.svg" alt="Starship" height="86" /><br /><sub><strong>Starship</strong><br />Methalox · Entry</sub></td>
+    <td align="center" width="14.2%"><img src="./src/assets/vehicles/zhuque3.svg" alt="Zhuque-3" height="86" /><br /><sub><strong>Zhuque-3</strong><br />Methalox · Land</sub></td>
+    <td align="center" width="14.2%"><img src="./src/assets/vehicles/cz10b.svg" alt="Long March 10B" height="86" /><br /><sub><strong>Long March 10B</strong><br />Kerolox · Net Catch</sub></td>
+    <td align="center" width="14.2%"><img src="./src/assets/vehicles/tianwen2.svg" alt="Tianwen-2" height="86" /><br /><sub><strong>Tianwen-2</strong><br />Asteroid 2016 HO3</sub></td>
   </tr>
 </table>
 
@@ -86,14 +93,15 @@ pnpm preview      # Preview production build
 | **Zhuque-3 (ZQ-3)** | `ZQ3_RTLS` | Jiuquan LC-96B | Return to Launch Site (Jiuquan Pad) | 9× TQ-12A methalox engines, stainless-steel hull, grid fins, faceted folding landing legs |
 | **Zhuque-3 (ZQ-3)** | `ZQ3_DOWNRANGE` | Jiuquan LC-96B | Downrange Land Recovery (Minqin Pad) | Gobi desert terrain, 60 m × 60 m concrete landing pad, downrange entry & landing gear deploy |
 | **Long March 10B (CZ-10B)** | `CZ10B_NET_CATCH` | Hainan Commercial Space Launch Site LC-2 | Downrange net capture on Linghangzhe in the South China Sea | Platform placement solver, cable cinching, four latching hooks, and damped suspension |
-| **Tianwen-2** | `TW2_SAMPLING` | 34 m above 2016 HO3 | Co-rotating descent, contact sampling and ascent | Monitors boom compression, sample mass and solar array clearance |
-| **Tianwen-2** | `TW2_REHEARSAL_300M` | 300 m above 2016 HO3 | Descend via 100 m and 34 m, turn back at 3.6 m | Full non-contact descent rehearsal |
+| **Tianwen-2** | `TW2_SAMPLING` | 34 m above 2016 HO3 | Co-rotating descent, contact sampling, and ascent | 6-DOF tumbling-site guidance, boom compression, sample mass, and solar-array clearance monitoring |
+| **Tianwen-2** | `TW2_REHEARSAL_300M` | 300 m above 2016 HO3 | Descend via 100 m and 34 m, turn back at 3.6 m | Full non-contact descent rehearsal (up to `256×` warp with timeline alarms) |
+| **Tianwen-2** | `TW2_REHEARSAL_REPLAY` | 2026-11-20 Rehearsal (4h) | 548-frame reconstructed pose 4-hour replay | Scrubbable 4h timeline, attitude-matched 3D Model View, tumble inset, up to `512×`, local MP4 / optional external R2 comparison |
 
 ---
 
 ## Key Features
 
-- **Asteroid sampling** uses the MIT-licensed shape reconstruction and tumbling reference by Zhuoxiao. Six-degree-of-freedom guidance tracks a site on the moving surface. Inspect thruster firings, contact force and collected mass, or switch among chase, body-fixed, navigation, sampler, selfie and split views with keys 1–6.
+- **Asteroid Sampling & 4h Pose-Reconstructed Replay** builds on Zhuoxiao's MIT-licensed 2016 HO3 polyhedral shape, non-principal-axis tumbling reference, and 548-frame pose index. Six-degree-of-freedom guidance tracks a moving surface target, paired with single-WebGL-context offscreen **3D Model View**, **Tumble Inset**, granular **Mechanics Guides Legend** (inertial/body-fixed trajectory, LOS, Sun vector, angular momentum `L`, body axes, and target zone), scrubbable 4h timeline, and local MP4 drag-and-drop or optional external comparison media (`VITE_HO3_MEDIA_BASE_URL`). Switch among chase, body-fixed, navigation, sampler, selfie, and split views with keys `1–6`.
 
 ### 1. Deterministic 6-DOF Physics & Multi-Phase Closed-Loop GNC
 
@@ -119,14 +127,14 @@ pnpm preview      # Preview production build
 
 ### 3. Aerospace Broadcast UI (Bilingual ZH / EN)
 
-- **Full-Width Broadcast Footer** includes playback controls (Start / Pause / Single-Step +0.5 s / Reset / `0.25×–16×` speed across both countdown and flight), a mission event arc (with coast milestones and instant rewind/resimulation), post-flight quick actions (Retry / Replay -15s / Lobby), and camera selection.
+- **Full-Width Broadcast Footer & MechJeb-Style Auto-Warp** includes playback controls (Start / Pause / Single-Step +0.5 s / Reset / `0.25×–16×` Earth speeds and up to `512×` deep-space speeds), mission event arc (or 4h replay chart), post-flight quick actions, and camera selection. Enabling **Auto-Warp** automatically accelerates across long coasts, smoothly steps down before upcoming alarm milestones into a timed observation window (with countdown toast, one-click `Skip wait`, and terminal-phase hold protection), and immediately yields control on any manual speed change.
 - **Right Engineering Panel (4 Tabs)**:
   - **Propulsion**: Live engine cluster diagram, thrust/TWR, throttle, propellant & RCS status
   - **Guidance**: Impact/ZEM radar, `t_go`, ZEM/ZEV, ignition margin, side-by-side pitch/AoA gauges, dynamic pressure `q`, Mach number, and control surfaces, with a header shortcut to the full decision log
   - **Charts**: Altitude profile, speed–altitude suicide-burn boundary, throttle history, and dynamic pressure (plus reentry heat flux and g-load for Starship), with compact bottom JSON/CSV telemetry exports
   - **Settings**: Timeline alarms, camera mode, render quality, night lighting, camera shake, sooty livery toggle, and engine audio volume
 - **HUD Layers & Custom Keybindings**: The top-bar Layers menu controls every overlay (with left-side Flight Controls (`F`) and right-side Guidance Telemetry (`G`) hidden by default for a clean 3D view; Guidance Telemetry automatically shifts below the Director PiP when active), alongside Clean View (`H`) and rebindable keyboard / Xbox gamepad controls inside the Guide modal.
-- **Tools Menu & Frosted-Glass Modals**: The top-bar Tools menu gathers three dedicated frosted-glass modals—**Parameters**, **Monte Carlo** (parallel worker-pool scatter & statistics with background persistence and single-run replay), and **Decision Log** (active-phase filters, saturated-only toggle, keyword search, and `L` shortcut)—plus one-click live switches for **Day/Night Lighting** and **High Quality / Balanced** (which globally disables CSS backdrop blur for smoother performance). The interface switches seamlessly between Chinese and English with self-hosted offline fonts.
+- **Tools Menu, Avionics Ghost Buttons & Vector Wordmark**: Features low-glare deep-space avionics ghost controls, unified dark frosted dropdowns, and a zero-flash inline SVG brand wordmark. The top-bar Tools menu gathers three dedicated frosted-glass modals—**Parameters**, **Monte Carlo** (parallel worker-pool scatter & statistics with background persistence and single-run replay), and **Decision Log** (active-phase filters, saturated-only toggle, keyword search, and `L` shortcut)—plus one-click live switches for **Day/Night Lighting** and **High Quality / Balanced**. The interface switches seamlessly between Chinese and English with self-hosted offline fonts.
 
 ---
 
@@ -147,7 +155,7 @@ src/
 └── app/        Application bootstrap, routing & state coordination
 ```
 
-`src/` contains **161 TypeScript source files (~48.8k lines) and 117 test files (~29.0k lines)**. The project uses `strict` mode and has no frontend framework dependencies.
+`src/` contains **218 TypeScript source files (~58.2k lines) and 142 test files (~32.6k lines, 1,953+ automated tests)**. The project uses `strict` mode with zero frontend framework dependencies. Asteroid physics, 3D scene, and rehearsal data are strictly lazy-loaded with zero impact on the Earth entry bundle.
 
 ---
 
@@ -197,6 +205,6 @@ Contributions, issues, and technical discussions are welcome! Whether you want t
   - **Free Non-GPL Special Licensing**: Universities, non-profit exhibitions, and aerospace or commercial spaceflight organizations wishing to deeply integrate or customize modules inside closed-source systems may contact the author via GitHub to request a **free written non-GPL license**.
 - **AI Assistance Disclosure**: This project was designed and built with AI assistance throughout (including Gemini 4 Neon, GPT 6.2 Astra, GPT 6.2 Sol, Claude Fable, and Claude Opus; special thanks to [@cycsics](https://github.com/cycsics/) for AI subscription support).
 - **Engineering Safety Disclaimer**: Intended for spaceflight education, algorithm demonstrations, and technical discussion. **All models are simplified approximations with no guarantee of accuracy or engineering suitability, and are not suitable for real aerospace engineering design, safety assessment, or operational decisions; the software is provided "AS IS" without warranty of any kind.**
-- **Trademarks & Liveries** belong to their respective owners. These include SpaceX and its vehicles, LandSpace and Zhuque-3, CASC, CALT, CHINAROCKET, Long March 10B, Linghangzhe, and Hainan Commercial Space Launch Site. The project has no official affiliation, authorization, sponsorship, or endorsement from those organizations. See [NOTICE.md](./NOTICE.md).
-- **Public Sources & Imagery** include LandSpace, Xinhua, People’s Daily, CCTV News, China Pictorial, Wikipedia, HuijiWiki’s Satellite Wiki, Weibo contributors @空天逐梦 and @卡尔达瓦里希, and Bilibili creator @云上天镜SpaceLens. See [NOTICE.md](./NOTICE.md) for source links.
+- **Trademarks & Liveries** belong to their respective owners. These include SpaceX and its vehicles, LandSpace and Zhuque-3, CASC, CALT, CHINAROCKET, Long March 10B, Linghangzhe, Hainan Commercial Space Launch Site, Tianwen-2, and CNSA. The project has no official affiliation, authorization, sponsorship, or endorsement from those organizations. See [NOTICE.md](./NOTICE.md) and [THIRD-PARTY-LICENSES.txt](./public/THIRD-PARTY-LICENSES.txt).
+- **Public Sources & Third-Party Open-Source Credits** include `exoplanet5/tianwen-2` (MIT License, 2016 HO3 shape and pose reconstruction), `three-globe` (MIT License), NASA Blue Marble, LandSpace, Xinhua, People’s Daily, CCTV News, China Pictorial, Wikipedia, HuijiWiki’s Satellite Wiki, Weibo contributors @空天逐梦 and @卡尔达瓦里希, and Bilibili creator @云上天镜SpaceLens. See [NOTICE.md](./NOTICE.md) for source links.
 - **Hosting**: The primary live demo is hosted and accelerated by [Tencent EdgeOne Makers](https://edgeone.ai), with a fallback mirror on GitHub Pages.

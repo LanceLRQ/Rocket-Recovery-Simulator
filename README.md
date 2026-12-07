@@ -22,17 +22,23 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="./docs/images/superheavy-liftoff.webp" alt="超重助推器 33 台猛禽甲烷蓝焰升空与 Starbase 发射台" width="100%" /><br />
-      <sub>超重助推器 · 33 发猛禽液氧甲烷蓝焰升空</sub>
+      <img src="./docs/images/tianwen2-sampling.webp" alt="天问二号在小行星 2016 HO3 上方随动垂降、翻滚状态小窗与力学辅助线" width="100%" /><br />
+      <sub>天问二号 · 小行星 2016 HO3 随动垂降与非主轴翻滚状态小窗</sub>
     </td>
     <td align="center" width="50%">
       <img src="./docs/images/cz10b-net-catch.webp" alt="长征十号乙南海领航者号网系软捕获与终局操作栏" width="100%" /><br />
       <sub>长征十号乙 · 南海“领航者”号网系软捕获</sub>
     </td>
   </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <img src="./docs/images/superheavy-liftoff.webp" alt="超重助推器 33 台猛禽甲烷蓝焰升空与 Starbase 发射台" width="70%" /><br />
+      <sub>超重助推器 · 33 发猛禽液氧甲烷蓝焰升空</sub>
+    </td>
+  </tr>
 </table>
 
-TouchdownLab 在浏览器中模拟地球火箭回收和小行星接触采样。**7 款载具、13 个任务剖面**包括猎鹰 9 号、重型猎鹰、超重助推器、星舰、朱雀三号、长征十号乙的 11 个回收任务，以及天问二号在小行星 2016 HO3（469219 Kamoʻoalewa）的 2 个深空任务。
+TouchdownLab 在浏览器中模拟地球火箭回收和小行星接触采样。**7 款载具、14 个任务剖面**包括猎鹰 9 号、重型猎鹰、超重助推器、星舰、朱雀三号、长征十号乙的 11 个地球回收任务，以及天问二号在小行星 2016 HO3（469219 Kamoʻoalewa）的 3 个深空任务（34 m 接触采样、300 m 完整下降演练与 11·20 4h 实拍姿态复盘）。
 
 **核心不是动画，是闭环算法**——完整六自由度变质量刚体动力学、多段闭环制导与姿态控制、真实执行机构延迟与饱和约束，以及**把制导每个周期的在线决策过程实时摊开给你看**。全程无脚本、无预设关键帧：箭体在哪里、姿态是多少、何时点火、烧多少推进剂，全部由物理积分与闭环制导实时求解。
 
@@ -48,7 +54,7 @@ pnpm install
 pnpm dev          # 默认监听 0.0.0.0:5180（支持本机与局域网访问）
 ```
 
-> 环境要求：Node.js ≥ 20，pnpm ≥ 10（`packageManager` 已锁定为 pnpm）。
+> 环境要求：Node.js ≥ 20，pnpm ≥ 10（`packageManager` 已锁定为 pnpm）。可选配置见 [.env.example](./.env.example)（`VITE_HO3_MEDIA_BASE_URL` 用于外置托管天问二号 4h 复盘参考对照包，未配置时零外链请求，自动使用 3D 模型对照与本地 MP4 拖入）。
 
 常用开发命令：
 
@@ -66,12 +72,13 @@ pnpm preview      # 预览生产构建产物
 
 <table>
   <tr>
-    <td align="center" width="16.6%"><img src="./src/assets/vehicles/falcon9.svg" alt="猎鹰 9 号" height="92" /><br /><sub><strong>猎鹰 9 号</strong><br />液氧煤油 · 陆地/海船</sub></td>
-    <td align="center" width="16.6%"><img src="./src/assets/vehicles/falcon-heavy.svg" alt="重型猎鹰" height="92" /><br /><sub><strong>重型猎鹰</strong><br />27 机三芯 · 多任务剖面</sub></td>
-    <td align="center" width="16.6%"><img src="./src/assets/vehicles/super-heavy.svg" alt="超重助推器" height="92" /><br /><sub><strong>超重助推器</strong><br />液氧甲烷 · 塔臂捕获</sub></td>
-    <td align="center" width="16.6%"><img src="./src/assets/vehicles/starship.svg" alt="星舰飞船" height="92" /><br /><sub><strong>星舰飞船</strong><br />液氧甲烷 · 再入捕获</sub></td>
-    <td align="center" width="16.6%"><img src="./src/assets/vehicles/zhuque3.svg" alt="朱雀三号" height="92" /><br /><sub><strong>朱雀三号</strong><br />液氧甲烷 · 返场/下程</sub></td>
-    <td align="center" width="16.6%"><img src="./src/assets/vehicles/cz10b.svg" alt="长征十号乙" height="92" /><br /><sub><strong>长征十号乙</strong><br />液氧煤油 · 海上网捕</sub></td>
+    <td align="center" width="14.2%"><img src="./src/assets/vehicles/falcon9.svg" alt="猎鹰 9 号" height="86" /><br /><sub><strong>猎鹰 9 号</strong><br />液氧煤油 · 陆/海</sub></td>
+    <td align="center" width="14.2%"><img src="./src/assets/vehicles/falcon-heavy.svg" alt="重型猎鹰" height="86" /><br /><sub><strong>重型猎鹰</strong><br />27 机三芯 · 4 剖面</sub></td>
+    <td align="center" width="14.2%"><img src="./src/assets/vehicles/super-heavy.svg" alt="超重助推器" height="86" /><br /><sub><strong>超重助推器</strong><br />液氧甲烷 · 塔臂</sub></td>
+    <td align="center" width="14.2%"><img src="./src/assets/vehicles/starship.svg" alt="星舰飞船" height="86" /><br /><sub><strong>星舰飞船</strong><br />液氧甲烷 · 再入</sub></td>
+    <td align="center" width="14.2%"><img src="./src/assets/vehicles/zhuque3.svg" alt="朱雀三号" height="86" /><br /><sub><strong>朱雀三号</strong><br />液氧甲烷 · 返/下</sub></td>
+    <td align="center" width="14.2%"><img src="./src/assets/vehicles/cz10b.svg" alt="长征十号乙" height="86" /><br /><sub><strong>长征十号乙</strong><br />液氧煤油 · 网捕</sub></td>
+    <td align="center" width="14.2%"><img src="./src/assets/vehicles/tianwen2.svg" alt="天问二号" height="86" /><br /><sub><strong>天问二号</strong><br />小行星 2016 HO3</sub></td>
   </tr>
 </table>
 
@@ -88,14 +95,15 @@ pnpm preview      # 预览生产构建产物
 | **朱雀三号**<br>Zhuque-3 (ZQ-3) | `ZQ3_RTLS` | 酒泉 LC-96B | 陆地返场（酒泉返场坪） | 9 台天鹊-12A 液氧甲烷发动机、不锈钢箭体、四片栅格舵、倒 U 形切口着陆支架 |
 | **朱雀三号**<br>Zhuque-3 (ZQ-3) | `ZQ3_DOWNRANGE` | 酒泉 LC-96B | 下程陆地回收（民勤着陆坪） | 戈壁荒漠地貌、60 m × 60 m 方形混凝土场坪、下程再入与着陆支架展开 |
 | **长征十号乙**<br>Long March 10B (CZ-10B) | `CZ10B_NET_CATCH` | 海南商业航天发射场 LC-2 | 下程飞往南海“领航者”号，海上网系捕获 | 平台位置解算、井字拦阻索收紧、四挂钩锁扣、悬吊缓冲 |
-| **天问二号** | `TW2_SAMPLING` | 2016 HO3 上方 34 m | 随动垂降、接触采样、复飞 | 采样臂缓冲、采样量与太阳翼净空监测 |
-| **天问二号** | `TW2_REHEARSAL_300M` | 2016 HO3 上方 300 m | 经 100 m、34 m 下降至 3.6 m 后复飞 | 完整非接触下降演练 |
+| **天问二号** | `TW2_SAMPLING` | 2016 HO3 上方 34 m | 随动垂降、接触采样、复飞 | 6-DOF 非主轴翻滚随动制导、采样臂缓冲、采样量与太阳翼净空监测 |
+| **天问二号** | `TW2_REHEARSAL_300M` | 2016 HO3 上方 300 m | 经 100 m、34 m 下降至 3.6 m 后复飞 | 完整非接触下降演练（支持最高 `256×` 快进与时间线闹钟） |
+| **天问二号** | `TW2_REHEARSAL_REPLAY` | 2026-11-20 演练全程（4h） | 548 帧重建位姿 4 小时精准复盘 | 4h 可拖拽时间轴、同姿态 3D 模型对照、翻滚状态小窗、支持最高 `512×` 与本地 MP4 / 外部 R2 对照 |
 
 ---
 
 ## 核心特性
 
-- **小行星随动采样**采用 Zhuoxiao 的 MIT 许可形状重建与翻滚基准。六自由度制导跟随星体表面靶点，工程抽屉可查看推力器点火、接触力与采样量。追踪、固连、导航、采样、自拍和分屏六种机位可用数字键 1–6 切换。
+- **小行星随动采样与 4h 实拍姿态复盘**采用 Zhuoxiao 的 MIT 许可 2016 HO3 形状重建、非主轴翻滚参数与 548 帧姿态反演数据。六自由度制导跟踪星体表面靶点，支持单 WebGL 上下文离屏驱动的**同姿态三维模型对照**、**非主轴翻滚状态小窗**、细粒度**力学辅助线图例**（惯性/固连轨迹、视线 LOS、太阳方向、角动量 L、体轴与采样靶区）、4h 拖拽复盘时间轴，以及本地 MP4 拖入 / 可选外置对照影像（`VITE_HO3_MEDIA_BASE_URL`）。追踪、固连、导航、采样、自拍和分屏六种深空机位可用数字键 `1–6` 切换。
 
 ### 1. 确定性 6-DOF 物理与多段闭环制导
 
@@ -122,14 +130,14 @@ pnpm preview      # 预览生产构建产物
 
 ### 3. 航天直播风交互界面（中英双语）
 
-- **全宽底部直播条**集成播放控制（开始 / 暂停 / 单步 +0.5 s / 重跑 / 倒计时与飞行全程 `0.25×–16×` 倍速）、里程碑事件弧（含自由滑行节点与随时回退重演）、终局快捷操作（重飞 / 回看 -15s / 换任务）和机位切换。
+- **全宽底部直播条与类 MechJeb 自动加速（Auto-Warp）**集成播放控制（开始 / 暂停 / 单步 +0.5 s / 重跑 / 地球 `0.25×–16×` 与深空最高 `512×` 倍速）、里程碑事件弧（或 4h 复盘曲线）、终局快捷操作与机位切换；开启**自动加速**后，长巡航段自动拉高倍速并在临近闹钟节点前平滑阶梯降速进入观察窗（支持倒计时提示、`立即加速` 跳过与着陆/采样终段保护），手动点选任意倍速即刻退出交还控制权。
 - **右侧工程数据抽屉（四标签页）**：
   - **动力燃料**：实时发动机点阵与推力/推重比、总节流、推进剂余量与 RCS 姿控
   - **制导算法**：落点/ZEM 雷达、`t_go`、ZEM/ZEV 与点火余量、俯仰/攻角双标尺、动压 `q`/马赫数与气动面，并在标题栏提供全量决策日志快捷入口
   - **飞行图表**：高度剖面、速度-高度 suicide burn 边界、节流历史与动压曲线（星舰含再入热流与过载），底部支持 JSON / CSV 遥测导出
   - **运行设置**：时间线闹钟管理，以及相机、渲染画质、昼夜光照、镜头微震、熏黑涂装与发动机音效控制
 - **图层控制与可自定义快捷键**：顶栏「图层」菜单统一管理各 HUD 叠层显隐（默认隐藏左侧「飞行控制 (`F`)」与右侧「制导遥测 (`G`)」以保持 3D 画面纯净，导播画中画出现时制导遥测自动顺移至其下方），支持 `H` 纯净画面录屏，以及操作指南内的键盘组合键与 Xbox 手柄动态改键。
-- **工具菜单与独立磨砂弹层**：顶栏「工具」菜单收口了**参数摘要**、**蒙特卡洛打靶**（多 Worker 并行双栏散点统计、后台保活与单发复现）和**全量决策日志**（动态阶段筛选、仅看饱和、关键字搜索与 `L` 快捷键）三个独立磨砂弹层，并内置**昼夜光照**与**高画质 / 流畅优先**单击热切换；切至「流畅优先」会自动全局关闭磨砂玻璃模糊以降低渲染开销。界面支持中英文即时切换，字体本地自托管离线可用。
+- **工具菜单、钛蓝幽灵按钮与矢量品牌字标**：全站采用低干扰深空钛蓝幽灵按钮与统一暗色磨砂下拉选择器，大厅与启动页内置零闪烁矢量 SVG 品牌字标。顶栏「工具」菜单收口了**参数摘要**、**蒙特卡洛打靶**（多 Worker 并行双栏散点统计、后台保活与单发复现）和**全量决策日志**（动态阶段筛选、仅看饱和、关键字搜索与 `L` 快捷键）三个独立磨砂弹层，并内置**昼夜光照**与**高画质 / 流畅优先**单击热切换；界面支持中英文即时切换，字体本地自托管离线可用。
 
 ---
 
@@ -150,7 +158,7 @@ src/
 └── app/        应用装配、路由与状态协调
 ```
 
-`src/` 下有 **161 个 TypeScript 源文件（约 48.8k 行）和 117 个测试文件（约 29.0k 行）**，启用 `strict` 模式，零前端框架依赖。
+`src/` 下有 **218 个 TypeScript 源文件（约 58.2k 行）和 142 个测试文件（约 32.6k 行，1,953+ 项自动化测试）**，启用 `strict` 模式，零前端框架依赖。小行星物理、场景与复盘数据全部按需懒加载，不增加地球主入口体积。
 
 ---
 
@@ -200,6 +208,6 @@ src/
   - **公益、教学与航天机构免费专项授权**：高校科研团队、公益科普展厅以及商业航天/航天研发机构，如需深度集成或定制子模块到闭源系统中且不便适用 GPL-3.0，可通过 GitHub 联系作者说明用途，核实后可获授**免费的书面非 GPL 专项授权**。
 - **AI 参与说明**：本项目在架构实现、动力学建模、算法调优、三维程序化建模与界面设计全流程中由 AI 辅助生成（包括 Gemini 4 Neon、GPT 6.2 Astra、GPT 6.2 Sol、Claude Fable、Claude Opus；特别感谢 [@cycsics](https://github.com/cycsics/) 提供 AI 订阅支持）。
 - **工程安全免责声明**：本项目定位为航天科普、算法演示与技术交流，**模型经大幅简化，不保证精度与工程适用性，不适用于任何真实航天工程设计、安全评估或决策；软件按“现状（AS IS）”提供，不附带任何担保**。
-- **商标与外观权属**归各自权利人，包括 SpaceX 及其载具、蓝箭航天及朱雀三号，以及 CASC、CALT、中国火箭（CHINAROCKET）、长征十号乙、“领航者”号和海南商业航天发射场。项目与上述机构不存在官方隶属、授权、赞助或背书关系。详见 [NOTICE.md](./NOTICE.md)。
-- **公开资料与影像致谢**包括蓝箭航天、新华社、人民日报、央视新闻、人民画报、维基百科、灰机卫星百科，以及微博 @空天逐梦、@卡尔达瓦里希 与 B站 @云上天镜SpaceLens。完整链接见 [NOTICE.md](./NOTICE.md)。
+- **商标与外观权属**归各自权利人，包括 SpaceX 及其载具、蓝箭航天及朱雀三号、CASC、CALT、中国火箭（CHINAROCKET）、长征十号乙、“领航者”号、海南商业航天发射场、天问二号探测器（Tianwen-2）及中国国家航天局（CNSA）。项目与上述机构不存在官方隶属、授权、赞助或背书关系。详见 [NOTICE.md](./NOTICE.md) 与 [THIRD-PARTY-LICENSES.txt](./public/THIRD-PARTY-LICENSES.txt)。
+- **公开资料与第三方开源致谢**包括 `exoplanet5/tianwen-2`（MIT License，2016 HO3 形状与姿态反演数据）、`three-globe`（MIT License）、NASA Blue Marble、蓝箭航天、新华社、人民日报、央视新闻、人民画报、维基百科、灰机卫星百科，以及微博 @空天逐梦、@卡尔达瓦里希 与 B站 @云上天镜SpaceLens。完整链接见 [NOTICE.md](./NOTICE.md)。
 - **在线托管致谢**：在线演示主站由 [Tencent EdgeOne Makers](https://edgeone.ai) 提供静态托管与全球边缘加速，备用镜像托管于 GitHub Pages。
