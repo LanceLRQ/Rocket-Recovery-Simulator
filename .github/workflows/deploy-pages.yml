@@ -36,6 +36,7 @@ jobs:
       - name: Build for GitHub Pages
         env:
           VITE_BASE_PATH: /Rocket-Recovery-Simulator/
+          VITE_HO3_MEDIA_BASE_URL: ${{ vars.VITE_HO3_MEDIA_BASE_URL }}
         run: pnpm build
 
       - name: Upload Pages artifact
