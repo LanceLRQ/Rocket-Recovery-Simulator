@@ -373,11 +373,14 @@ describe('天问二号任务 HUD', () => {
     expect(callbacks.onTrajectoryVisible).toHaveBeenCalledWith(false)
     click('力学辅助线')
     expect(callbacks.onGuidesVisible).toHaveBeenCalledWith(false)
-    const frame = element.querySelector<HTMLSelectElement>('[aria-label="轨迹参考系"]')!
-    frame.value = 'BODY'
-    frame.dispatchEvent(new Event('change'))
+    const frameTrigger = element.querySelector<HTMLElement>('[aria-label="轨迹参考系"]')!
+    frameTrigger.click()
+    const bodyOption = element.querySelector<HTMLButtonElement>('[data-frame="BODY"]')!
+    bodyOption.click()
     expect(callbacks.onTrajectoryFrame).toHaveBeenCalledWith('BODY')
+    expect(frameTrigger.textContent).toBe('固连')
     setLocale('en')
+    expect(frameTrigger.textContent).toBe('Body fixed')
     expect(element.querySelector('[data-camera="NAV_CAMERA"] kbd')?.textContent).toBe('3')
     expect(element.querySelector('[data-camera="NAV_CAMERA"] span')?.textContent).toBe('Nav')
     hud.dispose()

@@ -8,6 +8,7 @@ import { createElement, type IconNode } from 'lucide'
 export {
   Activity,
   ArrowLeft,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,

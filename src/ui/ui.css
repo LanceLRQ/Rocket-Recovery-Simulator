@@ -1514,3 +1514,54 @@ body {
   .ui-booster-bar__status { max-width: 98px; font-size: 9px; }
   .ui-root[data-drawer='open'] .ui-booster-bar { visibility: hidden; }
 }
+
+/* 现代 Chromium 统一暗色磨砂下拉选择器，消除原生白边错位弹层。 */
+@supports (appearance: base-select) {
+  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select) {
+    appearance: base-select;
+    align-items: center;
+    padding-right: 10px;
+    background-image: none;
+  }
+  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select)::picker-icon {
+    color: rgb(207 224 245 / 0.85);
+    margin-inline-start: auto;
+    transition: rotate 140ms ease;
+  }
+  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select):open::picker-icon {
+    rotate: 180deg;
+  }
+  .home-lobby .lobby-masthead__actions .lobby-preview__select {
+    appearance: base-select;
+    opacity: 1;
+    color: transparent;
+    background: transparent;
+    border: 0;
+  }
+  .home-lobby .lobby-masthead__actions .lobby-preview__select::picker-icon { display: none; }
+  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select, .lobby-preview__select)::picker(select) {
+    appearance: base-select;
+    margin-block: 6px;
+    padding: 4px;
+    border: 1px solid rgb(255 255 255 / 0.24);
+    border-radius: 9px;
+    background: linear-gradient(155deg, rgb(20 32 48 / 0.96), rgb(9 15 24 / 0.96));
+    color: var(--ink);
+    box-shadow: 0 14px 36px rgb(0 0 0 / 0.55);
+  }
+  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select, .lobby-preview__select) option {
+    padding: 5px 10px;
+    border-radius: 6px;
+    color: var(--ink-2);
+    font: 500 12px/1.35 var(--font-display);
+    cursor: pointer;
+  }
+  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select, .lobby-preview__select) option:hover {
+    background: rgb(255 255 255 / 0.12);
+    color: var(--ink);
+  }
+  :is(.tw2-select, .ui-field__select, .lobby-field select, .ui-help-modal__xbox-bindings select, .lobby-preview__select) option:checked {
+    background: rgb(56 160 255 / 0.24);
+    color: var(--ink);
+  }
+}

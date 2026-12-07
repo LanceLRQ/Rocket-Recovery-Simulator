@@ -9,7 +9,7 @@ import {
   asteroidReading as reading, numberText, type AsteroidFlight, type AsteroidHudCallbacks, type AsteroidNavTelemetry,
 } from './asteroidUi'
 import { bindLocale, createLanguageToggle, el, refreshLocalized, setText } from './localizedDom'
-import { createIcon, ArrowLeft, ChevronDown, ChevronUp, Crosshair, FileText, Info, PanelRight,
+import { createIcon, ArrowLeft, Check, ChevronDown, ChevronUp, Crosshair, FileText, Info, PanelRight,
   Pause, Play, SlidersHorizontal, Sparkles, Square, Wrench, X } from './icons'
 import { createHudVisibility } from './hudVisibility'
 import { asteroidCanvas } from './asteroidCharts'
@@ -333,25 +333,54 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     callbacks.onCameraChange(ASTEROID_CAMERAS[index]![0])
     renderNav()
   }
-  const frames: HTMLSelectElement[] = []
+  const FRAME_OPTIONS = [
+    ['INERTIAL', ['惯性', 'Inertial']],
+    ['BODY', ['固连', 'Body fixed']],
+  ] as const satisfies ReadonlyArray<readonly [AsteroidTrajectoryFrame, BilingualText]>
+  const frameMenus: {
+    details: HTMLDetailsElement
+    label: HTMLSpanElement
+    items: Map<AsteroidTrajectoryFrame, HTMLButtonElement>
+  }[] = []
   const trailButtons: HTMLButtonElement[] = []
   const guideButtons: HTMLButtonElement[] = []
-  function createFrameSelect() {
-    const select = el('select', 'tw2-select')
-    bindLocale(select, ['轨迹参考系', 'Trajectory frame'], 'aria-label')
-    for (const [value, label] of [['INERTIAL', ['惯性', 'Inertial']], ['BODY', ['固连', 'Body fixed']]] as const) {
-      const option = el('option', undefined, label)
-      option.value = value
-      select.append(option)
+  function syncFrameMenus() {
+    const active = FRAME_OPTIONS.find(([value]) => value === frame)!
+    for (const menu of frameMenus) {
+      bindLocale(menu.label, active[1])
+      for (const [value, item] of menu.items) item.setAttribute('aria-checked', String(value === frame))
     }
-    select.value = frame
-    select.onchange = () => {
-      frame = select.value === 'BODY' ? 'BODY' : 'INERTIAL'
-      for (const control of frames) control.value = frame
-      callbacks.onTrajectoryFrame(frame)
+  }
+  function createFrameSelect(placement: 'up' | 'up-left' | 'down' = 'down') {
+    const details = el('details', 'tw2-frame-menu')
+    details.dataset.placement = placement
+    const trigger = el('summary', 'ui-button tw2-frame-menu__trigger')
+    bindLocale(trigger, ['轨迹参考系', 'Trajectory frame'], 'aria-label')
+    bindLocale(trigger, ['切换轨迹参考系（惯性 / 固连）', 'Switch trajectory frame (Inertial / Body fixed)'], 'title')
+    const label = el('span', 'tw2-frame-menu__label')
+    trigger.append(label, createIcon(ChevronDown, { size: 12 }))
+    const options = el('div', 'tw2-frame-menu__options')
+    options.setAttribute('role', 'menu')
+    const items = new Map<AsteroidTrajectoryFrame, HTMLButtonElement>()
+    for (const [value, text] of FRAME_OPTIONS) {
+      const item = el('button', 'ui-button tw2-frame-menu__item')
+      item.type = 'button'
+      item.setAttribute('role', 'menuitemradio')
+      item.dataset.frame = value
+      item.append(createIcon(Check, { size: 13, className: 'tw2-frame-menu__check' }), el('span', undefined, text))
+      item.addEventListener('click', () => {
+        frame = value
+        details.open = false
+        syncFrameMenus()
+        callbacks.onTrajectoryFrame(frame)
+      })
+      options.append(item)
+      items.set(value, item)
     }
-    frames.push(select)
-    return select
+    details.append(trigger, options)
+    frameMenus.push({ details, label, items })
+    syncFrameMenus()
+    return details
   }
   function setGuides(visible: boolean) {
     guides.los = guides.sun = guides.momentum = guides.axes = guides.site = visible
@@ -365,13 +394,13 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     for (const b of guideButtons) b.setAttribute('aria-pressed', String(guidesCheck.checked))
     legend.update(guides, lastProfile === 'TW2_REHEARSAL_REPLAY')
   }
-  function createViewOptions(quality = false) {
+  function createViewOptions(quality = false, framePlacement: 'up' | 'up-left' | 'down' = 'down') {
     const view = el('div', 'tw2-actions')
     const trail = button(['飞行轨道线', 'Flight trajectory'], () => toggle('trajectory'))
     const guides = button(['力学辅助线', 'Mechanics guides'], () => setGuides(!guidesCheck.checked))
     trailButtons.push(trail)
     guideButtons.push(guides)
-    view.append(createFrameSelect(), trail, guides)
+    view.append(createFrameSelect(framePlacement), trail, guides)
     if (quality) view.append(button(['切换画质', 'Toggle quality'], callbacks.onToggleQuality))
     return view
   }
@@ -394,7 +423,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     renderVisibility()
   }, ChevronDown, true)
   collapse.setAttribute('aria-controls', id + '-instruments')
-  railRight.append(cameras, createFrameSelect(), compareToggle, controlToggle, collapse)
+  railRight.append(cameras, createFrameSelect('up'), compareToggle, controlToggle, collapse)
   rail.append(playback, railRight)
 
   const strip = el('div', 'ui-arcbar tw2-broadcast-strip')
@@ -420,10 +449,10 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   footer.append(rail, strip, corner)
 
   const control = createAsteroidControlHud(id + '-flight-control', callbacks, requestRestart,
-    () => visibility.setVisible('controlHud', false), cameraGrid, createViewOptions())
+    () => visibility.setVisible('controlHud', false), cameraGrid, createViewOptions(false, 'up-left'))
   const drawer = createAsteroidEngineering(id + '-drawer', callbacks, () => flight,
     () => { visibility.setVisible('drawer', false); drawerToggle.focus() }, log.open, trigger => requestRestart(trigger, true),
-    createViewOptions(true))
+    createViewOptions(true, 'down'))
 
   const result = el('section', 'tw2-result')
   result.dataset.result = ''
@@ -455,7 +484,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     if (!header.hidden) visibility.trigger.focus({ preventScroll: true })
   })
   cleanControls.append(cornerToggle, restore)
-  const menus = [visibility.menu, tools, speedMenu]
+  const menus = [visibility.menu, tools, speedMenu, ...frameMenus.map(m => m.details)]
   let hideTimer: number | undefined
   let pointerInHotspot = false
   function revealControls(reveal: boolean) {
@@ -507,10 +536,16 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
 
   element.append(header, nav, legend.element, sidePanels, footer, guidance.element, control.element, drawer.element, result, cleanControls, visibility.hint,
     ...dialogs.map(dialog => dialog.element))
+  let lastFooterHeight = 0
   const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
-    const height = footer.getBoundingClientRect().height
-    element.style.setProperty('--tw2-footer', Math.ceil(height) + 'px')
-    if (!element.hidden) refresh(true)
+    if (element.hidden) return
+    const height = Math.ceil(footer.getBoundingClientRect().height)
+    if (height <= 0 || height === lastFooterHeight) return
+    lastFooterHeight = height
+    requestAnimationFrame(() => {
+      element.style.setProperty('--tw2-footer', height + 'px')
+      if (!element.hidden) refresh(true)
+    })
   })
   resize?.observe(footer)
   compare.element.addEventListener('toggle', () => {
