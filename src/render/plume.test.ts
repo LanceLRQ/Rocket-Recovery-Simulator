@@ -4,6 +4,7 @@ import type { ActuatorState, DerivedState } from '@/types'
 import { ATMOSPHERE } from '@/core/constants'
 import { createActuatorState } from '@/vehicle/actuators'
 import { PlumeSystem, firingEngineIndices, perEngineIntensity, plumeExpansionFromDensity } from './plume'
+import { NewShepardModel } from './newShepard'
 import type { PlumeProfile } from './vehicleModel'
 
 it.each([
@@ -99,6 +100,7 @@ function createPlumeFixture(propellant: PlumeProfile['propellant'] = 'KEROSENE',
 it.each([
   { propellant: 'KEROSENE', core: [1.0, 0.90, 0.62], body: [1.0, 0.44, 0.08], rim: [0.98, 0.24, 0.04], lightHex: 0xffa860 },
   { propellant: 'METHANE', core: [0.80, 0.92, 1.0], body: [0.48, 0.66, 1.0], rim: [0.96, 0.34, 0.62], lightHex: 0xa698ff },
+  { propellant: 'HYDROGEN', core: [0.86, 0.94, 1.0], body: [0.98, 0.72, 0.48], rim: [0.92, 0.56, 0.42], lightHex: 0xcadcff },
 ] as const)('$propellant 在海平面使用对应的尾焰和灯光颜色', ({ propellant, core, body, rim, lightHex }) => {
   const { plumes, uniforms, light, update } = createPlumeFixture(propellant)
   update(1, 0)
@@ -107,6 +109,48 @@ it.each([
   expect(uniforms.uRimColor.value.toArray()).toEqual(rim.map(channel => expect.closeTo(channel, 8)))
   expect(light.color.getHex()).toBe(lightHex)
   plumes.dispose()
+})
+
+it('氢氧内外焰在稀薄大气中趋于通透蓝紫，海平面也比煤油淡', () => {
+  const hydrogen = createPlumeFixture('HYDROGEN')
+  const kerosene = createPlumeFixture('KEROSENE')
+  for (const source of [hydrogen, kerosene]) source.update(1, 0)
+  const sea = hydrogen.uniforms.uIntensity.value
+  expect(sea).toBeLessThan(kerosene.uniforms.uIntensity.value)
+  for (const source of [hydrogen, kerosene]) source.update(1, 0, 0)
+  expect(hydrogen.uniforms.uIntensity.value).toBeLessThan(sea * 0.5)
+  const rim = hydrogen.uniforms.uRimColor.value as THREE.Color
+  expect(rim.b).toBeGreaterThan(rim.r)
+  expect(rim.r).toBeGreaterThan(rim.g)
+  const outer = (source: typeof hydrogen) => source.mounts[0]!.getObjectByName('engine-plume-outer-bell') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+  expect(outer(hydrogen).visible).toBe(true)
+  expect(outer(hydrogen).material.uniforms.uIntensity.value).toBeLessThan(outer(kerosene).material.uniforms.uIntensity.value * 0.5)
+  hydrogen.plumes.dispose()
+  kerosene.plumes.dispose()
+})
+
+it('新谢泼德的单个可摆动喷口挂接氢氧材质，关机后内外焰均熄灭', () => {
+  const model = new NewShepardModel()
+  const plumes = new PlumeSystem(model)
+  const [mount] = model.getEngineExhaustMounts()
+  const jet = mount!.getObjectByName('engine-plume') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+  const bell = mount!.getObjectByName('engine-plume-outer-bell')!
+  const actuator = { ...createActuatorState(), throttleActual: 1, enginesFiring: 1 }
+  plumes.update({ airDensity: ATMOSPHERE.seaLevelDensity } as DerivedState, actuator, 0)
+  expect(model.object.getObjectsByProperty('name', 'engine-plume')).toEqual([jet])
+  expect(jet.visible).toBe(true)
+  expect(jet.material.uniforms.uCoreColor.value.toArray()).toEqual([0.86, 0.94, 1])
+  expect(bell.visible).toBe(false)
+  const vacuum = { airDensity: 0 } as DerivedState
+  plumes.update(vacuum, actuator, 0.2)
+  expect(bell.visible).toBe(true)
+  actuator.enginesFiring = 0
+  plumes.update(vacuum, actuator, 0.25)
+  plumes.update(vacuum, actuator, 0.5)
+  expect(jet.visible).toBe(false)
+  expect(bell.visible).toBe(false)
+  plumes.dispose()
+  model.dispose()
 })
 
 it('高空点火只显示一份共享外焰，关机淡出和重置后隐藏', () => {

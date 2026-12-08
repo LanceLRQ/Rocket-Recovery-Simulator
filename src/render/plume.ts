@@ -212,14 +212,14 @@ const PLUME_COLORS: Record<PlumePropellant, {
     engineLight: 0xa698ff,
   },
   HYDROGEN: {
-    seaCore: new THREE.Color(0.91, 0.96, 1),
-    seaBody: new THREE.Color(0.96, 0.77, 0.60),
-    seaRim: new THREE.Color(0.92, 0.59, 0.43),
-    vacuumCore: new THREE.Color(0.89, 0.95, 1),
-    vacuumBody: new THREE.Color(0.70, 0.81, 1),
-    vacuumRim: new THREE.Color(0.59, 0.70, 0.91),
-    outerBellCore: new THREE.Color(0.86, 0.92, 1),
-    outerBellRim: new THREE.Color(0.61, 0.74, 0.92),
+    seaCore: new THREE.Color(0.86, 0.94, 1),
+    seaBody: new THREE.Color(0.98, 0.72, 0.48),
+    seaRim: new THREE.Color(0.92, 0.56, 0.42),
+    vacuumCore: new THREE.Color(0.80, 0.86, 1),
+    vacuumBody: new THREE.Color(0.56, 0.55, 0.85),
+    vacuumRim: new THREE.Color(0.58, 0.46, 0.78),
+    outerBellCore: new THREE.Color(0.64, 0.70, 0.90),
+    outerBellRim: new THREE.Color(0.56, 0.45, 0.75),
     engineLight: 0xcadcff,
   },
 }
@@ -372,10 +372,12 @@ export class PlumeSystem {
     const colors = PLUME_COLORS[profile.propellant]
     const length = lerp(profile.minLength, profile.maxLength, throttle) * lerp(LENGTH_VACUUM_BOOST, 1, densityRatio)
     const firingMask = this.firingMasks[actuator.enginesFiring]
-    const intensity = (0.6 + 0.6 * throttle) * profile.perEngineIntensity(actuator.enginesFiring) * lerp(1, 0.65, expansion)
+    // 加色混合以辐亮度表现通透度。BE-3 在稀薄大气中的外焰也应同步变淡。
+    const luminosity = profile.propellant === 'HYDROGEN' ? lerp(0.72, 0.24, expansion) : 1
+    const intensity = (0.6 + 0.6 * throttle) * profile.perEngineIntensity(actuator.enginesFiring) * lerp(1, 0.65, expansion) * luminosity
     const kerosene = profile.propellant === 'KEROSENE'
     const diamondCount = lerp(MACH_DIAMOND_COUNT, 2.5, expansion)
-    const diamondStrength = clamp(1 - expansion * 1.5, 0, 1) * (kerosene ? 1 : 1.2)
+    const diamondStrength = clamp(1 - expansion * 1.5, 0, 1) * (profile.propellant === 'HYDROGEN' ? 0.6 : kerosene ? 1 : 1.2)
     const spoolS = kerosene ? 0.36 : 0.50
     const flashS = kerosene ? 0.22 : 0.20
     const staggerStepS = ((kerosene ? 0.14 : 0.18) - 0.03) / Math.max(1, this.plumeMeshes.length - 2)
@@ -444,7 +446,7 @@ export class PlumeSystem {
       u.uCoreColor.value.lerpColors(colors.vacuumCore, colors.seaCore, densityRatio)
       u.uBodyColor.value.lerpColors(colors.vacuumBody, colors.seaBody, densityRatio)
       u.uRimColor.value.lerpColors(colors.vacuumRim, colors.seaRim, densityRatio)
-      if (flash > 0) {
+      if (flash > 0 && profile.propellant !== 'HYDROGEN') {
         u.uCoreColor.value.lerp(kerosene ? TEA_TEB_CORE : METHANE_FLASH_COLOR, flash * (kerosene ? 0.82 : 0.45))
         u.uBodyColor.value.lerp(kerosene ? TEA_TEB_BODY : METHANE_FLASH_COLOR, flash * (kerosene ? 0.88 : 0.45))
         u.uRimColor.value.lerp(kerosene ? TEA_TEB_BODY : METHANE_FLASH_COLOR, flash * (kerosene ? 0.72 : 0.35))
@@ -458,7 +460,7 @@ export class PlumeSystem {
     }
 
     // 各喷口按实际包络贡献亮度，稳态仍按点火台数的平方根缩放。
-    this.engineLight.intensity = ENGINE_LIGHT_INTENSITY * Math.sqrt(lightPower)
+    this.engineLight.intensity = ENGINE_LIGHT_INTENSITY * Math.sqrt(lightPower) * luminosity
     this.engineLight.color.copy(this.engineLightBaseColor)
     if (kerosene && firingNozzles > 0) this.engineLight.color.lerp(TEA_TEB_BODY, flashTotal / firingNozzles)
 
@@ -467,7 +469,7 @@ export class PlumeSystem {
       const u = this.outerBellMaterial.uniforms
       const bellVisibility = smoothstep(OUTER_BELL_START, 0.62, expansion)
       u.uLength.value = length * lerp(1.15, 1.55, expansion)
-      u.uIntensity.value = 0.68 * bellVisibility * Math.sqrt(lightPower / this.plumeMeshes.length)
+      u.uIntensity.value = 0.68 * bellVisibility * Math.sqrt(lightPower / this.plumeMeshes.length) * luminosity
       u.uTime.value = time
     }
   }

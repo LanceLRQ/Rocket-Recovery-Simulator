@@ -30,6 +30,79 @@ function asdsConfig(droneShipSite: GeodeticSite | null = null): WorldSceneryConf
   return { recoveryMode: 'ASDS', droneShipSite }
 }
 
+it('Corn Ranch 沙地在排焰沟处开孔，着陆坪的碎石坡露出地表，外围灯响应昼夜切换', () => {
+  const world = new WorldScenery({ ...rtlsConfig(), vehicle: 'NEW_SHEPARD' })
+  world.object.updateMatrixWorld(true)
+  const land = world.object.getObjectByName('land-patch') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>
+  const launch = world.object.getObjectByName('corn-ranch-launch')!
+  const landing = world.object.getObjectByName('corn-ranch-landing')!
+  const down = new THREE.Vector3(0, -1, 0)
+  const rayAt = (x: number, z: number, center: THREE.Vector3) =>
+    new THREE.Raycaster(center.clone().add(new THREE.Vector3(x, 5, z)), down)
+  expect(land.material.defines?.WEST_TEXAS_DESERT).toBe(1)
+  for (const x of [-1.5, 0, 1.5]) {
+    for (const z of [-9.8, 9.8]) {
+      const ray = rayAt(x, z, world.launchPadPosition)
+      expect(ray.intersectObject(land)).toHaveLength(0)
+      expect(ray.intersectObject(launch)[0]?.object.name).toBe('corn-ranch-trench-floor')
+    }
+  }
+  for (const [x, z] of [[2.2, 4], [0, 10.1], [-2.2, -4], [0, -10.1]]) {
+    expect(rayAt(x, z, world.launchPadPosition).intersectObject(land)).not.toHaveLength(0)
+  }
+  for (const direction of [-1, 1]) {
+    for (const [r, name] of [[21.6, 'landing-pad'], [24, 'corn-ranch-gravel-shoulder'], [27, 'land-patch']] as const) {
+      expect(rayAt(direction * r, 0, world.landingPadPositions.core).intersectObjects([land, landing])[0]?.object.name).toBe(name)
+    }
+  }
+  for (const [x, z] of [[150, world.launchPadPosition.z], [0, world.launchPadPosition.z / 2], [98, 124], [-2500, 350]]) {
+    const hit = rayAt(x, z, world.landingPadPositions.core).intersectObject(land)[0]!
+    const naturalGround = groundEnuZ(Math.hypot(x, z), 1120, 1120)
+    expect(Math.abs(hit.point.y - naturalGround)).toBeLessThan(0.025)
+    expect(Math.abs(world.surfaceHeightAt(x, z) - naturalGround)).toBeLessThan(0.01)
+  }
+  const lights = landing.getObjectByName('corn-ranch-perimeter-beacons') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>
+  const daylight = lights.material.emissiveIntensity
+  world.setNightMode(true)
+  expect(lights.material.emissiveIntensity).toBeGreaterThan(daylight)
+  world.setNightMode(false)
+  expect(lights.material.emissiveIntensity).toBe(daylight)
+  world.dispose()
+})
+
+it('Corn Ranch 圆坪在同一张顶面 DataTexture 上印出带缺刻的蓝羽毛、警示圈、方位标线与水泥分缝', () => {
+  const world = new WorldScenery({ ...rtlsConfig(), vehicle: 'NEW_SHEPARD' })
+  const pad = world.object.getObjectByName('landing-pad') as THREE.Mesh<THREE.CylinderGeometry, THREE.MeshStandardMaterial[]>
+  const map = pad.material[1].map as THREE.DataTexture
+  expect(map).toBeInstanceOf(THREE.DataTexture)
+  expect(map).not.toBe(pad.material[0].map)
+  const { width, height, data } = map.image as { width: number; height: number; data: Uint8Array }
+  const pixel = (u: number, v: number) => {
+    const i = 4 * (Math.floor(v * height) * width + Math.floor(u * width))
+    return [data[i], data[i + 1], data[i + 2]]
+  }
+  const isBlue = (u: number, v: number) => {
+    const [r, g, b] = pixel(u, v)
+    return b > g + 30 && g > r + 30
+  }
+  expect(isBlue(0.50, 0.52)).toBe(true)
+  expect(isBlue(0.71, 0.59)).toBe(true)
+  expect(isBlue(0.72, 0.50)).toBe(false)
+  expect(isBlue(0.532, 0.561)).toBe(true)
+  expect(isBlue(0.546, 0.561)).toBe(false) // 羽片上缘的缺刻
+  expect(isBlue(0.563, 0.561)).toBe(true)
+  for (const angle of [0, 0.31, Math.PI / 2, 2.47, 4.32]) {
+    const paint = pixel(0.5 + 0.46 * Math.cos(angle), 0.5 + 0.46 * Math.sin(angle))
+    expect(paint[0]).toBeGreaterThan(221)
+    expect(paint[1]).toBeGreaterThan(213)
+  }
+  expect(pixel(0.50, 0.94)[0]).toBeGreaterThan(221) // 方位刻度伸向圆内
+  expect(pixel(0.51, 0.94)[0]).toBeLessThan(210)
+  expect(pixel(1 / 3, 0.71)[0]).toBeLessThan(pixel(1 / 3 + 0.012, 0.71)[0] - 25)
+  expect(pixel(0.71, 1 / 3)[0]).toBeLessThan(pixel(0.71, 1 / 3 + 0.012)[0] - 25)
+  world.dispose()
+})
+
 it('LC-36 场景的 Jacklyn 甲板尺寸与地表查询一致', () => {
   const world = new WorldScenery({ ...asdsConfig(), site: 'CAPE_LC36' })
   expect(world.object.getObjectByName('lc36-complex')).toBeDefined()

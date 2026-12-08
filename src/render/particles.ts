@@ -12,7 +12,8 @@
  */
 
 import * as THREE from 'three'
-import type { Phase } from '@/types'
+import type { CompanionSnapshot, Phase } from '@/types'
+import { CORN_RANCH_APRON_DROP, CORN_RANCH_TRENCH_HALF_EXTENT } from './cornRanchLayout'
 import { tileableNoiseTexture } from './textures'
 import type { PlumePropellant } from './vehicleModel'
 
@@ -159,6 +160,10 @@ void main() {
     mvPosition.xy += axis * position.x * (iPositionSize.w + extension)
       + vec2(-axis.y, axis.x) * position.y * iPositionSize.w;
   } else {
+    #ifdef GROUND_DUST
+      // 从侧面看，沙尘紧贴地面摊开；俯视时仍有完整的水平宽度。
+      corner.y *= mix(1.0, 0.46, abs(viewMatrix[1].y));
+    #endif
     mvPosition.xy += corner * iPositionSize.w;
   }
   gl_Position = projectionMatrix * mvPosition;
@@ -196,6 +201,112 @@ void main() {
   gl_FragColor = vec4(vColor.rgb * shade, alpha);
 }
 `
+
+function createParticleBillboards(capacity: number) {
+  const quad = new THREE.PlaneGeometry(1, 1)
+  const geometry = new THREE.InstancedBufferGeometry()
+  geometry.index = quad.index
+  geometry.setAttribute('position', quad.getAttribute('position'))
+  geometry.setAttribute('uv', quad.getAttribute('uv'))
+  const positionSize = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4)
+  const colorAlpha = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4)
+  const spin = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 2), 2)
+  const reentryShape = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4)
+  const attributes = [positionSize, colorAlpha, spin, reentryShape]
+  for (const attribute of attributes) attribute.setUsage(THREE.DynamicDrawUsage)
+  geometry.setAttribute('iPositionSize', positionSize)
+  geometry.setAttribute('iColorAlpha', colorAlpha)
+  geometry.setAttribute('iSpin', spin)
+  geometry.setAttribute('iReentry', reentryShape)
+  geometry.instanceCount = 0
+
+  const noise = tileableNoiseTexture({ size: 256, seed: 307 })
+  const material = new THREE.ShaderMaterial({
+    vertexShader: PARTICLE_VERTEX_SHADER,
+    fragmentShader: PARTICLE_FRAGMENT_SHADER,
+    uniforms: {
+      uNoise: { value: noise },
+      uGlowPosition: { value: new THREE.Vector3() },
+      uGlowColor: { value: new THREE.Vector3(...PARTICLE_GLOW_COLORS.KEROSENE) },
+      uGlowStrength: { value: 0 },
+      uAmbient: { value: 1 },
+    },
+    transparent: true,
+    depthWrite: false,
+  })
+  const mesh = new THREE.Mesh(geometry, material)
+  // 实例散布在单位四边形的包围盒以外。
+  mesh.frustumCulled = false
+  return { mesh, positionSize, colorAlpha, spin, reentryShape, attributes, noise }
+}
+
+/** 载人舱反推时，一圈细沙先掠过地面，随后较慢的烟团从内侧抬升。 */
+export function createCapsuleRetroDust() {
+  const object = new THREE.Group()
+  object.name = 'capsule-retro-dust'
+  object.visible = false
+  const count = 60
+  const { mesh, positionSize, colorAlpha, spin, noise } = createParticleBillboards(count)
+  mesh.material.defines.GROUND_DUST = 1
+  mesh.geometry.instanceCount = count
+  object.add(mesh)
+  const random = createRandom(0xcaf5)
+  const puffs = Array.from({ length: count }, (_, i) => {
+    const layer = i % 3
+    const angle = (i + random() * 0.8) * 2 * Math.PI / count
+    const tint = random()
+    colorAlpha.setXYZW(i, 0.52 + 0.22 * tint, 0.31 + 0.23 * tint, 0.18 + 0.16 * tint, 0)
+    spin.setXY(i, random() * Math.PI * 2, random())
+    return { x: Math.cos(angle), z: Math.sin(angle), layer, radius: 1.25 + random() * 0.65,
+      speed: (12 - 3 * layer) * (0.8 + 0.4 * random()), life: 1.5 + layer * 0.5 + random() * 0.65,
+      size: 1.2 + random() * 0.9, delay: 0.06 * layer + random() * 0.05 }
+  })
+  let ignitionTime: number | null = null
+  let sampledAge: number | null = null
+  return {
+    object,
+    update(snapshot: CompanionSnapshot | null, capsulePosition: THREE.Vector3, touchdownTailS = 0): void {
+      if (!snapshot || (!snapshot.retroActive && snapshot.phase !== 'RETRO_CUSHION' && snapshot.phase !== 'TOUCHDOWN')) {
+        ignitionTime = null
+        sampledAge = null
+        object.visible = false
+        return
+      }
+      const t = snapshot.state.t
+      if (ignitionTime === null || t < ignitionTime) {
+        // 倍速或直接跳转可能越过不足一秒的点火脉冲；成功触地的首帧仍可还原沙尘。
+        if (!snapshot.retroActive && snapshot.phase === 'TOUCHDOWN' && snapshot.outcome?.verdict !== 'SUCCESS') {
+          object.visible = false
+          return
+        }
+        ignitionTime = t - (snapshot.retroActive ? 0 : 0.3)
+        object.position.copy(capsulePosition)
+        object.position.y -= snapshot.altitudeAglM
+      }
+      const age = t - ignitionTime + (snapshot.phase === 'TOUCHDOWN' ? touchdownTailS : 0)
+      object.visible = age < 3.4
+      if (!object.visible || age === sampledAge) return
+      sampledAge = age
+      for (let i = 0; i < count; i++) {
+        const p = puffs[i]!
+        const a = Math.max(0, age + 0.045 - p.delay)
+        const progress = Math.min(1, a / p.life)
+        const travel = 1 - Math.exp(-a)
+        const radius = p.radius + p.speed * travel
+        const size = p.size * (0.55 + 2.5 * travel)
+        positionSize.setXYZW(i, p.x * radius, 0.10 + (0.45 + p.layer * 0.85) * travel, p.z * radius, size)
+        colorAlpha.setW(i, 0.56 * Math.min(1, 9 * a) * (1 - progress) ** 2)
+      }
+      positionSize.needsUpdate = true
+      colorAlpha.needsUpdate = true
+    },
+    dispose(): void {
+      mesh.geometry.dispose()
+      mesh.material.dispose()
+      noise.dispose()
+    },
+  }
+}
 
 export class ParticleSystem {
   readonly object: THREE.Mesh<THREE.InstancedBufferGeometry>
@@ -235,6 +346,7 @@ export class ParticleSystem {
   private readonly rcsUp = new THREE.Vector3()
   private readonly lastRocketBase = new THREE.Vector3()
   private readonly engineGlowColor = new THREE.Vector3(1.0, 0.55, 0.20)
+  private propellant: PlumePropellant = 'KEROSENE'
   private readonly impactGlowPos = new THREE.Vector3()
   private impactGlowStrength = 0
   private impactGlowTimer = 0
@@ -265,41 +377,17 @@ export class ParticleSystem {
     this.followsRocket = new Uint8Array(maxParticles)
     this.landingDust = new Uint8Array(maxParticles)
     this.reentryKind = new Uint8Array(maxParticles)
-    const quad = new THREE.PlaneGeometry(1, 1)
-    this.geometry = new THREE.InstancedBufferGeometry()
-    this.geometry.index = quad.index
-    this.geometry.setAttribute('position', quad.getAttribute('position'))
-    this.geometry.setAttribute('uv', quad.getAttribute('uv'))
-    this.positionSize = new THREE.InstancedBufferAttribute(new Float32Array(maxParticles * 4), 4)
-    this.colorAlpha = new THREE.InstancedBufferAttribute(new Float32Array(maxParticles * 4), 4)
-    this.spin = new THREE.InstancedBufferAttribute(new Float32Array(maxParticles * 2), 2)
-    this.reentryShape = new THREE.InstancedBufferAttribute(new Float32Array(maxParticles * 4), 4)
-    this.instanceAttributes = [this.positionSize, this.colorAlpha, this.spin, this.reentryShape]
-    for (const attribute of this.instanceAttributes) attribute.setUsage(THREE.DynamicDrawUsage)
-    this.geometry.setAttribute('iPositionSize', this.positionSize)
-    this.geometry.setAttribute('iColorAlpha', this.colorAlpha)
-    this.geometry.setAttribute('iSpin', this.spin)
-    this.geometry.setAttribute('iReentry', this.reentryShape)
-    this.geometry.instanceCount = 0
-
-    this.noise = tileableNoiseTexture({ size: 256, seed: 307 })
-    this.material = new THREE.ShaderMaterial({
-      vertexShader: PARTICLE_VERTEX_SHADER,
-      fragmentShader: PARTICLE_FRAGMENT_SHADER,
-      uniforms: {
-        uNoise: { value: this.noise },
-        uGlowPosition: { value: new THREE.Vector3() },
-        uGlowColor: { value: this.engineGlowColor.clone() },
-        uGlowStrength: { value: 0 },
-        uAmbient: { value: 1 },
-      },
-      transparent: true,
-      depthWrite: false,
-    })
-    this.object = new THREE.Mesh(this.geometry, this.material)
+    const batch = createParticleBillboards(maxParticles)
+    this.object = batch.mesh
+    this.geometry = batch.mesh.geometry
+    this.material = batch.mesh.material
+    this.noise = batch.noise
+    this.positionSize = batch.positionSize
+    this.colorAlpha = batch.colorAlpha
+    this.spin = batch.spin
+    this.reentryShape = batch.reentryShape
+    this.instanceAttributes = batch.attributes
     this.object.name = 'particles'
-    // 实例散布在整个场景里，单位四边形的包围盒代表不了它们
-    this.object.frustumCulled = false
   }
 
   /**
@@ -313,6 +401,11 @@ export class ParticleSystem {
   setGlowColor(r: number, g: number, b: number): void {
     this.engineGlowColor.set(r, g, b)
     if (this.impactGlowTimer === 0) this.material.uniforms.uGlowColor!.value.copy(this.engineGlowColor)
+  }
+
+  setPropellant(propellant: PlumePropellant): void {
+    this.propellant = propellant
+    this.setGlowColor(...PARTICLE_GLOW_COLORS[propellant])
   }
 
   triggerImpactBurst(origin: THREE.Vector3, kind: ImpactBurstKind): void {
@@ -459,31 +552,38 @@ export class ParticleSystem {
 
   private emitAll(c: ParticleContext, dt = c.dt): void {
     const firing = c.enginesFiring > 0 && c.throttle > 0
+    const hydrogen = this.propellant === 'HYDROGEN'
     const ascent = c.phase === 'LIFTOFF' || c.phase === 'PITCH_KICK' || c.phase === 'GRAVITY_TURN'
     const landing = c.phase === 'LANDING_BURN' || c.phase === 'LEG_DEPLOY'
 
     // 起飞水汽：导流槽两端出口 + 台面一圈。箭底离台面 300 m 内才有（尾焰够得着导流槽）
     const padDistance = c.rocketBase.distanceTo(c.launchPad)
     if (firing && (ascent || c.phase === 'PRELAUNCH') && padDistance < 300) {
-      const strength = (1 - padDistance / 300) * (c.phase === 'PRELAUNCH' ? c.throttle : 1)
+      const strength = (1 - padDistance / 300) * (c.phase === 'PRELAUNCH' ? c.throttle : 1) * (hydrogen ? 1.55 : 1)
       for (const side of [-1, 1]) {
-        this.emit(`trench${side}`, 55 * strength, dt, () => ({
-          x: c.launchPad.x + side * 36,
-          y: c.launchPad.y + 2,
-          z: c.launchPad.z + (this.random() - 0.5) * 10,
-          vx: side * (14 + this.random() * 18),
-          vy: 3 + this.random() * 6,
-          vz: (this.random() - 0.5) * 12,
-          life: 9 + this.random() * 7,
-          startSize: 6,
-          endSize: 40 + this.random() * 20,
-          r: 0.93,
-          g: 0.93,
-          b: 0.94,
-          alpha: 0.5,
-          buoyancy: 0.6,
-          drag: 0.25,
-        }))
+        this.emit(`trench${side}`, 55 * strength, dt, () => {
+          const lateral = (this.random() - 0.5) * (hydrogen ? 1.8 * CORN_RANCH_TRENCH_HALF_EXTENT.x : 10)
+          const outward = side * (14 + this.random() * 18)
+          const rise = 3 + this.random() * 6
+          const spread = (this.random() - 0.5) * 12
+          return {
+            x: c.launchPad.x + (hydrogen ? lateral : side * 36),
+            y: c.launchPad.y + (hydrogen ? 0.18 - CORN_RANCH_APRON_DROP : 2),
+            z: c.launchPad.z + (hydrogen ? side * CORN_RANCH_TRENCH_HALF_EXTENT.y : lateral),
+            vx: hydrogen ? spread : outward,
+            vy: rise,
+            vz: hydrogen ? outward : spread,
+            life: 9 + this.random() * 7,
+            startSize: 6,
+            endSize: 40 + this.random() * 20,
+            r: hydrogen ? 1 : 0.93,
+            g: hydrogen ? 1 : 0.93,
+            b: hydrogen ? 1 : 0.94,
+            alpha: 0.5,
+            buoyancy: 0.6,
+            drag: 0.25,
+          }
+        })
       }
       this.emit('padring', 30 * strength, dt, () => {
         const a = this.random() * Math.PI * 2
@@ -498,9 +598,9 @@ export class ParticleSystem {
           life: 7 + this.random() * 5,
           startSize: 5,
           endSize: 28,
-          r: 0.9,
-          g: 0.9,
-          b: 0.9,
+          r: hydrogen ? 1 : 0.9,
+          g: hydrogen ? 1 : 0.9,
+          b: hydrogen ? 1 : 0.9,
           alpha: 0.45,
           buoyancy: 0.5,
           drag: 0.35,
@@ -523,9 +623,9 @@ export class ParticleSystem {
           life: 22 + this.random() * 8,
           startSize: 5,
           endSize: 30 + thin * 50,
-          r: 0.84,
-          g: 0.84,
-          b: 0.86,
+          r: hydrogen ? 1 : 0.84,
+          g: hydrogen ? 1 : 0.84,
+          b: hydrogen ? 1 : 0.86,
           alpha: 0.38 * (1 - thin * 0.6),
           buoyancy: 0,
           drag: 0.5,

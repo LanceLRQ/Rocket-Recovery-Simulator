@@ -1,25 +1,6 @@
 import * as THREE from 'three'
 import { hash2, tileableNoiseTexture } from './textures'
-
-// 七行五列的字模，按箭身轴向从尾向头排字，正反两面都能正常阅读。
-const LETTERS: Record<string, readonly number[]> = {
-  B: [30, 17, 17, 30, 17, 17, 30],
-  E: [31, 16, 16, 30, 16, 16, 31], G: [14, 17, 16, 23, 17, 17, 14],
-  I: [14, 4, 4, 4, 4, 4, 14], L: [16, 16, 16, 16, 16, 16, 31],
-  N: [17, 25, 25, 21, 19, 19, 17], O: [14, 17, 17, 17, 17, 17, 14],
-  R: [30, 17, 17, 30, 20, 18, 17], U: [17, 17, 17, 17, 17, 17, 14],
-  W: [17, 17, 17, 21, 21, 27, 17],
-}
-
-// 羽轴从左下伸出，羽片沿右上方向收尖。轮廓中的缺口在远景仍可辨认。
-const FEATHER = [
-  [-0.40,-0.092], [-0.31,-0.058], [-0.30,-0.034], [-0.26,-0.015], [-0.27,-0.044],
-  [-0.22,0.008], [-0.17,0.026], [-0.19,-0.01], [-0.13,0.044], [-0.07,0.059],
-  [-0.10,0.02], [-0.035,0.071], [0.06,0.093], [0.035,0.055], [0.11,0.105],
-  [0.215,0.124], [0.29,0.157], [0.335,0.143], [0.337,0.115], [0.306,0.082],
-  [0.234,0.047], [0.138,0.009], [0.158,0.034], [0.077,-0.006], [-0.018,-0.033],
-  [0.008,-0.012], [-0.09,-0.048], [-0.20,-0.062], [-0.285,-0.063],
-] as const
+import { BLUE_ORIGIN_GLYPHS, featherScanline } from './blueOriginMark'
 
 /** CylinderGeometry 的 UV 原点位于 +Z。每半圈重复一次，跨接缝的图案连续。 */
 function shellMap(section: 'hull' | 'upper' | 'fairing' | 'interstage' | 'skirt', height: number, rings: number) {
@@ -37,15 +18,7 @@ function shellMap(section: 'hull' | 'upper' | 'fairing' | 'interstage' | 'skirt'
     const v = (y + 0.5) / height
     const tileY = Math.floor(v * rings)
     const ring = Math.abs(v * rings - Math.round(v * rings)) * height / rings
-    const featherCuts: number[] = []
-    if (section === 'upper') {
-      for (let i = 0; i < FEATHER.length; i++) {
-        const [x0, y0] = FEATHER[i]!, [x1, y1] = FEATHER[(i + 1) % FEATHER.length]!
-        const h = v - 0.49
-        if ((y0 > h) !== (y1 > h)) featherCuts.push(x0 + (x1 - x0) * (h - y0) / (y1 - y0))
-      }
-      featherCuts.sort((a, b) => a - b)
-    }
+    const featherCuts = section === 'upper' ? featherScanline(v - 0.49) : []
     for (let x = 0; x < half; x++) {
       const u = (x + 0.5) / half
       const face = u < 0.5 ? u : u - 1
@@ -99,7 +72,7 @@ function shellMap(section: 'hull' | 'upper' | 'fairing' | 'interstage' | 'skirt'
     const wordmark = (word: string, base: number, across: number, along: number, advance: number, bold: number) => {
       for (const [i, letter] of [...word].entries()) {
         if (letter === ' ') continue
-        LETTERS[letter]!.forEach((bits, row) => {
+        BLUE_ORIGIN_GLYPHS[letter]!.forEach((bits, row) => {
           for (let col = 0; col < 5; col++) if (bits & (16 >> col)) {
             rect(Math.round((row - 3.5) * across), base + i * advance + col * along, across + bold, along + bold, navy)
           }

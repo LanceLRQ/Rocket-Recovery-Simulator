@@ -747,3 +747,31 @@ export function falcon9FootpadGeometry(radius: number, height: number): [THREE.B
   honeycomb.rotateX(-Math.PI / 2)
   return [sole, honeycomb]
 }
+
+/** 沿展向放样封闭翼面。每个站位给出径向位置、后缘、前缘和半厚；前缘分配独立材质。 */
+export function sweptWing(stations: readonly (readonly [number, number, number, number])[]): THREE.BufferGeometry {
+  const profile = [[0, 0], [0.065, 0.58], [0.28, 1], [0.72, 0.53], [1, 0],
+    [0.72, -0.53], [0.28, -1], [0.065, -0.58]] as const
+  const positions: number[] = [], uv: number[] = [], skin: number[] = [], edge: number[] = []
+  const count = profile.length
+  for (const [i, [x, trailing, leading, thick]] of stations.entries()) {
+    for (const [j, [chord, thickness]] of profile.entries()) {
+      positions.push(x, THREE.MathUtils.lerp(leading, trailing, chord), thickness * thick)
+      uv.push(i / (stations.length - 1), 1 - chord)
+      if (i === stations.length - 1) continue
+      const a = i * count + j, b = i * count + (j + 1) % count
+      const indices = j === 0 || j === count - 1 ? edge : skin
+      indices.push(a, b, a + count, b, b + count, a + count)
+    }
+  }
+  const tip = (stations.length - 1) * count
+  for (let j = 1; j < count - 1; j++) skin.push(tip, tip + j, tip + j + 1, 0, j + 1, j)
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+  g.setIndex([...skin, ...edge])
+  g.addGroup(0, skin.length, 0)
+  g.addGroup(skin.length, edge.length, 1)
+  g.computeVertexNormals()
+  return g
+}

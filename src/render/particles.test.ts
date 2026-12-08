@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import * as THREE from 'three'
-import { createRandom, MAX_PARTICLES, ParticleSystem, type ParticleContext } from './particles'
+import type { CompanionSnapshot } from '@/types'
+import { createCapsuleRetroDust, createRandom, MAX_PARTICLES, ParticleSystem, type ParticleContext } from './particles'
 
 function liftoffContext(overrides: Partial<ParticleContext> = {}): ParticleContext {
   return {
@@ -27,6 +28,93 @@ function positions(system: ParticleSystem): number[] {
 }
 
 describe('ParticleSystem', () => {
+  it('氢氧点火时导流槽和台面产生更浓的纯白水蒸气，切换箭型恢复普通水汽', () => {
+    const system = new ParticleSystem()
+    const context = liftoffContext({ phase: 'PRELAUNCH', dt: 0.25 })
+    system.setPropellant('HYDROGEN')
+    system.update(context)
+    const count = system.liveCount
+    const colors = system.object.geometry.getAttribute('iColorAlpha')
+    for (let i = 0; i < count; i++) expect([colors.getX(i), colors.getY(i), colors.getZ(i)]).toEqual([1, 1, 1])
+    system.reset()
+    system.setPropellant('KEROSENE')
+    system.update(context)
+    expect(system.liveCount).toBeGreaterThan(0)
+    expect(count).toBeGreaterThan(system.liveCount * 1.3)
+    expect(colors.getX(0)).toBeLessThan(1)
+    system.dispose()
+  })
+
+  it('Corn Ranch 白汽从低于台面的两个南北沟口向外喷出', () => {
+    const system = new ParticleSystem()
+    system.setPropellant('HYDROGEN')
+    const pad = new THREE.Vector3(28, 7, -17)
+    system.update(liftoffContext({ phase: 'PRELAUNCH', dt: 0.02, launchPad: pad, rocketBase: pad }))
+    const p = system.object.geometry.getAttribute('iPositionSize')
+    expect(system.liveCount).toBe(2)
+    for (const [i, side] of [[0, -1], [1, 1]] as const) {
+      expect(Math.abs(p.getX(i) - pad.x)).toBeLessThan(2.15)
+      expect(p.getY(i) - pad.y).toBeGreaterThan(-2.2)
+      expect(p.getY(i) - pad.y).toBeLessThan(-1.7)
+      expect((p.getZ(i) - pad.z) * side).toBeGreaterThan(10)
+      expect((p.getZ(i) - pad.z) * side).toBeLessThan(10.7)
+    }
+    system.dispose()
+  })
+
+  it('反推扬尘贴地扩散、留在点火位置，暂停、倒放和重新播放可复现', () => {
+    const dust = createCapsuleRetroDust()
+    const mesh = dust.object.children[0] as THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>
+    const vec = { x: 0, y: 0, z: 0 }
+    const snapshot = (t: number, phase: CompanionSnapshot['phase'], altitudeAglM: number, retroActive = false): CompanionSnapshot => ({
+      phase, state: { t, r: vec, v: vec, q: { w: 1, ...vec } }, enuPosition: vec, enuVelocity: vec,
+      enuFrame: { nose: vec, belly: vec, up: vec }, altitudeM: 1120 + altitudeAglM, altitudeAglM,
+      speedMs: 1, verticalSpeedMs: -1, mach: 0, dynamicPressurePa: 0, chuteState: [], retroActive,
+      outcome: null, distanceFromPadM: 0,
+    })
+    const origin = new THREE.Vector3(8, 12, -4)
+    const ignition = snapshot(20, 'MAIN_CHUTE_DESCENT', 1, true)
+    const contact = snapshot(20.3, 'TOUCHDOWN', 0)
+    const shape = () => Array.from(mesh.geometry.getAttribute('iPositionSize').array)
+    dust.update(snapshot(19, 'MAIN_CHUTE_DESCENT', 4), origin)
+    expect(dust.object.visible).toBe(false)
+    dust.update(ignition, origin)
+    expect(dust.object.visible).toBe(true)
+    expect(dust.object.position.toArray()).toEqual([8, 11, -4])
+    const early = shape()
+    const drifted = new THREE.Vector3(8.3, 11, -4)
+    dust.update(contact, drifted, 0.5)
+    expect(dust.object.position.toArray()).toEqual([8, 11, -4])
+    const later = shape()
+    expect(Math.abs(later[0]!)).toBeGreaterThan(Math.abs(early[0]!))
+    const opacity = mesh.geometry.getAttribute('iColorAlpha')
+    const atHalfSecond = opacity.getW(0)
+    const position = mesh.geometry.getAttribute('iPositionSize') as THREE.InstancedBufferAttribute
+    expect(position.getY(2)).toBeGreaterThan(position.getY(0))
+    const uploads = position.version
+    dust.update(contact, drifted, 0.5)
+    expect(shape()).toEqual(later)
+    expect(position.version).toBe(uploads)
+    dust.update(contact, drifted, 1.3)
+    expect(opacity.getW(0)).toBeLessThan(atHalfSecond)
+    dust.update(contact, drifted, 4)
+    expect(dust.object.visible).toBe(false)
+    dust.update(contact, drifted, 0.5)
+    expect(dust.object.visible).toBe(true)
+    expect(shape()).toEqual(later)
+    dust.update(null, origin)
+    expect(dust.object.visible).toBe(false)
+    dust.update(ignition, origin)
+    expect(shape()).toEqual(early)
+    const disposed: string[] = []
+    mesh.geometry.addEventListener('dispose', () => disposed.push('geometry'))
+    mesh.material.addEventListener('dispose', () => disposed.push('material'))
+    const noise = mesh.material.uniforms.uNoise.value as THREE.Texture
+    noise.addEventListener('dispose', () => disposed.push('noise'))
+    dust.dispose()
+    expect(disposed.sort()).toEqual(['geometry', 'material', 'noise'])
+  })
+
   it('再入火星和微粒向下游运动，冻结、撤销热态及重跑均复用原池', () => {
     const system = new ParticleSystem()
     const geom = system.object.geometry

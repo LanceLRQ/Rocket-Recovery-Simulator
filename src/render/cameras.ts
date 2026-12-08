@@ -745,7 +745,7 @@ export interface MultiCameraUpdateInput {
 }
 
 export interface CompanionCameraUpdateInput extends CompanionDirectorInput {
-  targets: Readonly<Record<CompanionFocusTarget, CameraTarget & { altitude: number }>>
+  targets: Readonly<Record<CompanionFocusTarget, CameraTarget & { altitude: number; framingRadius?: number }>>
   focusTarget: CompanionFocusTarget
 }
 
@@ -1744,7 +1744,9 @@ export class CameraRig {
       } else {
         const heading = computeChaseHeading(target.velocity, continuing ? view.heading : 0)
         view.heading = continuing ? dampAngleShortestPath(view.heading, heading, dt, CHASE_HEADING_TAU) : heading
-        const distance = shot.target === 'capsule' ? 26 : input.companionPhase === 'ATTACHED' ? 45 : 36
+        const halfAngle = Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * Math.min(1, camera.aspect))
+        const distance = shot.target === 'capsule' ? Math.max(26, (target.framingRadius ?? 0) / Math.sin(halfAngle))
+          : input.companionPhase === 'ATTACHED' ? 45 : 36
         const offset = chaseOrbitOffset(DEFAULT_CHASE_ORBIT, this.scratchOffset).setLength(distance)
         camera.position.copy(center).add(offsetAtHeading(view.heading, offset, offset))
       }

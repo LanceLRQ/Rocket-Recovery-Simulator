@@ -24,7 +24,7 @@ import { enuToThreeVector3 } from './adapters'
 import { RenderPose } from './interpolation'
 import { SkyAtmosphere } from './sky'
 import { CloudLayer, CLOUD_UNIFORMS } from './clouds'
-import { PARTICLE_GLOW_COLORS, ParticleSystem, type ImpactBurstKind, type ParticleContext } from './particles'
+import { ParticleSystem, type ImpactBurstKind, type ParticleContext } from './particles'
 import { TIMING, TOWER } from '@/core/constants'
 import { siteDatumEquals } from '@/core/sites'
 import { PostProcessingPipeline } from './postprocessing'
@@ -214,7 +214,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   const clouds = new CloudLayer()
   clouds.randomize()
   let particles = new ParticleSystem(isFalconHeavy(rocket) ? 7000 : undefined)
-  particles.setGlowColor(...PARTICLE_GLOW_COLORS[rocket.plumeProfile.propellant])
+  particles.setPropellant(rocket.plumeProfile.propellant)
   const postprocessing = new PostProcessingPipeline(sceneContext.renderer, sceneContext.scene)
   let renderQuality = options.initialQuality ?? 'high'
   if (options.initialQuality) postprocessing.setQuality(renderQuality)
@@ -286,7 +286,14 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     position: new THREE.Vector3(), framingCenter: new THREE.Vector3(),
     quaternion: new THREE.Quaternion(), velocity: new THREE.Vector3(), localUp: new THREE.Vector3(),
     onboardLocalOffset: new THREE.Vector3(1.5, 2, 0), onboardLocalAim: new THREE.Vector3(4, -8, 0),
-    altitude: 0,
+    altitude: 0, framingRadius: 0,
+  }
+  const capsuleBounds = new THREE.Box3(), partBounds = new THREE.Box3()
+  const capsuleSphere = new THREE.Sphere()
+  const includeCapsuleMesh = (node: THREE.Object3D) => {
+    if (!(node instanceof THREE.Mesh)) return
+    if (!node.geometry.boundingBox) node.geometry.computeBoundingBox()
+    capsuleBounds.union(partBounds.copy(node.geometry.boundingBox!).applyMatrix4(node.matrixWorld))
   }
   function createMultiCameraTargets(model: VehicleModel) {
     if (!isFalconHeavy(model)) return null
@@ -555,7 +562,10 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     const effectsDt = lastEffectsTimeS === null ? 0 : Math.max(0, effectsTimeS - lastEffectsTimeS)
     lastEffectsTimeS = effectsTimeS
 
-    rocket.update(state, derived, actuator, dt, netCatchMechanism)
+    // 双体均触地后仿真时钟冻结，沿用粒子尾效的帧步长让舱底扬尘散去。
+    const modelDt = dt === 0 && companionInput?.companion.phase === 'TOUCHDOWN'
+      ? THREE.MathUtils.clamp(wallDt, 0, TIMING.maxFrameTime) : dt
+    rocket.update(state, derived, actuator, modelDt, netCatchMechanism)
     rocket.setDragBrakeDeploy?.(actuator.dragBrakeDeploy ?? 0)
     const capsule = rocket.setCompanionState?.(companionInput?.companion ?? null)
     if (sides) {
@@ -608,10 +618,16 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     if (!showcase && companionInput && capsule) {
       const { companion, cameraFocus, boosterTouchdownTimeS } = companionInput
       capsuleCamera.position.set(0, 2, 0).applyQuaternion(capsule.quaternion).add(capsule.position)
-      const chuteHeight = companion.phase === 'DROGUE_DESCENT' ? 3
-        : companion.phase === 'MAIN_CHUTE_DESCENT' || companion.phase === 'RETRO_CUSHION' ? 5 : 0
       capsuleCamera.framingCenter.copy(capsuleCamera.position)
-      capsuleCamera.framingCenter.y += chuteHeight
+      capsuleCamera.framingRadius = 0
+      if (companion.phase !== 'TOUCHDOWN' && companion.chuteState.some(stage => stage.inflation > 0)) {
+        capsule.updateWorldMatrix(true, true)
+        capsuleBounds.makeEmpty()
+        capsule.traverseVisible(includeCapsuleMesh)
+        capsuleBounds.getBoundingSphere(capsuleSphere)
+        capsuleCamera.framingCenter.copy(capsuleSphere.center)
+        capsuleCamera.framingRadius = capsuleSphere.radius
+      }
       capsuleCamera.quaternion.copy(capsule.quaternion)
       enuToThreeVector3(companion.enuFrame.up, capsuleCamera.localUp)
       enuToThreeVector3(companion.enuVelocity, capsuleCamera.velocity)
@@ -890,7 +906,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
       multiTargets = createMultiCameraTargets(rocket)
       rocket.setSootEnabled?.(sootEnabled)
       plume = next.plume
-      particles.setGlowColor(...PARTICLE_GLOW_COLORS[rocket.plumeProfile.propellant])
+      particles.setPropellant(rocket.plumeProfile.propellant)
       root.add(rocket.object)
       cameraTarget.position = rocket.getBodyPosition()
       cameraTarget.quaternion = rocket.getBodyQuaternion()

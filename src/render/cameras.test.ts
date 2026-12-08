@@ -1854,6 +1854,18 @@ describe('新谢泼德双体导播', () => {
       expect(rig.getActiveCameras().map(view => view.slotInfo?.companionTarget)).toEqual(['capsule', 'booster'])
       rig.resize(500, 800)
       expect(rig.getActiveCameras().map(view => view.slotInfo?.companionTarget)).toEqual(['capsule'])
+      const inflated = { ...current, companionPhase: 'MAIN_CHUTE_DESCENT' as const,
+        targets: { ...current.targets, capsule: { ...current.targets.capsule, framingRadius: 18 } } }
+      for (const width of [500, 1200]) {
+        rig.resize(width, 800)
+        if (width === 1200) rig.setDirectorCompanionMain('booster')
+        rig.updateCompanion(0.016, inflated)
+        const view = rig.getActiveCameras().find(v => v.slotInfo?.companionTarget === 'capsule')!
+        expect(view.slotInfo?.role).toBe(width === 500 ? 'main' : 'pip')
+        const camera = view.camera
+        const halfAngle = Math.atan(Math.tan(camera.fov * Math.PI / 360) * Math.min(1, camera.aspect))
+        expect(camera.position.distanceTo(inflated.targets.capsule.position) * Math.sin(halfAngle)).toBeCloseTo(18, 5)
+      }
     } finally {
       rig.dispose()
     }

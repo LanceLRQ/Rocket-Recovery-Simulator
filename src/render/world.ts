@@ -23,6 +23,7 @@ import { buildLandingZone, buildSquareLandingZone, LANDSPACE_APRON_DROP_M, LANDS
 import { buildDroneShip } from './droneShip'
 import { buildJacklyn, JACKLYN_FREEBOARD_M, jacklynDeckContains } from './jacklyn'
 import { buildLc36, LC36_APRON_DROP } from './lc36'
+import { buildCornRanch, CORN_RANCH_APRON_DROP, CORN_RANCH_SHOULDER_DROP, CORN_RANCH_TRENCH_HALF_EXTENT } from './cornRanch'
 import { Linghangzhe } from './linghangzhe'
 import { LC2_APRON_DROP, buildWenchangCommercial } from './wenchangCommercial'
 import { OCEAN_WAVES_GLSL, oceanNormalChunk } from './ocean'
@@ -172,6 +173,7 @@ interface LandPatchSurface {
   targetElevationM?: number
   globeLevelY?: number
   gobi?: true
+  cornRanchPadRadius?: number
 }
 
 /** Three 的东、上、南三轴在 ECEF 中的单位向量，分别写入矩阵的三列。 */
@@ -292,6 +294,7 @@ export class WorldScenery {
       targetElevationM: heavy ? surfaceElevationOf(SITES.landingZone) : starbase || (gobiLaunch && !sharedGobi) ? launchGround.elevation : targetElevation,
       globeLevelY: -originAboveSea,
       gobi: gobiLaunch || this.westTexasDesert ? true : undefined,
+      cornRanchPadRadius: this.westTexasDesert ? this.landingPad?.padHalfSize : undefined,
     }
     this.targetGobiPatch = this.gobiLanding && !sharedGobi ? {
       center: new THREE.Vector3(0, this.targetSurfaceY, 0),
@@ -305,22 +308,12 @@ export class WorldScenery {
     const trench = gobiLaunch && vehicle === 'zhuque3'
       ? LC96B_TRENCH_HALF_SCALE.clone().multiplyScalar(ZHUQUE3_SPEC.diameter) : undefined
     this.buildEarth(origin)
-    if (gobiLaunch || this.westTexasDesert) this.buildGobiPatch(this.landPatch, launch, trench)
+    if (gobiLaunch || this.westTexasDesert) this.buildDesertPatch(this.landPatch, launch, trench)
     else this.buildLandPatch(site, origin)
-    if (this.targetGobiPatch) this.buildGobiPatch(this.targetGobiPatch, target)
+    if (this.targetGobiPatch) this.buildDesertPatch(this.targetGobiPatch, target)
     if (this.westTexasDesert) {
-      const concrete = new THREE.MeshStandardMaterial({ color: 0x9b9890, roughness: 0.88 })
-      const launchSlab = new THREE.Mesh(new THREE.BoxGeometry(16, 0.7, 16), concrete)
-      launchSlab.name = 'launch-mount-top'
-      launchSlab.position.copy(this.launchPadPosition)
-      launchSlab.position.y -= 0.33
-      const padRadius = target.padHalfSize ?? RECOVERY_GEOMETRY.padRadiusM
-      const landingSlab = new THREE.Mesh(new THREE.CylinderGeometry(padRadius, padRadius, 0.35, 64), concrete)
-      landingSlab.name = 'landing-pad'
-      landingSlab.position.y = this.targetSurfaceY - 0.15
-      this.object.add(launchSlab, landingSlab)
-      this.track(launchSlab.geometry, concrete)
-      this.track(landingSlab.geometry, concrete)
+      this.object.add(buildCornRanch(this.launchPadPosition, this.landingPadPositions.core,
+        target.padHalfSize ?? RECOVERY_GEOMETRY.padRadiusM, this.surfaceHeightAt.bind(this), this.track.bind(this)))
       return
     }
     if (starbase) {
@@ -690,8 +683,9 @@ export class WorldScenery {
     this.track(geometry, material, [coastMask])
   }
 
-  private buildGobiPatch(patch: LandPatchSurface, site: GeodeticSite, trenchHalfExtent = new THREE.Vector2()): void {
+  private buildDesertPatch(patch: LandPatchSurface, site: GeodeticSite, trenchHalfExtent = new THREE.Vector2()): void {
     const material = new THREE.MeshStandardMaterial({ fog: false, transparent: true, roughness: 0.96 })
+    if (this.westTexasDesert) material.defines = { ...material.defines, WEST_TEXAS_DESERT: 1 }
     const center = new THREE.Vector2(patch.center.x, patch.center.z)
     const apronHalfSize = this.landingPad?.padShape === 'square' ? this.landingPad.padHalfSize + LANDSPACE_APRON_WIDTH_M : 0
     material.onBeforeCompile = shader => {
@@ -706,7 +700,7 @@ export class WorldScenery {
       })
       injectGobiPatchShaderCode(shader)
     }
-    const mesh = new THREE.Mesh(buildLandPatchGeometry(patch), material)
+    const mesh = new THREE.Mesh(buildLandPatchGeometry(patch, this.westTexasDesert ? CORN_RANCH_TRENCH_HALF_EXTENT : undefined), material)
     mesh.position.copy(patch.center)
     mesh.name = 'land-patch'
     mesh.renderOrder = SURFACE_PATCH_RENDER_ORDER
@@ -1015,9 +1009,16 @@ function landPatchHeightAt(patch: LandPatchSurface, x: number, z: number, localD
     const radius = EARTH.equatorialRadius - EARTH_MESH_SINK_M
     const globeY = globeLevelY + Math.sqrt(Math.max(0, (radius - distanceM) * (radius + distanceM))) - EARTH.equatorialRadius
     // LC-96B 附近保持局部水平，随后接入区域曲率，外圈让高程和透明度一同归入底图。
-    const localWeight = THREE.MathUtils.smoothstep(localDistanceM, 250, 1_800)
     const regionalY = globeY + EARTH_MESH_SINK_M + elevation
     const edgeWeight = THREE.MathUtils.smoothstep(localDistanceM, LAND_PATCH_RADIUS * 0.6, LAND_PATCH_RADIUS)
+    if (patch.cornRanchPadRadius) {
+      // 两处设施局部整平。场外沿等海拔曲面，伴飞舱在天然沙地触地。
+      const launchGrade = THREE.MathUtils.lerp(y - CORN_RANCH_APRON_DROP, regionalY, THREE.MathUtils.smoothstep(localDistanceM, 70, 110))
+      const r = patch.cornRanchPadRadius
+      const landingCut = CORN_RANCH_SHOULDER_DROP * (1 - THREE.MathUtils.smoothstep(distanceM, r + 18, r + 48))
+      return THREE.MathUtils.lerp(launchGrade - landingCut, globeY, edgeWeight)
+    }
+    const localWeight = THREE.MathUtils.smoothstep(localDistanceM, 250, 1_800)
     return THREE.MathUtils.lerp(THREE.MathUtils.lerp(y, regionalY, localWeight), globeY, edgeWeight)
   }
   if (tiltBlend) {
@@ -1033,9 +1034,28 @@ function landPatchHeightAt(patch: LandPatchSurface, x: number, z: number, localD
   return y
 }
 
-function buildLandPatchGeometry(patch: LandPatchSurface): THREE.BufferGeometry {
+function buildLandPatchGeometry(patch: LandPatchSurface, trench?: THREE.Vector2): THREE.BufferGeometry {
   const { center } = patch
-  const rings = patch.gobi ? 42 : LAND_PATCH_RINGS
+  const ringCount = patch.gobi ? 42 : LAND_PATCH_RINGS
+  const radii = Array.from({ length: ringCount }, (_, i) => {
+    const fraction = (i + 1) / ringCount
+    return (patch.gobi ? fraction * Math.sqrt(fraction) : fraction) * LAND_PATCH_RADIUS
+  })
+  const angles = Array.from({ length: LAND_PATCH_SEGMENTS }, (_, i) => i / LAND_PATCH_SEGMENTS * Math.PI * 2)
+  if (patch.cornRanchPadRadius) {
+    // 只在起降设施的削坡边界加密。回收坪在主网格圆心以外 3.21 km，
+    // 通过回收坪的径向与环向剖分同时加密，避免大三角形盖住碎石缓坡。
+    const targetBearing = (Math.atan2(-center.z, -center.x) + 2 * Math.PI) % (2 * Math.PI)
+    const distance = patch.launchDistanceM
+    radii.push(70, 90, 110, distance)
+    for (const offset of [patch.cornRanchPadRadius + 5, patch.cornRanchPadRadius + 48]) {
+      radii.push(distance - offset, distance + offset)
+      for (const side of [-1, 1]) angles.push(targetBearing + Math.atan2(side * offset, distance))
+    }
+    radii.sort((a, b) => a - b)
+    angles.sort((a, b) => a - b)
+  }
+  const segments = angles.length
   const positions: number[] = []
   const indices: number[] = []
 
@@ -1046,34 +1066,43 @@ function buildLandPatchGeometry(patch: LandPatchSurface): THREE.BufferGeometry {
     else positions.push(worldX, y, worldZ)
   }
 
-  // index 0：圆心
-  pushVertex(center.x, center.z)
+  // 有实体地下沟的地块从矩形沟沿开始；由相同数量的顶点连接第一圈，不跨过沟口。
+  if (trench) {
+    for (const theta of angles) {
+      const dx = Math.cos(theta), dz = Math.sin(theta)
+      const scale = 1 / Math.max(Math.abs(dx), Math.abs(dz))
+      pushVertex(center.x + trench.x * dx * scale, center.z + trench.y * dz * scale)
+    }
+  } else {
+    pushVertex(center.x, center.z)
+  }
 
   // 戈壁在内圈加密，让发射台与方坪周围的网格贴近解析地表。
-  for (let ring = 1; ring <= rings; ring++) {
-    const fraction = ring / rings
-    const radius = (patch.gobi ? fraction * Math.sqrt(fraction) : fraction) * LAND_PATCH_RADIUS
-    for (let seg = 0; seg < LAND_PATCH_SEGMENTS; seg++) {
-      const theta = (seg / LAND_PATCH_SEGMENTS) * Math.PI * 2
+  for (const radius of radii) {
+    for (const theta of angles) {
       pushVertex(center.x + radius * Math.cos(theta), center.z + radius * Math.sin(theta))
     }
   }
 
-  const ringStartIndex = (ring: number): number => 1 + (ring - 1) * LAND_PATCH_SEGMENTS
+  const ringStartIndex = (ring: number): number => (trench ? segments : 1) + (ring - 1) * segments
 
   // 圆心到第一环：三角扇。顶点顺序 (中心, b, a) 而非 (中心, a, b)——法线要朝 +Y
   // （地面朝上、朝向相机），叉积按右手定则算出来的朝向由绕行方向决定，写反了
   // 地块在默认单面材质下会从上方看不见。
-  for (let seg = 0; seg < LAND_PATCH_SEGMENTS; seg++) {
+  for (let seg = 0; seg < segments; seg++) {
     const a = ringStartIndex(1) + seg
-    const b = ringStartIndex(1) + ((seg + 1) % LAND_PATCH_SEGMENTS)
-    indices.push(0, b, a)
+    const b = ringStartIndex(1) + ((seg + 1) % segments)
+    if (trench) {
+      indices.push(seg, b, a, seg, (seg + 1) % segments, b)
+    } else {
+      indices.push(0, b, a)
+    }
   }
 
   // 相邻环之间：四边形拆两个三角形，同样为保证 +Y 朝上的绕行方向
-  for (let ring = 1; ring < rings; ring++) {
-    for (let seg = 0; seg < LAND_PATCH_SEGMENTS; seg++) {
-      const nextSeg = (seg + 1) % LAND_PATCH_SEGMENTS
+  for (let ring = 1; ring < radii.length; ring++) {
+    for (let seg = 0; seg < segments; seg++) {
+      const nextSeg = (seg + 1) % segments
       const innerA = ringStartIndex(ring) + seg
       const innerB = ringStartIndex(ring) + nextSeg
       const outerA = ringStartIndex(ring + 1) + seg
@@ -1330,6 +1359,17 @@ vec3 gobiSurfaceColor(vec2 local, float footprint) {
   float sand = smoothstep(0.26, 0.76, 0.73 * dunes + 0.27 * mix(0.5, beds, bedWeight));
   vec3 color = mix(uGobiGravel, uGobiSand, sand);
 
+  #ifdef WEST_TEXAS_DESERT
+  // 奇瓦瓦冲积平原：浅色沙砾聚成蜿蜒的干沟，暗绿色灌丛在砾质地面稀疏成斑。
+  float wash = abs(landFbm(wind * vec2(0.0017, 0.00072) + 29.0, footprint * 0.0017) - 0.49);
+  float channel = 1.0 - smoothstep(0.008, 0.045, wash);
+  color = mix(color, uGobiSand * 1.08, 0.58 * channel);
+  float cover = landFbm(local * 0.018 + uGobiSeed, footprint * 0.018);
+  float scrub = smoothstep(0.68, 0.88, landValueNoise(local * 0.65, footprint * 0.65));
+  color = mix(color, vec3(0.075, 0.092, 0.049), scrub * smoothstep(0.32, 0.63, cover) * (1.0 - 0.65 * channel));
+  float pebbles = landValueNoise(local * 4.5, footprint * 4.5) - 0.5;
+  return color * (1.0 + 0.23 * pebbles);
+  #else
   // 按片元覆盖范围淡出高频，俯视拉远时砾石不会跳变成摩尔纹。
   float ripplesKeep = 1.0 - smoothstep(0.14, 0.55, footprint);
   float gravelKeep = 1.0 - smoothstep(0.027, 0.16, footprint);
@@ -1339,6 +1379,7 @@ vec3 gobiSurfaceColor(vec2 local, float footprint) {
   float grain = landValueNoise(local * 10.0 + vec2(17.0, 4.0), footprint * 10.0);
   float stones = smoothstep(0.57, 0.83, coarse);
   return color * (1.0 + 0.10 * ripples + gravelKeep * (0.32 * (grain - 0.5) - 0.34 * stones));
+  #endif
 }
 `
 
