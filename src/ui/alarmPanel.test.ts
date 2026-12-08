@@ -78,6 +78,10 @@ it('自动加速开关和三项设置按剖面显示，并随语言更新', () =
   expect(options(max)).toEqual(['自动最高', '4×', '8×'])
   expect(options(watch)).toEqual(['0.5×', '1×', '2×'])
   expect(options(hold)).toEqual(['5 s', '15 s', '30 s', '60 s'])
+  expect(hold.labels?.[0]?.textContent).toBe('停留')
+  const help = settings.querySelector<HTMLButtonElement>('.ui-alarm__help')!
+  expect(help).not.toBeNull()
+  expect(help.getAttribute('aria-label')).toBe('停留时长说明')
   max.value = '8'
   max.dispatchEvent(new Event('change'))
   max.value = ''

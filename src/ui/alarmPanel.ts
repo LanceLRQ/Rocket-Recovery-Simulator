@@ -2,7 +2,7 @@ import { bi, type BilingualText } from '@/i18n'
 import type { TimelineAlarm } from '@/sim/alarmClock'
 import type { AutoWarpSnapshot } from '@/sim/autoWarp'
 import { autoWarpStatus, type AutoWarpCallbacks } from './autoWarpControls'
-import { createIcon, Plus, RotateCcw, Trash2 } from './icons'
+import { CircleHelp, createIcon, Plus, RotateCcw, Trash2 } from './icons'
 import { bindLocale, setText } from './localizedDom'
 import { el } from './panels'
 import { attachTooltip } from './tooltip'
@@ -44,21 +44,34 @@ function createAutoWarpSettings(callbacks: AutoWarpCallbacks) {
   settings.hidden = true
   element.append(row, settings)
 
-  function select(name: string, copy: BilingualText) {
+  function select(name: string, copy: BilingualText, help?: BilingualText) {
     const wrap = el('div')
+    const head = el('div', 'ui-alarm__field-head')
     const label = el('label', undefined, copy)
     const field = el('select')
     field.name = name
     field.id = `${id}-${name}`
     label.htmlFor = field.id
-    wrap.append(label, field)
+    head.append(label)
+    if (help) {
+      const hint = el('button', 'ui-alarm__help')
+      hint.type = 'button'
+      hint.append(createIcon(CircleHelp, { size: 12 }))
+      bindLocale(hint, ['停留时长说明', 'Hold duration details'], 'aria-label')
+      attachTooltip(hint, help, { placement: 'top' })
+      head.append(hint)
+    }
+    wrap.append(head, field)
     settings.append(wrap)
     return field
   }
 
   const max = select('maxRate', ['上限', 'Max'])
   const watch = select('watchRate', ['观察', 'Watch'])
-  const hold = select('holdSeconds', ['停留', 'Hold'])
+  const hold = select('holdSeconds', ['停留', 'Hold'], [
+    '基准观察时长：平稳过渡节点按 0.6× 缩短（如 15s→9s、30s→18s），关键机动按 1.0×–1.5×，终段着陆/采样全程保持实时。',
+    'Base hold duration: routine transitions scale to 0.6× (e.g. 15s→9s, 30s→18s), key maneuvers use 1.0×–1.5×, and terminal landing/sampling holds in real time.',
+  ])
   hold.append(...[5, 15, 30, 60].map(seconds => new Option(`${seconds} s`, String(seconds))))
   max.addEventListener('change', () => callbacks.onConfigChange({ maxRate: max.value ? Number(max.value) : null }))
   watch.addEventListener('change', () => callbacks.onConfigChange({ watchRate: Number(watch.value) }))

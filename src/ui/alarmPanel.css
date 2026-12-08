@@ -70,11 +70,31 @@
   gap: 6px;
 }
 
+.ui-alarm__field-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-block-end: 3px;
+}
 .ui-alarm__warp-settings label {
   display: block;
-  margin-block-end: 3px;
+  margin-block-end: 0;
   color: var(--ink-2);
   font-size: var(--fs-xs);
+}
+.ui-alarm__help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--ink-3);
+  transition: color 120ms ease;
+}
+.ui-alarm__help:is(:hover, :focus-visible) {
+  color: var(--brand);
 }
 
 .ui-alarm__warp-settings select {
@@ -202,6 +222,20 @@
   box-shadow: 0 0 8px var(--alert);
 }
 
+.ui-alarm-toast[data-tone='cruise']:not(:empty) {
+  padding: 5px 12px;
+  border-color: rgb(118 176 238 / 0.22);
+  background: linear-gradient(180deg, rgb(12 20 32 / 0.72), rgb(8 14 22 / 0.78));
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  box-shadow: 0 8px 22px rgb(0 0 0 / 0.34);
+}
+
+.ui-alarm-toast[data-tone='cruise']:not(:empty)::before {
+  background: var(--brand);
+  box-shadow: 0 0 8px var(--brand);
+}
+
 .ui-alarm-toast[data-interactive] {
   pointer-events: auto;
   white-space: normal;
@@ -216,7 +250,15 @@
   --btn-surface-hover: linear-gradient(180deg, rgb(72 174 255 / 0.44), rgb(38 126 218 / 0.40));
   --btn-border: rgb(102 188 255 / 0.78);
   --btn-ink: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   min-height: 26px;
   padding: 2px 9px;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.ui-alarm-toast__timer {
+  color: rgb(215 236 255 / 0.92);
 }

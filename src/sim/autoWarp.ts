@@ -7,7 +7,7 @@ export interface AutoWarpConfig {
   holdSeconds: number
 }
 
-export type AutoWarpPhase = 'OFF' | 'CRUISING' | 'DECELERATING' | 'OBSERVING' | 'HOLD_FINAL' | 'IDLE'
+export type AutoWarpPhase = 'OFF' | 'ACCELERATING' | 'CRUISING' | 'DECELERATING' | 'OBSERVING' | 'HOLD_FINAL' | 'IDLE'
 
 export interface AutoWarpSnapshot {
   readonly config: Readonly<AutoWarpConfig>
@@ -29,6 +29,15 @@ interface AutoWarpFrame {
   terminalPhase?: boolean
 }
 
+function buildSteppedBand(band: readonly number[], stride: number): number[] {
+  if (band.length <= 2) return [...band]
+  const steps: number[] = [band[0]!]
+  for (let i = stride; i < band.length - 1; i += stride) steps.push(band[i]!)
+  const top = band.at(-1)!
+  if (steps.at(-1) !== top) steps.push(top)
+  return steps
+}
+
 export class AutoWarp {
   private settings: AutoWarpConfig
   private phase: AutoWarpPhase = 'OFF'
@@ -36,20 +45,30 @@ export class AutoWarp {
   private holdRemainingS = 0
   private observedAlarm: Readonly<TimelineAlarm> | null = null
   private skippedFinalHold = false
+  private rampStepElapsedS = 0
+  private fastStart = false
+  private brakingAlarmId: string | null = null
   private timeS = 0
   private alarms: readonly Readonly<TimelineAlarm>[] = []
   readonly leadInSeconds: number
-  private readonly wallMarginSeconds: number
+  private readonly rampStepWallSeconds: number
+  private readonly brakeStepWallSeconds: number
   private readonly minCruiseGapSeconds: number
 
   constructor(
     private availableSpeeds: readonly number[],
     config: Partial<AutoWarpConfig> = {},
-    { leadInSeconds = 2, wallMarginSeconds = 2.5, minCruiseGapSeconds = 15 } = {},
+    {
+      leadInSeconds = 2,
+      rampStepWallSeconds = 0.45,
+      brakeStepWallSeconds = 0.8,
+      minCruiseGapSeconds = 15,
+    } = {},
   ) {
     this.settings = { enabled: false, maxRate: null, watchRate: 1, holdSeconds: 15, ...config }
     this.leadInSeconds = leadInSeconds
-    this.wallMarginSeconds = wallMarginSeconds
+    this.rampStepWallSeconds = rampStepWallSeconds
+    this.brakeStepWallSeconds = brakeStepWallSeconds
     this.minCruiseGapSeconds = minCruiseGapSeconds
     this.reset()
   }
@@ -85,6 +104,48 @@ export class AutoWarp {
     this.holdRemainingS = 0
     this.observedAlarm = null
     this.rate = this.settings.watchRate
+    this.rampStepElapsedS = 0
+    this.brakingAlarmId = null
+  }
+
+  private resolveHoldSeconds(alarm: Readonly<TimelineAlarm>): number {
+    if (alarm.terminalHold) return 0
+    const base = this.settings.holdSeconds
+    if (base <= 0) return 0
+    if (alarm.holdScale !== undefined) return Math.max(2, Math.round(base * alarm.holdScale))
+    return Math.max(base, alarm.holdS ?? 0)
+  }
+
+  private speedBand(watchRate: number, maxRate: number): number[] {
+    const band = this.availableSpeeds.filter(speed => speed >= watchRate && speed <= maxRate)
+    return band.length ? band : [watchRate]
+  }
+
+  /** 启动升速档位：多档任务按 4× 跳升（如 1→4→16→64→256→512），低档任务逐档平稳升速。 */
+  private rampUpSteps(band: readonly number[]): number[] {
+    return buildSteppedBand(band, band.length > 5 ? 2 : 1)
+  }
+
+  /** 刹车降速档位：等比大跨度收束（如 512→64→8→1、256→16→1、16→4→1），比启动更利落。 */
+  private brakeSteps(band: readonly number[]): number[] {
+    if (band.length <= 3) return [...band]
+    const stride = band.length <= 5 ? 2 : band.length <= 9 ? 4 : 3
+    return buildSteppedBand(band, stride)
+  }
+
+  /** 按当前节点距离计算大跨度利落刹车的允许上限倍速。 */
+  private brakeCeiling(steps: readonly number[], remainingToLead: number): number {
+    if (steps.length <= 1 || remainingToLead <= 0) return steps[0]!
+    let threshold = 0
+    let allowed = steps[0]!
+    for (let i = 1; i < steps.length; i++) {
+      const lower = steps[i - 1]!
+      const stepSpan = i === 1 ? 0.5 * lower : this.brakeStepWallSeconds * lower
+      threshold += stepSpan
+      if (remainingToLead < threshold) break
+      allowed = steps[i]!
+    }
+    return allowed
   }
 
   reset(availableSpeeds = this.availableSpeeds): void {
@@ -93,6 +154,7 @@ export class AutoWarp {
     this.timeS = 0
     this.alarms = []
     this.skippedFinalHold = false
+    this.fastStart = false
     this.clearObservation()
   }
 
@@ -102,6 +164,7 @@ export class AutoWarp {
     this.sanitizeRates()
     if (previous.enabled !== this.enabled) {
       this.skippedFinalHold = false
+      this.fastStart = false
       this.clearObservation()
     }
     if (this.rate === previous.watchRate) this.rate = this.settings.watchRate
@@ -112,16 +175,22 @@ export class AutoWarp {
 
   skipObservation(): void {
     if (this.phase === 'HOLD_FINAL') this.skippedFinalHold = true
-    if (this.phase === 'OBSERVING' || this.phase === 'HOLD_FINAL') this.clearObservation()
+    if (this.phase === 'OBSERVING' || this.phase === 'HOLD_FINAL') {
+      this.fastStart = true
+      this.clearObservation()
+    }
   }
 
   onAlarmTriggered(alarm: Readonly<TimelineAlarm>, timeS: number): number {
     if (!this.enabled) return this.rate
     this.timeS = timeS
+    this.fastStart = false
+    this.rampStepElapsedS = 0
+    this.brakingAlarmId = null
     if (this.phase !== 'HOLD_FINAL') {
       this.observedAlarm = alarm
       this.phase = alarm.terminalHold ? 'HOLD_FINAL' : 'OBSERVING'
-      this.holdRemainingS = alarm.terminalHold ? 0 : Math.max(this.settings.holdSeconds, alarm.holdS ?? 0)
+      this.holdRemainingS = this.resolveHoldSeconds(alarm)
     }
     this.rate = this.settings.watchRate
     return this.rate
@@ -133,6 +202,7 @@ export class AutoWarp {
     this.alarms = alarms
     if (!this.enabled) return null
     if (finished) {
+      this.fastStart = false
       this.clearObservation()
       return null
     }
@@ -145,13 +215,16 @@ export class AutoWarp {
         this.phase = 'HOLD_FINAL'
         this.rate = watchRate
         this.holdRemainingS = 0
+        this.rampStepElapsedS = 0
+        this.brakingAlarmId = null
         this.observedAlarm = terminal ?? null
       }
     }
     if (paused) return null
     if (this.phase === 'HOLD_FINAL') return watchRate
+    const dt = Math.max(0, Math.min(wallDt, 0.1))
     if (this.phase === 'OBSERVING') {
-      this.holdRemainingS = Math.max(0, this.holdRemainingS - Math.max(0, Math.min(wallDt, 0.1)))
+      this.holdRemainingS = Math.max(0, this.holdRemainingS - dt)
       if (this.holdRemainingS > 1e-9) return watchRate
       this.clearObservation()
     }
@@ -159,19 +232,84 @@ export class AutoWarp {
     if (!next) {
       this.phase = 'IDLE'
       this.rate = watchRate
+      this.rampStepElapsedS = 0
+      this.brakingAlarmId = null
+      this.fastStart = false
       return watchRate
     }
     const maxRate = this.settings.maxRate ?? this.availableSpeeds.at(-1) ?? watchRate
     const remainingToLead = next.timeS - this.leadInSeconds - timeS
-    // 短间隔内只允许维持当前档位或继续减速。
-    const cruiseLimit = remainingToLead < this.minCruiseGapSeconds ? this.rate : maxRate
-    const limit = Math.min(maxRate, cruiseLimit, remainingToLead / this.wallMarginSeconds)
-    let rate = watchRate
-    for (const speed of this.availableSpeeds) {
-      if (speed > limit) break
-      if (speed >= watchRate) rate = speed
+    const band = this.speedBand(watchRate, maxRate)
+    const rampSteps = this.rampUpSteps(band)
+    const brakeSteps = this.brakeSteps(band)
+    const brakeLimit = this.brakeCeiling(brakeSteps, remainingToLead)
+    // 短间隔内仅允许维持当前档位或继续减速，防止刚观察完或调高上限时逆向急加速。
+    const shortGapCap = remainingToLead < this.minCruiseGapSeconds ? this.rate : maxRate
+    const ceiling = Math.min(maxRate, shortGapCap, brakeLimit)
+
+    // 已经针对该节点进入刹车段后，只允许维持或继续向下收束。
+    const alreadyBraking = this.brakingAlarmId === next.id
+    let rate: number
+    if (alreadyBraking || ceiling < this.rate) {
+      this.brakingAlarmId = next.id
+      this.rampStepElapsedS = 0
+      this.fastStart = false
+      rate = brakeSteps[0]!
+      for (const speed of brakeSteps) {
+        if (speed > ceiling) break
+        rate = speed
+      }
+      if (rate > this.rate) rate = this.rate
+      this.phase = 'DECELERATING'
+    } else if (this.rate >= ceiling) {
+      this.rampStepElapsedS = 0
+      this.fastStart = false
+      rate = ceiling
+      this.phase = rate === maxRate && rate > watchRate ? 'CRUISING' : 'DECELERATING'
+    } else {
+      // 渐进启动：按墙钟节拍逐步抬升倍速，点击「立即加速」时起步更利落。
+      const stepDuration = this.fastStart ? this.rampStepWallSeconds * 0.55 : this.rampStepWallSeconds
+      if (this.rate <= watchRate) {
+        // 刚起跑即抬升至第一加速档（若主动跳过且有多档则起步更干脆），避免停在 1× 显得没响应。
+        const initialIndex = this.fastStart && rampSteps.length > 2 ? 2 : 1
+        const candidate = rampSteps[Math.min(initialIndex, rampSteps.length - 1)]!
+        rate = Math.min(candidate, ceiling)
+        // 把候选档位向下对齐到合法档位
+        let snapped = band[0]!
+        for (const speed of band) {
+          if (speed > rate) break
+          snapped = speed
+        }
+        rate = snapped
+        this.rampStepElapsedS = 0
+      } else {
+        this.rampStepElapsedS += dt
+        if (this.rampStepElapsedS + 1e-9 >= stepDuration) {
+          this.rampStepElapsedS = 0
+          const nextStep = rampSteps.find(speed => speed > this.rate) ?? ceiling
+          let snapped = band[0]!
+          for (const speed of band) {
+            if (speed > Math.min(nextStep, ceiling)) break
+            snapped = speed
+          }
+          rate = snapped
+        } else {
+          rate = this.rate
+        }
+      }
+      if (rate >= maxRate && rate > watchRate) {
+        this.phase = 'CRUISING'
+        this.fastStart = false
+      } else if (rate >= ceiling && brakeLimit < maxRate) {
+        this.brakingAlarmId = next.id
+        this.phase = 'DECELERATING'
+        this.fastStart = false
+      } else if (rate > watchRate) {
+        this.phase = 'ACCELERATING'
+      } else {
+        this.phase = 'DECELERATING'
+      }
     }
-    this.phase = rate === maxRate && rate > watchRate ? 'CRUISING' : 'DECELERATING'
     this.rate = rate
     return rate
   }

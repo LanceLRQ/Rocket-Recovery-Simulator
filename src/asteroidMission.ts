@@ -19,22 +19,30 @@ export { defaultAsteroidSimConfig }
 
 const ASTEROID_ALARM_PRESETS: Record<AsteroidProfileId, readonly AlarmPreset[]> = {
   TW2_SAMPLING: [
-    { timeS: 50, label: '随动垂降', labelEn: 'Co-rotating descent' },
-    { timeS: 335.36, label: '接触采样', labelEn: 'Contact sampling', holdS: 25 },
-    { timeS: 354.32, label: '复飞', labelEn: 'Ascent recovery' },
+    { timeS: 50, label: '随动垂降', labelEn: 'Co-rotating descent', holdScale: 0.8 },
+    { timeS: 335.36, label: '接触采样', labelEn: 'Contact sampling', holdScale: 1.5 },
+    { timeS: 354.32, label: '复飞', labelEn: 'Ascent recovery', holdScale: 0.8 },
     { timeS: 503.42, label: '完成', labelEn: 'Complete', terminalHold: true },
   ],
   TW2_REHEARSAL_300M: [
-    { timeS: 40, label: '下降至 100 m', labelEn: 'Descend to 100 m' },
-    { timeS: 2013.5, label: '100 m 悬停', labelEn: '100 m hover' },
-    { timeS: 2053.5, label: '逼近 34 m', labelEn: 'Approach 34 m' },
-    { timeS: 3613.72, label: '悬停对准', labelEn: 'Hover alignment' },
-    { timeS: 3793.72, label: '随动垂降', labelEn: 'Co-rotating descent', holdS: 20 },
-    { timeS: 4050.78, label: '复飞', labelEn: 'Ascent recovery' },
+    { timeS: 40, label: '下降至 100 m', labelEn: 'Descend to 100 m', holdScale: 0.6 },
+    { timeS: 2013.5, label: '100 m 悬停', labelEn: '100 m hover', holdScale: 0.6 },
+    { timeS: 2053.5, label: '逼近 34 m', labelEn: 'Approach 34 m', holdScale: 0.6 },
+    { timeS: 3613.72, label: '悬停对准', labelEn: 'Hover alignment', holdScale: 0.6 },
+    { timeS: 3793.72, label: '随动垂降', labelEn: 'Co-rotating descent', holdScale: 1.3 },
+    { timeS: 4050.78, label: '复飞', labelEn: 'Ascent recovery', holdScale: 1 },
     { timeS: 4453.54, label: '完成', labelEn: 'Complete', terminalHold: true },
   ],
-  TW2_REHEARSAL_REPLAY: HO3_REHEARSAL_PHASES.slice(1).map(({ t0, labelZh, labelEn, phase }) =>
-    ({ timeS: t0, label: labelZh, labelEn, ...(phase === 'COMPLETE' && { terminalHold: true }) })),
+  TW2_REHEARSAL_REPLAY: HO3_REHEARSAL_PHASES.slice(1).map(({ t0, labelZh, labelEn, phase }) => ({
+    timeS: t0,
+    label: labelZh,
+    labelEn,
+    ...(phase === 'COMPLETE'
+      ? { terminalHold: true }
+      : phase === 'DESCENT_100M' || phase === 'HOVER_100M' || phase === 'APPROACH_34M' || phase === 'HOVER_ALIGN'
+        ? { holdScale: 0.6 }
+        : { holdScale: 1 }),
+  })),
 }
 
 function createSession(config: AsteroidSimConfig) {

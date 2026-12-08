@@ -7,6 +7,8 @@ export interface AlarmPreset {
   readonly label: string
   readonly labelEn?: string
   readonly holdS?: number
+  /** 相对用户基准停留时长的动态倍率（过渡段 0.6，常规机动 1.0，高光动作 >1.0）。 */
+  readonly holdScale?: number
   readonly terminalHold?: boolean
 }
 
@@ -28,8 +30,9 @@ const PRESET_LABELS: Partial<Record<Phase, BilingualText>> = {
   CATCH: ['塔臂捕获', 'Tower Catch'],
 }
 
-const PRESET_HOLDS: Partial<Record<Phase, Pick<AlarmPreset, 'holdS' | 'terminalHold'>>> = {
-  LANDING_FLIP: { holdS: 20 },
+const PRESET_HOLDS: Partial<Record<Phase, Pick<AlarmPreset, 'holdS' | 'holdScale' | 'terminalHold'>>> = {
+  BELLY_FLOP: { holdScale: 0.6 },
+  LANDING_FLIP: { holdScale: 1.3 },
   LANDING_BURN: { terminalHold: true },
   TOUCHDOWN: { terminalHold: true },
   CATCH: { terminalHold: true },

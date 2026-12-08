@@ -20,6 +20,7 @@ function remainingSeconds(warp: AutoWarpSnapshot): number {
 
 export function autoWarpStatus(warp?: AutoWarpSnapshot): string {
   switch (warp?.phase) {
+    case 'ACCELERATING': return bi(`加速中 ${warp.rate}×`, `Ramping ${warp.rate}×`)
     case 'CRUISING': return bi(`巡航 ${warp.rate}×`, `Cruising ${warp.rate}×`)
     case 'DECELERATING': return bi('减速中', 'Decelerating')
     case 'OBSERVING': {
@@ -62,14 +63,21 @@ export function createAlarmToast(onSkipObservation?: () => void, focusTarget?: H
   const element = el('div', 'ui-alarm-toast')
   element.setAttribute('role', 'status')
   element.setAttribute('aria-atomic', 'true')
-  const message = el('span')
-  const timer = el('span')
+  const message = el('span', 'ui-alarm-toast__message')
+  const skipLabel = el('span')
+  const timer = el('span', 'ui-alarm-toast__timer')
   timer.setAttribute('role', 'timer')
-  const body = el('span')
-  body.append(message, timer)
-  const skip = el('button', 'ui-button ui-alarm-toast__skip', ['立即加速', 'Skip wait'])
+  const skip = el('button', 'ui-button ui-alarm-toast__skip')
   skip.type = 'button'
+  skip.append(skipLabel, timer)
   if (onSkipObservation) skip.addEventListener('click', onSkipObservation)
+
+  function detachSkip() {
+    if (skip.parentElement === element) {
+      if (document.activeElement === skip) focusTarget?.focus({ preventScroll: true })
+      element.removeAttribute('data-interactive')
+    }
+  }
 
   function update(fallback: string | BilingualText = '', warp?: AutoWarpSnapshot) {
     const alarm = warp?.observedAlarm
@@ -77,19 +85,37 @@ export function createAlarmToast(onSkipObservation?: () => void, focusTarget?: H
       const seconds = remainingSeconds(warp)
       setText(message, bi(`到达节点：${alarm.label} · ${warp.rate}× 观察中`,
         `Reached ${alarm.labelEn ?? alarm.label} · ${warp.rate}× holding`))
-      setText(timer, bi(`（${seconds}s 后继续加速）`, ` (${seconds}s to resume warp)`))
-      setText(skip, bi('立即加速', 'Skip wait'))
+      setText(skipLabel, bi('立即加速', 'Skip wait'))
+      setText(timer, `(${seconds}s)`)
+      element.dataset.tone = 'observe'
       if (skip.parentElement !== element) {
-        element.replaceChildren(body, skip)
+        element.replaceChildren(message, skip)
         element.dataset.interactive = ''
       }
-    } else {
-      if (skip.parentElement === element) {
-        if (document.activeElement === skip) focusTarget?.focus({ preventScroll: true })
-        element.removeAttribute('data-interactive')
-      }
-      setText(element, typeof fallback === 'string' ? fallback : bi(...fallback))
+      return
     }
+    detachSkip()
+    const fallbackText = typeof fallback === 'string' ? fallback : bi(...fallback)
+    if (fallbackText) {
+      element.dataset.tone = 'alert'
+      setText(element, fallbackText)
+      return
+    }
+    const next = warp?.nextAlarm
+    if (warp && next && warp.rate > warp.config.watchRate &&
+        (warp.phase === 'ACCELERATING' || warp.phase === 'CRUISING' || warp.phase === 'DECELERATING')) {
+      const nextLabel = bi(next.label, next.labelEn ?? next.label)
+      if (warp.phase === 'DECELERATING') {
+        element.dataset.tone = 'brake'
+        setText(element, bi(`减速靠近：${nextLabel} · ${warp.rate}×`, `Slowing for ${nextLabel} · ${warp.rate}×`))
+      } else {
+        element.dataset.tone = 'cruise'
+        setText(element, bi(`自动加速 ${warp.rate}× · 下一节点：${nextLabel}`, `Auto-Warp ${warp.rate}× · Next: ${nextLabel}`))
+      }
+      return
+    }
+    delete element.dataset.tone
+    setText(element, '')
   }
   return { element, update }
 }

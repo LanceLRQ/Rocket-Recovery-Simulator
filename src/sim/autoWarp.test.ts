@@ -3,51 +3,85 @@ import { AlarmClock, type TimelineAlarm } from './alarmClock'
 import { AutoWarp } from './autoWarp'
 
 const speeds = [0.5, 1, 2, 4, 8, 16, 32, 64]
+const deepSpaceSpeeds = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512]
+const earthSpeeds = [0.5, 1, 2, 4, 8, 16]
 
 function alarm(timeS: number, patch: Partial<TimelineAlarm> = {}): TimelineAlarm {
   return { id: String(timeS), timeS, label: String(timeS), enabled: true, triggered: false, ...patch }
 }
 
+function advanceRamp(warp: AutoWarp, alarms: readonly TimelineAlarm[], steps: number, startTimeS = 0, wallDt = 0.1): number[] {
+  const rates: number[] = []
+  let timeS = startTimeS
+  for (let i = 0; i < steps; i++) {
+    const rate = warp.tick({ timeS, wallDt, alarms })!
+    rates.push(rate)
+    timeS += rate * wallDt
+  }
+  return rates
+}
+
 describe('自动加速', () => {
-  it('默认关闭，不接管手动倍速；启用后只瞄准最早可触发节点', () => {
+  it('默认关闭，不接管手动倍速；启用后只瞄准最早可触发节点并渐进升速', () => {
     const warp = new AutoWarp(speeds)
-    const next = alarm(202)
-    const alarms = [alarm(400), next, alarm(10, { enabled: false }), alarm(11, { triggered: true }), alarm(1)]
+    const next = alarm(402)
+    const alarms = [alarm(900), next, alarm(10, { enabled: false }), alarm(11, { triggered: true }), alarm(1)]
     expect(warp.snapshot).toMatchObject({
       phase: 'OFF', config: { enabled: false, maxRate: null, watchRate: 1, holdSeconds: 15 },
     })
     expect(warp.tick({ timeS: 2, wallDt: 0.1, alarms })).toBeNull()
     warp.setEnabled(true)
-    expect(warp.tick({ timeS: 2, wallDt: 0.1, alarms })).toBe(64)
-    expect(warp.snapshot).toMatchObject({ phase: 'CRUISING', nextAlarm: next })
+    expect(warp.tick({ timeS: 2, wallDt: 0.1, alarms })).toBe(4)
+    expect(warp.snapshot).toMatchObject({ phase: 'ACCELERATING', nextAlarm: next })
+    const seen = new Set([4, ...advanceRamp(warp, alarms, 18, 2.4)])
+    expect([...seen]).toEqual([4, 16, 64])
+    expect(warp.snapshot).toMatchObject({ phase: 'CRUISING', rate: 64, nextAlarm: next })
   })
 
-  it('按上限巡航并逐档减速，临近节点时降到观察倍速', () => {
-    const warp = new AutoWarp(speeds, { enabled: true, maxRate: 32 })
-    const alarms = [alarm(202)]
-    for (const [timeS, rate, phase] of [
-      [0, 32, 'CRUISING'], [130, 16, 'DECELERATING'], [165, 8, 'DECELERATING'],
-      [184, 4, 'DECELERATING'], [192, 2, 'DECELERATING'], [197, 1, 'DECELERATING'],
-      [200, 1, 'DECELERATING'],
-    ] as const) {
-      expect(warp.tick({ timeS, wallDt: 0.016, alarms })).toBe(rate)
-      expect(warp.snapshot.phase).toBe(phase)
-    }
+  it('深空任务采用 4× 渐进启程与大跨度利落刹车（如 256→16→1、512→64→8→1）', () => {
+    const rehearsal300 = new AutoWarp([0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256], { enabled: true })
+    const alarms300 = [alarm(4000)]
+    const ramp300 = [...new Set(advanceRamp(rehearsal300, alarms300, 26, 0))]
+    expect(ramp300).toEqual([4, 16, 64, 256])
+    expect(rehearsal300.snapshot.phase).toBe('CRUISING')
+    expect(rehearsal300.tick({ timeS: 3980, wallDt: 0.05, alarms: alarms300 })).toBe(256)
+    expect(rehearsal300.tick({ timeS: 3990, wallDt: 0.05, alarms: alarms300 })).toBe(16)
+    expect(rehearsal300.snapshot.phase).toBe('DECELERATING')
+    expect(rehearsal300.tick({ timeS: 3997.8, wallDt: 0.05, alarms: alarms300 })).toBe(1)
+
+    const replay = new AutoWarp(deepSpaceSpeeds, { enabled: true })
+    const alarmsReplay = [alarm(6000)]
+    const rampReplay = [...new Set(advanceRamp(replay, alarmsReplay, 30, 0))]
+    expect(rampReplay).toEqual([4, 16, 64, 256, 512])
+    expect(replay.tick({ timeS: 5950, wallDt: 0.05, alarms: alarmsReplay })).toBe(64)
+    expect(replay.tick({ timeS: 5995, wallDt: 0.05, alarms: alarmsReplay })).toBe(8)
+    expect(replay.tick({ timeS: 5997.8, wallDt: 0.05, alarms: alarmsReplay })).toBe(1)
   })
 
-  it('短间隔内调整上限也不会逆向加速，使用指定的提前量和减速裕量', () => {
-    const warp = new AutoWarp(speeds, { enabled: true, maxRate: 2 }, { leadInSeconds: 3, wallMarginSeconds: 2 })
+  it('地球任务逐档启动、两步利落刹车（16→4→1）', () => {
+    const earth = new AutoWarp(earthSpeeds, { enabled: true })
+    const alarms = [alarm(300)]
+    const ramp = [...new Set(advanceRamp(earth, alarms, 25, 0))]
+    expect(ramp).toEqual([2, 4, 8, 16])
+    expect(earth.tick({ timeS: 295, wallDt: 0.05, alarms })).toBe(4)
+    expect(earth.snapshot.phase).toBe('DECELERATING')
+    expect(earth.tick({ timeS: 297.8, wallDt: 0.05, alarms })).toBe(1)
+  })
+
+  it('短间隔内调整上限也不会逆向加速，使用指定的提前量', () => {
+    const warp = new AutoWarp(speeds, { enabled: true, maxRate: 2 }, { leadInSeconds: 3, brakeStepWallSeconds: 0.8 })
     const alarms = [alarm(24)]
     expect(warp.tick({ timeS: 0, wallDt: 0.1, alarms })).toBe(2)
     warp.updateConfig({ maxRate: 8 })
     expect(warp.tick({ timeS: 7, wallDt: 0.1, alarms })).toBe(2)
-    expect(warp.tick({ timeS: 18, wallDt: 0.1, alarms })).toBe(1)
+    expect(warp.tick({ timeS: 21, wallDt: 0.1, alarms })).toBe(1)
   })
 
-  it('地球预设保留翻转观察时间和终段保持元数据', () => {
+  it('地球预设保留动态观察倍率与终段保持元数据', () => {
     const clock = new AlarmClock()
     expect(clock.presetAlarmsForMission('SHIP_CATCH')).toEqual(expect.arrayContaining([
-      expect.objectContaining({ labelEn: 'Landing Flip', holdS: 20 }),
+      expect.objectContaining({ labelEn: 'Belly Flop', holdScale: 0.6 }),
+      expect.objectContaining({ labelEn: 'Landing Flip', holdScale: 1.3 }),
       expect.objectContaining({ labelEn: 'Landing Burn', terminalHold: true }),
       expect.objectContaining({ labelEn: 'Tower Catch', terminalHold: true }),
     ]))
@@ -68,19 +102,25 @@ describe('自动加速', () => {
     expect(warp.snapshot).toMatchObject({ phase: 'OBSERVING', rate: 1, holdRemainingS: 15, observedAlarm: node })
   })
 
-  it('使用配置或节点停留的较长值，按墙钟计时，暂停与倒计时冻结', () => {
-    const warp = new AutoWarp(speeds, { enabled: true, watchRate: 2, holdSeconds: 5 })
-    const node = alarm(80, { triggered: true, holdS: 25 })
-    warp.onAlarmTriggered(node, 78)
-    const frame = { timeS: 78, wallDt: 4, alarms: [node, alarm(500)] }
+  it('按节点动态倍率计算停留时长（如 0.6×：15s→9s、30s→18s），暂停与倒计时冻结', () => {
+    const warp = new AutoWarp(speeds, { enabled: true, watchRate: 2, holdSeconds: 15 })
+    const transition = alarm(80, { triggered: true, holdScale: 0.6 })
+    warp.onAlarmTriggered(transition, 78)
+    const frame = { timeS: 78, wallDt: 4, alarms: [transition, alarm(500)] }
     expect(warp.tick({ ...frame, paused: true })).toBeNull()
     expect(warp.tick({ ...frame, countingDown: true })).toBeNull()
-    expect(warp.snapshot.holdRemainingS).toBe(25)
+    expect(warp.snapshot.holdRemainingS).toBe(9)
     expect(warp.tick(frame)).toBe(2)
-    expect(warp.snapshot.holdRemainingS).toBeCloseTo(24.9)
+    expect(warp.snapshot.holdRemainingS).toBeCloseTo(8.9)
     warp.updateConfig({ holdSeconds: 30, watchRate: 0.5 })
-    warp.onAlarmTriggered(node, 78)
-    expect(warp.snapshot).toMatchObject({ phase: 'OBSERVING', rate: 0.5, holdRemainingS: 30 })
+    warp.onAlarmTriggered(transition, 78)
+    expect(warp.snapshot).toMatchObject({ phase: 'OBSERVING', rate: 0.5, holdRemainingS: 18 })
+    warp.onAlarmTriggered(alarm(90, { holdScale: 1.3 }), 88)
+    expect(warp.snapshot.holdRemainingS).toBe(39)
+    // 兼容显式固定 holdS
+    warp.updateConfig({ holdSeconds: 5 })
+    warp.onAlarmTriggered(alarm(100, { holdS: 25 }), 98)
+    expect(warp.snapshot.holdRemainingS).toBe(25)
   })
 
   it('观察结束后合并短间隔，够长的间隔重新巡航，节点用完后保持观察倍速', () => {
@@ -95,25 +135,30 @@ describe('自动加速', () => {
     expect(warp.tick({ ...frame, timeS: 79 })).toBe(1)
     expect(warp.snapshot.phase).toBe('DECELERATING')
     close.enabled = false
-    expect(warp.tick(frame)).toBe(64)
+    const rate = warp.tick(frame)
+    expect(rate).toBeGreaterThan(1)
+    expect(warp.snapshot.phase).toBe('ACCELERATING')
     far.triggered = true
     expect(warp.tick(frame)).toBe(1)
     expect(warp.snapshot).toMatchObject({ phase: 'IDLE', nextAlarm: null })
   })
 
-  it('可以跳过有限观察，终段保持直到跳过或飞行结束', () => {
+  it('跳过观察时起步更利落，终段保持直到跳过或飞行结束', () => {
     const warp = new AutoWarp(speeds, { enabled: true })
-    const next = alarm(400)
+    const next = alarm(800)
     const frame = { timeS: 48, wallDt: 0.1, alarms: [next] }
     warp.onAlarmTriggered(alarm(50), 48)
     warp.skipObservation()
-    expect(warp.tick(frame)).toBe(64)
+    // 主动跳过观察时直接跨过首档，快速进入加速
+    expect(warp.tick(frame)).toBe(16)
+    advanceRamp(warp, [next], 6, 49.6)
+    expect(warp.snapshot.rate).toBe(64)
     warp.onAlarmTriggered(alarm(50, { terminalHold: true }), 48)
     warp.onAlarmTriggered(alarm(51), 49)
     expect(warp.tick({ ...frame, timeS: 100 })).toBe(1)
     expect(warp.snapshot).toMatchObject({ phase: 'HOLD_FINAL', holdRemainingS: 0 })
     warp.skipObservation()
-    expect(warp.tick(frame)).toBe(64)
+    expect(warp.tick(frame)).toBe(16)
     warp.onAlarmTriggered(alarm(50, { terminalHold: true }), 48)
     expect(warp.tick({ ...frame, finished: true })).toBeNull()
     expect(warp.snapshot.phase).toBe('IDLE')
@@ -153,7 +198,7 @@ describe('自动加速', () => {
     expect(warp.snapshot.phase).toBe('HOLD_FINAL')
     warp.reset()
     expect(warp.tick({ timeS: 10, wallDt: 0.1, alarms })).toBeGreaterThan(2)
-    expect(warp.snapshot.phase).toBe('CRUISING')
+    expect(warp.snapshot.phase).toBe('ACCELERATING')
   })
 
   it('飞行已经进入终段时，即使关闭了终段闹钟也保持观察倍速', () => {

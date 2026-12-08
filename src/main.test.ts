@@ -838,19 +838,22 @@ it('地球自动加速在倒计时后接管，实时截停、暂停观察、跳�
   get<HTMLButtonElement>('.ui-countdown__skip').click()
   renderFrame()
   let t = renderFrame(100)[0].t
-  expect(selectedSpeed()).toBe('4×')
+  expect(selectedSpeed()).toBe('2×')
   expect(warp.getAttribute('aria-pressed')).toBe('true')
+  for (let i = 0; i < 6; i++) t = renderFrame(100)[0].t
+  expect(selectedSpeed()).toBe('4×')
   for (let i = 0; i < 145 && !toast.querySelector('button'); i++) t = renderFrame(100)[0].t
   expect(t).toBeCloseTo(16.1, 8)
   expect(selectedSpeed()).toBe('1×')
-  expect(toast.textContent).toContain('到达节点：自定义节点 · 1× 观察中（15s 后继续加速）')
+  expect(toast.textContent).toContain('到达节点：自定义节点 · 1× 观察中')
+  expect(toast.querySelector('button')?.textContent).toBe('立即加速(15s)')
   const play = get<HTMLButtonElement>('.ui-controlbar__play')
   play.click()
   expect(renderFrame(3000)[0].t).toBe(t)
-  expect(toast.textContent).toContain('15s')
+  expect(toast.querySelector('button')?.textContent).toBe('立即加速(15s)')
   play.click()
   advanceFrames(1100)
-  expect(toast.textContent).toContain('14s')
+  expect(toast.querySelector('button')?.textContent).toBe('立即加速(14s)')
   toast.querySelector('button')!.click()
   renderFrame(100)
   expect(selectedSpeed()).toBe('4×')
@@ -1519,7 +1522,7 @@ it('显式跳到回放节点会标记经过的闹钟，后续节点保持待触�
     get<HTMLButtonElement>('.tw2-playback [aria-keyshortcuts="Space"]').click()
     renderFrame(100)
     expect(deepScene.render.mock.lastCall![0].t).toBeGreaterThan(3656)
-    expect(get('.tw2-hud .ui-alarm-toast').textContent).toBe('')
+    expect(get('.tw2-hud .ui-alarm-toast').textContent).not.toContain('到达节点')
   }
 })
 
