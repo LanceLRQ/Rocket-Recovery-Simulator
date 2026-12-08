@@ -48,6 +48,42 @@ it('LC-36 场景的 Jacklyn 甲板尺寸与地表查询一致', () => {
   world.dispose()
 })
 
+it('LC-36 两座不等宽钢塔各有一根白色螺旋桅杆，水罐立在修长的多柱架上', () => {
+  const world = new WorldScenery({ ...asdsConfig(), site: 'CAPE_LC36' })
+  const site = world.object.getObjectByName('lc36-complex')!
+  const extent = (o: THREE.Object3D) => new THREE.Box3().setFromObject(o, true).getSize(new THREE.Vector3())
+  const towers = site.getObjectsByProperty('name', 'lc36-lightning-mast')
+  expect(towers).toHaveLength(2)
+  for (const tower of towers) {
+    expect(extent(tower).y).toBeGreaterThanOrEqual(115)
+    expect(extent(tower).y).toBeLessThanOrEqual(125)
+    const pole = tower.getObjectByName('lc36-white-mast')!
+    expect(extent(pole).y).toBeGreaterThanOrEqual(18)
+    expect(extent(pole).y).toBeLessThanOrEqual(22)
+    expect(extent(tower.getObjectByName('lc36-helical-strake')!).x).toBeGreaterThan(extent(pole).x)
+    expect(tower.getObjectByName('lc36-floodlight-head')!.position.y).toBeGreaterThan(50)
+  }
+  expect(extent(site.getObjectByName('lc36-heavy-lattice')!).x)
+    .toBeGreaterThan(extent(site.getObjectByName('lc36-tapered-lattice')!).x * 1.3)
+  expect(site.getObjectsByProperty('name', 'lc36-equipment-annex')).toHaveLength(1)
+  const tank = site.getObjectByName('lc36-water-tower') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>
+  expect(tank.material.color.getHex()).toBe(0x697365)
+  expect(extent(site.getObjectByName('lc36-water-tower-frame')!).y).toBeGreaterThan(extent(tank).x * 3.4)
+  expect(extent(site.getObjectByName('lc36-pad-abutment')!).y).toBeGreaterThan(7)
+  const resources = new Set<THREE.BufferGeometry | THREE.Material | THREE.Texture>()
+  site.traverse(o => {
+    if (!(o instanceof THREE.Mesh)) return
+    resources.add(o.geometry)
+    for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
+      resources.add(material)
+      for (const value of Object.values(material)) if (value instanceof THREE.Texture) resources.add(value)
+    }
+  })
+  const dispose = [...resources].map(r => vi.spyOn(r, 'dispose'))
+  world.dispose()
+  expect(dispose.every(spy => spy.mock.calls.length === 1)).toBe(true)
+})
+
 it('Jacklyn 防焰墙隔开桥楼与靶圈，回收车停在侧舷，四角吊舱位于水线以下', () => {
   const world = new WorldScenery({ ...asdsConfig(), vehicle: 'NEW_GLENN' })
   const ship = world.object.getObjectByName('jacklyn-complex')!

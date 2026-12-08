@@ -322,10 +322,14 @@ it('NG_ASDS 的六个夹持头对正尾裙，七个喷口下方直通 LC-36 双�
     expect(Math.abs(hit.point.y - skirtBottom)).toBeLessThan(0.08)
   }
   const outlets = rocket.getEngineExhaustMounts()
+  const padAndTerrain = [site, world.object.getObjectByName('land-patch')!]
   expect(outlets).toHaveLength(7)
   for (const mount of outlets) {
     const exit = mount.getWorldPosition(new THREE.Vector3())
-    expect(new THREE.Raycaster(exit, down).intersectObject(site)[0]?.object.name).toBe('lc36-flame-channel')
+    for (const [x, z] of [[0, 0], [0.9, 0], [-0.9, 0], [0, 0.9], [0, -0.9]]) {
+      const start = exit.clone().add(new THREE.Vector3(x, 0, z))
+      expect(new THREE.Raycaster(start, down).intersectObjects(padAndTerrain)[0]?.object.name).toBe('lc36-flame-channel')
+    }
   }
   for (const sign of [-1, 1]) {
     const inner = floorAt(0, sign * 3)
@@ -334,29 +338,47 @@ it('NG_ASDS 的六个夹持头对正尾裙，七个喷口下方直通 LC-36 双�
     expect(inner.point.y - outer.point.y).toBeGreaterThan(0.7)
   }
   const towers = site.getObjectsByProperty('name', 'lc36-lightning-mast')
-  expect(towers).toHaveLength(4)
+  expect(towers).toHaveLength(2)
   const tip = new THREE.Box3().setFromObject(rocket.object.getObjectByName('ng-fairing')!, true).max.y
   for (const mast of towers) expect(new THREE.Box3().setFromObject(mast, true).max.y).toBeGreaterThan(tip)
   const radialBounds = (meshes: THREE.Object3D[]) => {
     let near = Infinity, far = 0
     const p = new THREE.Vector3()
-    for (const object of meshes) {
-      const positions = (object as THREE.Mesh).geometry.getAttribute('position')
-      for (let i = 0; i < positions.count; i++) {
-        p.fromBufferAttribute(positions, i).applyMatrix4(object.matrixWorld).sub(world.launchPadPosition)
-        const r = Math.hypot(p.x, p.z)
-        near = Math.min(near, r)
-        far = Math.max(far, r)
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3()
+    for (const root of meshes) root.traverse(object => {
+      if (!(object instanceof THREE.Mesh)) return
+      const g = object.geometry, pos = g.getAttribute('position')
+      const vertex = (i: number, out: THREE.Vector3) =>
+        out.fromBufferAttribute(pos, g.index ? g.index.getX(i) : i).applyMatrix4(object.matrixWorld).sub(world.launchPadPosition).setY(0)
+      // 也检查三角形的边，避免一根横跨净空圆柱的长梁仅靠两个远端顶点通过。
+      for (let i = 0; i < (g.index?.count ?? pos.count); i += 3) {
+        vertex(i, a)
+        vertex(i + 1, b)
+        vertex(i + 2, p)
+        far = Math.max(far, a.length(), b.length(), p.length())
+        for (const [from, to] of [[a, b], [b, p], [p, a]]) {
+          d.subVectors(to!, from!)
+          const t = THREE.MathUtils.clamp(-from!.dot(d) / (d.lengthSq() || 1), 0, 1)
+          near = Math.min(near, d.multiplyScalar(t).add(from!).length())
+        }
       }
-    }
+    })
     return { near, far }
   }
   const fins = rocket.object.getObjectsByProperty('name', 'ng-forward-fin')
   const yokes = site.getObjectsByProperty('name', 'lc36-strongback-yoke')
   expect(fins).toHaveLength(4)
   expect(yokes).toHaveLength(2)
-  const steelwork = [...yokes, site.getObjectByName('lc36-strongback')!, site.getObjectByName('lc36-umbilical-tower')!]
-  expect(radialBounds(steelwork).near).toBeGreaterThan(radialBounds(fins).far + 0.1)
+  expect(site.getObjectByName('lc36-umbilical-tower')).toBeUndefined()
+  const frame = site.getObjectByName('lc36-strongback')!
+  const crown = new THREE.Box3().setFromObject(frame, true).max.y - world.launchPadPosition.y
+  expect(crown).toBeGreaterThan(82)
+  expect(crown).toBeLessThan(88)
+  const hoses = site.getObjectsByProperty('name', 'lc36-purge-hose')
+  expect(hoses).toHaveLength(2)
+  const steelwork = [frame, ...yokes, ...hoses, site.getObjectByName('lc36-hose-carriers')!, site.getObjectByName('lc36-hose-couplings')!]
+  const swept = radialBounds([...fins, ...rocket.object.getObjectsByProperty('name', 'ng-strake')])
+  expect(radialBounds(steelwork).near).toBeGreaterThan(swept.far + 0.1)
   const beacon = site.getObjectByName('lc36-lightning-beacon') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>
   const floodlights = site.getObjectsByProperty('name', 'site-floodlight') as THREE.SpotLight[]
   expect(floodlights).toHaveLength(2)

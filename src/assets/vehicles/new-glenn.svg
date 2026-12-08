@@ -1,65 +1,81 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 240">
   <defs>
     <linearGradient id="shell">
-      <stop stop-color="#9cabb7"/>
-      <stop offset=".24" stop-color="#e2e9e9"/>
-      <stop offset=".47" stop-color="#f8f9f5"/>
-      <stop offset=".73" stop-color="#ebefed"/>
-      <stop offset="1" stop-color="#a5b3be"/>
+      <stop stop-color="#abb0ad"/><stop offset=".22" stop-color="#e3e4df"/>
+      <stop offset=".47" stop-color="#fbfaf5"/><stop offset=".78" stop-color="#edede8"/>
+      <stop offset="1" stop-color="#aaaead"/>
     </linearGradient>
-    <linearGradient id="navy">
-      <stop stop-color="#172a3e"/>
-      <stop offset=".38" stop-color="#345573"/>
-      <stop offset=".64" stop-color="#26445f"/>
-      <stop offset="1" stop-color="#132439"/>
+    <linearGradient id="bronze">
+      <stop stop-color="#534a3d"/><stop offset=".24" stop-color="#938369"/>
+      <stop offset=".55" stop-color="#a28c6a"/><stop offset="1" stop-color="#675841"/>
+    </linearGradient>
+    <linearGradient id="skirt">
+      <stop stop-color="#352f28"/><stop offset=".36" stop-color="#665744"/>
+      <stop offset=".68" stop-color="#524536"/><stop offset="1" stop-color="#38342e"/>
     </linearGradient>
     <linearGradient id="carbon">
-      <stop stop-color="#17212b"/>
-      <stop offset=".36" stop-color="#454e55"/>
-      <stop offset="1" stop-color="#1b252c"/>
+      <stop stop-color="#202328"/><stop offset=".42" stop-color="#555652"/><stop offset="1" stop-color="#242525"/>
     </linearGradient>
-    <g id="bell" stroke="#8996a2" stroke-width=".35">
+    <pattern id="tiles" width="5.6" height="5" patternUnits="userSpaceOnUse">
+      <path d="M0 0H5.6M0 2.5H5.6M1.5 0V2.5M4.3 2.5V5" fill="none" stroke="#493a2f" stroke-width=".17"/>
+      <path d="M1.6 .15H5.6V2.4H1.6Z" fill="#d2b99b" opacity=".14"/>
+    </pattern>
+    <g id="bell" stroke="#899395" stroke-width=".35">
       <path fill="url(#carbon)" d="M-.8 0H.8L.93 2L1.75 5Q0 5.7-1.75 5L-.93 2Z"/>
-      <ellipse cy="5" rx="1.75" ry=".55" fill="#141921"/>
+      <ellipse cy="5" rx="1.75" ry=".55" fill="#171819"/>
     </g>
+    <path id="fin-face" d="M0-3.9L6.55-1.98Q7.05-1.8 7.1-1.45V1.45Q7.05 1.8 6.55 1.98L0 3.9Z"/>
     <g id="fin">
-      <path fill="#415b6e" stroke="#788999" stroke-width=".44" d="M0 0L6.7 4.2L6.2 8.4L0 5.6Z"/>
-      <path fill="#273c4d" d="M0 .7L5.9 4.4L5.5 5.1L0 2.1Z"/>
+      <use href="#fin-face" fill="url(#bronze)"/><use href="#fin-face" fill="url(#tiles)"/>
+      <path d="M0-3.9L6.55-1.98Q7.05-1.8 7.1-1.45V1.45" fill="none" stroke="#c7c4b8" stroke-width=".65"/>
     </g>
     <g id="strake">
-      <path fill="#e3e8e6" stroke="#758697" stroke-width=".52" d="M0 0L4 28.8L3.6 37.5L0 39.3Z"/>
-      <path fill="#354757" d="M0 0L4 28.8L3.6 37.5L2.6 37.9L2.9 28.8Z"/>
+      <path fill="url(#skirt)" stroke="#4f4538" stroke-width=".36" d="M0 0Q1 3.4 1.35 7.8L3.35 27V37.4L0 39.3Z"/>
+      <path fill="#756553" d="M0 0L3.35 27V37.4L2.8 37.8L2.75 27.2Z"/>
     </g>
+    <pattern id="flag-stripes" patternUnits="userSpaceOnUse" width="5.3" height=".432" y="162">
+      <rect width="5.3" height=".432" fill="#f8f4ed"/><rect width="5.3" height=".216" fill="#a54d4c"/>
+    </pattern>
+    <pattern id="stars" patternUnits="userSpaceOnUse" width=".34" height=".30">
+      <circle r=".052" cx=".085" cy=".075" fill="white"/><circle r=".052" cx=".255" cy=".225" fill="white"/>
+    </pattern>
   </defs>
-
   <g>
     <use href="#bell" x="23.5" y="222.5"/><use href="#bell" x="32.5" y="222.5"/>
     <use href="#bell" x="20.9" y="224.1"/><use href="#bell" x="35.1" y="224.1"/>
     <use href="#bell" x="28" y="225.1"/>
     <use href="#bell" x="24" y="226.1"/><use href="#bell" x="32" y="226.1"/>
   </g>
-  <path fill="url(#shell)" stroke="#a7b5c0" stroke-width=".45"
-    d="M28 8C23.9 12.2 20.2 21 20.2 31.8V207H35.8V31.8C35.8 21 32.1 12.2 28 8Z"/>
-  <path fill="none" stroke="#98a7b2" stroke-width=".43"
-    d="M20.2 56.7H35.8M20.2 59.2H35.8M20.2 80H35.8M20.2 134H35.8M20.2 155H35.8M20.2 175H35.8M20.2 195H35.8"/>
-  <path fill="none" stroke="#d3dcde" stroke-width=".55" d="M28 8Q25.2 18.4 25.2 31.8V56.7"/>
-  <path fill="#335f7e" d="M20.2 92.7H35.8V93.9H20.2Z"/>
-  <path fill="url(#navy)" stroke="#66798a" stroke-width=".4" d="M20.2 99.8H35.8V114.1H20.2Z"/>
-  <path fill="url(#carbon)" d="M20.2 99.8H35.8V101H20.2ZM20.2 112.6H35.8V114.1H20.2Z"/>
-  <path stroke="#64788a" stroke-width=".52" d="M20.2 104H35.8M22.7 104V111.8M32.9 104V111.8"/>
-
-  <use href="#fin" transform="translate(20.3 117.4) scale(-1 1)"/>
-  <use href="#fin" transform="translate(35.7 117.4)"/>
-  <use href="#fin" transform="translate(24.7 118.7) scale(-.38 1)"/>
-  <use href="#fin" transform="translate(31.6 118.7) scale(.38 1)"/>
-  <path fill="#184b78" d="M20.8 178.1L22.3 158.5L35.5 130.5L28.1 158.8Z"/>
-  <path fill="#2c80ad" d="M20.7 182L28.5 161.8L35 151.2L26.9 170.7Z"/>
-  <path fill="#183c60" d="M20.6 185.6L26.7 173.7L32.4 167.9L26.8 178.4Z"/>
-  <path fill="none" stroke="#abb8c0" stroke-width=".5" d="M35 128.1V201.1M24 192.2H25.6V195.4H24Z"/>
-  <path fill="url(#navy)" stroke="#66798a" stroke-width=".45" d="M20.2 204H35.8L36.7 217.5V225H19.3V217.5Z"/>
-  <path fill="url(#carbon)" d="M19.4 217.5H36.6V225.3H19.4Z"/>
-  <path fill="none" stroke="#657484" stroke-width=".5"
-    d="M19.4 218H36.6M19.4 224.1H36.6M21 223.3L21.5 211L23 208.8H24.5L24 223.3ZM28.6 223.3V209.2H31L32 211L32.5 223.3Z"/>
-  <use href="#strake" transform="translate(20.3 180.9) scale(-1 1)"/>
-  <use href="#strake" transform="translate(35.7 180.9)"/>
+  <path fill="url(#shell)" stroke="#a7aaa7" stroke-width=".45"
+    d="M28 8C24.9 9.2 20.2 21 20.2 32V208H35.8V32C35.8 21 31.1 9.2 28 8Z"/>
+  <path fill="none" stroke="#c8cbc7" stroke-width=".35" d="M20.2 56.7H35.8M20.2 58.2H35.8M20.2 96.8H35.8"/>
+  <path fill="none" stroke="#d0d3ce" stroke-width=".42" d="M28 8Q25.2 18.4 25.2 31.8V56.7"/>
+  <path fill="#393d42" d="M20.9 83.6L22.4 82.1L23 80.8L23 81.5L24.5 79.8L24.3 80.6L26.2 78.7L25.8 79.6L28.1 77.4L28 78.2L30 76.3Q32.1 75.6 33.7 73.7Q35.1 74.3 34.2 76.3Q33 78.6 29.6 80.2L30.1 79.4L27 81.3L27.5 80.6Q24.7 82.3 22.8 82.4Z"/>
+  <rect x="20.2" y="99.8" width="15.6" height="12" fill="url(#bronze)"/>
+  <rect x="20.2" y="99.8" width="15.6" height="12" fill="url(#tiles)"/>
+  <use href="#fin" transform="translate(20.3 105.8) scale(-1 1)"/>
+  <use href="#fin" transform="translate(35.7 105.8)"/>
+  <use href="#fin" transform="translate(25.3 105.4) scale(-.22 .93)"/>
+  <use href="#fin" transform="translate(30.6 106) scale(.27 1)"/>
+  <g fill="#292a27" stroke="#c3b8a3" stroke-width=".19">
+    <circle cx="25.6" cy="110.3" r=".34"/><circle cx="26.5" cy="110.3" r=".34"/>
+    <circle cx="27.4" cy="110.3" r=".34"/><circle cx="28.3" cy="110.3" r=".34"/>
+  </g>
+  <path d="M35.4 112L35.57 112.7V204H35V113Z" fill="#383735"/>
+  <g fill="#233652" font-family="Arial,sans-serif" text-anchor="middle">
+    <text transform="translate(28.7 135) rotate(-90)" font-size="1.85" letter-spacing="1.1">NEW GLENN</text>
+    <text transform="translate(29.25 179.3) rotate(-90)" font-size="3.15" font-weight="bold" textLength="23" lengthAdjust="spacingAndGlyphs">BLUE ORIGIN</text>
+  </g>
+  <g transform="translate(0 -6)">
+    <rect x="25.35" y="162" width="5.3" height="2.808" fill="url(#flag-stripes)"/>
+    <rect x="25.35" y="162" width="2.14" height="1.512" fill="#344660"/>
+    <rect x="25.35" y="162" width="2.14" height="1.512" fill="url(#stars)"/>
+  </g>
+  <path fill="#203f70" d="M20.2 201.3Q28 196.5 35.8 201.3V204.3H20.2Z"/>
+  <path fill="#e1e4df" d="M26.6 202.1Q27.5 201.2 29.2 200.5Q28.3 201.7 26.6 202.1Z"/>
+  <path fill="url(#skirt)" stroke="#544b3f" stroke-width=".45" d="M20.2 204H35.8L36.7 222.6V225H19.3V222.6Z"/>
+  <path fill="url(#tiles)" d="M20.2 204H35.8L36.7 222.6V225H19.3V222.6Z"/>
+  <path fill="none" stroke="#42382e" stroke-width=".38" d="M21 223.5L21.8 207.5H24.7L24.2 223.5ZM29.6 223.5V207.5H32.7L33.3 223.5Z"/>
+  <use href="#strake" transform="translate(20.3 183.5) scale(-1 1)"/>
+  <use href="#strake" transform="translate(35.7 183.5)"/>
 </svg>

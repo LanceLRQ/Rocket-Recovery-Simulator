@@ -71,6 +71,93 @@ it('四片常驻前舵沿各自径向轴转动，RCS 喷口沿四个象限径向
   expect(fins.map(f => f.rotation.x)).toEqual([0, 0, 0, 0])
 })
 
+it('四片前舵居中于级间瓦段，根弦和钝翼尖均关于径向转轴对称', () => {
+  const band = bounds(meshes('ng-interstage')[0]!)
+  const tps = meshes('ng-interstage')[0]!.material
+  for (const fin of meshes('ng-forward-fin')) {
+    const [skin, edge] = fin.material as THREE.MeshStandardMaterial[]
+    expect(skin).toBe(tps)
+    expect(edge!.color.r).toBeGreaterThan(0.45)
+    const center = fin.getWorldPosition(new THREE.Vector3())
+    expect(center.y).toBeCloseTo((band.min.y + band.max.y) / 2)
+    const p = fin.geometry.getAttribute('position')
+    const chords = new Map<number, number[]>()
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i)
+      if (!chords.has(x)) chords.set(x, [])
+      chords.get(x)!.push(p.getY(i))
+    }
+    const spans = [...chords.values()].map(ys => {
+      expect(Math.max(...ys)).toBeCloseTo(-Math.min(...ys), 5)
+      return Math.max(...ys) - Math.min(...ys)
+    })
+    expect(spans.at(-1)!).toBeGreaterThan(1)
+    expect(spans.at(-1)!).toBeLessThan(spans[0]! * 0.6)
+    expect(bounds(fin).min.y).toBeGreaterThan(band.min.y)
+    expect(bounds(fin).max.y).toBeLessThan(band.max.y)
+  }
+  model.object.updateMatrixWorld(true)
+  const clusters = meshes('ng-rcs-quad')
+  expect(clusters).toHaveLength(4)
+  for (const cluster of clusters) {
+    // 每个独立圆口的中心应透过金属唇缘，看见深色底板。
+    for (const offset of [-0.48, -0.16, 0.16, 0.48]) {
+      const origin = cluster.localToWorld(new THREE.Vector3(1, 0, offset))
+      const inward = new THREE.Vector3(-1, 0, 0).transformDirection(cluster.matrixWorld)
+      const ray = new THREE.Raycaster(origin, inward)
+      expect(ray.intersectObject(cluster.parent!)[0]?.object.name).toBe('ng-rcs-base')
+      ray.ray.origin.add(new THREE.Vector3(0, 0.105, 0))
+      expect(ray.intersectObject(cluster.parent!)[0]?.object).toBe(cluster)
+    }
+  }
+})
+
+it('筒面正背的标识、国旗、蓝拱带、二级羽毛和青铜瓦片实际写入像素', () => {
+  const textureAt = (name: string, u: number, v: number) => {
+    const material = meshes(name)[0]!.material as THREE.MeshStandardMaterial
+    const map = material.map as THREE.DataTexture
+    expect(map).toBeInstanceOf(THREE.DataTexture)
+    const { width, height, data } = map.image
+    const i = 4 * (Math.floor(v * height) * width + Math.floor(u * width))
+    return Array.from(data!.subarray(i, i + 3))
+  }
+  for (const front of [0, 0.5]) {
+    const color = (name: string, u: number, v: number) => textureAt(name, (1 + front + u) % 1, v)
+    // 两组字各取笔画和字外底色。旧版大扇叶所在的白筒两侧保持干净。
+    for (const v of [1307 / 2048, 368 / 2048]) {
+      const ink = color('ng-core', -0.001, v)
+      expect(ink[2]!).toBeGreaterThan(ink[0]! * 2)
+    }
+    for (const u of [-0.08, 0.08]) for (const v of [0.28, 0.46, 0.65, 0.73]) {
+      expect(Math.min(...color('ng-core', u, v))).toBeGreaterThan(215)
+    }
+    for (let stripe = 0; stripe < 13; stripe++) {
+      const [r, , b] = color('ng-core', 0.028, (1072 + stripe * 5) / 2048)
+      if (stripe % 2) expect(b).toBeGreaterThan(220)
+      else expect(r!).toBeGreaterThan(b! * 1.7)
+    }
+    const canton = color('ng-core', -0.048, 1112 / 2048)
+    expect(canton[2]!).toBeGreaterThan(canton[0]!)
+    expect(color('ng-core', 0, 0.047)[0]).toBeLessThan(60)
+    expect(color('ng-core', 0.22, 0.047)[0]).toBeGreaterThan(210)
+    for (const [u, v] of [[-0.10, 0.45], [0.10, 0.57]]) expect(color('ng-second-stage', u!, v!)[0]).toBeLessThan(80)
+    expect(color('ng-second-stage', -0.1, 0.57)[0]).toBeGreaterThan(210)
+  }
+  const tile = textureAt('ng-interstage', 0.21, 0.56)
+  const skirt = textureAt('ng-skirt', 0.21, 0.56)
+  expect(tile[0]!).toBeGreaterThan(tile[1]!)
+  expect(tile[1]!).toBeGreaterThan(tile[2]!)
+  expect(skirt[0]!).toBeLessThan(tile[0]!)
+  const raceways = meshes('ng-raceway')
+  expect(raceways).toHaveLength(2)
+  for (const side of raceways) {
+    const conduit = bounds(side)
+    expect(conduit.max.y).toBeGreaterThanOrEqual(bounds(meshes('ng-core')[0]!).max.y)
+    expect(conduit.min.y).toBeLessThan(bounds(meshes('ng-skirt')[0]!).max.y - 4)
+    expect((side.material as THREE.MeshStandardMaterial).color.getHex()).toBeLessThan(0x424242)
+  }
+})
+
 it('七个甲烷尾焰挂点和喷口出口在中立与摆动姿态下重合', () => {
   const bells = meshes('ng-nozzle')
   expect(bells).toHaveLength(7)

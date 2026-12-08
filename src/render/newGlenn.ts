@@ -140,9 +140,7 @@ export class NewGlennModel implements VehicleModel {
       ...Array.from({ length: 36 }, (_, i) => new THREE.BoxGeometry(0.1, 4.8, 0.095)
         .translate(3.38, JOINT - 2.55, 0).rotateY(i * Math.PI / 18)),
     ]), steel, 'ng-interstage-frame')
-    const raceway = axialFairingGeometry({ angle: 0, y0: SKIRT_TOP - 0.1, y1: INTERSTAGE + 0.45,
-      width: 0.39, taperLength: 0.65, radiusAt: () => RADIUS, riseAt: () => 0.145 })
-    for (const yaw of [Math.PI * 0.37, Math.PI * 1.37]) add(this.booster, raceway, pale, 'ng-raceway').rotation.y = yaw
+    const conduit = new THREE.MeshStandardMaterial({ color: 0x363533, roughness: 0.75, metalness: 0.18 })
 
     const fairingBase = this.stackLength - spec.length - 22
     add(this.upper, barrel(RADIUS, 0, fairingBase), upper, 'ng-second-stage')
@@ -197,35 +195,59 @@ export class NewGlennModel implements VehicleModel {
 
     const skirtRadiusAt = (y: number) => THREE.MathUtils.lerp(SKIRT_RADIUS, RADIUS,
       THREE.MathUtils.clamp((y - SKIRT_BASE) / (SKIRT_TOP - SKIRT_BASE), 0, 1))
+    // 与边条翼根相邻，向下收在两扇活动舱门之间的固定裙板上。
+    const raceway = axialFairingGeometry({ angle: 0, y0: SKIRT_BASE + 1.8, y1: INTERSTAGE + 0.18,
+      width: 0.53, taperLength: 0.42, radiusAt: skirtRadiusAt, riseAt: () => 0.17 })
+    for (const yaw of [0.21, Math.PI + 0.21]) add(this.booster, raceway, conduit, 'ng-raceway').rotation.y = yaw
     const strake = sweptWing([[3.45, 3.5, 21, 0.3], [3.88, 3.56, 19.4, 0.21],
       [4.71, 3.92, 13.2, 0.11], [4.98, 4.22, 8.9, 0.045]])
     const fillet = axialFairingGeometry({ angle: 0, y0: 3.45, y1: 21.2,
       width: 1.32, taperLength: 1.5, radiusAt: skirtRadiusAt, riseAt: () => 0.32 })
     for (const yaw of [0, Math.PI]) {
-      add(this.booster, fillet, pale, 'ng-strake-fillet').rotation.y = yaw
-      add(this.booster, strake, [pale, strakeEdge], 'ng-strake').rotation.y = yaw
+      add(this.booster, fillet, strakeEdge, 'ng-strake-fillet').rotation.y = yaw
+      add(this.booster, strake, [skirt, strakeEdge], 'ng-strake').rotation.y = yaw
     }
-    const fin = sweptWing([[0, -1.2, 1.45, 0.22], [0.26, -1.24, 1.39, 0.19],
-      [2.9, -1.83, -0.06, 0.088], [3.2, -1.75, -0.29, 0.047]])
-    const housing = axialFairingGeometry({ angle: 0, y0: 46.7, y1: 50.45, width: 1.32,
-      taperLength: 0.86, radiusAt: () => RADIUS, riseAt: () => 0.34 })
+    const finY = (INTERSTAGE + JOINT) / 2
+    const fin = sweptWing([[0, -1.78, 1.78, 0.19], [0.24, -1.77, 1.77, 0.18],
+      [2.99, -0.91, 0.91, 0.082], [3.15, -0.81, 0.81, 0.065], [3.2, -0.69, 0.69, 0.045]])
+    // 翼面与筒段共用防热瓦贴图，在翼面上保持每块瓦的实际尺度。
+    const finPos = fin.getAttribute('position'), finUV = fin.getAttribute('uv')
+    for (let i = 0; i < finPos.count; i++) finUV.setXY(i,
+      0.14 + finPos.getX(i) / (2 * Math.PI * RADIUS), 0.5 + finPos.getY(i) / (JOINT - INTERSTAGE))
+    const housing = axialFairingGeometry({ angle: 0, y0: finY - 1.88, y1: finY + 1.88, width: 1.04,
+      taperLength: 0.76, radiusAt: () => RADIUS, riseAt: () => 0.34 })
     const bearing = lathe([[0.24, 0], [0.38, 0.05], [0.38, 0.17], [0.29, 0.22],
       [0.29, 0.4], [0.22, 0.46]], 32).rotateZ(-Math.PI / 2)
-    const port = lathe([[0.08, 0], [0.155, 0.13], [0.135, 0.13], [0.06, 0]], 20).rotateZ(-Math.PI / 2)
+    const leadingEdge = new THREE.MeshStandardMaterial({ color: 0xc3beb2, metalness: 0.54, roughness: 0.48 })
+    const port = lathe([[0.078, 0], [0.14, 0.07], [0.115, 0.088], [0.068, 0.014]], 24).rotateZ(-Math.PI / 2)
+    const portOffsets = [-0.48, -0.16, 0.16, 0.48]
+    const ports = mergeAll(portOffsets.map(z => port.clone().translate(0, 0, z)))
+    port.dispose()
+    const portPlate = new THREE.BoxGeometry(0.13, 0.44, 1.38)
+    const face = new THREE.Shape()
+    face.moveTo(-0.67, -0.20).lineTo(0.67, -0.20).lineTo(0.67, 0.20).lineTo(-0.67, 0.20).closePath()
+    for (const offset of portOffsets) {
+      const opening = new THREE.Path()
+      opening.absarc(offset, 0, 0.103, 0, Math.PI * 2, true)
+      face.holes.push(opening)
+    }
+    const faceplate = new THREE.ShapeGeometry(face).rotateY(Math.PI / 2)
+    const tpsPlate = new THREE.MeshStandardMaterial({ color: 0x897459, metalness: 0.23, roughness: 0.7 })
     for (const yaw of spec.gridFin.azimuths!) {
       const radial = new THREE.Group()
       radial.rotation.y = yaw
       this.booster.add(radial)
-      add(radial, housing, pale, 'ng-fin-base')
-      add(radial, bearing, steel, 'ng-fin-bearing').position.set(RADIUS, 48.5, 0)
-      const blade = add(radial, fin, [dark, nickel], 'ng-forward-fin')
-      blade.position.set(RADIUS + 0.41, 48.5, 0)
+      add(radial, housing, strakeEdge, 'ng-fin-base')
+      add(radial, bearing, steel, 'ng-fin-bearing').position.set(RADIUS, finY, 0)
+      const blade = add(radial, fin, [interstage, leadingEdge], 'ng-forward-fin')
+      blade.position.set(RADIUS + 0.41, finY, 0)
       this.fins.push(blade)
       const cluster = new THREE.Group()
-      cluster.position.set(RADIUS - 0.02, INTERSTAGE + 1.03, 0)
+      cluster.position.set(RADIUS - 0.02, INTERSTAGE + 0.6, 0)
       radial.add(cluster)
-      add(cluster, new THREE.BoxGeometry(0.2, 0.44, 0.59), dark, 'ng-rcs-base')
-      add(cluster, port, steel, 'ng-rcs-nozzle').position.x = 0.105
+      add(cluster, portPlate, conduit, 'ng-rcs-base').position.x = 0.075
+      add(cluster, faceplate, tpsPlate, 'ng-rcs-faceplate').position.x = 0.158
+      add(cluster, ports, leadingEdge, 'ng-rcs-quad').position.x = 0.145
       const exit = new THREE.Object3D()
       exit.position.x = 0.235
       cluster.add(exit)
