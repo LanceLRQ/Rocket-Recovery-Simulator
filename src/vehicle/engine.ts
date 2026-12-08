@@ -59,7 +59,8 @@ export function updateEngine(
   let throttleActual: number
   let enginesFiring: EngineCount
 
-  if (cmd.engineCount > 0 && current.enginesFiring === 0) {
+  const igniting = current.enginesFiring === 0 || (spec.id === 'NEW_GLENN' && current.throttleActual < throttleMin)
+  if (cmd.engineCount > 0 && igniting) {
     // 点火斜坡：从零线性爬升到节流下限，尚未达到下限前不进入正常滞后跟踪
     const rampRate = throttleMin / ignitionDelay
     throttleActual = Math.min(current.throttleActual + rampRate * dt, throttleMin)

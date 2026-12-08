@@ -8,6 +8,7 @@ import { CZ10B_SPEC } from '@/vehicle/cz10b'
 import { STARSHIP_SPEC } from '@/vehicle/starship'
 import { SUPER_HEAVY_SPEC } from '@/vehicle/superHeavy'
 import { ZHUQUE3_SPEC } from '@/vehicle/zhuque3'
+import { NEW_GLENN_SPEC } from '@/vehicle/newGlenn'
 import type { ActuatorState } from '@/types'
 import { createEngineDiagramPanel } from './engineDiagram'
 import { refreshLocalized } from './localizedDom'
@@ -38,6 +39,18 @@ function makeActuatorState(overrides: Partial<ActuatorState> = {}): ActuatorStat
     ...overrides,
   }
 }
+
+it('新格伦工程机盘随三机刹车和单机悬停切换实际点亮的 BE-4 喷口', () => {
+  const panel = createEngineDiagramPanel()
+  panel.update(makeActuatorState({ enginesFiring: 3 }), NEW_GLENN_SPEC)
+  const lights = [...panel.element.querySelectorAll('.ui-engine-light')]
+  const firing = () => lights.flatMap((light, index) => light.classList.contains('ui-engine-light--on') ? [index] : [])
+  expect(lights).toHaveLength(7)
+  expect(firing()).toEqual([0, 1, 4])
+  expect(panel.element.textContent).toContain('7 / 3 / 1 编组')
+  panel.update(makeActuatorState({ enginesFiring: 1 }), NEW_GLENN_SPEC)
+  expect(firing()).toEqual([0])
+})
 
 it('长征十号乙点阵标出三种型号及每一组实际点火喷口', () => {
   const panel = createEngineDiagramPanel()

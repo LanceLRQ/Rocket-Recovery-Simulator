@@ -89,8 +89,13 @@ describe('控制栏 · 精简操作和倍速', () => {
     expect(callbacks.autoWarp.onToggle).toHaveBeenCalledOnce()
     expect(callbacks.onTimeScaleChange).not.toHaveBeenCalled()
     warp.setEnabled(true)
-    warp.tick({ timeS: 0, wallDt: 0.1, alarms: [{ id: '1', label: '节点', timeS: 100, enabled: true, triggered: false }] })
-    panel.update(status({ timeScale: 16, autoWarp: warp.snapshot }))
+    const alarms = [{ id: '1', label: '节点', timeS: 100, enabled: true, triggered: false }]
+    let timeS = 0
+    for (let frame = 0; frame < 20; frame++) {
+      const rate = warp.tick({ timeS, wallDt: 0.1, alarms }) ?? 1
+      timeS += 0.1 * rate
+    }
+    panel.update(status({ timeScale: warp.snapshot.rate, autoWarp: warp.snapshot }))
     expect(toggle.getAttribute('aria-pressed')).toBe('true')
     toggle.focus()
     expect(document.querySelector('.ui-tooltip__text')?.textContent).toContain('巡航 16×')

@@ -189,4 +189,19 @@ export const MISSION_MILESTONE_TIMES = {
     LEG_DEPLOY: 729.24,
     TOUCHDOWN: 741.53,
   },
+  /** Jacklyn 标称无风闭环试飞，三机船旁减速后切单机平移及对中缓降。 */
+  NG_ASDS: {
+    LIFTOFF: 0,
+    PITCH_KICK: 21.005,
+    GRAVITY_TURN: 54.785,
+    MECO: 180.225,
+    SEPARATION: 184.235,
+    FLIP: 184.24,
+    COAST: 203.88,
+    ENTRY_BURN: 464.95,
+    AERO_DESCENT: 481.75,
+    LANDING_BURN: 509.875,
+    LEG_DEPLOY: 568.7,
+    TOUCHDOWN: 580.195,
+  },
 } as const satisfies Record<MissionId, Partial<Record<Phase, number>>>

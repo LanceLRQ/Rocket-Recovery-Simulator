@@ -244,6 +244,7 @@ export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidanc
         ])
 
       case 'SEPARATION':
+        if (spec.id === 'NEW_GLENN') return idleCommand(state.phase, state, ['级间分离，前气动舵接管可用', 'Stages separated, forward aero fins available'])
         return idleCommand(state.phase, state, ['级间分离，栅格翼展开', 'Stages separated, grid fins deploying'])
 
       case 'FLIP':

@@ -337,7 +337,8 @@ export interface AscentGuidance {
 }
 
 export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
-  const courseSite = ctx.config.vehicle === 'zhuque3' || ctx.config.vehicle === 'CZ10B' ? launchSiteFor(ctx.config) : undefined
+  const newGlenn = ctx.config.vehicle === 'NEW_GLENN'
+  const courseSite = newGlenn || ctx.config.vehicle === 'zhuque3' || ctx.config.vehicle === 'CZ10B' ? launchSiteFor(ctx.config) : undefined
 
   function mecoBudget(derived: DerivedState): MecoBudgetResult {
     return computeMecoPropellantBudget(derived, ctx)
@@ -372,7 +373,7 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
       const vAir = velocityRelativeToAir(state)
       if (courseSite) {
         // 保持下程转弯平面，略向东提前以补偿无动力滑行中的科里奥利横偏。
-        const azimuth = ctx.config.launchAzimuth - 3 * DEG
+        const azimuth = ctx.config.launchAzimuth - (newGlenn ? 0 : 3 * DEG)
         const crossCourse = ctx.frames.enuVectorToEci({ x: Math.cos(azimuth), y: -Math.sin(azimuth), z: 0 }, courseSite, state.t)
         const inPlaneVelocity = V.rejectFrom(vAir, crossCourse)
         thrustDirEci = V.length(inPlaneVelocity) > 1e-6 ? V.normalize(inPlaneVelocity) : localUpAt(state.r)
@@ -387,8 +388,10 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
     // ---- Max-Q 节流桶 ----
     const peakQ = predictPeakDynamicPressure(derived, ctx.env)
     const inBucket = derived.dynamicPressure > MAX_Q_BUCKET_THRESHOLD * peakQ && peakQ > 0
-    let throttle = inBucket ? MAX_Q_BUCKET_THROTTLE : 1.0
-    if (inBucket) saturated.push('max_q_bucket')
+    // 新格伦在动压升至 12–26 kPa 时逐步收油门，越过 Max-Q 后随动压回落恢复。
+    let throttle = newGlenn ? 1 - 0.37 * clamp((derived.dynamicPressure - 12_000) / 14_000, 0, 1)
+      : inBucket ? MAX_Q_BUCKET_THROTTLE : 1.0
+    if (throttle < 1) saturated.push('max_q_bucket')
 
     // ---- 4g 轴向过载限幅 ----
     const pressure = ctx.env.atmosphere(altitude).pressure
@@ -396,8 +399,9 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
     const dragForce = mass * ctx.env.dragAcceleration(altitude, derived.speed, mass)
     const thrustAtThrottle = engineCount * perEngineThrust * throttle
     const axialAccelG = (thrustAtThrottle - dragForce) / mass / G0
-    if (axialAccelG > MAX_AXIAL_LOAD_G) {
-      throttle = (MAX_AXIAL_LOAD_G * G0 * mass + dragForce) / (engineCount * perEngineThrust)
+    const loadLimit = newGlenn ? 3.12 : MAX_AXIAL_LOAD_G
+    if (axialAccelG > loadLimit) {
+      throttle = (loadLimit * G0 * mass + dragForce) / (engineCount * perEngineThrust)
       throttle = clamp(throttle, ctx.config.throttleMin, 1.0)
       saturated.push('axial_load_limit')
     }

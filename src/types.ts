@@ -96,13 +96,15 @@ export const PHASES: readonly Phase[] = [
 export type RecoveryMode = 'RTLS' | 'ASDS' | 'TOWER_CATCH' | 'NET_CATCH'
 
 /** 箭型。参数见 `vehicle/spec.ts::vehicleSpec`。 */
-export type VehicleId = 'FALCON9' | 'FALCON_HEAVY' | 'SUPER_HEAVY' | 'STARSHIP' | 'zhuque3' | 'CZ10B'
+export type VehicleId = 'FALCON9' | 'FALCON_HEAVY' | 'SUPER_HEAVY' | 'STARSHIP' | 'zhuque3' | 'CZ10B' | 'NEW_GLENN'
 
 /**
  * 任务 = 箭型 + 回收方式（docs/13 §4.1）。UI 只暴露这几个组合，默认配置见
  * `vehicle/missions.ts::missionConfig`。
  */
-export type MissionId = 'F9_RTLS' | 'F9_ASDS' | 'FH_TRIPLE' | 'FH_EXPENDABLE_CORE' | 'FH_TRIPLE_ASDS' | 'FH_DUAL_ASDS_EXPENDABLE' | 'SH_CATCH' | 'SHIP_CATCH' | 'ZQ3_DOWNRANGE' | 'ZQ3_RTLS' | 'CZ10B_NET_CATCH'
+export type MissionId = 'F9_RTLS' | 'F9_ASDS' | 'FH_TRIPLE' | 'FH_EXPENDABLE_CORE' | 'FH_TRIPLE_ASDS' | 'FH_DUAL_ASDS_EXPENDABLE' | 'SH_CATCH' | 'SHIP_CATCH' | 'ZQ3_DOWNRANGE' | 'ZQ3_RTLS' | 'CZ10B_NET_CATCH' | 'NG_ASDS'
+
+export type HoverLandingStage = 'APPROACH_3ENG' | 'HOVER_TRANSLATE' | 'FINAL_DESCENT'
 
 /**
  * 点火台数，0 表示关机。合法取值随箭型而定（`VehicleSpec.engineCounts`），
@@ -335,6 +337,9 @@ export interface GuidanceCommand {
  * 这是"算法决策可视化"的数据源，字段含义见 docs/03 第 9 节。
  */
 export interface GuidanceDebug {
+  hoverLandingStage?: HoverLandingStage
+  /** 新格伦当前水平瞄准点，相对甲板中心的 ENU 偏移 (m)。 */
+  hoverLandingAimpoint?: Pick<Vec3, 'x' | 'y'>
   /** 预报终点相对着陆点/塔臂的 ENU 水平偏移 (m)，仅用于观测。 */
   projection?: {
     kind: 'impact' | 'zem' | 'flip' | 'capture'

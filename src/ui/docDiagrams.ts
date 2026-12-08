@@ -184,7 +184,12 @@ export function createEngineClusterDiagram(vehicle: VehicleId): HTMLElement {
         let group: string
         let tone: string
         let label: BilingualText
-        if (nozzle) {
+        if (vehicle === 'NEW_GLENN') {
+          group = movable ? 'restartable' : 'fixed'
+          tone = movable ? 'hot' : 'steel'
+          label = movable ? ['BE-4 · 可摆动、可复燃', 'BE-4 · gimballed and restartable']
+            : ['BE-4 · 固定、单次点火', 'BE-4 · fixed, single start']
+        } else if (nozzle) {
           group = nozzle.code
           tone = movable ? 'hot' : nozzle.restartable ? 'cyan' : 'silver'
           label = movable ? [`${nozzle.model} · 双向摇摆、多次点火`, `${nozzle.model} · two-axis gimbal, restartable`]
@@ -257,6 +262,12 @@ const FLIGHT_POINTS = {
   },
   STARSHIP: {
     HYPERSONIC_ENTRY: [51, 40], BELLY_FLOP: [382, 92], LANDING_FLIP: [485, 140], LANDING_BURN: [533, 166], CATCH: [552, 187],
+  },
+  NEW_GLENN: {
+    PRELAUNCH: [30, 192], LIFTOFF: [62, 160], PITCH_KICK: [91, 125], GRAVITY_TURN: [129, 90],
+    MECO: [174, 63], SEPARATION: [220, 44], FLIP: [269, 36], COAST: [329, 40],
+    ENTRY_BURN: [397, 62], AERO_DESCENT: [462, 96], LANDING_BURN: [499, 146],
+    LEG_DEPLOY: [563, 156], TOUCHDOWN: [563, 183],
   },
 } as const satisfies Record<Exclude<VehicleId, 'zhuque3'>, Partial<Record<Phase, Point>>>
 
@@ -368,9 +379,10 @@ export function createMissionProfileDiagram(vehicle: VehicleId): HTMLElement {
     })
     flightLine(svg, points, 'ui-doc-flight', burnIndices)
     if (vehicle === 'CZ10B') hardware('net', 570, 202, ['领航者号', 'Linghangzhe'])
+    else if (vehicle === 'NEW_GLENN') hardware('ship', positions.TOUCHDOWN![0], 202, 'LPV1 Jacklyn')
     else hardware('tower', points.at(-1)![0], 202, ['Starbase 捕获塔', 'Starbase catch tower'])
   }
-  if (vehicle !== 'STARSHIP') hardware('pad', points[0][0], 202, ['发射台', 'Launch pad'])
+  if (vehicle !== 'STARSHIP') hardware('pad', points[0][0], 202, vehicle === 'NEW_GLENN' ? 'LC-36' : ['发射台', 'Launch pad'])
   else svgNode(svg, 'text', { x: 23, y: 21, class: 'ui-doc-diagram-label' }, ['再入接口', 'Entry interface'])
 
   function markPhase([x, y]: Point, phase: Phase, index: number, copy: BilingualText, route?: 'RTLS'): void {
@@ -384,8 +396,10 @@ export function createMissionProfileDiagram(vehicle: VehicleId): HTMLElement {
   for (const [i, phase] of phases.entries()) {
     const copy: BilingualText = vehicle === 'CZ10B' && phase === 'CATCH' ? NET_CATCH_LABEL
       : vehicle === 'CZ10B' && phase === 'LANDING_BURN' ? NET_RECOVERY_BURN_LABEL
-        : vehicle === 'FALCON9' && phase === 'BOOSTBACK' ? ['返场点火（仅 RTLS）', 'Boostback burn (RTLS only)']
-          : [PHASE_LABELS[phase], PHASE_LABELS_EN[phase]]
+        : vehicle === 'NEW_GLENN' && phase === 'LANDING_BURN'
+          ? ['三机船旁减速 → 单机悬停横移', 'Off-barge braking → single-engine hover and translation']
+          : vehicle === 'FALCON9' && phase === 'BOOSTBACK' ? ['返场点火（仅 RTLS）', 'Boostback burn (RTLS only)']
+            : [PHASE_LABELS[phase], PHASE_LABELS_EN[phase]]
     markPhase(points[i], phase, i, copy)
     const returnPoint = vehicle === 'FALCON9' ? rtlsPoints[phase] : undefined
     if (returnPoint) markPhase(returnPoint, phase, i, copy, 'RTLS')

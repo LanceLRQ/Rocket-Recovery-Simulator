@@ -19,6 +19,12 @@ function snapshot() {
 }
 
 describe('mergeTimeline', () => {
+  it('新格伦海收弧显示展腿，且不会混入返场或捕获节点', () => {
+    expect(arcPhasesFor('ASDS', 'NEW_GLENN')).toEqual([
+      'LIFTOFF', 'MECO', 'COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'LEG_DEPLOY', 'TOUCHDOWN',
+    ])
+  })
+
   it('双船弃芯事件轴使用本剖面的标称着陆时间', () => {
     const nodes = mergeTimeline([], 'ASDS', 'FALCON_HEAVY', 'FH_DUAL_ASDS_EXPENDABLE')
     expect(nodes.find(node => node.phase === 'TOUCHDOWN')).toMatchObject({ actual: false, t: 656.34 })
@@ -28,6 +34,7 @@ describe('mergeTimeline', () => {
     ['F9_RTLS', '起飞 主机关机 返场点火 自由滑行 再入点火 气动下降 着陆点火 触地', 'LIFTOFF|MECO|BOOSTBACK|COAST|ENTRY|AERO|LANDING|TOUCHDOWN'],
     ['F9_ASDS', '起飞 主机关机 自由滑行 再入点火 气动下降 着陆点火 触地', 'LIFTOFF|MECO|COAST|ENTRY|AERO|LANDING|TOUCHDOWN'],
     ['ZQ3_DOWNRANGE', '起飞 主机关机 自由滑行 再入点火 气动下降 着陆点火 触地', 'LIFTOFF|MECO|COAST|ENTRY|AERO|LANDING|TOUCHDOWN'],
+    ['NG_ASDS', '起飞 主机关机 自由滑行 再入点火 气动下降 三机着陆点火 展腿 触地', 'LIFTOFF|MECO|COAST|ENTRY|AERO|3-Engine Landing Burn|LEG DEPLOY|TOUCHDOWN'],
     ['CZ10B_NET_CATCH', '起飞 主机关机 自由滑行 再入点火 气动下降 回收点火 网系捕获', 'LIFTOFF|MECO|COAST|ENTRY|AERO|Recovery Burn|Net Catch'],
     ['SH_CATCH', '起飞 主机关机 热分离 返场点火 自由滑行 气动下降 着陆点火 塔臂捕获', 'LIFTOFF|MECO|STAGING|BOOSTBACK|COAST|AERO|LANDING|CATCH'],
     ['SHIP_CATCH', '高超再入 腹部下落 翻转点火 着陆点火 塔臂捕获', 'ENTRY|BELLY|FLIP|LANDING|CATCH'],

@@ -19,6 +19,7 @@ import { STARSHIP_SPEC } from './starship'
 import { SUPER_HEAVY_SPEC } from './superHeavy'
 import { ZHUQUE3_SPEC } from './zhuque3'
 import { CZ10B_SPEC } from './cz10b'
+import { NEW_GLENN_SPEC } from './newGlenn'
 
 export interface EngineSpec {
   /** 总台数 */
@@ -219,6 +220,7 @@ const SPECS: Record<VehicleId, VehicleSpec> = {
   SUPER_HEAVY: SUPER_HEAVY_SPEC,
   zhuque3: ZHUQUE3_SPEC,
   CZ10B: CZ10B_SPEC,
+  NEW_GLENN: NEW_GLENN_SPEC,
 }
 
 export function vehicleSpec(id: VehicleId): VehicleSpec {
@@ -347,6 +349,9 @@ export function normalForceCoefficient(aoa: number): number {
  * `tan51.7/tan41.8 = 1.416`，即 √2。
  */
 function tipOverHalfWidth(spec: VehicleSpec): number {
+  const { count } = spec.landingLegs
+  if (count === 4) return spec.landingLegs.span / 2 / Math.SQRT2
+  if (count >= 3) return (spec.landingLegs.span / 2) * Math.cos(Math.PI / count)
   return spec.landingLegs.span / 2 / Math.SQRT2
 }
 

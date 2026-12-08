@@ -190,6 +190,7 @@ it.each([
   ['ZQ3_RTLS', rtls],
   ['F9_ASDS', downrange],
   ['ZQ3_DOWNRANGE', downrange],
+  ['NG_ASDS', downrange],
   ['CZ10B_NET_CATCH', [...ascent, 'SEPARATION', 'FLIP', 'COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH']],
   ['SH_CATCH', [...ascent, 'HOT_STAGING', 'FLIP', 'BOOSTBACK', 'COAST', 'AERO_DESCENT', 'LANDING_BURN', 'CATCH']],
   ['SHIP_CATCH', ['HYPERSONIC_ENTRY', 'BELLY_FLOP', 'LANDING_FLIP', 'LANDING_BURN', 'CATCH']],

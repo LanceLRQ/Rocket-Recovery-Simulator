@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 240">
+  <defs>
+    <linearGradient id="white">
+      <stop stop-color="#acbccb"/>
+      <stop offset=".39" stop-color="#fff"/>
+      <stop offset=".73" stop-color="#f2f6fa"/>
+      <stop offset="1" stop-color="#a4b2c2"/>
+    </linearGradient>
+    <linearGradient id="navy">
+      <stop stop-color="#0b1928"/>
+      <stop offset=".48" stop-color="#34516b"/>
+      <stop offset="1" stop-color="#101f31"/>
+    </linearGradient>
+    <path id="bell" d="M-.66 0H.66Q.8 3 1.42 5H-1.42Q-.8 3-.66 0Z"/>
+  </defs>
+  <path fill="url(#white)" stroke="#98aabc" stroke-width=".45"
+    d="M28 8C24 8 19.9 26 19.9 43V208L19.1 221H36.9L36.1 208V43C36.1 26 32 8 28 8Z"/>
+  <path fill="none" stroke="#8496a8" stroke-width=".48" d="M19.9 57H36.1M19.9 96H36.1M19.9 196H36.1"/>
+  <path fill="#1b4e81" d="M19.9 71Q29.4 70 36.1 63V69Q30.3 75.6 19.9 78Z"/>
+  <path fill="#3890c9" d="M19.9 79.4Q29.9 77.8 36.1 71.5V73.9Q30.8 80 19.9 82.7Z"/>
+  <path fill="url(#navy)" d="M19.9 99H36.1V110H19.9Z"/>
+  <path fill="url(#navy)" stroke="#637c90" stroke-width=".42"
+    d="M20 118.2L12.7 121.2L12 125.8L20 124.6ZM36 118.2L43.3 121.2L44 125.8L36 124.6Z
+       M24.5 119L21.7 121.4V125.4L24.5 124ZM31.5 119L34.3 121.4V125.4L31.5 124Z
+       M20 181L16.7 193.8L15.9 218.5L20 220ZM36 181L39.3 193.8L40.1 218.5L36 220Z"/>
+  <path fill="url(#navy)" stroke="#6a8196" stroke-width=".43" d="M19.9 207H36.1L37.1 225H18.9Z"/>
+  <path fill="none" stroke="#74889b" stroke-width=".44" d="M19.5 212H36.5M21 213.4V222M25.5 213.4V222M30.5 213.4V222M35 213.4V222"/>
+  <g fill="#1d2b38" stroke="#8796a3" stroke-width=".32">
+    <use href="#bell" x="21" y="224"/>
+    <use href="#bell" x="25.7" y="224"/>
+    <use href="#bell" x="30.3" y="224"/>
+    <use href="#bell" x="35" y="224"/>
+    <use href="#bell" x="23.4" y="226.4"/>
+    <use href="#bell" x="28" y="226.4"/>
+    <use href="#bell" x="32.6" y="226.4"/>
+  </g>
+</svg>

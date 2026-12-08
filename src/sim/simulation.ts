@@ -573,6 +573,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       shouldTriggerEntryBurn: cfg.recoveryMode === 'TOWER_CATCH' ? undefined : shouldTriggerEntryBurn,
       boostbackConverged,
       entryBurnComplete,
+      shouldDeployLegs: () => command.debug.hoverLandingStage === 'FINAL_DESCENT',
       catchResult: () => netCatchState !== null ? takePendingNetVerdict(netCatchState)
         : catchState === null ? null : takePendingVerdict(catchState),
     })
@@ -677,7 +678,8 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     const ignitionAltitude = command.debug.ignitionAltitude
     const ignitionReserve = cfg.vehicle === 'zhuque3' ? ZHUQUE3_IGNITION_ALTITUDE_RESERVE
       : cfg.recoveryMode === 'TOWER_CATCH' ? CATCH_IGNITION_ALTITUDE_RESERVE
-      : cfg.recoveryMode === 'NET_CATCH' ? NET_IGNITION_ALTITUDE_RESERVE : IGNITION_ALTITUDE_RESERVE
+      : cfg.recoveryMode === 'NET_CATCH' ? NET_IGNITION_ALTITUDE_RESERVE
+      : cfg.vehicle === 'NEW_GLENN' ? 0 : IGNITION_ALTITUDE_RESERVE
     if (
       !ignitionLatched &&
       Number.isFinite(ignitionAltitude) &&
@@ -944,7 +946,9 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
         cfg = merged
         // 播放速度与重跑初值不影响本次飞行，保留制导的倾侧/翻转等内部状态。
         if (Object.keys(patch).some(key => key !== 'timeScale' && key !== 'initialPropellantMass')) {
+          const snapshot = cfg.vehicle === 'NEW_GLENN' ? guidance.exportSnapshot() : null
           rebuildAlgorithms()
+          if (snapshot) guidance.restoreSnapshot(snapshot)
         }
         if (stopReason === null && touchdownSettle === null && Object.keys(patch).some(key => key !== 'timeScale')) {
           recordKeyframe()

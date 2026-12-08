@@ -7,11 +7,11 @@ import { MISSION_MODULES, missionModulesByDomain, missionLobbyModel } from './mi
 describe('任务模块', () => {
   it('各载具登记缩略图、标称规格、场站和可执行任务', () => {
     const modules = Object.values(MISSION_MODULES)
-    expect(modules.map(module => module.vehicle)).toEqual(['CZ10B', 'zhuque3', 'FALCON9', 'FALCON_HEAVY', 'SUPER_HEAVY', 'STARSHIP'])
+    expect(modules.map(module => module.vehicle)).toEqual(['CZ10B', 'zhuque3', 'FALCON9', 'FALCON_HEAVY', 'SUPER_HEAVY', 'STARSHIP', 'NEW_GLENN'])
     expect(modules.flatMap(module => module.profiles.map(profile => profile.id)).sort()).toEqual([...MISSIONS].sort())
-    expect(modules.map(module => module.defaultCamera)).toEqual(['CHASE', 'CHASE', 'CHASE', 'DIRECTOR', 'CHASE', 'CHASE'])
-    expect(modules.map(module => module.site.name)).toEqual(['海南商业航天发射场 LC-2', '酒泉 LC-96B', '卡纳维拉尔角 LC-39A', '卡纳维拉尔角 LC-39A', '博卡奇卡 Starbase', '博卡奇卡 Starbase'])
-    expect(new Set(modules.map(module => module.thumbnail)).size).toBe(6)
+    expect(modules.map(module => module.defaultCamera)).toEqual(['CHASE', 'CHASE', 'CHASE', 'DIRECTOR', 'CHASE', 'CHASE', 'CHASE'])
+    expect(modules.map(module => module.site.name)).toEqual(['海南商业航天发射场 LC-2', '酒泉 LC-96B', '卡纳维拉尔角 LC-39A', '卡纳维拉尔角 LC-39A', '博卡奇卡 Starbase', '博卡奇卡 Starbase', '卡纳维拉尔角 LC-36'])
+    expect(new Set(modules.map(module => module.thumbnail)).size).toBe(7)
     for (const module of modules) {
       expect(module.specs).toHaveLength(4)
       expect(module.specs.every(spec => spec.label && spec.value)).toBe(true)
@@ -40,6 +40,8 @@ describe('任务模块', () => {
     expect(keys('FH_TRIPLE')).toContain('solveDroneShipSite')
     expect(keys('FH_TRIPLE')).not.toContain('landingEngineCount')
     expect(keys('CZ10B_NET_CATCH')).toContain('solveDroneShipSite')
+    expect(keys('NG_ASDS')).toEqual(expect.arrayContaining(['solveDroneShipSite', 'catchSwitchSpeed']))
+    expect(keys('NG_ASDS')).not.toContain('landingEngineCount')
     expect(keys('ZQ3_DOWNRANGE')).not.toContain('solveDroneShipSite')
     expect(keys('ZQ3_RTLS')).not.toContain('solveDroneShipSite')
     expect(keys('SH_CATCH')).toEqual(expect.arrayContaining(['launchAzimuth', 'catchSwitchSpeed', 'catchDivertOffset']))

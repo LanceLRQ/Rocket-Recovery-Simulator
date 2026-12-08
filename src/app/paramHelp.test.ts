@@ -8,7 +8,7 @@ it('各剖面的每个配置项与解算操作都有完整的中文说明', () =
   for (const mission of MISSIONS) {
     const { vehicle, groups, recoveryHelp } = missionLobbyModel(missionConfig(mission))
     const fields = groups.flatMap(group => group.fields)
-    if (vehicle !== 'zhuque3' && vehicle !== 'CZ10B') {
+    if (vehicle !== 'zhuque3' && vehicle !== 'CZ10B' && vehicle !== 'NEW_GLENN') {
       expect(recoveryHelp).toBe(PARAM_HELP.recoveryMode)
       for (const field of fields) expect(field.help).toBe(PARAM_HELP[field.id])
     }

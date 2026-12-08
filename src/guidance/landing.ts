@@ -14,6 +14,7 @@ import { surfaceElevationOf } from '@/core/sites'
 import { engineIsp, engineThrust, massFlowRate, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
 import { attitudeFromEnuThrustDirection, ballisticSurfaceHeight, type GuidanceContext } from './predictor'
 import { CATCH_FINAL_DECEL, createCatchBurnGuidance } from './catchLanding'
+import { createHoverLandingGuidance } from './hoverLanding'
 
 // ============================================================
 // 5.1 ZEM/ZEV 最优能量制导
@@ -1015,6 +1016,7 @@ interface LandingSnapshot {
   prevIgnitionAltitude: number | null
   prevSingleUsable: boolean | null
   catchBurn?: ReturnType<ReturnType<typeof createCatchBurnGuidance>['exportSnapshot']>
+  hoverBurn?: ReturnType<ReturnType<typeof createHoverLandingGuidance>['exportSnapshot']>
 }
 
 export interface LandingGuidance {
@@ -1059,6 +1061,7 @@ export interface LandingGuidance {
 
 export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
   const spec = vehicleSpec(ctx.config.vehicle)
+  const hoverBurn = spec.id === 'NEW_GLENN' ? createHoverLandingGuidance(ctx) : null
   const surfaceElevation = ctx.targetSite.legacyPredictionDatum ? 0 : surfaceElevationOf(ctx.targetSite)
   const surfaceHeight = ballisticSurfaceHeight(ctx.targetSite)
   const lowCount = spec.engineUsage.landingLow
@@ -1229,16 +1232,19 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
   }
 
   function ignitionMargin(derived: DerivedState): number {
+    if (hoverBurn !== null) return hoverBurn.ignitionMargin(derived)
     // 走便宜的一半：调用方只要裕度，没有理由为它解一次点火高度。
     return ignitionMarginOnly(derived).margin
   }
 
   /** 同上，按同一套两段式假设解点火高度；不可解时如实返回 NaN 而不是 0。 */
   function ignitionAltitude(derived: DerivedState): number {
+    if (hoverBurn !== null) return hoverBurn.ignitionAltitude(derived)
     return ignitionCriterion(derived).altitude
   }
 
   function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
+    if (hoverBurn !== null) return hoverBurn.compute(state, derived)
     if (catchBurn !== null) return catchBurn.compute(state, derived)
     const saturated: string[] = []
     const r = surfaceHeight === 0 ? derived.enuPosition : { ...derived.enuPosition, z: derived.enuPosition.z - surfaceHeight }
@@ -1565,7 +1571,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
   }
 
   const exportSnapshot = () => ({ prevTGo, prevEngineCount, cutOff, prevIgnitionAltitude, prevSingleUsable,
-    catchBurn: catchBurn?.exportSnapshot() })
+    catchBurn: catchBurn?.exportSnapshot(), ...(hoverBurn && { hoverBurn: hoverBurn.exportSnapshot() }) })
   return {
     compute, ignitionMargin, ignitionAltitude,
     exportSnapshot,
@@ -1574,6 +1580,7 @@ export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
       marginCache = null
       criterionCache = null
       if (snap.catchBurn) catchBurn?.restoreSnapshot(snap.catchBurn)
+      if (snap.hoverBurn) hoverBurn?.restoreSnapshot(snap.hoverBurn)
     },
   }
 }

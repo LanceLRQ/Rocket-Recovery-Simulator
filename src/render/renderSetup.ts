@@ -8,7 +8,7 @@
 import type { SimConfig, VehicleId } from '@/types'
 
 export type RenderVehicle = VehicleId
-export type RenderSite = 'CAPE' | 'STARBASE' | 'JIUQUAN' | 'WENCHANG'
+export type RenderSite = 'CAPE' | 'STARBASE' | 'JIUQUAN' | 'WENCHANG' | 'CAPE_LC36'
 
 export interface RenderSetup {
   vehicle: RenderVehicle
@@ -25,6 +25,8 @@ export function renderSetupFor(config: SimConfig): RenderSetup {
       return { vehicle: 'zhuque3', site: 'JIUQUAN' }
     case 'CZ10B':
       return { vehicle: 'CZ10B', site: 'WENCHANG' }
+    case 'NEW_GLENN':
+      return { vehicle: 'NEW_GLENN', site: 'CAPE_LC36' }
     case 'STARSHIP':
       return { vehicle: 'STARSHIP', site: 'STARBASE' }
     case 'SUPER_HEAVY':

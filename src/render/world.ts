@@ -12,7 +12,7 @@ import * as THREE from 'three'
 import type { BoosterId, CatchMechanismState, GeodeticSite, HeavyCoreRecoveryMode, HeavySideRecoveryMode, NetCatchMechanismState, Phase, RecoveryMode, Site, VehicleId } from '@/types'
 import { NET_GANTRY } from '@/core/netGeometry'
 import { EARTH, FH_WORLD_ORIGIN, RECOVERY_GEOMETRY, SITES, TOWER } from '@/core/constants'
-import { heavySideShipSites, JIUQUAN_RTLS_PAD, launchSiteFor, surfaceElevationOf, targetSiteFor } from '@/core/sites'
+import { heavySideShipSites, JACKLYN_DECK, JIUQUAN_RTLS_PAD, launchSiteFor, surfaceElevationOf, targetSiteFor } from '@/core/sites'
 import { ZHUQUE3_SPEC } from '@/vehicle/zhuque3'
 import { preciseGeodeticOffsetEnu, enuToThreeVector3 } from './adapters'
 import { buildJiuquanLaunchComplex, buildLaunchComplex, LC96B_TRENCH_HALF_SCALE, type JiuquanLaunchComplex } from './launchComplex'
@@ -21,6 +21,8 @@ import { buildStarbase, type Starbase } from './starbase'
 import type { RenderSite } from './renderSetup'
 import { buildLandingZone, buildSquareLandingZone, LANDSPACE_APRON_DROP_M, LANDSPACE_APRON_WIDTH_M } from './landingZone'
 import { buildDroneShip } from './droneShip'
+import { buildJacklyn, JACKLYN_FREEBOARD_M } from './jacklyn'
+import { buildLc36, LC36_APRON_DROP } from './lc36'
 import { Linghangzhe } from './linghangzhe'
 import { LC2_APRON_DROP, buildWenchangCommercial } from './wenchangCommercial'
 import { OCEAN_WAVES_GLSL, oceanNormalChunk } from './ocean'
@@ -206,6 +208,7 @@ export class WorldScenery {
   private seaLevelY: number | null = null
   private netShip: Linghangzhe | null = null
   private readonly netRecovery: boolean
+  private readonly jacklyn: boolean
   private readonly wenchang: ReturnType<typeof buildWenchangCommercial> | null = null
 
   private readonly disposables: Array<{
@@ -228,10 +231,12 @@ export class WorldScenery {
 
   constructor(config: WorldSceneryConfig) {
     const { launch, target, vehicle } = scenerySites(config)
-    const site = config.site ?? (vehicle === 'CZ10B' ? 'WENCHANG' : undefined)
+    const site = config.site ?? (vehicle === 'CZ10B' ? 'WENCHANG' : vehicle === 'NEW_GLENN' ? 'CAPE_LC36' : undefined)
     const starbase = site === 'STARBASE'
     const wenchang = site === 'WENCHANG'
+    const lc36 = site === 'CAPE_LC36'
     this.netRecovery = config.recoveryMode === 'NET_CATCH'
+    this.jacklyn = vehicle === 'NEW_GLENN' && config.recoveryMode === 'ASDS'
     const gobiLaunch = launch.biome === 'gobi_desert'
     this.gobiLanding = target.biome === 'gobi_desert'
     const launchGround = starbase ? { ...launch, elevation: launch.elevation - TOWER.mountTopHeight } : launch
@@ -273,12 +278,13 @@ export class WorldScenery {
       uEarthSpaceColor: { value: SKY_SPACE_COLOR },
       uWorldOffset: WORLD_OFFSET_UNIFORM,
     }
-    const center = wenchang ? this.launchPadPosition.clone().add(new THREE.Vector3(0, -LC2_APRON_DROP, 0)) : this.launchPadPosition
+    const apronDrop = wenchang ? LC2_APRON_DROP : lc36 ? LC36_APRON_DROP : 0
+    const center = apronDrop ? this.launchPadPosition.clone().add(new THREE.Vector3(0, -apronDrop, 0)) : this.launchPadPosition
     const launchDistanceM = Math.hypot(center.x, center.z)
     const sharedGobi = gobiLaunch && this.gobiLanding && launchDistanceM < LAND_PATCH_RADIUS * 0.6
     this.landPatch = {
       center,
-      siteElevationM: launchGround.elevation - (wenchang ? LC2_APRON_DROP : 0),
+      siteElevationM: launchGround.elevation - apronDrop,
       launchDistanceM,
       tiltBlend: true,
       targetElevationM: heavy ? surfaceElevationOf(SITES.landingZone) : starbase || (gobiLaunch && !sharedGobi) ? launchGround.elevation : targetElevation,
@@ -307,6 +313,8 @@ export class WorldScenery {
     if (wenchang) {
       this.wenchang = buildWenchangCommercial(this.launchPadPosition, (geometry, material, textures) => this.track(geometry, material, textures))
       this.object.add(this.wenchang.group)
+    } else if (lc36) {
+      this.object.add(buildLc36(this.launchPadPosition, this.track.bind(this)))
     } else {
       this.jiuquan = this.buildLaunchPad(trench)
     }
@@ -405,8 +413,8 @@ export class WorldScenery {
     let asdsY = -Infinity
     if (!this.offshoreSeas.length && this.seaLevelY !== null && distanceM <= LAND_PATCH_RADIUS) {
       const { deckLengthM, deckWidthM } = RECOVERY_GEOMETRY
-      const deckX = this.netRecovery ? NET_GANTRY.deckWidth : deckLengthM
-      const deckZ = this.netRecovery ? NET_GANTRY.deckLength : deckWidthM
+      const deckX = this.netRecovery ? NET_GANTRY.deckWidth : this.jacklyn ? JACKLYN_DECK.length : deckLengthM
+      const deckZ = this.netRecovery ? NET_GANTRY.deckLength : this.jacklyn ? JACKLYN_DECK.width : deckWidthM
       const aboveDeck = Math.abs(x) <= deckX / 2 && Math.abs(z) <= deckZ / 2
       asdsY = aboveDeck ? this.targetSurfaceY : groundEnuZ(distanceM, this.seaLevelY, 0)
     }
@@ -749,13 +757,11 @@ export class WorldScenery {
       return
     }
 
-    // ASDS：驳船（droneShip.ts）+ 周围海面。甲板顶面**必须**钉死在触地平面 groundY
-    // ——那是箭体与甲板的真实接触面；甲板本体向下延伸一个干舷，海面整体下移同样
-    // 的量（见 DRONE_SHIP_FREEBOARD_M 与 buildSeaPatch）。
-    this.object.add(
-      buildDroneShip(groundY, DRONE_SHIP_FREEBOARD_M, (geometry, material, textures) => this.track(geometry, material, textures)),
-    )
-    this.buildSeaPatch(groundY, DRONE_SHIP_FREEBOARD_M)
+    // 甲板顶面与触地平面重合，周围海面按对应船型的干舷下移。
+    const track = this.track.bind(this)
+    const freeboard = this.jacklyn ? JACKLYN_FREEBOARD_M : DRONE_SHIP_FREEBOARD_M
+    this.object.add(this.jacklyn ? buildJacklyn(groundY, track) : buildDroneShip(groundY, freeboard, track))
+    this.buildSeaPatch(groundY, freeboard)
   }
 
   /**
@@ -799,7 +805,8 @@ export class WorldScenery {
       shader.uniforms.uSeaCurvatureCenter = { value: parent !== this.object ? new THREE.Vector3(0, this.earthCenterY, 0) : new THREE.Vector3(0, seaLevelY - EARTH.equatorialRadius, 0) }
       shader.uniforms.uShipFoamHalfExtent = { value: this.netRecovery
         ? new THREE.Vector2(NET_GANTRY.deckWidth / 2, NET_GANTRY.deckLength / 2)
-        : new THREE.Vector2(DRONE_SHIP_FOAM_HALF_LENGTH_M, DRONE_SHIP_FOAM_HALF_WIDTH_M) }
+        : this.jacklyn ? new THREE.Vector2(JACKLYN_DECK.length / 2, JACKLYN_DECK.width / 2)
+          : new THREE.Vector2(DRONE_SHIP_FOAM_HALF_LENGTH_M, DRONE_SHIP_FOAM_HALF_WIDTH_M) }
       shader.uniforms.uShipPropWash = { value: this.netRecovery ? new THREE.Vector2(22.7, 58) : new THREE.Vector2() }
       shader.uniforms.uSeaRippleFrequency = { value: SEA_RIPPLE_FREQUENCY }
       shader.uniforms.uSeaSwellFrequency = { value: SEA_SWELL_FREQUENCY }
@@ -909,7 +916,7 @@ function scenerySites(config: WorldSceneryConfig) {
   const starbase = config.site === 'STARBASE'
   const sites = {
     ...config,
-    vehicle: config.vehicle ?? (starbase ? 'SUPER_HEAVY' : config.site === 'JIUQUAN' ? 'zhuque3' : config.site === 'WENCHANG' ? 'CZ10B' : 'FALCON9'),
+    vehicle: config.vehicle ?? (starbase ? 'SUPER_HEAVY' : config.site === 'JIUQUAN' ? 'zhuque3' : config.site === 'WENCHANG' ? 'CZ10B' : config.site === 'CAPE_LC36' ? 'NEW_GLENN' : 'FALCON9'),
     recoveryMode: starbase ? 'TOWER_CATCH' as const : config.recoveryMode,
   }
   return { launch: launchSiteFor(sites), target: targetSiteFor(sites), vehicle: sites.vehicle }

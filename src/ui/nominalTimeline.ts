@@ -21,7 +21,7 @@
 import { MISSION_PHASES } from '@/app/missionModules'
 import type { FlightEvent, MissionId, Phase, RecoveryMode, VehicleId } from '@/types'
 import { MISSION_MILESTONE_TIMES } from '@/core/missionMilestones'
-import { bi, NET_CATCH_LABEL, NET_CATCH_VERDICT_LABELS, NET_RECOVERY_BURN_LABEL, type BilingualText } from '@/i18n'
+import { bi, NET_CATCH_LABEL, NET_CATCH_VERDICT_LABELS, NET_RECOVERY_BURN_LABEL, NG_LANDING_BURN_LABEL, type BilingualText } from '@/i18n'
 import { missionOf } from '@/vehicle/missions'
 
 /**
@@ -59,6 +59,10 @@ export const ASDS_ARC_PHASES = [
   'TOUCHDOWN',
 ] as const satisfies readonly Phase[]
 
+const NG_ASDS_ARC_PHASES = [
+  'LIFTOFF', 'MECO', 'COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'LEG_DEPLOY', 'TOUCHDOWN',
+] as const satisfies readonly Phase[]
+
 /**
  * 超重塔臂捕获弧上展示的节点（docs/13 §4.3）。热分离是超重的标志性事件，单列；不打
  * 再入点火，没有 ENTRY_BURN；返场关机后保留 COAST 滑行节点；终局是 CATCH 而不是 TOUCHDOWN。
@@ -83,12 +87,14 @@ const NET_ARC_PHASES = [
 export type ArcPhase =
   | (typeof RTLS_ARC_PHASES)[number]
   | (typeof ASDS_ARC_PHASES)[number]
+  | (typeof NG_ASDS_ARC_PHASES)[number]
   | (typeof CATCH_ARC_PHASES)[number]
   | (typeof SHIP_ARC_PHASES)[number]
 
 /** 按回收剖面取该剖面实际会经过的节点集合与顺序。 */
 export function arcPhasesFor(recoveryMode: RecoveryMode, vehicle?: VehicleId): readonly ArcPhase[] {
   if (vehicle === 'STARSHIP') return SHIP_ARC_PHASES
+  if (vehicle === 'NEW_GLENN') return NG_ASDS_ARC_PHASES
   if (recoveryMode === 'TOWER_CATCH') return CATCH_ARC_PHASES
   if (recoveryMode === 'NET_CATCH') return NET_ARC_PHASES
   return recoveryMode === 'ASDS' ? ASDS_ARC_PHASES : RTLS_ARC_PHASES
@@ -106,6 +112,7 @@ const ARC_LABELS: Record<ArcPhase, string> = {
   ENTRY_BURN: 'ENTRY',
   AERO_DESCENT: 'AERO',
   LANDING_BURN: 'LANDING',
+  LEG_DEPLOY: 'LEG DEPLOY',
   TOUCHDOWN: 'TOUCHDOWN',
   HOT_STAGING: 'STAGING',
   CATCH: 'CATCH',
@@ -122,6 +129,7 @@ const ZH_ARC_LABELS: Record<ArcPhase, string> = {
   ENTRY_BURN: '再入点火',
   AERO_DESCENT: '气动下降',
   LANDING_BURN: '着陆点火',
+  LEG_DEPLOY: '展腿',
   TOUCHDOWN: '触地',
   HOT_STAGING: '热分离',
   CATCH: '塔臂捕获',
@@ -165,8 +173,8 @@ export function mergeTimeline(
   vehicle?: VehicleId,
   profile?: MissionId,
 ): ArcNode[] {
-  const phases = arcPhasesFor(recoveryMode, vehicle)
   const mission = profile ?? missionOf({ vehicle: vehicle ?? (recoveryMode === 'TOWER_CATCH' ? 'SUPER_HEAVY' : recoveryMode === 'NET_CATCH' ? 'CZ10B' : 'FALCON9'), recoveryMode })
+  const phases = arcPhasesFor(recoveryMode, mission === 'NG_ASDS' ? 'NEW_GLENN' : vehicle)
   const nominal: Partial<Record<ArcPhase, number>> = MISSION_MILESTONE_TIMES[mission]
   const actualByPhase = new Map<Phase, number>()
   let netLabel: BilingualText = NET_CATCH_LABEL
@@ -182,6 +190,7 @@ export function mergeTimeline(
   return phases.map((phase) => {
     const actualT = actualByPhase.get(phase)
     let label = bi(ZH_ARC_LABELS[phase], ARC_LABELS[phase])
+    if (mission === 'NG_ASDS' && phase === 'LANDING_BURN') label = bi(...NG_LANDING_BURN_LABEL)
     if (recoveryMode === 'NET_CATCH') {
       if (phase === 'LANDING_BURN') label = bi(...NET_RECOVERY_BURN_LABEL)
       if (phase === 'CATCH') label = bi(...netLabel)

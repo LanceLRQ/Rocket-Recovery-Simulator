@@ -100,7 +100,8 @@ export class AlarmClock {
     for (const phase of PHASES) {
       const timeS = times[phase]
       const label = mission === 'CZ10B_NET_CATCH' && phase === 'CATCH' ? NET_CATCH_LABEL
-        : mission === 'CZ10B_NET_CATCH' && phase === 'LANDING_BURN' ? NET_RECOVERY_BURN_LABEL : PRESET_LABELS[phase]
+        : mission === 'CZ10B_NET_CATCH' && phase === 'LANDING_BURN' ? NET_RECOVERY_BURN_LABEL
+        : mission === 'NG_ASDS' && phase === 'LEG_DEPLOY' ? ['六腿展开', 'Landing Legs Deploy'] as const : PRESET_LABELS[phase]
       if (timeS !== undefined && label !== undefined) {
         presets.push({ timeS, label: label[0], labelEn: label[1], ...PRESET_HOLDS[phase] })
       }

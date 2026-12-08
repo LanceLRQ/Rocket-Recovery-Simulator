@@ -24,7 +24,7 @@ export function createActuatorState(spec?: VehicleSpec): ActuatorState {
     rcsTorque: { x: 0, y: 0, z: 0 },
     rcsFiring: false,
     legDeployRatio: 0,
-    gridfinDeployRatio: 0,
+    gridfinDeployRatio: spec?.id === 'NEW_GLENN' ? 1 : 0,
   }
 }
 

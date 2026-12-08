@@ -13,6 +13,7 @@ import { normalForceCoefficient, normalForceScale, vehicleSpec, type VehicleSpec
 import { attitudeFromEnuThrustDirection, predictImpactPoint, type GuidanceContext } from './predictor'
 import { createLandingGuidance, type LandingGuidance } from './landing'
 import { catchDivertPoint } from './catchLanding'
+import { OFF_BARGE_AIMPOINT } from './hoverLanding'
 
 const AOA_MAX = 20 * DEG // docs/03 4.1 节
 const CN_MAX = normalForceCoefficient(AOA_MAX) // 复用 vehicle/spec.ts 已实现的 CN(α)
@@ -141,6 +142,7 @@ export interface AeroDescentGuidance {
 
 export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuidance {
   const spec = vehicleSpec(ctx.config.vehicle)
+  const newGlenn = spec.id === 'NEW_GLENN'
   const landing: LandingGuidance = createLandingGuidance(ctx)
 
   function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
@@ -151,14 +153,21 @@ export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuid
     const q = derived.dynamicPressure
 
     const prediction = predictImpactPoint({ t: 0, position: r, velocity: v, mass }, ctx.env, ctx.targetSite)
-    // 目标在原点：误差 = 0 - 预报落点。塔臂捕获瞄准塔外侧的偏置点（catchLanding.ts）
-    const aimPoint = ctx.config.recoveryMode === 'TOWER_CATCH' ? catchDivertPoint(ctx.config.catchDivertOffset) : null
+    const aimPoint = newGlenn ? OFF_BARGE_AIMPOINT
+      : ctx.config.recoveryMode === 'TOWER_CATCH' ? catchDivertPoint(ctx.config.catchDivertOffset) : null
     const e = aimPoint === null ? V.negate(prediction.point) : V.sub(aimPoint, prediction.point)
     const impactPointError = V.length(e)
     const tGo = Math.max(prediction.timeToImpact, 0.5)
 
     const vLateral = V.create(v.x, v.y, 0)
     let aLatCmd = computeLateralAccelCommand(e, vLateral, tGo, ctx.config.gains.aeroKp, ctx.config.gains.aeroKd)
+    if (newGlenn) {
+      // 低空把落点追踪逐步交给动力段，先消减单机悬停段难以吸收的横向动量。
+      const captureWeight = clamp((10_000 - derived.terminalHeight) / 8_000, 0, 1)
+      const approachVelocity = V.clampMagnitude(V.scale(e, 1 / tGo), 30)
+      const braking = V.scale(V.sub(approachVelocity, vLateral), 0.4)
+      aLatCmd = V.add(V.scale(aLatCmd, 1 - captureWeight), V.scale(braking, captureWeight))
+    }
 
     const refArea = spec.gridFin.count * spec.gridFin.area * normalForceScale(spec, derived.mach)
     const aLatMax = (q * refArea * CN_MAX) / mass

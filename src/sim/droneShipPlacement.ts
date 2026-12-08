@@ -43,7 +43,8 @@
 
 import type { BoosterId, GeodeticSite, SimConfig } from '@/types'
 import { EARTH, SITES } from '@/core/constants'
-import { heavySideShipSites, LINGHANGZHE_SEED } from '@/core/sites'
+import { heavySideShipSites, JACKLYN_SEED, LINGHANGZHE_SEED } from '@/core/sites'
+import { OFF_BARGE_AIMPOINT } from '@/guidance/hoverLanding'
 import { createMultiVehicleSimulation } from './multiSimulation'
 import { createSimulation } from './simulation'
 
@@ -65,7 +66,7 @@ export interface DroneShipPlacementResult {
    */
   residual: number
   iterations: number
-  /** 所有参与布放的船都在闭环仿真中到达接触面，且落点偏差小于 tolerance。 */
+  /** 所有参与布放的船都在闭环仿真中到达接触面，且落点偏差小于 tolerance。Jacklyn 须软着陆。 */
   converged: boolean
   /**
    * 是否因**残差不再改善**而提前停止（已触到地板，见 `solveDroneShipSite` 的说明）。
@@ -79,9 +80,9 @@ export interface DroneShipPlacementResult {
 export interface DroneShipPlacementOptions {
   /** 多船任务报告本轮最大的落点偏差。 */
   onProgress?: (iteration: number, residualM: number) => void
-  /** 收敛判据 (m)，驳船着陆默认 100，网捕默认 1 且须成功锁扣。 */
+  /** 收敛判据 (m)。Jacklyn 与网捕默认 1，其余驳船着陆默认 100。 */
   tolerance?: number
-  /** 迭代次数上限，默认 6 */
+  /** 迭代次数上限。Jacklyn 默认 12，其余默认 6。 */
   maxIterations?: number
   /** 迭代起点，默认 `SITES.droneShip` */
   seed?: GeodeticSite
@@ -114,7 +115,8 @@ export function offsetSite(base: GeodeticSite, eastM: number, northM: number, na
 }
 
 type ShipSites = Pick<DroneShipPlacementResult, 'site' | 'sideLeftSite' | 'sideRightSite'>
-type ImpactOffset = { east: number; north: number; reachedTargetSurface: boolean }
+type HorizontalOffset = { east: number; north: number }
+type ImpactOffset = HorizontalOffset & { reachedTargetSurface: boolean; hoverCaptureOffset?: HorizontalOffset }
 type ShipOffsets = Partial<Record<BoosterId, ImpactOffset>>
 
 /** 同一趟飞行中按各船的 ENU 原点量取首次接触偏移，不计触地后的滑移。 */
@@ -143,18 +145,32 @@ function impactOffsets(config: SimConfig, sites: ShipSites): ShipOffsets {
     }
   }
   const recoveryMode = config.vehicle === 'CZ10B' ? 'NET_CATCH' : 'ASDS'
-  const sim = createSimulation({ ...config, recoveryMode, droneShipSite: site })
+  const newGlenn = config.vehicle === 'NEW_GLENN'
+  const sim = createSimulation({ ...config, ...(newGlenn && { targetSite: undefined }), recoveryMode, droneShipSite: site })
+  let hoverCaptureOffset: HorizontalOffset | undefined
   for (let i = 0; i < MAX_STEPS && sim.stopReason === null; i++) {
     sim.step()
+    if (newGlenn && !hoverCaptureOffset && sim.command.debug.hoverLandingStage === 'HOVER_TRANSLATE'
+      && sim.derived.terminalHeight <= 38) {
+      const { enuPosition, enuVelocity } = sim.derived
+      // 以悬停推力锥可用的水平减速度估算制动点，给远离船位的试飞提供粗调方向。
+      const brakeTime = Math.hypot(enuVelocity.x, enuVelocity.y) / 1.7
+      hoverCaptureOffset = {
+        east: enuPosition.x + 0.5 * enuVelocity.x * brakeTime - OFF_BARGE_AIMPOINT.x,
+        north: enuPosition.y + 0.5 * enuVelocity.y * brakeTime,
+      }
+    }
     // 站点布放量到捕获面，悬吊后的钟摆位移不应混入残差。
-    if (sim.state.phase === 'TOUCHDOWN' || (recoveryMode === 'NET_CATCH' && (sim.state.phase === 'CATCH'
+    if ((!newGlenn && sim.state.phase === 'TOUCHDOWN') || (recoveryMode === 'NET_CATCH' && (sim.state.phase === 'CATCH'
       || sim.netCatchMechanism?.stage === 'FAILED'))) break
   }
+  const position = (newGlenn ? sim.touchdownPosition : null) ?? sim.derived.enuPosition
   return {
     core: {
-      east: sim.derived.enuPosition.x,
-      north: sim.derived.enuPosition.y,
-      reachedTargetSurface: recoveryMode === 'ASDS' || sim.state.phase === 'CATCH',
+      east: position.x,
+      north: position.y,
+      reachedTargetSurface: newGlenn ? sim.outcome?.verdict === 'SUCCESS' : recoveryMode === 'ASDS' || sim.state.phase === 'CATCH',
+      ...(hoverCaptureOffset && { hoverCaptureOffset }),
     },
   }
 }
@@ -199,12 +215,13 @@ export function solveDroneShipSite(
   const dualAsdsExpendable = offshoreSides && config.heavyCoreMode === 'EXPENDABLE'
   if (heavy && config.heavyCoreMode === 'EXPENDABLE' && !offshoreSides) throw new Error('芯级按计划弃用，此任务没有海上回收驳船')
   const netMission = config.vehicle === 'CZ10B'
-  const tolerance = options.tolerance ?? (netMission ? 1 : 100)
-  const maxIterations = options.maxIterations ?? 6
+  const newGlenn = config.vehicle === 'NEW_GLENN'
+  const tolerance = options.tolerance ?? (netMission || newGlenn ? 1 : 100)
+  const maxIterations = options.maxIterations ?? (newGlenn ? 12 : 6)
   const stallLimit = options.stallLimit ?? 2
   const coreSeed = offshoreSides ? config.droneShipSite ?? SITES.fhTripleAsdsCoreShipSolved : SITES.fhDroneShipSolved
   const sideShips = offshoreSides ? heavySideShipSites(config) : undefined
-  const seed = options.seed ?? (netMission ? LINGHANGZHE_SEED : heavy ? coreSeed : SITES.droneShip)
+  const seed = options.seed ?? (newGlenn ? JACKLYN_SEED : netMission ? LINGHANGZHE_SEED : heavy ? coreSeed : SITES.droneShip)
   let sites: ShipSites = { site: seed, ...sideShips }
   if (dualAsdsExpendable && sideShips) {
     const sideLeftSite = options.seed ?? sideShips.sideLeftSite
@@ -212,8 +229,13 @@ export function solveDroneShipSite(
   }
 
   function align(offsets: ShipOffsets, threshold: number): ShipSites {
-    const move = (site: GeodeticSite, offset: ImpactOffset) =>
-      Math.hypot(offset.east, offset.north) > threshold ? offsetSite(site, offset.east, offset.north) : site
+    const move = (site: GeodeticSite, offset: ImpactOffset) => {
+      if (Math.hypot(offset.east, offset.north) > threshold) {
+        const shifted = offsetSite(site, offset.east, offset.north)
+        return newGlenn ? { ...site, ...shifted } : shifted
+      }
+      return site
+    }
     const sideLeftSite = sites.sideLeftSite && offsets.sideLeft && move(sites.sideLeftSite, offsets.sideLeft)
     return {
       site: offsets.core ? move(sites.site, offsets.core) : sideLeftSite!,
@@ -235,6 +257,7 @@ export function solveDroneShipSite(
   let bestSites = sites
   let bestWorstResidual = Infinity
   let bestResidual = Infinity
+  let bestDeckLanding = false
   let sinceImprovement = 0
   let iterations = 0
   for (; iterations < maxIterations; iterations++) {
@@ -242,23 +265,32 @@ export function solveDroneShipSite(
     const measured: ImpactOffset[] = Object.values(offsets)
     const worst = Math.max(...measured.map(offset => Math.hypot(offset.east, offset.north)))
     const residual = offsets.core ? Math.hypot(offsets.core.east, offsets.core.north) : worst
+    const reachedTarget = measured.every(offset => offset.reachedTargetSurface)
+    const deckLanding = newGlenn && reachedTarget
     options.onProgress?.(iterations + 1, worst)
-    if (worst < bestWorstResidual) {
+    if ((deckLanding && !bestDeckLanding) || (deckLanding === bestDeckLanding && worst < bestWorstResidual)) {
       bestSites = sites
       bestWorstResidual = worst
       bestResidual = residual
+      bestDeckLanding = deckLanding
       sinceImprovement = 0
     } else {
       sinceImprovement++
     }
 
-    if (worst < tolerance && measured.every(offset => offset.reachedTargetSurface)) {
+    if (worst < tolerance && reachedTarget) {
       return { ...sites, residual, iterations, converged: true, stalled: false }
     }
     if (sinceImprovement >= stallLimit) {
       return { ...bestSites, residual: bestResidual, iterations, converged: false, stalled: true }
     }
-    sites = align(offsets, 0)
+    const capture = offsets.core?.hoverCaptureOffset
+    if (capture && Math.hypot(capture.east, capture.north) > 260) {
+      // 偏置过大时先把船布到单机可捕获范围，再用首次触地点收敛。
+      sites = { site: { ...sites.site, ...offsetSite(sites.site, 1.65 * capture.east, 1.65 * capture.north) } }
+    } else {
+      sites = align(offsets, 0)
+    }
   }
   return { ...bestSites, residual: bestResidual, iterations, converged: false, stalled: false }
 }

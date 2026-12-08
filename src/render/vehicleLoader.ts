@@ -29,6 +29,10 @@ const importFactories: Record<RenderVehicle, () => Promise<VehicleFactory>> = {
     const { CZ10BModel } = await import('./cz10b')
     return (_, variantId) => new CZ10BModel(variantId)
   },
+  NEW_GLENN: async () => {
+    const { NewGlennModel } = await import('./newGlenn')
+    return () => new NewGlennModel()
+  },
 }
 
 const modules = new Map<RenderVehicle, Promise<VehicleFactory>>()

@@ -36,13 +36,13 @@ function mount(mission: MissionId = 'CZ10B_NET_CATCH') {
   return { prepare, container, dialog, trigger, tabs, panel, press, ui, callbacks }
 }
 
-it('按卡片顺序展示五份规格、模型尺寸和逐车公开出处', () => {
+it('按卡片顺序展示七份规格、模型尺寸和逐车公开出处', () => {
   const { prepare, dialog, trigger, tabs, panel } = mount()
   prepare()
   trigger('.lobby-setup__tools').click()
   expect(dialog.open).toBe(true)
   expect(dialog.getAttribute('aria-modal')).toBe('true')
-  expect(tabs().map(tab => tab.textContent)).toEqual(['长征十号乙', '朱雀三号', '猎鹰 9 号', '重型猎鹰', '超重助推器', '星舰上面级'])
+  expect(tabs().map(tab => tab.textContent)).toEqual(['长征十号乙', '朱雀三号', '猎鹰 9 号', '重型猎鹰', '超重助推器', '星舰上面级', '新格伦'])
 
   const cases = [
     ['CZ10B', 'YF-100N', 'spacechina.com'],
@@ -51,6 +51,7 @@ it('按卡片顺序展示五份规格、模型尺寸和逐车公开出处', () =
     ['FALCON_HEAVY', 'Merlin 1D', 'spacex.com'],
     ['SUPER_HEAVY', 'Raptor', 'faa.gov'],
     ['STARSHIP', 'Raptor', 'faa.gov'],
+    ['NEW_GLENN', 'BE-4', 'blueorigin.com'],
   ] as const
   for (const [index, [vehicle, engine, domain]] of cases.entries()) {
     const tab = tabs()[index]
@@ -94,7 +95,7 @@ it('按卡片顺序展示五份规格、模型尺寸和逐车公开出处', () =
   }
 })
 
-it('五款载具的工程蓝图、机盘与飞行剖面按数据渲染并即时翻译', () => {
+it('各载具的工程蓝图、机盘与飞行剖面按数据渲染并即时翻译', () => {
   const { prepare, dialog, trigger, tabs, panel } = mount()
   prepare()
   trigger('.lobby-setup__tools').click()
@@ -126,6 +127,10 @@ it('五款载具的工程蓝图、机盘与飞行剖面按数据渲染并即时�
       expect(profile.textContent).toContain('ASDS')
       expect([...profile.querySelectorAll('[data-route="RTLS"]')].map(node => node.getAttribute('data-milestone')))
         .toEqual(MISSION_PHASES.F9_RTLS.slice(MISSION_PHASES.F9_RTLS.indexOf('BOOSTBACK') + 1))
+    }
+    if (module.vehicle === 'NEW_GLENN') {
+      expect(profile.textContent).toContain('Jacklyn')
+      expect(profile.textContent).toContain('悬停横移')
     }
   }
   dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
@@ -193,24 +198,24 @@ it('打开时选中当前任务载具，切换标签与语言保持焦点和对�
   press('ArrowRight')
   expect(document.activeElement).toBe(tabs()[0])
   press('ArrowLeft')
-  expect(document.activeElement).toBe(tabs()[5])
+  expect(document.activeElement).toBe(tabs()[6])
   press('Home')
   expect(document.activeElement).toBe(tabs()[0])
   press('ArrowLeft')
-  const ship = panel()
+  const glenn = panel()
   const language = dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!
   language.focus()
   language.click()
   expect(dialog.open).toBe(true)
-  expect(panel()).toBe(ship)
+  expect(panel()).toBe(glenn)
   expect(document.activeElement).toBe(language)
-  expect(tabs()[5].textContent).toBe('Starship')
+  expect(tabs()[6].textContent).toBe('New Glenn')
   for (const text of ['Configuration & Dimensions', 'Aerodynamics & Recovery Hardware', 'Verified Public Sources', 'Official', 'Sim Approx']) {
-    expect(ship.textContent).toContain(text)
+    expect(glenn.textContent).toContain(text)
   }
-  expect(ship.textContent).not.toMatch(/\p{Script=Han}/u)
+  expect(glenn.textContent).not.toMatch(/\p{Script=Han}/u)
   language.click()
-  expect(tabs()[5].textContent).toBe('星舰上面级')
+  expect(tabs()[6].textContent).toBe('新格伦')
 })
 
 it('大厅和飞行入口跟随任务，Escape 返回焦点，切换视图关闭说明书', () => {

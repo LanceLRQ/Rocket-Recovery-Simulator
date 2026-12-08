@@ -15,7 +15,7 @@ import type {
   VehicleId,
 } from '@/types'
 import type { StopReason } from '@/sim/simulation'
-import { bi, NET_CATCH_MISSION_LABEL, NET_CATCH_VERDICT_LABELS, NET_RECOVERY_BURN_LABEL, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
+import { bi, NET_CATCH_MISSION_LABEL, NET_CATCH_VERDICT_LABELS, NET_RECOVERY_BURN_LABEL, NG_ASDS_MISSION_LABEL, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
 import { RAD } from '@/core/math'
 import { FALCON9_SPEC } from '@/vehicle/falcon9'
 import type { VehicleSpec } from '@/vehicle/spec'
@@ -223,6 +223,7 @@ export function createAttitudePanel() {
   const legs = valueRow(gear, ['着陆腿', 'Landing Legs'], '%')
   const fins = valueRow(gear, ['栅格翼展开', 'Grid Fin Deployment'], '%')
   const finAngles = valueRow(gear, ['栅格翼偏角', 'Grid Fin Deflection'], '°')
+  let forwardFins = false
   const flaps = valueRow(gear, ['襟翼偏角', 'Flap Deflection'], '°')
   bindLocale(flaps, ['前左 / 前右 / 后左 / 后右', 'Front left / Front right / Rear left / Rear right'], 'title')
   body.append(gear)
@@ -236,7 +237,13 @@ export function createAttitudePanel() {
     mach.textContent = formatNumber(derived.mach, 2)
 
     legs.parentElement!.hidden = spec.landingLegs.count === 0
-    fins.parentElement!.hidden = finAngles.parentElement!.hidden = spec.gridFin.count === 0
+    const hasForwardFins = spec.id === 'NEW_GLENN'
+    if (forwardFins !== hasForwardFins) {
+      forwardFins = hasForwardFins
+      bindLocale(finAngles.previousElementSibling!, forwardFins ? ['前舵偏角', 'Forward Fin Deflection'] : ['栅格翼偏角', 'Grid Fin Deflection'])
+    }
+    fins.parentElement!.hidden = spec.gridFin.count === 0 || forwardFins
+    finAngles.parentElement!.hidden = spec.gridFin.count === 0
     flaps.parentElement!.hidden = !spec.flaps
     legs.textContent = formatNumber(actuator.legDeployRatio * 100, 0)
     fins.textContent = formatNumber(actuator.gridfinDeployRatio * 100, 0)
@@ -407,7 +414,7 @@ export function createStatusBar(actions?: StatusBarActions): StatusBarPanel {
     setText(phase, `${bi('阶段：', 'Phase: ')}${phaseName}`)
     const recovery = data.vehicle === 'zhuque3'
       ? ZQ3_RECOVERY_LABELS[data.recoveryMode === 'ASDS' ? 'ZQ3_DOWNRANGE' : 'ZQ3_RTLS']
-      : RECOVERY_LABELS[data.recoveryMode]
+      : data.vehicle === 'NEW_GLENN' ? NG_ASDS_MISSION_LABEL : RECOVERY_LABELS[data.recoveryMode]
     setText(recoveryMode, bi(...recovery))
     setText(pausedBadge, bi('已暂停', 'Paused'))
     pausedBadge.style.display = data.paused && !data.stopReason ? '' : 'none'

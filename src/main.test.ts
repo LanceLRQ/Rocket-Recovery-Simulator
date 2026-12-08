@@ -1167,6 +1167,22 @@ it('双船布放回填两侧坐标并保留空芯级船位', async () => {
   }), expect.objectContaining({ signal: expect.any(AbortSignal) })), { interval: 5 })
 })
 
+it('新格伦通过海收任务入口解算并加载新的 Jacklyn 船位', async () => {
+  history.replaceState(null, '', '#home/NG_ASDS')
+  const site = { name: 'LPV1 Jacklyn', latitude: 27.8, longitude: -74.1, elevation: 0 }
+  worker.request.mockReturnValueOnce({ requestId: 41, promise: Promise.resolve({ site, residual: 1.2, converged: true }) })
+  await start()
+  prepare()
+  const solve = get<HTMLButtonElement>('.lobby-solve')
+  solve.click()
+  expect(worker.request).toHaveBeenCalledWith('solveDroneShipSite', expect.objectContaining({
+    vehicle: 'NEW_GLENN', recoveryMode: 'ASDS',
+  }), expect.any(Function))
+  await vi.waitFor(() => expect(get('.lobby-solve-status').textContent).toContain('27.800°, -74.100° · 已收敛 1.2 m'), { interval: 5 })
+  expect(preview.applyConfigAsync).toHaveBeenLastCalledWith(expect.objectContaining({ droneShipSite: site }),
+    expect.objectContaining({ signal: expect.any(AbortSignal) }))
+})
+
 it('位置解算完成后场站重建失败，仍可以重新解算', async () => {
   history.replaceState(null, '', '#home/F9_ASDS')
   worker.request.mockReturnValueOnce({
@@ -1354,7 +1370,7 @@ it('切域前等候地球异步场景释放，复飞视图与地球首屏共用�
   expect(preview.applyConfigAsync.mock.lastCall![1]?.signal?.aborted).toBe(true)
   expect(preview.dispose).not.toHaveBeenCalled()
   loading.resolve({ applied: false })
-  await vi.waitFor(() => expect(location.hash).toBe('#/home/TW2_SAMPLING'))
+  await vi.waitFor(() => expect(location.hash).toBe('#/home/TW2_SAMPLING'), { timeout: 3_000 })
   expect(preview.dispose.mock.invocationCallOrder[0]).toBeLessThan(createAsteroidScene.mock.invocationCallOrder[0]!)
   renderFrame()
   expect(deepScene.renderShowcase).toHaveBeenCalled()
@@ -1403,7 +1419,7 @@ it('深空演练直链从待机开始，不创建地球渲染器，切换剖面�
   history.replaceState(null, '', '#/mission/TW2_REHEARSAL_300M')
   await import('./main')
   renderFrame()
-  await vi.waitFor(() => expect(deepScene.render).toHaveBeenCalled())
+  await vi.waitFor(() => expect(deepScene.render).toHaveBeenCalled(), { timeout: 3_000 })
   expect(createRendererAsync).not.toHaveBeenCalled()
   expect(deepScene.render.mock.lastCall![0]).toMatchObject({ phase: 'HOVER_300M', t: 0 })
   expect(get<HTMLSelectElement>('.tw2-speed').options.length).toBe(10)

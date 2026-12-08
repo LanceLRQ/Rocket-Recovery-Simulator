@@ -68,6 +68,26 @@ function boxOf(root: THREE.Object3D, name: string): THREE.Box3 {
   return box
 }
 
+it('新格伦通过加载器提供 1+6 个与推力档位对应的喷口', async () => {
+  const model = await loadVehicleModel('NEW_GLENN')
+  const { state, derived, actuator } = sample('MECO')
+  model.update(state, derived, actuator, 0)
+  const mounts = model.getEngineExhaustMounts()
+  const position = () => mounts.map(mount => mount.getWorldPosition(new THREE.Vector3()))
+  const undeflected = position()
+  expect(model.plumeProfile.propellant).toBe('METHANE')
+  expect(model.plumeProfile.exitRadii).toHaveLength(7)
+  expect(mounts).toHaveLength(7)
+  expect(Math.hypot(undeflected[0]!.x, undeflected[0]!.z)).toBeCloseTo(0)
+  expect(model.plumeProfile.firingIndices(7)).toEqual([0, 1, 2, 3, 4, 5, 6])
+  expect(model.plumeProfile.firingIndices(3)).toEqual([0, 1, 4])
+  expect(model.plumeProfile.firingIndices(1)).toEqual([0])
+
+  model.update(state, derived, { ...actuator, gimbalPitch: 0.05 }, 0)
+  expect(position().flatMap((point, index) => point.equals(undeflected[index]!) ? [] : [index])).toEqual([0, 1, 4])
+  model.dispose()
+})
+
 it.each([
   ['FALCON9', RocketModel, 'KEROSENE'],
   ['CZ10B', CZ10BModel, 'KEROSENE'],

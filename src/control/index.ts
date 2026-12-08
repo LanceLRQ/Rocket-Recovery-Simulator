@@ -132,6 +132,7 @@ function combineGridfinCommand(
 
 export function createController(config: SimConfig): Controller {
   const spec = vehicleSpec(config.vehicle)
+  const newGlenn = spec.id === 'NEW_GLENN'
   let nextBellyAuthority = -Infinity, bellyAuthority = 0
   function compute(
     state: VehicleState,
@@ -165,8 +166,11 @@ export function createController(config: SimConfig): Controller {
     const poweredShip = config.vehicle === 'STARSHIP' && (cmd.phase === 'LANDING_FLIP' || cmd.phase === 'LANDING_BURN')
     const zhuque3Landing = config.vehicle === 'zhuque3' && cmd.phase === 'LEG_DEPLOY' && cmd.engineCount === spec.engineUsage.landingLow
     const netLanding = config.recoveryMode === 'NET_CATCH' && cmd.phase === 'LANDING_BURN'
+    const hoverLanding = newGlenn ? cmd.debug.hoverLandingStage : undefined
     const slew = netLanding ? (cmd.engineCount > spec.engineUsage.landingLow
       ? { omegaMax: 15 * DEG, linearGain: 1.2 } : { omegaMax: 8 * DEG, linearGain: 0.8 })
+      : hoverLanding ? (hoverLanding === 'APPROACH_3ENG'
+        ? { omegaMax: 18 * DEG, linearGain: 1.35 } : { omegaMax: 8 * DEG, linearGain: 1.0 })
       : zhuque3Landing ? { omegaMax: 8 * DEG, linearGain: 0.65 }
       : poweredShip ? { omegaMax: 12 * DEG, linearGain: .8 } : belly ? { omegaMax: 4 * DEG, linearGain: 1 } : config.vehicle === 'STARSHIP' ? { omegaMax: 2 * DEG, linearGain: 0.5 } :
       config.vehicle === 'SUPER_HEAVY' && cmd.phase === 'LANDING_BURN'
@@ -212,7 +216,8 @@ export function createController(config: SimConfig): Controller {
       gridfinDeployRatio: gridfinDeployed ? actuator.gridfinDeployRatio : 0,
     })
 
-    const throttleResult = computeThrottle({
+    // 新格伦按当地压强反解油门，使动压节流、过载限幅与悬停平衡采用同一推进模型。
+    const throttleResult = newGlenn ? cmd : computeThrottle({
       spec,
       aCmd: cmd.aCmd,
       mass: derived.mass,
@@ -230,8 +235,8 @@ export function createController(config: SimConfig): Controller {
       gridfin: gridfinDeployed ? combineGridfinCommand(spec, allocation.gridfin, cmd.gridfinCmd) : allocation.gridfin,
       ...(allocation.flap ? { flap: allocation.flap } : {}),
       rcsTorque: allocation.rcsTorque,
-      // 与传给 allocateControl 的 gridfinDeployed 同源：级间分离后即展开。
-      deployGridfins: gridfinDeployed,
+      // 新格伦前舵始终外露，上升段保持中立；其他箭型在级间分离后展开。
+      deployGridfins: newGlenn || gridfinDeployed,
       deployLegs: LEG_DEPLOY_PHASES.has(cmd.phase),
       ...(config.recoveryMode === 'NET_CATCH' && cmd.phase === 'LANDING_BURN' && derived.terminalHeight < 350
         ? { deployHooks: true } : {}),

@@ -11,6 +11,8 @@ export const ZQ3_RECOVERY_LABELS = {
 export const NET_CATCH_LABEL = ['网系捕获', 'Net Catch'] as const satisfies BilingualText
 export const NET_CATCH_MISSION_LABEL = ['海上网系回收', 'Net Catch'] as const satisfies BilingualText
 export const NET_RECOVERY_BURN_LABEL = ['回收点火', 'Recovery Burn'] as const satisfies BilingualText
+export const NG_ASDS_MISSION_LABEL = ['Jacklyn 悬停海收', 'Jacklyn Hover Landing'] as const satisfies BilingualText
+export const NG_LANDING_BURN_LABEL = ['三机着陆点火', '3-Engine Landing Burn'] as const satisfies BilingualText
 export const SELECT_ROCKET_LABEL = ['选择此火箭', 'Select Rocket'] as const satisfies BilingualText
 export const NET_CATCH_VERDICT_LABELS: Partial<Record<FlightVerdict, BilingualText>> = {
   CAUGHT: ['网系软捕获', 'Net Caught'],

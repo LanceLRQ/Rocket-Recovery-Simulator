@@ -297,7 +297,8 @@ export function shouldTriggerEntryBurn(derived: DerivedState, ctx: GuidanceConte
     ctx.env,
     ctx.targetSite,
   )
-  return V.length(crossing.state.velocity) > ENTRY_VELOCITY_LIMIT
+  const speedLimit = ctx.config.vehicle === 'NEW_GLENN' ? targetVelocity(ctx.config) : ENTRY_VELOCITY_LIMIT
+  return V.length(crossing.state.velocity) > speedLimit
 }
 
 export interface EntryGuidance {

@@ -1,7 +1,7 @@
 import { SITES } from '@/core/constants'
 import { DEG } from '@/core/math'
-import { HAINAN_LC2, JIUQUAN_LC96B, LINGHANGZHE_SOLVED, targetSiteFor } from '@/core/sites'
-import { bi, NET_CATCH_MISSION_LABEL, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
+import { CAPE_LC36, HAINAN_LC2, JACKLYN_SOLVED, JIUQUAN_LC96B, LINGHANGZHE_SOLVED, targetSiteFor } from '@/core/sites'
+import { bi, NET_CATCH_MISSION_LABEL, NG_ASDS_MISSION_LABEL, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
 import type { CameraMode } from '@/render'
 import { defaultCountdownDurationS, formatCountdownClock, parseCountdownInput } from '@/sim/launchCountdown'
 import type { CelestialBodyId, HudPreset, MissionDomain, HeavyCoreRecoveryMode, HeavySideRecoveryMode, MissionId, Phase, SimConfig, VehicleId } from '@/types'
@@ -86,6 +86,7 @@ const PUBLISHED_SPECS = {
   FALCON_HEAVY: { fairingDiameterM: 5.2, expendablePayloadT: 63.8, reusablePayloadT: 26.7, upperStageEngineCount: 1, throttleMinPct: 57 },
   SUPER_HEAVY: { reusablePayloadT: 100 },
   STARSHIP: { flapCount: 4 },
+  NEW_GLENN: { upperStageEngineCount: 2 },
 } as const
 
 function makeModule<V extends VehicleId>(
@@ -143,6 +144,7 @@ export const MISSION_PHASES = {
   F9_RTLS: RTLS_SEQUENCE,
   ZQ3_RTLS: RTLS_SEQUENCE,
   F9_ASDS: DOWNRANGE_SEQUENCE,
+  NG_ASDS: DOWNRANGE_SEQUENCE,
   FH_TRIPLE: [...HEAVY_ASCENT, 'FLIP', ...LEG_RECOVERY_PHASES],
   FH_EXPENDABLE_CORE: [...HEAVY_ASCENT, 'FLIP', 'BOOSTBACK', ...LEG_RECOVERY_PHASES],
   FH_DUAL_ASDS_EXPENDABLE: [...HEAVY_ASCENT, 'FLIP', ...LEG_RECOVERY_PHASES],
@@ -321,6 +323,28 @@ export const MISSION_MODULES = {
     ],
     defaultCamera: 'CHASE',
   }, ['3 台 Raptor + 3 台真空型', '3 Raptor + 3 vacuum Raptor'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
+  NEW_GLENN: makeModule({
+    vehicle: 'NEW_GLENN', title: '新格伦', code: 'New Glenn',
+    site: {
+      ...CAPE_LC36,
+      name: ['卡纳维拉尔角 LC-36', 'Cape Canaveral LC-36'],
+      description: ['卡纳维拉尔角 · LC-36 发射工位', 'Cape Canaveral · LC-36 Launch Pad'],
+    },
+    profiles: [{
+      id: 'NG_ASDS', label: NG_ASDS_MISSION_LABEL, recovery: NG_ASDS_MISSION_LABEL,
+      cardLabel: ['液氧甲烷 · 悬停海收', 'Methalox · Hover Landing'],
+      target: ['大西洋下程 · LPV1 Jacklyn 回收船', 'Atlantic downrange · LPV1 Jacklyn recovery ship'],
+      extraFields: ['solveDroneShipSite'],
+    }],
+    manufacturer: { country: 'US', name: ['美国 · Blue Origin', 'USA · Blue Origin'] },
+    thumbnail: new URL('../assets/vehicles/new-glenn.svg', import.meta.url).href,
+    parameterGroups: [
+      { title: MISSION_GROUP, fields: ['countdownDurationS', 'launchAzimuth', 'payloadMass', 'dryMass', 'throttleMin'] },
+      { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
+      { title: GUIDANCE_GROUP, fields: ['catchSwitchSpeed', 'pitchKickAngle', ...ATTITUDE], advanced: true },
+    ],
+    defaultCamera: 'CHASE',
+  }, ['7 台 BE-4', '7 BE-4'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
 } satisfies Record<VehicleId, MissionModule>
 
 export function missionModulesByDomain(domain: MissionDomain): MissionModule[] {
@@ -358,6 +382,7 @@ const MASS_RANGES = {
   STARSHIP: { dryMass: [100_000, 150_000, 1000], payloadMass: [0, 0, 1] },
   zhuque3: { dryMass: [38_000, 42_000, 100], payloadMass: [0, 10_000, 500] },
   CZ10B: { dryMass: [43_000, 47_000, 100], payloadMass: [0, 16_000, 500] },
+  NEW_GLENN: { dryMass: [106_000, 130_000, 1000], payloadMass: [0, 45_000, 500] },
 } as const
 
 const RANGES = {
@@ -382,12 +407,14 @@ const ENTRY_FIELDS = {
 
 function describeDroneSite(config: SimConfig): string {
   const dualAsds = missionOf(config) === 'FH_DUAL_ASDS_EXPENDABLE'
-  const preset = dualAsds ? SITES.fhDualAsdsSideShipLeftSolved : config.vehicle === 'CZ10B'
+  const newGlenn = config.vehicle === 'NEW_GLENN'
+  const preset = newGlenn ? JACKLYN_SOLVED : dualAsds ? SITES.fhDualAsdsSideShipLeftSolved : config.vehicle === 'CZ10B'
     ? LINGHANGZHE_SOLVED
     : config.vehicle === 'FALCON_HEAVY'
       ? (config.heavySideMode === 'ASDS' ? SITES.fhTripleAsdsCoreShipSolved : SITES.fhDroneShipSolved)
       : SITES.droneShipSolved
-  const site = dualAsds ? config.sideDroneShipLeftSite ?? preset : config.droneShipSite ?? (config.vehicle === 'CZ10B' ? preset : null)
+  const site = newGlenn ? targetSiteFor(config)
+    : dualAsds ? config.sideDroneShipLeftSite ?? preset : config.droneShipSite ?? (config.vehicle === 'CZ10B' ? preset : null)
   if (!site) return bi('固定默认位置', 'Fixed Default Position')
   const isDefault = site.latitude === preset.latitude && site.longitude === preset.longitude
   return `${site.latitude.toFixed(3)}°, ${site.longitude.toFixed(3)}°${isDefault ? bi(' · 预置解', ' · Preset solution') : ''}`
@@ -411,8 +438,9 @@ function fieldControl(id: FieldId, config: SimConfig, label: string) {
       return {
         kind: 'solve' as const, label, action: id,
         button: id === 'solveEntryInterface' ? bi('重新解算 EI', 'Recompute EI')
-          : config.vehicle === 'CZ10B' ? bi('解算平台位置', 'Compute Platform Position')
-            : bi('按弹道解算位置', 'Compute Drone Ship Position'),
+          : config.vehicle === 'NEW_GLENN' ? bi('解算 Jacklyn 船位', 'Compute Jacklyn Position')
+            : config.vehicle === 'CZ10B' ? bi('解算平台位置', 'Compute Platform Position')
+              : bi('按弹道解算位置', 'Compute Drone Ship Position'),
         display: id === 'solveDroneShipSite' ? describeDroneSite(config) : bi('交接点地面投影 · 容差 50 km', 'Handoff ground projection · 50 km tolerance'),
       }
     case 'landingEngineCount':
@@ -458,6 +486,9 @@ function fieldControl(id: FieldId, config: SimConfig, label: string) {
       return numberField(label, config[id] / DEG, 'range', RANGES[id], value => ({ [id]: value * DEG }),
         id === 'launchAzimuth' ? value => `${Math.round(value)}° ${bi(...DIRECTIONS[Math.round(value / 45) % 8])}` : undefined)
     case 'catchSwitchSpeed':
+      if (config.vehicle === 'NEW_GLENN') {
+        return numberField(label, config[id], 'range', { ...RANGES[id], min: 45, max: 65 }, value => ({ [id]: value }))
+      }
       return numberField(`${config.vehicle === 'SUPER_HEAVY' ? '13 → 3' : '3 → 1'}${bi(' 台切换速度', ' Engine Step-down Speed')}`,
         config[id], 'range', RANGES[id], value => ({ [id]: value }))
     case 'throttleMin':

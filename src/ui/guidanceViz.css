@@ -103,6 +103,7 @@
 
 .ui-guidance__margin-scale span:last-child { text-align: right; }
 .ui-guidance__aero { margin-top: 5px; color: var(--ink-2); font-size: var(--fs-xs); }
+.ui-guidance__reason { margin: 0 0 8px; color: var(--ink-2); font-size: var(--fs-xs); }
 
 @media (max-width: 767px), (max-height: 460px) and (orientation: landscape) {
   .ui-root .ui-guidance .ui-guidance__log-btn { min-width: 40px; min-height: 40px; }

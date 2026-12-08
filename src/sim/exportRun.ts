@@ -244,6 +244,7 @@ const EXPORT_VEHICLE_PREFIX: Record<SimConfig['vehicle'], string> = {
   STARSHIP: 'starship',
   zhuque3: 'zhuque3',
   CZ10B: 'cz10b',
+  NEW_GLENN: 'newglenn',
 }
 
 /** 建议文件名，如 falcon9-ASDS-T569s-20260826-161559Z。不含扩展名。 */

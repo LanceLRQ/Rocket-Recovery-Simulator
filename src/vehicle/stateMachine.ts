@@ -12,7 +12,7 @@
 import type { CatchVerdict, DerivedState, FlightEvent, Phase, SimConfig, Site, TouchdownVerdict, VehicleState } from '@/types'
 import { DEG, V, Q } from '@/core/math'
 import { ENTRY_TARGET_SPEED, PHASE_TRIGGERS } from '@/core/constants'
-import { launchSiteFor, siteDatumEquals, surfaceElevationOf, targetSiteFor } from '@/core/sites'
+import { JACKLYN_DECK, launchSiteFor, siteDatumEquals, surfaceElevationOf, targetSiteFor } from '@/core/sites'
 import { contactSurfaceHeight } from '@/core/towerGeometry'
 import { netContactSurfaceHeight } from '@/core/netGeometry'
 import { tipsOver, vehicleSpec, type VehicleSpec } from './spec'
@@ -59,6 +59,8 @@ export interface StateMachineOptions {
    * 单独可测。
    */
   entryBurnComplete?: () => boolean
+  /** 新格伦进入甲板对中缓降后允许展开着陆腿。 */
+  shouldDeployLegs?: () => boolean
   /**
    * 塔臂捕获的判决（docs/13 §7.8），由装配层的夹臂机构逻辑给出：只在判决发生的那一步
    * 返回非 null，其余时刻返回 null。`CAUGHT` / `HARD_CATCH` 进入 `CATCH`；撞塔、撞臂视同触地终局；`MISSED_ARMS`
@@ -208,7 +210,10 @@ export function evaluateTouchdown(
   ) {
     return squareHalfSize === undefined ? 'TIPPED_OVER' : 'CRASH'
   }
-  if (squareHalfSize === undefined && targetMiss > missLimit) return 'MISSED_TARGET'
+  const missedTarget = spec.id === 'NEW_GLENN' && pad?.padShape === 'ship'
+    ? Math.abs(enuP.x) > JACKLYN_DECK.length / 2 || Math.abs(enuP.y) > (pad.padHalfSize ?? JACKLYN_DECK.width / 2)
+    : squareHalfSize === undefined && targetMiss > missLimit
+  if (missedTarget) return 'MISSED_TARGET'
   if (verticalSpeed < 2 && horizontalSpeed < 1 && (onSquare || targetMiss < 5) && tiltAngle < MAX_SUCCESS_TILT) return 'SUCCESS'
   return 'HARD_LANDING'
 }
@@ -345,10 +350,11 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
             Math.max(0, derived.groundSpeed ** 2 - derived.verticalSpeed ** 2),
           )
           const flightPathDeviation = Math.atan2(horizontalSpeed, derived.verticalSpeed)
-          // 长十乙按发射场净空接管引力转弯，避免近地风扰提前跨过航迹角门限。
+          // 长十乙和新格伦按发射场净空接管引力转弯，避免近地风扰提前跨过航迹角门限。
           const turnReady = config.vehicle === 'CZ10B'
             ? derived.altitude - launchElevation > 3_650
-            : flightPathDeviation > config.gravityTurnTrigger
+            : config.vehicle === 'NEW_GLENN' ? derived.altitude - launchElevation > 4_530
+              : flightPathDeviation > config.gravityTurnTrigger
           if (turnReady) {
             return goTo('GRAVITY_TURN', 'Gravity Turn')
           }
@@ -478,7 +484,9 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
         }
 
         case 'LANDING_BURN':
-          if (config.recoveryMode !== 'NET_CATCH' && derived.terminalHeight < LEG_DEPLOY_ALTITUDE) return goTo('LEG_DEPLOY', 'Leg Deploy')
+          if (config.vehicle === 'NEW_GLENN') {
+            if (options.shouldDeployLegs?.()) return goTo('LEG_DEPLOY', 'Leg Deploy')
+          } else if (config.recoveryMode !== 'NET_CATCH' && derived.terminalHeight < LEG_DEPLOY_ALTITUDE) return goTo('LEG_DEPLOY', 'Leg Deploy')
           break
 
         case 'LEG_DEPLOY':

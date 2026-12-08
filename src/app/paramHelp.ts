@@ -441,9 +441,49 @@ const CZ10B_HELP: HelpOverrides = {
   throttleMin: { nominal: ['标称节流下限为 45%。', 'The nominal throttle floor is 45%.'] },
 }
 
+const NG_HELP: HelpOverrides = {
+  recoveryMode: {
+    summary: ['一级从 LC-36 起飞，分离后沿大西洋下程飞向 LPV1 Jacklyn。',
+      'The booster launches from LC-36 and flies downrange over the Atlantic to LPV1 Jacklyn after separation.'],
+    effectUp: ['三台 BE-4 对准船旁水面减速，随后以中心单机悬停并横移至甲板中心。',
+      'Three BE-4 engines brake toward an off-barge aimpoint. The center engine then hovers and translates to the deck center.'],
+    effectDown: ['对中后展开六条着陆腿，垂直缓降触地。',
+      'Once aligned, the booster deploys six landing legs and descends vertically to touchdown.'],
+    nominal: ['布放使用 Jacklyn 的标称仿真船位。', 'The reference mission uses the simulated nominal Jacklyn position.'],
+  },
+  countdownDurationS: {
+    summary: ['可输入 HH:MM:SS、MM:SS 或纯秒数，最长 99:99:99。七台 BE-4 在起飞前点火建压。',
+      'Accepts HH:MM:SS, MM:SS, or seconds, up to 99:99:99. The seven BE-4 engines build thrust before liftoff.'],
+    nominal: ['标称点火时刻为 T−5.6 s。', 'Nominal ignition occurs at T−5.6 s.'],
+  },
+  launchAzimuth: { nominal: ['采用 LC-36 海上任务的预置方位角。', 'Uses the preset launch heading for the LC-36 recovery mission.'] },
+  dryMass: { nominal: ['模型标称一级干重为 118 t。', 'The modeled booster dry mass is 118 t.'] },
+  throttleMin: {
+    effectUp: ['抬高最小推力，超过单台发动机的悬停油门后将无法维持零垂速。',
+      'Raises minimum thrust. Above the single-engine hover throttle, the booster cannot hold zero vertical speed.'],
+    nominal: ['BE-4 模型的节流下限为 40%。', 'The modeled BE-4 throttle floor is 40%.'],
+  },
+  solveDroneShipSite: {
+    title: ['Jacklyn 船位解算', 'Jacklyn Ship Placement'],
+    summary: ['根据当前弹道迭代布放 Jacklyn，使标称触地点接近甲板靶心。',
+      'Repositions Jacklyn along the current trajectory to bring the nominal touchdown closer to the deck center.'],
+    nominal: ['默认使用大西洋下程的预置解。修改弹道或风场后可重新解算。',
+      'Uses a preset position downrange in the Atlantic. Recompute after changing the trajectory or wind.'],
+  },
+  catchSwitchSpeed: {
+    title: ['单机切换速度', 'Single-Engine Switch Speed'],
+    summary: ['船旁减速期间，制导检查下降速度和单机刹车余量，再切换到中心单机。',
+      'During off-barge braking, guidance checks descent speed and single-engine braking margin before stepping down.'],
+    effectUp: ['允许在较高下降速度切入单机悬停平移。', 'Allows single-engine hover and translation to start at a higher descent speed.'],
+    effectDown: ['将三机减速保持到更低的下降速度。', 'Keeps three-engine braking active down to a lower descent speed.'],
+    nominal: ['标称阈值为 55 m/s。', 'The nominal threshold is 55 m/s.'],
+  },
+}
+
 export function parameterHelp(id: ParameterId, vehicle?: VehicleId): ParameterHelp {
   const defaults = (getLocale() === 'en' ? PARAM_HELP_EN : PARAM_HELP)[id]
-  const overrides = vehicle === 'zhuque3' ? ZQ3_HELP[id] : vehicle === 'CZ10B' ? CZ10B_HELP[id] : undefined
+  const overrides = vehicle === 'zhuque3' ? ZQ3_HELP[id] : vehicle === 'CZ10B' ? CZ10B_HELP[id]
+    : vehicle === 'NEW_GLENN' ? NG_HELP[id] : undefined
   if (!overrides) return defaults
   const help: ParameterHelp = { ...defaults }
   for (const key of ['title', 'summary', 'effectUp', 'effectDown', 'nominal'] as const) {

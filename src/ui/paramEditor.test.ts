@@ -36,6 +36,8 @@ it('模拟设置同步四项画面控制，并随载具提供塔顶机位', () =
   settings.setCameraMode('ORBIT')
   expect(select.value).toBe('ORBIT')
   expect(callbacks.onCameraChange).not.toHaveBeenCalled()
+  settings.setVehicle('NEW_GLENN')
+  expect([...select.options].map(option => option.value)).not.toContain('TOWER')
   night.click()
   expect(callbacks.onNightModeChange).toHaveBeenLastCalledWith(false)
   settings.element.remove()

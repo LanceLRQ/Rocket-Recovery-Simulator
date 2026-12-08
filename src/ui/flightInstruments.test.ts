@@ -8,17 +8,18 @@ const attitude = { pitch: Math.PI / 2, yaw: 0, roll: 0 }
 const enginesOff = { enginesFiring: 0, throttleActual: 0, gimbalPitch: 0, gimbalYaw: 0 }
 
 describe('广播发动机仪表', () => {
-  it('切换五款载具时更新推进剂配色', () => {
+  it('切换载具时更新推进剂配色', () => {
     const instruments = createFlightInstruments()
     for (const [vehicle, propellant] of [
       ['FALCON9', 'kerosene'], ['SUPER_HEAVY', 'methane'], ['CZ10B', 'kerosene'], ['STARSHIP', 'methane'], ['zhuque3', 'methane'],
+      ['NEW_GLENN', 'methane'],
     ] as const) {
       instruments.update(vehicle, attitude, enginesOff)
       expect(instruments.element.dataset.propellant).toBe(propellant)
     }
   })
 
-  it.each([['FALCON9', 9, 9], ['SUPER_HEAVY', 33, 33], ['STARSHIP', 6, 3]] as const)(
+  it.each([['FALCON9', 9, 9], ['SUPER_HEAVY', 33, 33], ['STARSHIP', 6, 3], ['NEW_GLENN', 7, 7]] as const)(
     '%s 显示 %i 个喷口，按仿真上限点亮 %i 台', (vehicle, count, active) => {
       const instruments = createFlightInstruments()
       instruments.update(vehicle, attitude, { ...enginesOff, enginesFiring: count, throttleActual: 1 })

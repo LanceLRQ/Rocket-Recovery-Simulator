@@ -30,6 +30,18 @@ function asdsConfig(droneShipSite: GeodeticSite | null = null): WorldSceneryConf
   return { recoveryMode: 'ASDS', droneShipSite }
 }
 
+it('LC-36 场景的 Jacklyn 甲板尺寸与地表查询一致', () => {
+  const world = new WorldScenery({ ...asdsConfig(), site: 'CAPE_LC36' })
+  expect(world.object.getObjectByName('lc36-complex')).toBeDefined()
+  const deck = new THREE.Box3().setFromObject(world.object.getObjectByName('jacklyn-deck')!)
+  expect(deck.max.x - deck.min.x).toBeCloseTo(115.9)
+  expect(deck.max.z - deck.min.z).toBeCloseTo(45.72)
+  expect(deck.max.y).toBeCloseTo(world.touchdownGroundY)
+  expect(world.surfaceHeightAt(50, 20)).toBeCloseTo(deck.max.y)
+  expect(world.surfaceHeightAt(59, 0)).toBeLessThan(deck.max.y)
+  world.dispose()
+})
+
 function compileSurface(world: WorldScenery, name: string) {
   const mesh = world.object.getObjectByName(name) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>
   const shader = { ...THREE.ShaderLib.standard, uniforms: {} as Record<string, THREE.IUniform> }

@@ -27,16 +27,18 @@ function sample(patch: Partial<AcousticFrameInput> = {}) {
 }
 
 describe('火箭声学', () => {
-  it('六款火箭的发动机声纹独立，超重的低频更深且爆裂更强', () => {
+  it('七款火箭的发动机声纹独立，新格伦兼具深低频与高频甲烷射流', () => {
     const profiles = ENGINE_ACOUSTIC_PROFILES
-    expect(Object.values(profiles)).toHaveLength(6)
-    expect(new Set(Object.values(profiles).map(profile => profile.subHz)).size).toBe(6)
+    expect(Object.values(profiles)).toHaveLength(7)
+    expect(new Set(Object.values(profiles).map(profile => profile.subHz)).size).toBe(7)
     expect(profiles.SUPER_HEAVY.subHz).toBeCloseTo(36)
     expect(profiles.SUPER_HEAVY.subGain).toBeGreaterThan(profiles.STARSHIP.subGain)
     expect(profiles.SUPER_HEAVY.crackleGain).toBeGreaterThan(profiles.STARSHIP.crackleGain)
     expect(profiles.FALCON9.crackleGain).toBeGreaterThan(profiles.zhuque3.crackleGain)
     expect(profiles.CZ10B.subGain).toBeGreaterThan(profiles.FALCON9.subGain)
     expect(profiles.STARSHIP.turbineHz).toBeGreaterThan(profiles.FALCON9.turbineHz)
+    expect(profiles.NEW_GLENN.subHz).toBeLessThan(profiles.FALCON9.subHz)
+    expect(profiles.NEW_GLENN.turbineHz).toBeGreaterThan(profiles.FALCON9.turbineHz)
   })
 
   it('随气压降低衰减并压低高频，真空只保留低频结构传导', () => {

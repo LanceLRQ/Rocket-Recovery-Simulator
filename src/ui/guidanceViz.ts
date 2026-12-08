@@ -95,9 +95,14 @@ export function createGuidanceViz({ onOpenDecisionLog }: { onOpenDecisionLog?():
   const heat = metric(entry, ['驻点热流', 'Stagnation Heat Flux'], 'kW/m²', 1000)
   const aero = el('div', 'ui-guidance__aero')
   entry.append(aero)
-  body.append(radar, metrics, margin, entry)
+  const reason = el('p', 'ui-guidance__reason')
+  reason.hidden = true
+  body.append(reason, radar, metrics, margin, entry)
 
   function update(debug: GuidanceDebug, heatFlux?: number): void {
+    reason.hidden = debug.hoverLandingStage === undefined
+    if (!reason.hidden) bindLocale(reason, [debug.reason, debug.reasonEn ?? debug.reason])
+
     const projection = debug.projection
     const horizontal = projection ? Math.hypot(projection.offset.x, projection.offset.y) : NaN
     if (projection && Number.isFinite(horizontal)) {

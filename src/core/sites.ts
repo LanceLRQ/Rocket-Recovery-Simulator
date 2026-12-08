@@ -34,6 +34,23 @@ export const LINGHANGZHE_SEED: Site = {
 /** 两机再入剖面复算后，标称无风在种子船位完成软捕获，残差 0.320 m。 */
 export const LINGHANGZHE_SOLVED: Site = LINGHANGZHE_SEED
 
+export const CAPE_LC36: Site = {
+  name: 'LC-36', latitude: 28.47056, longitude: -80.54000,
+  elevation: 5, surfaceElevation: 5, biome: 'coastal',
+}
+
+export const JACKLYN_DECK = { length: 115.9, width: 45.72 } as const
+
+export const JACKLYN_SEED: Site = {
+  name: 'Jacklyn', latitude: 27.8, longitude: -74.3972,
+  elevation: 0, surfaceElevation: 0, biome: 'coastal', padShape: 'ship', padHalfSize: JACKLYN_DECK.width / 2,
+}
+
+/** 无风 NG_ASDS 从 JACKLYN_SEED 布放迭代四次，触地残差 0.254 m。 */
+export const JACKLYN_SOLVED: Site = {
+  ...JACKLYN_SEED, latitude: 27.800007523896802, longitude: -74.39718895834116,
+}
+
 export const MISSION_PROFILES: Readonly<Record<MissionId, Pick<SimConfig, 'vehicle' | 'recoveryMode' | 'launchSite' | 'targetSite'>>> = {
   F9_RTLS: { vehicle: 'FALCON9', recoveryMode: 'RTLS' },
   F9_ASDS: { vehicle: 'FALCON9', recoveryMode: 'ASDS' },
@@ -46,6 +63,7 @@ export const MISSION_PROFILES: Readonly<Record<MissionId, Pick<SimConfig, 'vehic
   ZQ3_DOWNRANGE: { vehicle: 'zhuque3', recoveryMode: 'ASDS', launchSite: JIUQUAN_LC96B, targetSite: MINQIN_LP },
   ZQ3_RTLS: { vehicle: 'zhuque3', recoveryMode: 'RTLS', launchSite: JIUQUAN_LC96B, targetSite: JIUQUAN_RTLS_PAD },
   CZ10B_NET_CATCH: { vehicle: 'CZ10B', recoveryMode: 'NET_CATCH', launchSite: HAINAN_LC2, targetSite: LINGHANGZHE_SOLVED },
+  NG_ASDS: { vehicle: 'NEW_GLENN', recoveryMode: 'ASDS', launchSite: CAPE_LC36 },
 }
 
 const VEHICLE_SITES: Record<VehicleId, { launch: Site; targets: Partial<Record<RecoveryMode, Site>> }> = {
@@ -55,6 +73,7 @@ const VEHICLE_SITES: Record<VehicleId, { launch: Site; targets: Partial<Record<R
   STARSHIP: { launch: STARBASE_SITES.mount, targets: { TOWER_CATCH: STARBASE_SITES.catch } },
   zhuque3: { launch: JIUQUAN_LC96B, targets: { RTLS: JIUQUAN_RTLS_PAD, ASDS: MINQIN_LP } },
   CZ10B: { launch: HAINAN_LC2, targets: { NET_CATCH: LINGHANGZHE_SOLVED } },
+  NEW_GLENN: { launch: CAPE_LC36, targets: { ASDS: JACKLYN_SOLVED } },
 }
 
 /** 发射工位为起飞时箭底所在位置。 */
@@ -84,6 +103,10 @@ export function targetSiteFor(config: Pick<SimConfig, 'vehicle' | 'recoveryMode'
   }
   const dualAsds = config.vehicle === 'FALCON_HEAVY' && config.heavySideMode === 'ASDS' && config.heavyCoreMode === 'EXPENDABLE'
   if (!dualAsds && config.targetSite) return config.targetSite
+  if (config.vehicle === 'NEW_GLENN' && config.recoveryMode === 'ASDS' && config.droneShipSite) {
+    const ship = config.droneShipSite
+    return { ...JACKLYN_SOLVED, ...ship, surfaceElevation: surfaceElevationOf(ship) }
+  }
   const falconAsds = (config.vehicle === 'FALCON9' || config.vehicle === 'FALCON_HEAVY') && config.recoveryMode === 'ASDS'
   const ship: GeodeticSite | null = dualAsds ? heavySideShipSites(config).sideLeftSite : falconAsds ? config.droneShipSite : null
   if (ship) {

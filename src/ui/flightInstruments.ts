@@ -16,6 +16,7 @@ const ENGINE_CODE: Record<VehicleId, string> = {
   STARSHIP: 'RAPTOR',
   zhuque3: 'TQ-12A',
   CZ10B: 'YF-100N/P/L',
+  NEW_GLENN: 'BE-4',
 }
 
 const BOOSTER_SILHOUETTE = 'M 46 21 H 54 V 29 L 60 26 V 34 L 54 38 V 66 L 56 71 H 44 L 46 66 V 38 L 40 34 V 26 L 46 29 Z'
@@ -27,6 +28,7 @@ const SILHOUETTES: Record<VehicleId, string> = {
   SUPER_HEAVY: 'M 44 21 H 56 V 29 L 64 25 V 34 L 56 39 V 65 L 58 71 H 42 L 44 65 V 39 L 36 34 V 25 L 44 29 Z',
   STARSHIP: 'M 50 20 Q 55 25 56 34 L 62 31 V 37 L 56 41 V 59 L 65 66 L 64 71 H 36 L 35 66 L 44 59 V 41 L 38 37 V 31 L 44 34 Q 45 25 50 20 Z',
   zhuque3: 'M 47 20 H 53 V 25 H 57 L 59 31 H 53 V 47 L 58.5 56 V 66 L 53 63 V 69 L 54 72 H 46 L 47 69 V 63 L 41.5 66 V 56 L 47 47 V 31 H 41 L 43 25 H 47 Z M 43.2 29.5 H 46 V 26.5 H 44.2 Z M 54 26.5 V 29.5 H 56.8 L 55.8 26.5 Z',
+  NEW_GLENN: 'M45 20H55V25L62 27L64 33L55 32V48L61 57V67H56L58 72H42L44 67H39V57L45 48V32L36 33L38 27L45 25Z',
 }
 
 /** 广播仪表与工程抽屉使用同一套独立三芯 Octaweb。 */
@@ -176,7 +178,7 @@ export function createFlightInstruments() {
         }
       }
       engineType.textContent = coupled ? ENGINE_CODE.FALCON_HEAVY : ENGINE_CODE[spec.id]
-      if (vehicle === 'zhuque3' || vehicle === 'CZ10B') {
+      if (vehicle === 'zhuque3' || vehicle === 'CZ10B' || vehicle === 'NEW_GLENN') {
         const [nameZh, nameEn] = spec.engineDisplay.name
         const [tvcZh, tvcEn] = spec.engineDisplay.tvc
         const groups = spec.engineCounts.join(' / ')

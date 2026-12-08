@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
 import { defaultSimConfig } from '@/vehicle/falcon9'
+import { missionConfig } from '@/vehicle/missions'
 import { computeMonteCarloSummary, type MonteCarloProgress, type MonteCarloResult, type MonteCarloRunResult } from '@/sim/monteCarlo'
 import { createMonteCarloPanel, type MonteCarloCallbacks } from './monteCarloPanel'
 
@@ -12,7 +13,7 @@ const shot: MonteCarloRunResult = {
   flightTimeS: 350, windSpeed: 5, windDirectionDeg: 75, dryMassKg: 25600, initialPropellantMassKg: 411000,
 }
 
-function setup() {
+function setup(config = baseConfig) {
   const summary = computeMonteCarloSummary([shot])
   let resolve!: (result: MonteCarloResult) => void
   let reject!: (reason: unknown) => void
@@ -25,13 +26,13 @@ function setup() {
   const callbacks = {
     run: vi.fn((settings, notify) => {
       onProgress = notify
-      return { requestId: 7, request: { ...settings, baseConfig }, promise: deferred.promise }
+      return { requestId: 7, request: { ...settings, baseConfig: config }, promise: deferred.promise }
     }),
     cancel: vi.fn(() => deferred.reject(new DOMException('已取消', 'AbortError'))),
     load: vi.fn(),
     export: vi.fn(),
   } satisfies MonteCarloCallbacks
-  const panel = createMonteCarloPanel('FALCON9', callbacks)
+  const panel = createMonteCarloPanel(config.vehicle, callbacks)
   document.body.append(panel.element)
   const button = (label: string) =>
     [...panel.element.querySelectorAll('button')].find(node => node.textContent === label)!
@@ -97,19 +98,27 @@ it('校验输入，取消时保留进度和已完成样本并允许再次开始'
   panel.dispose()
 })
 
-it('Canvas 东向为右、北向为上，点击绘制的落点同步选择器', async () => {
-  const { panel, button, deferred, tick } = setup()
+it.each([
+  ['猎鹰 9 号', baseConfig, undefined],
+  ['新格伦', missionConfig('NG_ASDS'), 115.9 / 45.72],
+] as const)('%s 落点图按东右北上绘制，并可点击选择样本', async (_vehicle, config, deckAspect) => {
+  const { panel, button, deferred, tick } = setup(config)
   const canvas = panel.element.querySelector('canvas')!
   vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 50, 260, 210))
   const arc = vi.fn<(x: number, y: number, radius: number) => void>()
+  const strokeRect = vi.fn<(x: number, y: number, width: number, height: number) => void>()
   const ctx = {
     arc, setTransform: vi.fn(), clearRect: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(),
-    lineTo: vi.fn(), stroke: vi.fn(), fillText: vi.fn(), strokeRect: vi.fn(), setLineDash: vi.fn(), fill: vi.fn(),
+    lineTo: vi.fn(), stroke: vi.fn(), fillText: vi.fn(), strokeRect, setLineDash: vi.fn(), fill: vi.fn(),
   }
   vi.spyOn(canvas, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
   panel.setVisible(true)
   button('开始打靶').click()
   tick()
+  if (deckAspect !== undefined) {
+    const [, , deckWidth, deckHeight] = strokeRect.mock.lastCall!
+    expect(deckWidth / deckHeight).toBeCloseTo(deckAspect)
+  }
   const [x, y] = arc.mock.calls.find(([, , radius]) => radius === 3)!
   expect(x).toBeGreaterThan(130)
   expect(y).toBeLessThan(105)

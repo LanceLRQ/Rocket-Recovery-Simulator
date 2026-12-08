@@ -1,5 +1,5 @@
 import { RECOVERY_GEOMETRY, TOWER } from '@/core/constants'
-import { targetSiteFor } from '@/core/sites'
+import { JACKLYN_DECK, targetSiteFor } from '@/core/sites'
 import { bi, NET_CATCH_VERDICT_LABELS, type BilingualText } from '@/i18n'
 import type { SimConfig } from '@/types'
 import type {
@@ -120,7 +120,8 @@ function drawScatter(
     circle(cx, cy, RECOVERY_GEOMETRY.padRadiusM * scale)
     ctx.stroke()
   } else if (config?.recoveryMode === 'ASDS') {
-    const { deckLengthM, deckWidthM } = RECOVERY_GEOMETRY
+    const [deckLengthM, deckWidthM] = config.vehicle === 'NEW_GLENN'
+      ? [JACKLYN_DECK.length, JACKLYN_DECK.width] : [RECOVERY_GEOMETRY.deckLengthM, RECOVERY_GEOMETRY.deckWidthM]
     rect(-deckLengthM / 2, deckWidthM / 2, deckLengthM, deckWidthM)
   } else if (config?.recoveryMode === 'TOWER_CATCH') {
     rect(-TOWER.width / 2, TOWER.faceToAxis + TOWER.width, TOWER.width, TOWER.width)

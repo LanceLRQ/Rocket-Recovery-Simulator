@@ -1,12 +1,27 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
+import { resetLocaleForTests, setLocale } from '@/i18n'
 import type { GuidanceDebug } from '@/types'
 import { createGuidanceViz } from './guidanceViz'
+import { refreshLocalized } from './localizedDom'
 
 const empty: GuidanceDebug = {
   tGo: NaN, zem: NaN, zev: NaN, ignitionMargin: NaN, ignitionAltitude: NaN,
   impactPointError: NaN, saturated: [], iterations: 0, reason: '',
 }
+
+it('实时显示悬停着陆阶段的双语决策理由，离开阶段后隐藏', () => {
+  onTestFinished(resetLocaleForTests)
+  const panel = createGuidanceViz()
+  panel.update({ ...empty, hoverLandingStage: 'APPROACH_3ENG',
+    reason: '船旁安全点（−65 m）', reasonEn: 'Off-barge aimpoint (−65 m)' })
+  expect(panel.element.textContent).toContain('船旁安全点（−65 m）')
+  setLocale('en')
+  refreshLocalized(panel.element)
+  expect(panel.element.textContent).toContain('Off-barge aimpoint (−65 m)')
+  panel.update(empty)
+  expect(panel.element.querySelector<HTMLElement>('.ui-guidance__reason')?.hidden).toBe(true)
+})
 
 it('用东向和北向分量画出靶盘矢量，并显示水平距离与求解状态', () => {
   const panel = createGuidanceViz()

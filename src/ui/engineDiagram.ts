@@ -245,7 +245,7 @@ export function createEngineDiagramPanel() {
     sequence.hidden = !spec.engineDisplay.sequence
     const [tvcZh, tvcEn] = spec.engineDisplay.tvc
     const groups = spec.engineCounts.join(' / ')
-    bindLocale(gimbalLabel, spec.id === 'zhuque3'
+    bindLocale(gimbalLabel, spec.id === 'zhuque3' || spec.id === 'NEW_GLENN'
       ? [`${tvcZh} · ${groups} 编组`, `${tvcEn} · ${groups} firing groups`] : spec.engineDisplay.tvc)
     layoutFor = spec.id
   }

@@ -121,7 +121,7 @@ export function createViewSettings(vehicle: VehicleId, callbacks: {
       }
     }
     bindLocale(tower, next === 'CZ10B' ? NET_PLATFORM_CAMERA_LABEL : ['塔顶机位', 'Tower'])
-    if (next === 'FALCON9') tower.remove()
+    if (next === 'FALCON9' || next === 'NEW_GLENN') tower.remove()
     else if (!tower.parentElement) {
       refreshLocalized(tower)
       camera.add(tower)

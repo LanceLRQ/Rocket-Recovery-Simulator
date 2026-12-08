@@ -216,8 +216,8 @@ export function formatDecision(
   }
   if (Number.isFinite(debug.ignitionMargin)) {
     const speed = formatSigned(debug.ignitionMargin, 1)
-    detail.push(`预测触地速度 ${speed} m/s`)
-    detailEn.push(`Predicted touchdown speed ${speed} m/s`)
+    detail.push(vehicle === 'NEW_GLENN' ? `悬停面减速裕度 ${speed} m/s` : `预测触地速度 ${speed} m/s`)
+    detailEn.push(vehicle === 'NEW_GLENN' ? `Hover-plane braking margin ${speed} m/s` : `Predicted touchdown speed ${speed} m/s`)
   }
   if (Number.isFinite(debug.impactPointError)) {
     const error = debug.impactPointError.toFixed(0)

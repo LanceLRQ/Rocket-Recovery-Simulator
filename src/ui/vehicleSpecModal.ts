@@ -1,10 +1,10 @@
 import { MISSION_MODULES, ZQ3_Y2_TIMELINE } from '@/app/missionModules'
 import { SITES } from '@/core/constants'
 import { DEG } from '@/core/math'
-import { JIUQUAN_RTLS_PAD, LINGHANGZHE_SOLVED, MINQIN_LP } from '@/core/sites'
+import { JACKLYN_DECK, JACKLYN_SOLVED, JIUQUAN_RTLS_PAD, LINGHANGZHE_SOLVED, MINQIN_LP } from '@/core/sites'
 import type { BilingualText } from '@/i18n'
 import type { GeodeticSite, VehicleId } from '@/types'
-import { vehicleSpec } from '@/vehicle/spec'
+import { minLandingTWR, vehicleSpec } from '@/vehicle/spec'
 import { createCountryFlag } from './countryFlag'
 import { createEngineClusterDiagram, createMissionProfileDiagram, createVehicleBlueprintCard } from './docDiagrams'
 import { createIcon, FileText } from './icons'
@@ -47,6 +47,9 @@ const cz10b = vehicleSpec('CZ10B')
 const zhuque = vehicleSpec('zhuque3')
 const booster = vehicleSpec('SUPER_HEAVY')
 const ship = vehicleSpec('STARSHIP')
+const newGlenn = vehicleSpec('NEW_GLENN')
+const ngReference = MISSION_MODULES.NEW_GLENN.published
+const ngHoverTwr = minLandingTWR(newGlenn, { residualPropellant: 5_000 }).toFixed(2)
 const czReference = MISSION_MODULES.CZ10B.published
 const zqReference = MISSION_MODULES.zhuque3.published
 const f9Reference = MISSION_MODULES.FALCON9.published
@@ -326,6 +329,39 @@ const SHEETS: Record<VehicleId, {
       ['https://www.spacex.com/launches/starship-flight-15', ['SpaceX · 第十五次试飞的飞船返场与塔臂捕获计划', 'SpaceX · Flight 15 ship return and tower-catch plan']],
     ],
   },
+  NEW_GLENN: {
+    configuration: [
+      [HEIGHT, [`${meters(newGlenn.totalLength)} · 两级 7×2 构型`, `${meters(newGlenn.totalLength)} · two-stage 7×2 configuration`], 'official', 1],
+      [STAGE, meters(newGlenn.length), 'estimate'],
+      [DIAMETER, meters(newGlenn.diameter)],
+      [FAIRING, meters(newGlenn.fairingDiameter!), 'official', 1],
+    ],
+    propulsion: [
+      [ENGINE, [`${newGlenn.engine.count} 台 BE-4，中心 1 台、外圈 6 台`, `${newGlenn.engine.count} BE-4 engines: 1 center and 6 outer`], 'official', 1],
+      [FUEL, METHALOX, 'official', 1],
+      [['二级发动机', 'Second-stage Engines'], [`${ngReference.upperStageEngineCount} 台可复燃 BE-3U`, `${ngReference.upperStageEngineCount} restartable BE-3U engines`], 'official', 1],
+      [['BE-4 公开海平面基线推力', 'Published BE-4 Baseline Sea-Level Thrust'], '550,000 lbf', 'official', 3],
+      [['着陆单机最小推重比', 'Minimum Single-Engine Landing TWR'],
+        [`${ngHoverTwr} · 按干重加 5 t 余料估算`, `${ngHoverTwr} · estimated with 5 t of propellant remaining`]],
+    ],
+    recovery: [
+      [['前部气动舵', 'Forward Aero Fins'], [`${newGlenn.gridFin.count} 片可动实心舵面，常驻外露`, `${newGlenn.gridFin.count} permanently exposed, movable solid fins`], 'official', 1],
+      [['尾部边条翼', 'Aft Strakes'], ['下降时提供升力和横程控制', 'Provide lift and cross-range during descent'], 'official', 1],
+      [RECOVERY, [`大西洋 LPV1 Jacklyn · ${JACKLYN_DECK.length} × ${JACKLYN_DECK.width} m 甲板`,
+        `Atlantic Ocean · LPV1 Jacklyn · ${JACKLYN_DECK.length} × ${JACKLYN_DECK.width} m deck`]],
+      [['Jacklyn 标称船位', 'Nominal Jacklyn Position'], coords(JACKLYN_SOLVED)],
+    ],
+    simulationSequence: [
+      '级间分离 → 翻转滑行 → 三机再入点火 → 气动下降 → 三机船旁偏置减速 → 单机悬停横移对中 → 六腿展开缓降触地',
+      'Stage separation → flip and coast → three-engine entry burn → aerodynamic descent → three-engine off-barge braking → single-engine hover and translation to deck center → six-leg deployment and touchdown',
+    ],
+    sources: [
+      ['https://www.blueorigin.com/new-glenn', ['Blue Origin · 新格伦载具规格', 'Blue Origin · New Glenn vehicle specifications']],
+      ['https://www.blueorigin.com/missions/ng-2', ['Blue Origin · NG-2 任务与 Jacklyn 回收', 'Blue Origin · NG-2 mission and Jacklyn recovery']],
+      ['https://www.blueorigin.com/news/new-glenn-upgraded-engines-subcooled-components-drive-enhanced-performance',
+        ['Blue Origin · BE-4 基线推力与升级', 'Blue Origin · BE-4 baseline thrust and upgrades']],
+    ],
+  },
 }
 
 export function createVehicleSpecModal() {
@@ -364,6 +400,7 @@ export function createVehicleSpecModal() {
     const isShip = vehicle === 'STARSHIP'
     const isSuperHeavy = vehicle === 'SUPER_HEAVY'
     const isFalcon = vehicle === 'FALCON9'
+    const isNewGlenn = vehicle === 'NEW_GLENN'
     const thrust = `${kilonewtons(engine.thrustSeaLevel)} / ${kilonewtons(engine.thrustVacuum)}`
     const impulse = `${engine.ispSeaLevel} / ${engine.ispVacuum} s`
     const throttle = `${Number((100 * engine.throttleMin).toFixed(4))}–${Number((100 * engine.throttleMax).toFixed(4))}%`
@@ -377,8 +414,11 @@ export function createVehicleSpecModal() {
         : isSuperHeavy
           ? [`起飞 ${usage.ascent} 台 → 翻转 ${usage.flip} 台 → 返场 ${usage.boostback} 台 → 气动下降 → 着陆 ${usage.landingHigh} → ${usage.landingLow} 台`,
             `Liftoff ${usage.ascent} → flip ${usage.flip} → boostback ${usage.boostback} → aerodynamic descent → landing ${usage.landingHigh} to ${usage.landingLow}`]
-          : [`起飞 ${usage.ascent} 台 → 翻转 ${usage.flip} 台 → 返场/回收转向（按任务）${usage.boostback} 台 → 再入 ${usage.entry} 台 → 着陆 ${usage.landingLow} 台或 ${usage.landingHigh} → ${usage.landingLow} 台`,
-            `Liftoff ${usage.ascent} → flip ${usage.flip} → boostback (mission-dependent) ${usage.boostback} → entry ${usage.entry} → landing ${usage.landingLow} or ${usage.landingHigh} to ${usage.landingLow}`]
+          : isNewGlenn
+            ? [`起飞 ${usage.ascent} 台 → 翻转 ${usage.flip} 台 → 再入 ${usage.entry} 台 → 船旁减速 ${usage.landingHigh} 台 → 悬停横移 ${usage.landingLow} 台`,
+              `Liftoff ${usage.ascent} → flip ${usage.flip} → entry ${usage.entry} → off-barge braking ${usage.landingHigh} → hover and translation ${usage.landingLow}`]
+            : [`起飞 ${usage.ascent} 台 → 翻转 ${usage.flip} 台 → 返场/回收转向（按任务）${usage.boostback} 台 → 再入 ${usage.entry} 台 → 着陆 ${usage.landingLow} 台或 ${usage.landingHigh} → ${usage.landingLow} 台`,
+              `Liftoff ${usage.ascent} → flip ${usage.flip} → boostback (mission-dependent) ${usage.boostback} → entry ${usage.entry} → landing ${usage.landingLow} or ${usage.landingHigh} to ${usage.landingLow}`]
     const rcsType: BilingualText = isShip ? ['热气推力器', 'Hot-gas thrusters']
       : isSuperHeavy ? ['气枕气体推力器', 'Ullage-gas thrusters']
         : isFalcon ? ['氮气冷气推力器', 'Cold nitrogen thrusters'] : ['冷气推力器', 'Cold-gas thrusters']
@@ -418,9 +458,12 @@ export function createVehicleSpecModal() {
       ]),
       section(GROUPS[2], [
         ...sheet.recovery,
-        [LEGS, landingLegs.count
-          ? [`${landingLegs.count} 条可展开 · 模型展开跨度 ${meters(landingLegs.span)}`, `${landingLegs.count} deployable · ${meters(landingLegs.span)} span in the model`]
-          : ['无着陆腿，采用捕获机构', 'None; uses catch hardware']],
+        [LEGS, isNewGlenn
+          ? [`${landingLegs.count} 条液压腿 · 展开 ${landingLegs.deployDuration} s · 跨度 ${meters(landingLegs.span)}`,
+            `${landingLegs.count} hydraulic legs · ${landingLegs.deployDuration} s deployment · ${meters(landingLegs.span)} span`]
+          : landingLegs.count
+            ? [`${landingLegs.count} 条可展开 · 模型展开跨度 ${meters(landingLegs.span)}`, `${landingLegs.count} deployable · ${meters(landingLegs.span)} span in the model`]
+            : ['无着陆腿，采用捕获机构', 'None; uses catch hardware']],
         [['姿态控制（RCS）', 'Reaction Control (RCS)'],
           [`${rcsType[0]} · 单组 ${kilonewtons(rcs.thrustPerCluster)}，储量 ${rcs.propellantMass} kg`,
             `${rcsType[1]} · ${kilonewtons(rcs.thrustPerCluster)} per cluster, ${rcs.propellantMass} kg modeled supply`]],

@@ -220,6 +220,7 @@ const TASK_NAMES: Record<SimConfig['vehicle'], string> = {
   SUPER_HEAVY: 'SUPER HEAVY · TOWER CATCH',
   zhuque3: 'ZHUQUE-3 · BOOSTER RECOVERY',
   CZ10B: 'LONG MARCH 10B · NET CATCH',
+  NEW_GLENN: 'NEW GLENN · JACKLYN HOVER LANDING',
 }
 const SHORT_TASK_NAMES: Record<SimConfig['vehicle'], BilingualText> = {
   FALCON9: ['猎鹰 9 号', 'F9'],
@@ -228,6 +229,7 @@ const SHORT_TASK_NAMES: Record<SimConfig['vehicle'], BilingualText> = {
   SUPER_HEAVY: ['超重助推器', 'SH'],
   zhuque3: ['朱雀三号', 'ZQ-3'],
   CZ10B: ['长征十号乙', 'CZ-10B'],
+  NEW_GLENN: ['新格伦', 'NG'],
 }
 
 /**
