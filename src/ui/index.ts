@@ -1083,8 +1083,8 @@ export function createUi(
   setPreferences({})
 
   const hudLayers = { topBar: top, leftTelemetry: overlayLeft, controlHud: controlHud.element,
-    bottomControls: overlayBottom, eventArc: arcbar, countdown, drawer, backdrop: backdropCanvas }
-  for (const layer of [top, overlayLeft, controlHud.element, overlayBottom, arcbar, drawer, countdown]) {
+    bottomControls: overlayBottom, eventArc: arcbar, countdown, drawer, backdrop: backdropCanvas, notifications: alarmToast.element }
+  for (const layer of [top, overlayLeft, controlHud.element, overlayBottom, arcbar, drawer, countdown, alarmToast.element]) {
     layer.classList.add('ui-simulation-layer')
   }
 

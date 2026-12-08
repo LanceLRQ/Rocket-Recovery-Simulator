@@ -668,6 +668,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     element.dataset.topbar = header.hidden ? 'hidden' : 'visible'
     element.dataset.clean = String(clean)
     corner.hidden = !visibility.isVisible('cornerOverlay')
+    alarmToast.element.hidden = !visibility.isVisible('notifications')
     cleanControls.hidden = !clean
     if (!clean) {
       pointerInHotspot = false

@@ -14,6 +14,7 @@ export const HUD_MODULES = [
   ['drawer', ['工程数据面板', 'Engineering Panel'], 'toggleEngineering'],
   ['backdrop', ['画面网格装饰', 'Grid Overlay'], null],
   ['cornerOverlay', ['极简角标', 'Minimal Corner HUD'], null],
+  ['notifications', ['节点与加速提示', 'Warp & Alarm Alerts'], null],
   ['trajectory', ['飞行轨道线', 'Flight Trajectory'], null],
 ] as const
 

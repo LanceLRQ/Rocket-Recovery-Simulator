@@ -544,7 +544,7 @@ describe('HUD 显隐与快捷键', () => {
     check(module).click()
     expect(isHidden()).toBe(true)
     expect(check(module).checked).toBe(false)
-    expect(menu.querySelectorAll('input:checked')).toHaveLength(5)
+    expect(menu.querySelectorAll('input:checked')).toHaveLength(6)
     press(key)
     expect(isHidden()).toBe(false)
     expect(check(module).checked).toBe(true)
@@ -627,14 +627,22 @@ describe('HUD 显隐与快捷键', () => {
     expect(clean.textContent).toBe('纯净画面(H)')
     expect(labels()).toEqual([
       '顶部状态栏(T)', '制导遥测(G)', '飞行控制(F)', '播放与机位栏(B)', '飞行进度与仪表(S)',
-      '发射倒计时', '工程数据面板(E)', '画面网格装饰', '极简角标', '飞行轨道线',
+      '发射倒计时', '工程数据面板(E)', '画面网格装饰', '极简角标', '节点与加速提示', '飞行轨道线',
     ])
     expect(drawerLabels()).toEqual(['工程数据面板', '工程数据面板', '关闭数据面板'])
+    const notifyToggle = menu.querySelector<HTMLInputElement>('input[name="notifications"]')!
+    const toast = root.querySelector<HTMLElement>('.ui-alarm-toast')!
+    expect(notifyToggle.checked).toBe(true)
+    expect(toast.hidden).toBe(false)
+    notifyToggle.click()
+    expect(toast.hidden).toBe(true)
+    notifyToggle.click()
+    expect(toast.hidden).toBe(false)
     setLocale('en')
     expect(clean.textContent).toBe('Clean View(H)')
     expect(labels()).toEqual([
       'Top Status Bar(T)', 'Guidance Telemetry(G)', 'Flight Controls(F)', 'Playback & Cameras(B)', 'Mission Arc & Gauges(S)',
-      'Launch Countdown', 'Engineering Panel(E)', 'Grid Overlay', 'Minimal Corner HUD', 'Flight Trajectory',
+      'Launch Countdown', 'Engineering Panel(E)', 'Grid Overlay', 'Minimal Corner HUD', 'Warp & Alarm Alerts', 'Flight Trajectory',
     ])
     expect(drawerLabels()).toEqual(['Engineering Panel', 'Engineering Panel', 'Close Engineering Panel'])
   })
@@ -929,7 +937,7 @@ describe('HUD 显隐与快捷键', () => {
 
     press('H')
     const layers = [...root.querySelectorAll<HTMLElement>('.ui-simulation-layer, .ui-backdrop')]
-    expect(layers).toHaveLength(8)
+    expect(layers).toHaveLength(9)
     expect(layers.every(layer => layer.hidden && layer.hasAttribute('inert'))).toBe(true)
     expect(ui.viewportElement.hidden).toBe(false)
     expect(ui.viewportElement.hasAttribute('inert')).toBe(false)
@@ -1147,7 +1155,7 @@ describe('HUD 显隐与快捷键', () => {
     field.focus()
     expect(document.activeElement).toBe(field)
     for (const key of ['h', 'G', 'F', 'b', 'S', 'e', 'T', 'r', 'L', 'c', '4']) press(key)
-    expect(menu.querySelectorAll('input:checked')).toHaveLength(6)
+    expect(menu.querySelectorAll('input:checked')).toHaveLength(7)
     expect(root.querySelector<HTMLElement>('.ui-top')?.hidden).toBe(false)
     expect(root.querySelector('.ui-decisionlog-modal--open')).toBeNull()
     expect(callbacks.onReset).not.toHaveBeenCalled()

@@ -85,13 +85,31 @@ describe('天问二号任务 HUD', () => {
     warp.skipObservation()
     warp.tick({ timeS: 23, wallDt: 0.1, alarms })
     update()
-    expect(toast.querySelector('button')).toBeNull()
+    expect(toast.querySelector('.ui-alarm-toast__skip')).toBeNull()
     expect(toast.textContent).toContain('Auto-Warp')
-    next.enabled = false
-    warp.tick({ timeS: 23, wallDt: 0.1, alarms })
-    update()
-    expect(toast.querySelector('button')).toBeNull()
+    const dismiss = toast.querySelector<HTMLButtonElement>('.ui-alarm-toast__dismiss')!
+    expect(dismiss).not.toBeNull()
+    dismiss.click()
     expect(toast.textContent).toBe('')
+    // 同一段巡航内再次刷新保持隐藏，不反复弹出
+    warp.tick({ timeS: 24, wallDt: 0.5, alarms })
+    update()
+    expect(toast.textContent).toBe('')
+    next.enabled = false
+    warp.tick({ timeS: 25, wallDt: 0.1, alarms })
+    update()
+    expect(toast.querySelector('.ui-alarm-toast__skip')).toBeNull()
+    expect(toast.textContent).toBe('')
+    // 下一条新提示到来时正常恢复显示，且可通过顶栏 HUD 菜单彻底隐藏/恢复
+    update(['新提示', 'New toast'])
+    expect(toast.textContent).toBe('New toast')
+    const notifyCheck = element.querySelector<HTMLInputElement>('.ui-top__hud-options input[name="notifications"]')!
+    expect(notifyCheck.checked).toBe(true)
+    expect((toast as HTMLElement).hidden).toBe(false)
+    notifyCheck.click()
+    expect((toast as HTMLElement).hidden).toBe(true)
+    notifyCheck.click()
+    expect((toast as HTMLElement).hidden).toBe(false)
     hud.dispose()
   })
 

@@ -1,7 +1,7 @@
 import { bi, type BilingualText } from '@/i18n'
 import type { TimelineAlarm } from '@/sim/alarmClock'
 import type { AutoWarpConfig, AutoWarpSnapshot } from '@/sim/autoWarp'
-import { createIcon, Zap } from './icons'
+import { createIcon, X, Zap } from './icons'
 import { bindLocale, el, setText } from './localizedDom'
 import { attachTooltip } from './tooltip'
 
@@ -72,50 +72,89 @@ export function createAlarmToast(onSkipObservation?: () => void, focusTarget?: H
   skip.append(skipLabel, timer)
   if (onSkipObservation) skip.addEventListener('click', onSkipObservation)
 
-  function detachSkip() {
-    if (skip.parentElement === element) {
-      if (document.activeElement === skip) focusTarget?.focus({ preventScroll: true })
+  const dismiss = el('button', 'ui-button ui-button--icon-only ui-alarm-toast__dismiss')
+  dismiss.type = 'button'
+  dismiss.append(createIcon(X, { size: 13 }))
+  bindLocale(dismiss, ['隐藏提示', 'Dismiss notification'], 'aria-label')
+  bindLocale(dismiss, ['隐藏提示', 'Dismiss notification'], 'title')
+
+  let currentKey: string | undefined
+  let dismissedKey: string | undefined
+
+  function clearToast() {
+    if (element.contains(document.activeElement)) focusTarget?.focus({ preventScroll: true })
+    element.removeAttribute('data-interactive')
+    delete element.dataset.tone
+    if (element.childNodes.length) element.replaceChildren()
+  }
+
+  dismiss.addEventListener('click', () => {
+    if (!currentKey) return
+    dismissedKey = currentKey
+    clearToast()
+  })
+
+  function show(tone: 'observe' | 'alert' | 'cruise' | 'brake', text: string, withSkip = false) {
+    setText(message, text)
+    element.dataset.tone = tone
+    if (withSkip) {
+      element.dataset.interactive = ''
+      if (skip.parentElement !== element || dismiss.parentElement !== element) {
+        element.replaceChildren(message, skip, dismiss)
+      }
+    } else {
+      if (skip.parentElement === element && document.activeElement === skip) {
+        focusTarget?.focus({ preventScroll: true })
+      }
       element.removeAttribute('data-interactive')
+      if (skip.parentElement === element || message.parentElement !== element || dismiss.parentElement !== element) {
+        element.replaceChildren(message, dismiss)
+      }
     }
   }
 
   function update(fallback: string | BilingualText = '', warp?: AutoWarpSnapshot) {
     const alarm = warp?.observedAlarm
     if (onSkipObservation && warp?.phase === 'OBSERVING' && warp.nextAlarm && alarm) {
+      const key = `observe:${alarm.id}`
+      currentKey = key
+      if (dismissedKey === key) { clearToast(); return }
+      dismissedKey = undefined
       const seconds = remainingSeconds(warp)
-      setText(message, bi(`到达节点：${alarm.label} · ${warp.rate}× 观察中`,
-        `Reached ${alarm.labelEn ?? alarm.label} · ${warp.rate}× holding`))
       setText(skipLabel, bi('立即加速', 'Skip wait'))
       setText(timer, `(${seconds}s)`)
-      element.dataset.tone = 'observe'
-      if (skip.parentElement !== element) {
-        element.replaceChildren(message, skip)
-        element.dataset.interactive = ''
-      }
+      show('observe', bi(`到达节点：${alarm.label} · ${warp.rate}× 观察中`,
+        `Reached ${alarm.labelEn ?? alarm.label} · ${warp.rate}× holding`), true)
       return
     }
-    detachSkip()
     const fallbackText = typeof fallback === 'string' ? fallback : bi(...fallback)
     if (fallbackText) {
-      element.dataset.tone = 'alert'
-      setText(element, fallbackText)
+      const key = `alert:${fallbackText}`
+      currentKey = key
+      if (dismissedKey === key) { clearToast(); return }
+      dismissedKey = undefined
+      show('alert', fallbackText)
       return
     }
     const next = warp?.nextAlarm
     if (warp && next && warp.rate > warp.config.watchRate &&
         (warp.phase === 'ACCELERATING' || warp.phase === 'CRUISING' || warp.phase === 'DECELERATING')) {
+      const isBrake = warp.phase === 'DECELERATING'
+      const key = `${isBrake ? 'brake' : 'cruise'}:${next.id}`
+      currentKey = key
+      if (dismissedKey === key) { clearToast(); return }
+      dismissedKey = undefined
       const nextLabel = bi(next.label, next.labelEn ?? next.label)
-      if (warp.phase === 'DECELERATING') {
-        element.dataset.tone = 'brake'
-        setText(element, bi(`减速靠近：${nextLabel} · ${warp.rate}×`, `Slowing for ${nextLabel} · ${warp.rate}×`))
+      if (isBrake) {
+        show('brake', bi(`减速靠近：${nextLabel} · ${warp.rate}×`, `Slowing for ${nextLabel} · ${warp.rate}×`))
       } else {
-        element.dataset.tone = 'cruise'
-        setText(element, bi(`自动加速 ${warp.rate}× · 下一节点：${nextLabel}`, `Auto-Warp ${warp.rate}× · Next: ${nextLabel}`))
+        show('cruise', bi(`自动加速 ${warp.rate}× · 下一节点：${nextLabel}`, `Auto-Warp ${warp.rate}× · Next: ${nextLabel}`))
       }
       return
     }
-    delete element.dataset.tone
-    setText(element, '')
+    currentKey = undefined
+    dismissedKey = undefined
+    clearToast()
   }
   return { element, update }
 }

@@ -197,6 +197,10 @@
   pointer-events: none;
 }
 
+.ui-alarm-toast[hidden] {
+  display: none !important;
+}
+
 .ui-alarm-toast:not(:empty) {
   display: inline-flex;
   flex-wrap: wrap;
@@ -261,4 +265,30 @@
 
 .ui-alarm-toast__timer {
   color: rgb(215 236 255 / 0.92);
+}
+
+.ui-alarm-toast button {
+  pointer-events: auto;
+}
+
+.ui-root .ui-alarm-toast .ui-alarm-toast__dismiss {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  margin-inline-start: -2px;
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-3);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.ui-root .ui-alarm-toast .ui-alarm-toast__dismiss:is(:hover, :focus-visible) {
+  border-color: rgb(155 195 240 / 0.32);
+  background: rgb(255 255 255 / 0.10);
+  color: var(--ink);
 }
