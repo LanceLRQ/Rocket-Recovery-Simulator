@@ -20,7 +20,8 @@
 | [12-render-modernization.md](./12-render-modernization.md) | 3D 渲染现代化改造：WebGL2 后期管线、程序化贴图、箭体/发射场/LZ/驳船重建模、海面、尾焰、粒子、云层、夜间模式（**已实施**） | §6 列出与规格的偏离、性能实测与已知局限；渲染层新缺陷 E71~E75 记在 docs/06 |
 | [13-starship-tower-catch.md](./13-starship-tower-catch.md) | 星舰 / 超重助推器塔臂回收方案：箭型参数化、星舰基地与塔臂建模、超重全剖面捕获、飞船从再入界面起算的捕获（**已实施**） | §3 参数表注明 2026-10 取值时间；§12 为分期 TODO，§13 列出待确认事项 |
 | [14-ui-perf-montecarlo-audit.md](./14-ui-perf-montecarlo-audit.md) | UI 清晰度审查、3D 渲染/仿真性能诊断与前端蒙特卡洛/遥测规划（**已实施**） | 记录 UI 审查基线、性能诊断与蒙特卡洛打靶/遥测导出落地方案 |
-| [15-falcon-heavy-multi-booster.md](./15-falcon-heavy-multi-booster.md) | 重型猎鹰（Falcon Heavy）多助推器回收模拟方案（**实施中**） | 27 机捆绑动力学、三体编排、多 Worker 并行、多场站渲染与多火箭镜头演示架构 |
+| [15-falcon-heavy-multi-booster.md](./15-falcon-heavy-multi-booster.md) | 重型猎鹰（Falcon Heavy）多助推器回收模拟方案（**已实施**） | 27 机捆绑动力学、三体编排、多 Worker 并行、多场站渲染与多火箭镜头演示架构 |
+| [16-new-glenn-recovery.md](./16-new-glenn-recovery.md) | 新格伦（New Glenn 7×2）海上回收模拟方案（**实施中**） | 7 台 BE-4 参数核验（含灰机百科）、6 腿六边形倾覆、官方船旁偏移→单机悬停平移制导、LPV1 *Jacklyn* 与 LC-36 建模 |
 
 ## 项目定位
 
