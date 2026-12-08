@@ -645,7 +645,7 @@ function navigateDomain(mission: RoutedMission, destination: AppView, replace = 
         })
         try {
           asteroid = assembly.createAsteroidMission(ui.viewportElement, scene, initialConfig,
-            showAsteroidHome, showAsteroidFlight, ui.toggleQuality, ui.openDisclaimer, bindings, autoWarp)
+            showAsteroidHome, showAsteroidFlight, ui.toggleQuality, ui.openDisclaimer, bindings)
         } catch (error) { scene.dispose(); throw error }
       }
       const draft = asteroidDrafts.get(mission) ?? asteroid.defaults(mission)

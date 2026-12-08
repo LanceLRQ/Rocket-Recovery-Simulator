@@ -1360,9 +1360,10 @@ it('切域前等候地球异步场景释放，复飞视图与地球首屏共用�
   expect(deepScene.renderShowcase).toHaveBeenCalled()
   get<HTMLButtonElement>('.asteroid-lobby .lobby-launch').click()
   expect(location.hash).toBe('#/mission/TW2_SAMPLING')
+  expect(get<HTMLButtonElement>('.tw2-playback .ui-autowarp-toggle').getAttribute('aria-pressed')).toBe('true')
   renderFrame()
   renderFrame(100)
-  expect(deepScene.render.mock.lastCall![0].t).toBeCloseTo(0.1)
+  expect(deepScene.render.mock.lastCall![0].t).toBeCloseTo(0.2)
   window.dispatchEvent(new KeyboardEvent('keydown', { key: '3' }))
   expect(deepScene.setCameraMode).toHaveBeenLastCalledWith('NAV_CAMERA')
   expect(get('.ui-viewport').classList.contains('viewport--nav-mono')).toBe(true)
@@ -1374,14 +1375,14 @@ it('切域前等候地球异步场景释放，复飞视图与地球首屏共用�
   expect(deepScene.resetView).toHaveBeenCalledOnce()
   window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
   renderFrame(100)
-  expect(deepScene.render.mock.lastCall![0].t).toBeCloseTo(0.1)
+  expect(deepScene.render.mock.lastCall![0].t).toBeCloseTo(0.2)
   window.dispatchEvent(new KeyboardEvent('keydown', { key: '.' }))
   renderFrame(100)
-  expect(deepScene.render.mock.lastCall![0].t).toBeCloseTo(0.6)
+  expect(deepScene.render.mock.lastCall![0].t).toBeCloseTo(0.7)
   window.dispatchEvent(new KeyboardEvent('keydown', { key: ']' }))
-  expect(get<HTMLSelectElement>('.tw2-hud select[data-speed]').value).toBe('2')
+  expect(get<HTMLSelectElement>('.tw2-hud select[data-speed]').value).toBe('4')
   window.dispatchEvent(new KeyboardEvent('keydown', { key: '[' }))
-  expect(get<HTMLSelectElement>('.tw2-hud select[data-speed]').value).toBe('1')
+  expect(get<HTMLSelectElement>('.tw2-hud select[data-speed]').value).toBe('2')
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c' }))
   expect(deepScene.setCameraMode).toHaveBeenLastCalledWith('SAMPLER_CAM')
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'C', shiftKey: true }))
@@ -1425,7 +1426,7 @@ it('天问二号物理仿真在 0.5× 进入观察，手动选择倍速后退出
   time.form!.dispatchEvent(new Event('submit', { cancelable: true }))
   get<HTMLButtonElement>('.tw2-hud .ui-top__drawer').click()
   get<HTMLButtonElement>('.tw2-drawer [role="tab"]:last-child').click()
-  warp.click()
+  expect(warp.getAttribute('aria-pressed')).toBe('true')
   const watch = get<HTMLSelectElement>('.tw2-hud .ui-alarm__autowarp [name="watchRate"]')
   watch.value = '0.5'
   watch.dispatchEvent(new Event('change'))
@@ -1450,7 +1451,7 @@ it('天问二号回放在终段截停，跳转、回退和重启自动加速恢�
   get<HTMLButtonElement>('.tw2-hud .ui-top__drawer').click()
   get<HTMLButtonElement>('.tw2-drawer [role="tab"]:last-child').click()
   const warp = get<HTMLButtonElement>('.tw2-playback .ui-autowarp-toggle')
-  warp.click()
+  expect(warp.getAttribute('aria-pressed')).toBe('true')
   const settings = get('.tw2-hud .ui-alarm__autowarp')
   for (const [name, value] of [['maxRate', '512'], ['watchRate', '2'], ['holdSeconds', '30']]) {
     const select = settings.querySelector<HTMLSelectElement>(`[name="${name}"]`)!
@@ -1513,7 +1514,7 @@ it('显式跳到回放节点会标记经过的闹钟，后续节点保持待触�
   }
   get<HTMLButtonElement>('.tw2-hud .ui-top__drawer').click()
   get<HTMLButtonElement>('.tw2-drawer [role="tab"]:last-child').click()
-  get<HTMLButtonElement>('.tw2-playback .ui-autowarp-toggle').click()
+  expect(get<HTMLButtonElement>('.tw2-playback .ui-autowarp-toggle').getAttribute('aria-pressed')).toBe('true')
   const rows = [...document.querySelectorAll('.tw2-hud .ui-alarm li')]
   for (const from of [0, 5630]) {
     seek(from)
@@ -1563,6 +1564,21 @@ it('深空播放绑定 Enter 时，交互控件保留原生键盘激活', async 
   get('.ui-viewport').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
   renderFrame(100)
   expect(deepScene.render.mock.lastCall![0].t).toBeGreaterThan(0)
+})
+
+it('鼠标点击 HUD 按钮后自动释放焦点，按 Space 正常播控且不影响地球默认关闭自动加速', async () => {
+  history.replaceState(null, '', '#sim/F9_RTLS')
+  await start()
+  const earthWarp = get<HTMLButtonElement>('.ui-controlbar .ui-autowarp-toggle')
+  expect(earthWarp.getAttribute('aria-pressed')).toBe('false')
+  const cameraBtn = get<HTMLButtonElement>('.ui-camerabar button')
+  cameraBtn.focus()
+  cameraBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+  await Promise.resolve()
+  expect(document.activeElement).not.toBe(cameraBtn)
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }))
+  renderFrame()
+  expect(renderFrame(100)[3]).toBeCloseTo(4.9)
 })
 
 it('从复盘大厅启动，前后跳段并切回物理仿真时复用场景', async () => {

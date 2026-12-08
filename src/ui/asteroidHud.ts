@@ -402,9 +402,15 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
       item.tabIndex = -1
       item.dataset.frame = value
       item.append(createIcon(Check, { size: 13, className: 'tw2-frame-menu__check' }), el('span', undefined, text))
-      item.addEventListener('click', () => {
+      item.addEventListener('click', event => {
         frame = value
-        closeMenu()
+        if (event.detail === 0) closeMenu()
+        else {
+          setOpen(false)
+          if (document.activeElement instanceof HTMLElement && details.contains(document.activeElement)) {
+            document.activeElement.blur()
+          }
+        }
         syncFrameMenus()
         callbacks.onTrajectoryFrame(frame)
       })

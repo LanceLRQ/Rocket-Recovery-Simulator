@@ -53,7 +53,7 @@ export function createAsteroidMission(
   viewport: HTMLElement, scene: AsteroidSceneController, initialConfig: AsteroidSimConfig,
   onHome: () => void, onFlight: () => void, onToggleQuality: () => void,
   onDisclaimer: (trigger: HTMLElement) => void, bindings: KeybindingStore,
-  autoWarp = new AutoWarp(ASTEROID_PLAYBACK_SPEEDS[initialConfig.profile]),
+  autoWarp = new AutoWarp(ASTEROID_PLAYBACK_SPEEDS[initialConfig.profile], { enabled: true }),
 ) {
   let flying = false
   let fps = 0

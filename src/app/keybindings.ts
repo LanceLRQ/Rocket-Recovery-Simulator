@@ -191,6 +191,52 @@ export function usesNativeActivation(event: KeyboardEvent): boolean {
     !!event.target.closest('button, a[href], summary, [role="button"], [role="switch"]')
 }
 
+const POINTER_BLUR_CONTROLS = 'button, summary, input[type="checkbox"], input[type="range"], [role="button"], [role="switch"], [role="tab"]'
+
+/** 鼠标/触控点击飞行 HUD 控件后释放滞留焦点，避免后续按 Space 重复触发按钮而非暂停/继续；键盘 Tab 导航不受影响。 */
+export function installPointerFocusRelease(root: HTMLElement): () => void {
+  let pointerActive = false
+  const onPointerDown = (event: PointerEvent) => {
+    pointerActive = event.pointerType !== ''
+  }
+  const onKeyDown = () => {
+    pointerActive = false
+  }
+  const release = (target: EventTarget | null) => {
+    if (!(target instanceof Element) || target.closest('dialog, .home-lobby')) return
+    const control = target.closest<HTMLElement>(POINTER_BLUR_CONTROLS)
+    if (!control || document.activeElement !== control) return
+    if (control.getAttribute('aria-haspopup') === 'menu' && control.getAttribute('aria-expanded') === 'true') return
+    control.blur()
+  }
+  const onClick = (event: MouseEvent) => {
+    if (!pointerActive && event.detail === 0) return
+    queueMicrotask(() => {
+      if (!document.querySelector('dialog[open]')) release(event.target)
+    })
+  }
+  const onPointerUp = (event: PointerEvent) => {
+    if (!(event.target instanceof HTMLInputElement) || event.target.type !== 'range') return
+    queueMicrotask(() => release(event.target))
+  }
+  const onChange = (event: Event) => {
+    if (!pointerActive || !(event.target instanceof HTMLSelectElement) || event.target.closest('dialog, .home-lobby')) return
+    if (document.activeElement === event.target) event.target.blur()
+  }
+  root.addEventListener('pointerdown', onPointerDown, true)
+  root.addEventListener('keydown', onKeyDown, true)
+  root.addEventListener('click', onClick)
+  root.addEventListener('pointerup', onPointerUp)
+  root.addEventListener('change', onChange)
+  return () => {
+    root.removeEventListener('pointerdown', onPointerDown, true)
+    root.removeEventListener('keydown', onKeyDown, true)
+    root.removeEventListener('click', onClick)
+    root.removeEventListener('pointerup', onPointerUp)
+    root.removeEventListener('change', onChange)
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }

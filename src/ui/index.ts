@@ -9,7 +9,7 @@
 
 import { MISSION_PHASES } from '@/app/missionModules'
 import type { CameraInputUi } from '@/app/cameraInput'
-import { ariaChord, createKeybindings, matchKeyboard, usesNativeActivation, type KeyboardAction, type XboxAction } from '@/app/keybindings'
+import { ariaChord, createKeybindings, installPointerFocusRelease, matchKeyboard, usesNativeActivation, type KeyboardAction, type XboxAction } from '@/app/keybindings'
 import type {
   ActuatorState,
   BoosterId,
@@ -249,6 +249,7 @@ export function createUi(
   const root = el('div', 'ui-root')
   root.dataset.quality = initialRenderQuality
   document.documentElement.dataset.uiQuality = initialRenderQuality
+  const stopPointerFocusRelease = installPointerFocusRelease(root)
   let view: ViewMode = homeOptions ? 'HOME' : 'SIMULATION'
   let currentConfig = initialConfig
   let lastSnapshot: UiSnapshot | undefined
@@ -1433,6 +1434,7 @@ export function createUi(
 
   function dispose(): void {
     hideTooltip()
+    stopPointerFocusRelease()
     delete document.documentElement.dataset.uiQuality
     unsubscribeLocale()
     unsubscribeBindings()
