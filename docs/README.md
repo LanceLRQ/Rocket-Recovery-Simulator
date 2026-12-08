@@ -22,7 +22,7 @@
 | [14-ui-perf-montecarlo-audit.md](./14-ui-perf-montecarlo-audit.md) | UI 清晰度审查、3D 渲染/仿真性能诊断与前端蒙特卡洛/遥测规划（**已实施**） | 记录 UI 审查基线、性能诊断与蒙特卡洛打靶/遥测导出落地方案 |
 | [15-falcon-heavy-multi-booster.md](./15-falcon-heavy-multi-booster.md) | 重型猎鹰（Falcon Heavy）多助推器回收模拟方案（**已实施**） | 27 机捆绑动力学、三体编排、多 Worker 并行、多场站渲染与多火箭镜头演示架构 |
 | [16-new-glenn-recovery.md](./16-new-glenn-recovery.md) | 新格伦（New Glenn 7×2）海上回收模拟方案（**已实施**） | 7 台 BE-4 参数核验（含灰机百科）、6 腿六边形倾覆、官方船旁偏移→单机悬停平移制导、LPV1 *Jacklyn* 与 LC-36 建模 |
-| [17-new-shepard-recovery.md](./17-new-shepard-recovery.md) | 新谢泼德（New Shepard）亚轨道双体回收与通用降落伞方案（**开发中**） | 单台 BE-3PM 氢氧动力、无翻转亚轨道 VTVL、环形翼与 8 片气动减速板、可复用行星无关降落伞引擎、载人舱双体伴飞与导播视角 |
+| [17-new-shepard-recovery.md](./17-new-shepard-recovery.md) | 新谢泼德（New Shepard）亚轨道双体回收与通用降落伞方案（**已实施**） | 单台 BE-3PM 氢氧动力、无翻转亚轨道 VTVL、环形翼与 8 片气动减速板、可复用行星无关降落伞引擎、载人舱双体伴飞与导播视角 |
 
 ## 项目定位
 

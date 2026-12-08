@@ -38,7 +38,7 @@
   </tr>
 </table>
 
-TouchdownLab 在浏览器中模拟地球火箭回收和小行星接触采样。**8 款载具、15 个任务剖面**包括猎鹰 9 号、重型猎鹰、超重助推器、星舰、新格伦、朱雀三号、长征十号乙的 12 个地球回收任务，以及天问二号在小行星 2016 HO3（469219 Kamoʻoalewa）的 3 个深空任务（34 m 接触采样、300 m 完整下降演练与 11·20 4h 实拍姿态复盘）。
+TouchdownLab 在浏览器中模拟地球火箭回收和小行星接触采样。**9 款载具、16 个任务剖面**包括猎鹰 9 号、重型猎鹰、超重助推器、星舰、新格伦、新谢泼德、朱雀三号、长征十号乙的 13 个地球回收任务，以及天问二号在小行星 2016 HO3（469219 Kamoʻoalewa）的 3 个深空任务（34 m 接触采样、300 m 完整下降演练与 11·20 4h 实拍姿态复盘）。
 
 **核心不是动画，是闭环算法**——完整六自由度变质量刚体动力学、多段闭环制导与姿态控制、真实执行机构延迟与饱和约束，以及**把制导每个周期的在线决策过程实时摊开给你看**。全程无脚本、无预设关键帧：箭体在哪里、姿态是多少、何时点火、烧多少推进剂，全部由物理积分与闭环制导实时求解。
 
@@ -72,14 +72,15 @@ pnpm preview      # 预览生产构建产物
 
 <table>
   <tr>
-    <td align="center" width="12.5%"><img src="./src/assets/vehicles/falcon9.svg" alt="猎鹰 9 号" height="86" /><br /><sub><strong>猎鹰 9 号</strong><br />液氧煤油 · 陆/海</sub></td>
-    <td align="center" width="12.5%"><img src="./src/assets/vehicles/falcon-heavy.svg" alt="重型猎鹰" height="86" /><br /><sub><strong>重型猎鹰</strong><br />27 机三芯 · 4 剖面</sub></td>
-    <td align="center" width="12.5%"><img src="./src/assets/vehicles/super-heavy.svg" alt="超重助推器" height="86" /><br /><sub><strong>超重助推器</strong><br />液氧甲烷 · 塔臂</sub></td>
-    <td align="center" width="12.5%"><img src="./src/assets/vehicles/starship.svg" alt="星舰飞船" height="86" /><br /><sub><strong>星舰飞船</strong><br />液氧甲烷 · 再入</sub></td>
-    <td align="center" width="12.5%"><img src="./src/assets/vehicles/new-glenn.svg" alt="新格伦" height="86" /><br /><sub><strong>新格伦</strong><br />液氧甲烷 · 悬停海收</sub></td>
-    <td align="center" width="12.5%"><img src="./src/assets/vehicles/zhuque3.svg" alt="朱雀三号" height="86" /><br /><sub><strong>朱雀三号</strong><br />液氧甲烷 · 返/下</sub></td>
-    <td align="center" width="12.5%"><img src="./src/assets/vehicles/cz10b.svg" alt="长征十号乙" height="86" /><br /><sub><strong>长征十号乙</strong><br />液氧煤油 · 网捕</sub></td>
-    <td align="center" width="12.5%"><img src="./src/assets/vehicles/tianwen2.svg" alt="天问二号" height="86" /><br /><sub><strong>天问二号</strong><br />小行星 2016 HO3</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/falcon9.svg" alt="猎鹰 9 号" height="86" /><br /><sub><strong>猎鹰 9 号</strong><br />液氧煤油 · 陆/海</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/falcon-heavy.svg" alt="重型猎鹰" height="86" /><br /><sub><strong>重型猎鹰</strong><br />27 机三芯 · 4 剖面</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/super-heavy.svg" alt="超重助推器" height="86" /><br /><sub><strong>超重助推器</strong><br />液氧甲烷 · 塔臂</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/starship.svg" alt="星舰飞船" height="86" /><br /><sub><strong>星舰飞船</strong><br />液氧甲烷 · 再入</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/new-glenn.svg" alt="新格伦" height="86" /><br /><sub><strong>新格伦</strong><br />液氧甲烷 · 悬停海收</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/new-shepard.svg" alt="新谢泼德" height="86" /><br /><sub><strong>新谢泼德</strong><br />液氧液氢 · 双体回收</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/zhuque3.svg" alt="朱雀三号" height="86" /><br /><sub><strong>朱雀三号</strong><br />液氧甲烷 · 返/下</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/cz10b.svg" alt="长征十号乙" height="86" /><br /><sub><strong>长征十号乙</strong><br />液氧煤油 · 网捕</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/tianwen2.svg" alt="天问二号" height="86" /><br /><sub><strong>天问二号</strong><br />小行星 2016 HO3</sub></td>
   </tr>
 </table>
 
@@ -94,6 +95,7 @@ pnpm preview      # 预览生产构建产物
 | **超重助推器**<br>Super Heavy | `SH_CATCH` | Starbase 发射台 | 发射塔机械臂“筷子”捕获 | 33 台猛禽发动机（3/10/20 编组）、热分离环、锯齿栅格舵、塔臂捕获判据 |
 | **星舰飞船**<br>Starship | `SHIP_CATCH` | 再入接口（EI） | 再入 → 腹部下落 → 翻转 → 塔臂捕获 | 3 台真空猛禽 + 3 台海平面猛禽、四片气动襟翼、热流/过载监控、单台塔臂捕获 |
 | **新格伦 7×2**<br>New Glenn | `NG_ASDS` | 卡角 LC-36 | 大西洋 LPV1 *Jacklyn* 海上回收 | 7 台 BE-4 液氧甲烷、2 边条翼 + 4 常驻前气动舵、6 条内置液压腿、船旁偏移减速 → 单机低空悬停横向平移对中软着陆 |
+| **新谢泼德**<br>New Shepard | `NS_SUBORBITAL` | 西德州 Corn Ranch | 推进模块着陆坪 VTVL + 载人舱伞降双体回收 | 单台 BE-3PM 液氧液氢（18% 深度节流）、环形翼 + 8 片气动减速板、无翻转亚轨道软着陆 + 载人舱双级降落伞与反推气垫 + 双体导播视角 |
 | **朱雀三号**<br>Zhuque-3 (ZQ-3) | `ZQ3_RTLS` | 酒泉 LC-96B | 陆地返场（酒泉返场坪） | 9 台天鹊-12A 液氧甲烷发动机、不锈钢箭体、四片栅格舵、倒 U 形切口着陆支架 |
 | **朱雀三号**<br>Zhuque-3 (ZQ-3) | `ZQ3_DOWNRANGE` | 酒泉 LC-96B | 下程陆地回收（民勤着陆坪） | 戈壁荒漠地貌、60 m × 60 m 方形混凝土场坪、下程再入与着陆支架展开 |
 | **长征十号乙**<br>Long March 10B (CZ-10B) | `CZ10B_NET_CATCH` | 海南商业航天发射场 LC-2 | 下程飞往南海“领航者”号，海上网系捕获 | 平台位置解算、井字拦阻索收紧、四挂钩锁扣、悬吊缓冲 |

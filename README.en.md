@@ -36,7 +36,7 @@
   </tr>
 </table>
 
-TouchdownLab simulates reusable rocket recovery on Earth and touch-and-go sampling at asteroid 2016 HO3 (469219 Kamoʻoalewa). Its **8 vehicles and 15 profiles** cover 12 Earth recovery missions across Falcon 9, Falcon Heavy, Super Heavy, Starship, New Glenn, Zhuque-3, and Long March 10B, plus 3 deep-space missions for Tianwen-2 (34 m touch-and-go sampling, 300 m descent rehearsal, and a 4-hour 548-frame pose reconstruction replay).
+TouchdownLab simulates reusable rocket recovery on Earth and touch-and-go sampling at asteroid 2016 HO3 (469219 Kamoʻoalewa). Its **9 vehicles and 16 profiles** cover 13 Earth recovery missions across Falcon 9, Falcon Heavy, Super Heavy, Starship, New Glenn, New Shepard, Zhuque-3, and Long March 10B, plus 3 deep-space missions for Tianwen-2 (34 m touch-and-go sampling, 300 m descent rehearsal, and a 4-hour 548-frame pose reconstruction replay).
 
 **It is about closed-loop guidance, not scripted animation.** Every trajectory is integrated in real time with 6-DOF variable-mass rigid-body dynamics, multi-phase closed-loop guidance and attitude control, actuator rate/saturation limits, and a live decision log that exposes *why* the guidance computer commands every maneuver at every cycle—zero scripts, zero keyframes.
 
@@ -70,14 +70,15 @@ pnpm preview      # Preview production build
 
 <table>
   <tr>
-    <td align="center" width="12.5%"><img src="./src/assets/vehicles/falcon9.svg" alt="Falcon 9 Block 5" height="86" /><br /><sub><strong>Falcon 9</strong><br />Kerolox · RTLS/ASDS</sub></td>
-    <td align="center" width="12.5%"><img src="./src/assets/vehicles/falcon-heavy.svg" alt="Falcon Heavy" height="86" /><br /><sub><strong>Falcon Heavy</strong><br />27-Engine · 4 Profiles</sub></td>
-    <td align="center" width="12.5%"><img src="./src/assets/vehicles/super-heavy.svg" alt="Super Heavy" height="86" /><br /><sub><strong>Super Heavy</strong><br />Methalox · Tower</sub></td>
-    <td align="center" width="12.5%"><img src="./src/assets/vehicles/starship.svg" alt="Starship" height="86" /><br /><sub><strong>Starship</strong><br />Methalox · Entry</sub></td>
-    <td align="center" width="12.5%"><img src="./src/assets/vehicles/new-glenn.svg" alt="New Glenn" height="86" /><br /><sub><strong>New Glenn</strong><br />Methalox · Hover ASDS</sub></td>
-    <td align="center" width="12.5%"><img src="./src/assets/vehicles/zhuque3.svg" alt="Zhuque-3" height="86" /><br /><sub><strong>Zhuque-3</strong><br />Methalox · Land</sub></td>
-    <td align="center" width="12.5%"><img src="./src/assets/vehicles/cz10b.svg" alt="Long March 10B" height="86" /><br /><sub><strong>Long March 10B</strong><br />Kerolox · Net Catch</sub></td>
-    <td align="center" width="12.5%"><img src="./src/assets/vehicles/tianwen2.svg" alt="Tianwen-2" height="86" /><br /><sub><strong>Tianwen-2</strong><br />Asteroid 2016 HO3</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/falcon9.svg" alt="Falcon 9 Block 5" height="86" /><br /><sub><strong>Falcon 9</strong><br />Kerolox · RTLS/ASDS</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/falcon-heavy.svg" alt="Falcon Heavy" height="86" /><br /><sub><strong>Falcon Heavy</strong><br />27-Engine · 4 Profiles</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/super-heavy.svg" alt="Super Heavy" height="86" /><br /><sub><strong>Super Heavy</strong><br />Methalox · Tower</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/starship.svg" alt="Starship" height="86" /><br /><sub><strong>Starship</strong><br />Methalox · Entry</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/new-glenn.svg" alt="New Glenn" height="86" /><br /><sub><strong>New Glenn</strong><br />Methalox · Hover ASDS</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/new-shepard.svg" alt="New Shepard" height="86" /><br /><sub><strong>New Shepard</strong><br />Hydrolox · Dual VTVL</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/zhuque3.svg" alt="Zhuque-3" height="86" /><br /><sub><strong>Zhuque-3</strong><br />Methalox · Land</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/cz10b.svg" alt="Long March 10B" height="86" /><br /><sub><strong>Long March 10B</strong><br />Kerolox · Net Catch</sub></td>
+    <td align="center" width="11.1%"><img src="./src/assets/vehicles/tianwen2.svg" alt="Tianwen-2" height="86" /><br /><sub><strong>Tianwen-2</strong><br />Asteroid 2016 HO3</sub></td>
   </tr>
 </table>
 
@@ -92,6 +93,7 @@ pnpm preview      # Preview production build
 | **Super Heavy** | `SH_CATCH` | Starbase Pad | Mechazilla Tower Catch | 33× Raptor (3/10/20 rings), V-truss hot-stage ring, serrated grid fins, chopstick catch criteria |
 | **Starship** | `SHIP_CATCH` | Entry Interface (EI) | Reentry → Belly Flop → Flip → Tower Catch | 3× RVac + 3× Raptor SL, 4 aero flaps, heat-flux/g-load monitoring, single-tower arm catch |
 | **New Glenn 7×2** | `NG_ASDS` | Cape Canaveral LC-36 | Offshore Landing on LPV1 *Jacklyn* | 7× BE-4 methalox engines, 2 aft strakes + 4 fixed-mount articulated forward aero fins, 6 hydraulic landing legs, off-barge 3-engine braking → single-engine hover & lateral translation onto deck |
+| **New Shepard** | `NS_SUBORBITAL` | West Texas Corn Ranch | Booster VTVL Pad + Capsule Parachute Dual Recovery | Single BE-3PM hydrolox (18% deep throttle), ring fin + 8 drag brakes, no-flip suborbital VTVL, reusable multi-stage chute engine + retro-cushion capsule, and dual-body director view |
 | **Zhuque-3 (ZQ-3)** | `ZQ3_RTLS` | Jiuquan LC-96B | Return to Launch Site (Jiuquan Pad) | 9× TQ-12A methalox engines, stainless-steel hull, grid fins, faceted folding landing legs |
 | **Zhuque-3 (ZQ-3)** | `ZQ3_DOWNRANGE` | Jiuquan LC-96B | Downrange Land Recovery (Minqin Pad) | Gobi desert terrain, 60 m × 60 m concrete landing pad, downrange entry & landing gear deploy |
 | **Long March 10B (CZ-10B)** | `CZ10B_NET_CATCH` | Hainan Commercial Space Launch Site LC-2 | Downrange net capture on Linghangzhe in the South China Sea | Platform placement solver, cable cinching, four latching hooks, and damped suspension |

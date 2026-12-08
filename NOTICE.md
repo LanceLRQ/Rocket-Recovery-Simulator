@@ -67,7 +67,7 @@ The source code of this project is released under the [GNU General Public Licens
 
 ### 中文
 
-本项目涉及的火箭外观样式、箭体涂装设计、场站与回收平台标识、型号名称及企业徽标均归各自原机构及相关权利人所有，涉及 SpaceX、Falcon 9、Falcon Heavy、Super Heavy、Starship、Blue Origin、New Glenn（新格伦）、LPV1 *Jacklyn*（杰奎琳号）海上回收船、蓝箭航天 / LANDSPACE、朱雀三号 / ZQ-3、中国航天科技集团（CASC）、中国运载火箭技术研究院（CALT）、中国火箭（CHINAROCKET）、长征十号乙（CZ-10B）、“领航者”号海上回收平台、海南商业航天发射场、天问二号探测器（Tianwen-2）及中国国家航天局（CNSA）。
+本项目涉及的火箭外观样式、箭体涂装设计、场站与回收平台标识、型号名称及企业徽标均归各自原机构及相关权利人所有，涉及 SpaceX、Falcon 9、Falcon Heavy、Super Heavy、Starship、Blue Origin、New Glenn（新格伦）、LPV1 *Jacklyn*（杰奎琳号）海上回收船、New Shepard（新谢泼德）、Launch Site One（Corn Ranch）、蓝箭航天 / LANDSPACE、朱雀三号 / ZQ-3、中国航天科技集团（CASC）、中国运载火箭技术研究院（CALT）、中国火箭（CHINAROCKET）、长征十号乙（CZ-10B）、“领航者”号海上回收平台、海南商业航天发射场、天问二号探测器（Tianwen-2）及中国国家航天局（CNSA）。
 
 - 本项目与上述任何机构**不存在**官方隶属、授权、赞助或背书关系。
 - GNU GPL-3.0 协议仅适用于本项目的原创源代码，**不授予**任何第三方商标、商号、企业徽标或受保护外观/涂装的商业使用许可。严禁利用本项目中的相关外观样式、涂装或名称从事商业宣传、商业分发或引人误解的用途。
@@ -75,7 +75,7 @@ The source code of this project is released under the [GNU General Public Licens
 
 ### English
 
-All rocket exterior designs, liveries, site and recovery platform markings, vehicle names, and corporate logos depicted in this project belong to their respective owners. These include SpaceX, Falcon 9, Falcon Heavy, Super Heavy, Starship, Blue Origin, New Glenn, the LPV1 *Jacklyn* landing platform vessel, LandSpace, Zhuque-3 / ZQ-3, China Aerospace Science and Technology Corporation (CASC), China Academy of Launch Vehicle Technology (CALT), CHINAROCKET, Long March 10B (CZ-10B), the Linghangzhe offshore recovery platform, Hainan Commercial Space Launch Site, the Tianwen-2 spacecraft, and the China National Space Administration (CNSA).
+All rocket exterior designs, liveries, site and recovery platform markings, vehicle names, and corporate logos depicted in this project belong to their respective owners. These include SpaceX, Falcon 9, Falcon Heavy, Super Heavy, Starship, Blue Origin, New Glenn, the LPV1 *Jacklyn* landing platform vessel, New Shepard, Launch Site One (Corn Ranch), LandSpace, Zhuque-3 / ZQ-3, China Aerospace Science and Technology Corporation (CASC), China Academy of Launch Vehicle Technology (CALT), CHINAROCKET, Long March 10B (CZ-10B), the Linghangzhe offshore recovery platform, Hainan Commercial Space Launch Site, the Tianwen-2 spacecraft, and the China National Space Administration (CNSA).
 
 - This project has **no** official affiliation, authorization, sponsorship, or endorsement from any of those organizations.
 - The GNU GPL-3.0 license applies solely to the original source code of this project and does **not** grant any trademark, trade dress, or commercial usage rights to third-party brands, liveries, or logos. Any commercial, promotional, or misleading use of third-party names, logos, or liveries depicted herein is strictly unauthorized.
@@ -105,6 +105,11 @@ The 3D models and livery textures for the vehicles, sites, and recovery platform
   - Blue Origin · New Glenn Official Overview & BE-4 Engine: https://www.blueorigin.com/new-glenn
   - [灰机百科 / 卫星百科 · 新格伦运载火箭、BE-4 与杰奎琳号资料 / HuijiWiki / Satellite Wiki · New Glenn, BE-4, and Jacklyn References](https://sat.huijiwiki.com/)
   - [Wikipedia · New Glenn & LPV1 Jacklyn](https://en.wikipedia.org/wiki/New_Glenn)
+- **新谢泼德 / New Shepard**
+  - Blue Origin · New Shepard & BE-3PM Official Overview: https://www.blueorigin.com/new-shepard
+  - FAA · Supplemental Environmental Assessment for the Blue Origin West Texas Launch Site (Corn Ranch / Launch Site One): https://www.faa.gov/space/
+  - [灰机百科 / 卫星百科 · 新谢泼德与 BE-3PM 资料 / HuijiWiki / Satellite Wiki · New Shepard & BE-3PM References](https://sat.huijiwiki.com/)
+  - [Wikipedia · New Shepard & BE-3](https://en.wikipedia.org/wiki/New_Shepard)
 - **朱雀三号 / Zhuque-3**
   - [蓝箭航天官网 · 朱雀三号 / LandSpace Official Site · Zhuque-3](https://www.landspace.com/)
   - [维基百科 · 朱雀三号 / Wikipedia · Zhuque-3](https://en.wikipedia.org/wiki/Zhuque-3)
