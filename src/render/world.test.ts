@@ -39,7 +39,68 @@ it('LC-36 场景的 Jacklyn 甲板尺寸与地表查询一致', () => {
   expect(deck.max.y).toBeCloseTo(world.touchdownGroundY)
   expect(world.surfaceHeightAt(50, 20)).toBeCloseTo(deck.max.y)
   expect(world.surfaceHeightAt(59, 0)).toBeLessThan(deck.max.y)
+  const deckMesh = world.object.getObjectByName('jacklyn-deck')!
+  for (const [x, z, onDeck] of [[56, 0, true], [56, 21, false], [-57, -22, false]] as const) {
+    const ray = new THREE.Raycaster(new THREE.Vector3(x, deck.max.y + 2, z), new THREE.Vector3(0, -1, 0))
+    expect(ray.intersectObject(deckMesh).length > 0).toBe(onDeck)
+    expect(world.surfaceHeightAt(x, z) === world.touchdownGroundY).toBe(onDeck)
+  }
   world.dispose()
+})
+
+it('Jacklyn 防焰墙隔开桥楼与靶圈，回收车停在侧舷，四角吊舱位于水线以下', () => {
+  const world = new WorldScenery({ ...asdsConfig(), vehicle: 'NEW_GLENN' })
+  const ship = world.object.getObjectByName('jacklyn-complex')!
+  const bounds = (name: string) => new THREE.Box3().setFromObject(ship.getObjectByName('jacklyn-' + name)!)
+  const shield = bounds('flame-shield')
+  expect(shield.max.y - shield.min.y).toBeGreaterThan(8)
+  expect(shield.min.x).toBeGreaterThan(bounds('target').max.x)
+  expect(shield.max.x).toBeLessThan(bounds('bridge').min.x)
+  expect(bounds('radar').max.y).toBeGreaterThan(bounds('bridge').max.y)
+  expect(bounds('rov').min.z).toBeGreaterThan(bounds('target').max.z)
+  expect(bounds('garage').max.x).toBeLessThan(bounds('rov').min.x)
+  const pods = ship.children.filter(o => o.name === 'jacklyn-thruster')
+  expect(pods).toHaveLength(4)
+  const quadrants = new Set<string>()
+  for (const pod of pods) {
+    const box = new THREE.Box3().setFromObject(pod)
+    const center = box.getCenter(new THREE.Vector3())
+    quadrants.add(`${Math.sign(center.x)},${Math.sign(center.z)}`)
+    expect(box.max.y).toBeLessThanOrEqual(world.touchdownGroundY - 5)
+  }
+  expect(quadrants.size).toBe(4)
+  world.dispose()
+})
+
+it('Jacklyn 夜航切换灯具亮度，卸载场景时释放船上全部网格、材质与钢板/灼痕贴图', () => {
+  const world = new WorldScenery({ ...asdsConfig(), vehicle: 'NEW_GLENN' })
+  const ship = world.object.getObjectByName('jacklyn-complex')!
+  const lamp = (name: string) => (ship.getObjectByName('jacklyn-' + name) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>).material
+  const lights = [lamp('deck-light'), lamp('bridge-windows')]
+  const day = lights.map(m => m.emissiveIntensity)
+  const spot = ship.getObjectByProperty('type', 'SpotLight') as THREE.SpotLight
+  expect(spot.intensity).toBe(0)
+  world.setNightMode(true)
+  expect(spot.intensity).toBeGreaterThan(0)
+  expect(lights.every((m, i) => m.emissiveIntensity > day[i]!)).toBe(true)
+  world.setNightMode(false)
+  expect(spot.intensity).toBe(0)
+  expect(lights.map(m => m.emissiveIntensity)).toEqual(day)
+  expect(lamp('deck').normalMap).toBeInstanceOf(THREE.Texture)
+  expect(lamp('deck').roughnessMap).toBeInstanceOf(THREE.Texture)
+  expect(lamp('scorch').map).toBeInstanceOf(THREE.Texture)
+  const resources = new Set<THREE.BufferGeometry | THREE.Material | THREE.Texture>()
+  ship.traverse(o => {
+    if (!(o instanceof THREE.Mesh)) return
+    resources.add(o.geometry)
+    for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
+      resources.add(material)
+      for (const prop of Object.values(material)) if (prop instanceof THREE.Texture) resources.add(prop)
+    }
+  })
+  const dispose = Array.from(resources, resource => vi.spyOn(resource, 'dispose'))
+  world.dispose()
+  expect(dispose.every(spy => spy.mock.calls.length === 1)).toBe(true)
 })
 
 function compileSurface(world: WorldScenery, name: string) {

@@ -21,7 +21,7 @@ import { buildStarbase, type Starbase } from './starbase'
 import type { RenderSite } from './renderSetup'
 import { buildLandingZone, buildSquareLandingZone, LANDSPACE_APRON_DROP_M, LANDSPACE_APRON_WIDTH_M } from './landingZone'
 import { buildDroneShip } from './droneShip'
-import { buildJacklyn, JACKLYN_FREEBOARD_M } from './jacklyn'
+import { buildJacklyn, JACKLYN_FREEBOARD_M, jacklynDeckContains } from './jacklyn'
 import { buildLc36, LC36_APRON_DROP } from './lc36'
 import { Linghangzhe } from './linghangzhe'
 import { LC2_APRON_DROP, buildWenchangCommercial } from './wenchangCommercial'
@@ -413,9 +413,9 @@ export class WorldScenery {
     let asdsY = -Infinity
     if (!this.offshoreSeas.length && this.seaLevelY !== null && distanceM <= LAND_PATCH_RADIUS) {
       const { deckLengthM, deckWidthM } = RECOVERY_GEOMETRY
-      const deckX = this.netRecovery ? NET_GANTRY.deckWidth : this.jacklyn ? JACKLYN_DECK.length : deckLengthM
-      const deckZ = this.netRecovery ? NET_GANTRY.deckLength : this.jacklyn ? JACKLYN_DECK.width : deckWidthM
-      const aboveDeck = Math.abs(x) <= deckX / 2 && Math.abs(z) <= deckZ / 2
+      const deckX = this.netRecovery ? NET_GANTRY.deckWidth : deckLengthM
+      const deckZ = this.netRecovery ? NET_GANTRY.deckLength : deckWidthM
+      const aboveDeck = this.jacklyn ? jacklynDeckContains(x, z) : Math.abs(x) <= deckX / 2 && Math.abs(z) <= deckZ / 2
       asdsY = aboveDeck ? this.targetSurfaceY : groundEnuZ(distanceM, this.seaLevelY, 0)
     }
     const { center } = this.landPatch

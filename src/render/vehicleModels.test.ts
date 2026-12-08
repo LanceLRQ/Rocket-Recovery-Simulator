@@ -6,6 +6,7 @@ import { NET_GANTRY } from '@/core/netGeometry'
 import { BOOSTER_CATCH_PIN_HEIGHT, BOOSTER_LENGTH, BOOSTER_RADIUS, SuperHeavyModel } from './superHeavy'
 import { SHIP_CATCH_PIN_HEIGHT, SHIP_LENGTH, SHIP_RADIUS, StarshipModel, shipHeatingLevel, shipRadiusAt } from './starship'
 import { RocketModel } from './rocket'
+import { NewGlennModel } from './newGlenn'
 import { Zhuque3Model } from './zhuque3'
 import { loadVehicleModel } from './vehicleLoader'
 import { CZ10BModel } from './cz10b'
@@ -91,6 +92,7 @@ it('新格伦通过加载器提供 1+6 个与推力档位对应的喷口', async
 it.each([
   ['FALCON9', RocketModel, 'KEROSENE'],
   ['CZ10B', CZ10BModel, 'KEROSENE'],
+  ['NEW_GLENN', NewGlennModel, 'METHANE'],
   ['SUPER_HEAVY', SuperHeavyModel, 'METHANE'],
   ['STARSHIP', StarshipModel, 'METHANE'],
   ['zhuque3', Zhuque3Model, 'METHANE'],
@@ -105,6 +107,7 @@ it.each([
   ['猎鹰 9 号', RocketModel, 'LIFTOFF'],
   ['超重型助推器', SuperHeavyModel, 'LIFTOFF'],
   ['朱雀三号', Zhuque3Model, 'LIFTOFF'],
+  ['新格伦', NewGlennModel, 'LIFTOFF'],
   ['长征十号乙', CZ10BModel, 'LIFTOFF'],
   ['星舰上面级', StarshipModel, 'HYPERSONIC_ENTRY'],
 ] as const)('%s 的模型鼻轴和腹轴连续穿过上下两个竖直极点', (_, Model, phase) => {

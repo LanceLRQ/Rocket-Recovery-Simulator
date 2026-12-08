@@ -297,6 +297,111 @@ it('长征十号乙初始喷口与 LC-2 台面对齐', async () => {
   world.dispose()
 })
 
+it('NG_ASDS 的六个夹持头对正尾裙，七个喷口下方直通 LC-36 双向导流槽', async () => {
+  const config = missionConfig('NG_ASDS')
+  const setup = renderSetupFor(config)
+  expect(setup).toEqual({ vehicle: 'NEW_GLENN', site: 'CAPE_LC36' })
+  const world = new WorldScenery(config)
+  const site = world.object.getObjectByName('lc36-complex')!
+  expect(world.object.getObjectByName('jacklyn-complex')).toBeDefined()
+  const sim = createSimulation(config)
+  const rocket = await loadVehicleModel(setup.vehicle)
+  rocket.update(sim.state, sim.derived, sim.actuator, 0)
+  world.object.updateMatrixWorld(true)
+  rocket.object.updateMatrixWorld(true)
+  const down = new THREE.Vector3(0, -1, 0)
+  const floorAt = (x: number, z: number) => new THREE.Raycaster(
+    world.launchPadPosition.clone().add(new THREE.Vector3(x, 6, z)), down,
+  ).intersectObject(site)[0]!
+  const skirtBottom = new THREE.Box3().setFromObject(rocket.object.getObjectByName('ng-skirt')!, true).min.y
+  expect(site.getObjectsByProperty('name', 'lc36-hold-down-clamp')).toHaveLength(6)
+  for (let i = 0; i < 6; i++) {
+    const a = i * Math.PI / 3
+    const hit = floorAt(3.82 * Math.cos(a), 3.82 * Math.sin(a))
+    expect(hit.object.name).toBe('lc36-hold-down-clamp')
+    expect(Math.abs(hit.point.y - skirtBottom)).toBeLessThan(0.08)
+  }
+  const outlets = rocket.getEngineExhaustMounts()
+  expect(outlets).toHaveLength(7)
+  for (const mount of outlets) {
+    const exit = mount.getWorldPosition(new THREE.Vector3())
+    expect(new THREE.Raycaster(exit, down).intersectObject(site)[0]?.object.name).toBe('lc36-flame-channel')
+  }
+  for (const sign of [-1, 1]) {
+    const inner = floorAt(0, sign * 3)
+    const outer = floorAt(0, sign * 20)
+    expect(outer.object.name).toBe('lc36-flame-channel')
+    expect(inner.point.y - outer.point.y).toBeGreaterThan(0.7)
+  }
+  const towers = site.getObjectsByProperty('name', 'lc36-lightning-mast')
+  expect(towers).toHaveLength(4)
+  const tip = new THREE.Box3().setFromObject(rocket.object.getObjectByName('ng-fairing')!, true).max.y
+  for (const mast of towers) expect(new THREE.Box3().setFromObject(mast, true).max.y).toBeGreaterThan(tip)
+  const radialBounds = (meshes: THREE.Object3D[]) => {
+    let near = Infinity, far = 0
+    const p = new THREE.Vector3()
+    for (const object of meshes) {
+      const positions = (object as THREE.Mesh).geometry.getAttribute('position')
+      for (let i = 0; i < positions.count; i++) {
+        p.fromBufferAttribute(positions, i).applyMatrix4(object.matrixWorld).sub(world.launchPadPosition)
+        const r = Math.hypot(p.x, p.z)
+        near = Math.min(near, r)
+        far = Math.max(far, r)
+      }
+    }
+    return { near, far }
+  }
+  const fins = rocket.object.getObjectsByProperty('name', 'ng-forward-fin')
+  const yokes = site.getObjectsByProperty('name', 'lc36-strongback-yoke')
+  expect(fins).toHaveLength(4)
+  expect(yokes).toHaveLength(2)
+  const steelwork = [...yokes, site.getObjectByName('lc36-strongback')!, site.getObjectByName('lc36-umbilical-tower')!]
+  expect(radialBounds(steelwork).near).toBeGreaterThan(radialBounds(fins).far + 0.1)
+  const beacon = site.getObjectByName('lc36-lightning-beacon') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>
+  const floodlights = site.getObjectsByProperty('name', 'site-floodlight') as THREE.SpotLight[]
+  expect(floodlights).toHaveLength(2)
+  const daytime = beacon.material.emissiveIntensity
+  world.setNightMode(true)
+  expect(beacon.material.emissiveIntensity).toBeGreaterThan(daytime)
+  expect(floodlights.every(light => light.intensity > 0 && !light.castShadow)).toBe(true)
+  world.setNightMode(false)
+  expect(beacon.material.emissiveIntensity).toBe(daytime)
+  expect(floodlights.every(light => light.intensity === 0)).toBe(true)
+  const apron = site.getObjectByName('lc36-apron') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>
+  const disposed: string[] = []
+  for (const key of ['map', 'normalMap', 'roughnessMap'] as const) {
+    expect(apron.material[key]).toBeInstanceOf(THREE.Texture)
+    apron.material[key]!.addEventListener('dispose', () => disposed.push(key))
+  }
+  rocket.dispose()
+  world.dispose()
+  expect(disposed.sort()).toEqual(['map', 'normalMap', 'roughnessMap'])
+})
+
+it('NG_ASDS 标称着陆后，六个脚垫的底面都贴在 Jacklyn 的钢甲板上', async () => {
+  const config = { ...missionConfig('NG_ASDS'), windEnabled: false }
+  const sim = createSimulation(config)
+  while (!sim.stopReason && sim.state.t < 1_100) sim.step()
+  expect(sim.outcome?.verdict).toBe('SUCCESS')
+  const world = new WorldScenery(config)
+  const rocket = await loadVehicleModel('NEW_GLENN')
+  rocket.update(sim.state, sim.derived, sim.actuator, 0)
+  world.object.updateMatrixWorld(true)
+  rocket.object.updateMatrixWorld(true)
+  const deck = world.object.getObjectByName('jacklyn-deck')!
+  const feet = rocket.object.getObjectsByProperty('name', 'ng-leg-foot')
+  expect(feet).toHaveLength(6)
+  for (const foot of feet) {
+    const center = foot.getWorldPosition(new THREE.Vector3())
+    const ray = new THREE.Raycaster(center.clone().add(new THREE.Vector3(0, 2, 0)), new THREE.Vector3(0, -1, 0))
+    const deckHit = ray.intersectObject(deck)[0]!
+    expect(new THREE.Box3().setFromObject(foot, true).min.y).toBeCloseTo(deckHit.point.y, 6)
+    expect(new THREE.Vector3(0, 1, 0).transformDirection(foot.matrixWorld).y).toBeCloseTo(1, 7)
+  }
+  rocket.dispose()
+  world.dispose()
+}, 60_000)
+
 it.each([0, 5])('领航者在 %i m/s 风中保持栅格舵净空，四个钩头随绳网下沉', async windSpeed => {
   const config = { ...missionConfig('CZ10B_NET_CATCH'), windEnabled: windSpeed > 0, windSpeed }
   const world = new WorldScenery({ ...config, site: renderSetupFor(config).site })

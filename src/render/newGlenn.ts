@@ -2,170 +2,423 @@ import * as THREE from 'three'
 import type { ActuatorState, DerivedState, Phase, VehicleState } from '@/types'
 import { NEW_GLENN_SPEC as spec } from '@/vehicle/newGlenn'
 import { attitudeToThreeQuaternion, enuFrameToThreeQuaternion, enuToThreeVector3 } from './adapters'
-import { bellNozzleGeometry, fairingGeometry } from './rocketGeometry'
+import { plantLandingFoot } from './landingFoot'
+import { createNewGlennLivery } from './newGlennLivery'
+import {
+  annularCollarGeometry, axialFairingGeometry, bellNozzleGeometry, engineFlangesGeometry,
+  fairingGeometry, heatShieldGeometry, tankDomeGeometry,
+} from './rocketGeometry'
+import { beamGeometry, mergeAll, pipeGeometry } from './structureGeometry'
 import type { PlumeProfile, VehicleModel } from './vehicleModel'
 
 const RADIUS = spec.diameter / 2
+const SKIRT_RADIUS = RADIUS + 0.35
+// 模型原点是脚垫接触面。箭体的轴向规格从喷口出口开始量。
+const EXIT_Y = 0.75
 const NOZZLE_HEIGHT = 1.9
-const NOZZLE_MOUNT_Y = NOZZLE_HEIGHT + 0.55
-const NOZZLE_EXIT_RADIUS = 0.92
-const SKIRT_TOP_Y = 8.5
-const FOOT_RADIUS = 0.55
-const FOOT_HEIGHT = 0.16
-const LEG_HINGE = new THREE.Vector3(RADIUS - 0.15, SKIRT_TOP_Y - 0.3, 0)
+const EXIT_RADIUS = 0.92
+const JOINT = EXIT_Y + spec.length
+const SKIRT_BASE = 2.5
+const SKIRT_TOP = 10
+const INTERSTAGE = JOINT - 5.3
 const UP = new THREE.Vector3(0, 1, 0)
-const ATTACHED_PHASES = new Set<Phase>(['PRELAUNCH', 'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'MECO'])
+const HINGE_AXIS = new THREE.Vector3(0, 0, 1)
+const ATTACHED = new Set<Phase>(['PRELAUNCH', 'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'MECO'])
 
-/** 以载具规格为尺度的 Stage 1 程序化占位。 */
+const FOOT_RADIUS = 0.73
+const FOOT_OFFSET = new THREE.Vector3(0, -0.32, 0)
+const HINGE_R = 3.32
+const HINGE_Y = 2.94
+const REACH = spec.landingLegs.span / 2 - FOOT_RADIUS - HINGE_R
+const LEG_ANGLE = Math.atan2(REACH, HINGE_Y + FOOT_OFFSET.y)
+const ANKLE = new THREE.Vector3(0, -Math.hypot(REACH, HINGE_Y + FOOT_OFFSET.y), 0)
+const ROD_EYE = ANKLE.clone().multiplyScalar(0.82)
+const CYLINDER_MOUNT = new THREE.Vector3(-0.15, 2.3, 0)
+const SLEEVE_LENGTH = 2.38
+
+interface Leg {
+  door: THREE.Group
+  main: THREE.Group
+  foot: THREE.Mesh
+  cylinder: THREE.Group
+  sleeve: THREE.Mesh
+  rod: THREE.Mesh
+}
+
+/** 沿展向放样封闭翼面。每个站位给出径向位置、后缘、前缘和半厚；前缘分配独立材质。 */
+function sweptWing(stations: readonly (readonly [number, number, number, number])[]): THREE.BufferGeometry {
+  const profile = [[0, 0], [0.065, 0.58], [0.28, 1], [0.72, 0.53], [1, 0],
+    [0.72, -0.53], [0.28, -1], [0.065, -0.58]] as const
+  const positions: number[] = [], uv: number[] = [], skin: number[] = [], edge: number[] = []
+  const count = profile.length
+  for (const [i, [x, trailing, leading, thick]] of stations.entries()) {
+    for (const [j, [chord, thickness]] of profile.entries()) {
+      positions.push(x, THREE.MathUtils.lerp(leading, trailing, chord), thickness * thick)
+      uv.push(i / (stations.length - 1), 1 - chord)
+      if (i === stations.length - 1) continue
+      const a = i * count + j, b = i * count + (j + 1) % count
+      const indices = j === 0 || j === count - 1 ? edge : skin
+      indices.push(a, b, a + count, b, b + count, a + count)
+    }
+  }
+  const tip = (stations.length - 1) * count
+  for (let j = 1; j < count - 1; j++) skin.push(tip, tip + j, tip + j + 1, 0, j + 1, j)
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+  g.setIndex([...skin, ...edge])
+  g.addGroup(0, skin.length, 0)
+  g.addGroup(skin.length, edge.length, 1)
+  g.computeVertexNormals()
+  return g
+}
+
 export class NewGlennModel implements VehicleModel {
   readonly object = new THREE.Group()
   readonly stackLength = spec.totalLength
   readonly plumeProfile: PlumeProfile = {
-    propellant: spec.propellant,
-    exitRadii: Array<number>(spec.engine.count).fill(NOZZLE_EXIT_RADIUS),
-    minLength: 8,
-    maxLength: 23,
-    firingIndices: spec.firingNozzles,
+    propellant: spec.propellant, exitRadii: Array<number>(spec.engine.count).fill(EXIT_RADIUS),
+    minLength: 8, maxLength: 23, firingIndices: spec.firingNozzles,
     perEngineIntensity: count => count <= 1 ? 1 : 1.5 / Math.sqrt(count),
   }
-  private readonly upperStage = new THREE.Group()
+  private readonly booster = new THREE.Group()
+  private readonly upper = new THREE.Group()
   private readonly exhaust: THREE.Object3D[] = []
-  private readonly gimbals: THREE.Group[] = []
-  private readonly fins: THREE.Mesh[] = []
+  private readonly gimbals: THREE.Object3D[] = []
+  private readonly fins: THREE.Object3D[] = []
   private readonly rcs: THREE.Object3D[] = []
-  private readonly legs: { strut: THREE.Mesh; foot: THREE.Mesh }[] = []
+  private readonly legs: Leg[] = []
+  private readonly livery = createNewGlennLivery()
   private readonly geometries = new Set<THREE.BufferGeometry>()
   private readonly materials = new Set<THREE.Material>()
   private readonly bodyPosition = new THREE.Vector3()
   private readonly framingPosition = new THREE.Vector3()
-  private readonly legDirection = new THREE.Vector3()
-  private readonly legRotation = new THREE.Quaternion()
+  private readonly direction = new THREE.Vector3()
+  private readonly upperOrigin = new THREE.Vector3()
+  private readonly upperVelocity = new THREE.Vector3()
+  private readonly upperAttitude = new THREE.Quaternion()
+  private separationTime: number | null = null
+  private sawStack = false
+  private sootEnabled = false
+  private sootLevel = 0
+  // 仅记录熏黑实际增加的时间段，回退时可还原任意区间内的曝光量。
+  private readonly exposure: { start: number; end: number; from: number; to: number }[] = []
 
   constructor() {
     this.object.name = 'new-glenn'
-    this.upperStage.name = 'ng-upper-stage'
-    this.upperStage.position.y = spec.length
-    this.object.add(this.upperStage)
+    this.booster.name = 'ng-first-stage'
+    this.upper.name = 'ng-upper-stage'
+    this.object.add(this.booster, this.upper)
 
-    const white = new THREE.MeshStandardMaterial({ color: 0xf0f3f7, roughness: 0.58 })
-    const navy = new THREE.MeshStandardMaterial({ color: 0x183047, roughness: 0.67 })
-    const steel = new THREE.MeshStandardMaterial({ color: 0x555d65, metalness: 0.56, roughness: 0.52 })
-    const add = (parent: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.MeshStandardMaterial, name: string) => {
+    const steel = new THREE.MeshStandardMaterial({ color: 0x89959f, metalness: 0.67, roughness: 0.39 })
+    const dark = new THREE.MeshStandardMaterial({ color: 0x293540, metalness: 0.48, roughness: 0.61 })
+    const pale = new THREE.MeshStandardMaterial({ color: 0xd8e0e2, metalness: 0.26, roughness: 0.48 })
+    const nickel = new THREE.MeshStandardMaterial({ color: 0xafa59a, metalness: 0.72, roughness: 0.44 })
+    const copper = new THREE.MeshStandardMaterial({ color: 0x806459, metalness: 0.73, roughness: 0.48 })
+    const { hull, upper, fairing, interstage, skirt, strakeEdge } = this.livery
+    const add = (parent: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material | THREE.Material[], name: string) => {
       const mesh = new THREE.Mesh(geometry, material)
       mesh.name = name
       mesh.castShadow = mesh.receiveShadow = true
       this.geometries.add(geometry)
-      this.materials.add(material)
+      for (const m of Array.isArray(material) ? material : [material]) this.materials.add(m)
       parent.add(mesh)
       return mesh
     }
-    const cylinder = (parent: THREE.Object3D, bottom: number, top: number, material: THREE.MeshStandardMaterial, name: string) => {
-      add(parent, new THREE.CylinderGeometry(RADIUS, RADIUS, top - bottom, 32), material, name)
-        .position.y = (bottom + top) / 2
-    }
+    const barrel = (r: number, bottom: number, top: number) =>
+      new THREE.CylinderGeometry(r, r, top - bottom, 80, 1, true).translate(0, (bottom + top) / 2, 0)
+    const lathe = (profile: readonly (readonly [number, number])[], segments: number) =>
+      new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments)
+    add(this.booster, barrel(RADIUS, SKIRT_TOP, INTERSTAGE), hull, 'ng-core')
+    add(this.booster, barrel(RADIUS, INTERSTAGE, JOINT), interstage, 'ng-interstage')
+    add(this.booster, tankDomeGeometry(3.44, 0.78, 64).translate(0, INTERSTAGE + 0.1, 0), dark, 'ng-tank-dome')
+    add(this.booster, lathe([[3.435, JOINT - 0.08], [3.435, INTERSTAGE + 0.08]], 80),
+      dark, 'ng-interstage-liner')
+    add(this.booster, mergeAll([
+      annularCollarGeometry(3.27, RADIUS, JOINT - 0.16, JOINT, 80),
+      annularCollarGeometry(3.27, 3.41, JOINT - 2.5, JOINT - 2.37, 72),
+      ...Array.from({ length: 36 }, (_, i) => new THREE.BoxGeometry(0.1, 4.8, 0.095)
+        .translate(3.38, JOINT - 2.55, 0).rotateY(i * Math.PI / 18)),
+    ]), steel, 'ng-interstage-frame')
+    const raceway = axialFairingGeometry({ angle: 0, y0: SKIRT_TOP - 0.1, y1: INTERSTAGE + 0.45,
+      width: 0.39, taperLength: 0.65, radiusAt: () => RADIUS, riseAt: () => 0.145 })
+    for (const yaw of [Math.PI * 0.37, Math.PI * 1.37]) add(this.booster, raceway, pale, 'ng-raceway').rotation.y = yaw
 
-    const interstageBottom = spec.length - 4.5
-    cylinder(this.object, SKIRT_TOP_Y, interstageBottom, white, 'ng-core')
-    cylinder(this.object, interstageBottom, spec.length, navy, 'ng-interstage')
-    add(this.object, new THREE.CylinderGeometry(RADIUS, RADIUS + 0.35, SKIRT_TOP_Y - NOZZLE_MOUNT_Y, 32), navy, 'ng-skirt')
-      .position.y = (SKIRT_TOP_Y + NOZZLE_MOUNT_Y) / 2
     const fairingBase = this.stackLength - spec.length - 22
-    cylinder(this.upperStage, 0, fairingBase, white, 'ng-second-stage')
-    add(this.upperStage, fairingGeometry({
-      bodyRadius: RADIUS, fairingRadius: (spec.fairingDiameter ?? spec.diameter) / 2,
-      boattailLength: 0.5, cylinderLength: 10.5, noseLength: 11, radialSegments: 32,
-    }), white, 'ng-fairing').position.y = fairingBase
+    add(this.upper, barrel(RADIUS, 0, fairingBase), upper, 'ng-second-stage')
+    const nose = fairingGeometry({ bodyRadius: RADIUS, fairingRadius: spec.fairingDiameter! / 2,
+      boattailLength: 0.55, cylinderLength: 10.45, noseLength: 11, radialSegments: 80 })
+    const pos = nose.getAttribute('position'), uv = nose.getAttribute('uv')
+    for (let i = 0; i < uv.count; i++) uv.setY(i, pos.getY(i) / 22)
+    add(this.upper, nose, fairing, 'ng-fairing').position.y = fairingBase
+    add(this.upper, mergeAll([0.03, fairingBase - 0.17, fairingBase + 0.1].map(y =>
+      annularCollarGeometry(3.37, RADIUS + 0.018, y, y + 0.085, 80))), pale, 'ng-separation-bands')
+    add(this.upper, heatShieldGeometry(RADIUS, [[-1.38, 0], [1.38, 0]], 0.34), dark, 'ng-upper-bulkhead')
+    const vacuumBell = bellNozzleGeometry({ height: 2.75, throatRadius: 0.31, exitRadius: 1.19, radialSegments: 40 })
+    for (const x of [-1.38, 1.38]) add(this.upper, vacuumBell, [steel, nickel], 'ng-be3u').position.x = x
 
-    const nozzle = bellNozzleGeometry({ height: NOZZLE_HEIGHT, throatRadius: 0.25, exitRadius: NOZZLE_EXIT_RADIUS })
-    for (const ring of spec.engineLayout) {
-      for (let i = 0; i < ring.count; i++) {
-        const angle = 2 * Math.PI * i / ring.count + (ring.angleOffset ?? 0)
-        const radius = RADIUS * 0.67 * ring.radius
-        const pivot = new THREE.Group()
-        pivot.position.set(radius * Math.cos(angle), NOZZLE_MOUNT_Y, radius * Math.sin(angle))
-        this.object.add(pivot)
-        add(pivot, nozzle, steel, 'ng-nozzle')
-        if (spec.engine.gimballedNozzles?.includes(this.exhaust.length)) this.gimbals.push(pivot)
-        const mount = new THREE.Object3D()
-        mount.position.y = -NOZZLE_HEIGHT
-        pivot.add(mount)
-        this.exhaust.push(mount)
+    const enginePositions = spec.engineLayout.flatMap(ring => Array.from({ length: ring.count }, (_, i) => {
+      const angle = (ring.angleOffset ?? 0) + i * Math.PI * 2 / ring.count
+      return [2.345 * ring.radius * Math.cos(angle), 2.345 * ring.radius * Math.sin(angle)] as const
+    }))
+    const throatY = EXIT_Y + NOZZLE_HEIGHT
+    add(this.booster, heatShieldGeometry(SKIRT_RADIUS, enginePositions, 0.45).translate(0, throatY + 0.2, 0), dark, 'ng-heat-shield')
+    add(this.booster, engineFlangesGeometry(enginePositions, enginePositions.map(() => 0.45), 0.105)
+      .translate(0, throatY + 0.2, 0), steel, 'ng-thrust-flanges')
+    add(this.booster, mergeAll(enginePositions.slice(1).map(([x, z]) =>
+      beamGeometry(new THREE.Vector3(x * 0.22, throatY + 0.1, z * 0.22),
+        new THREE.Vector3(x * 0.74, throatY + 0.1, z * 0.74), 0.14))), nickel, 'ng-thrust-spokes')
+    const bell = bellNozzleGeometry({ height: NOZZLE_HEIGHT, throatRadius: 0.29, exitRadius: EXIT_RADIUS, radialSegments: 48 })
+    const cooling = mergeAll([0.06, 0.12, 0.2, 0.3, 0.42, 0.58, 0.82, 0.98].map(s => {
+      const r = THREE.MathUtils.lerp(0.29, EXIT_RADIUS, 1 - (1 - s) ** 2.2)
+      return new THREE.TorusGeometry(r, 0.019, 6, 40).rotateX(Math.PI / 2).translate(0, -s * NOZZLE_HEIGHT, 0)
+    }))
+    const yoke = mergeAll([-1, 1].map(side => pipeGeometry(new THREE.Vector3(0, 0.26, side * 0.52),
+      new THREE.Vector3(0, -0.33, side * 0.49), 0.067, 10)))
+    const chamber = lathe([[0.29, 0], [0.34, 0.1], [0.34, 0.36], [0, 0.36],
+      [0, 0.31], [0.3, 0.31], [0.27, 0]], 32)
+    enginePositions.forEach(([x, z], i) => {
+      const pivot = new THREE.Group()
+      pivot.position.set(x, throatY, z)
+      this.booster.add(pivot)
+      add(pivot, bell, [copper, nickel], 'ng-nozzle')
+      add(pivot, chamber, dark, 'ng-chamber')
+      add(pivot, cooling, steel, 'ng-cooling-jackets')
+      if (spec.engine.gimballedNozzles?.includes(i)) {
+        this.gimbals.push(pivot)
+        add(pivot, yoke, steel, 'ng-tvc-yoke')
       }
+      const exit = new THREE.Object3D()
+      exit.name = 'ng-exhaust'
+      exit.position.y = -NOZZLE_HEIGHT
+      pivot.add(exit)
+      this.exhaust.push(exit)
+    })
+
+    const skirtRadiusAt = (y: number) => THREE.MathUtils.lerp(SKIRT_RADIUS, RADIUS,
+      THREE.MathUtils.clamp((y - SKIRT_BASE) / (SKIRT_TOP - SKIRT_BASE), 0, 1))
+    const strake = sweptWing([[3.45, 3.5, 21, 0.3], [3.88, 3.56, 19.4, 0.21],
+      [4.71, 3.92, 13.2, 0.11], [4.98, 4.22, 8.9, 0.045]])
+    const fillet = axialFairingGeometry({ angle: 0, y0: 3.45, y1: 21.2,
+      width: 1.32, taperLength: 1.5, radiusAt: skirtRadiusAt, riseAt: () => 0.32 })
+    for (const yaw of [0, Math.PI]) {
+      add(this.booster, fillet, pale, 'ng-strake-fillet').rotation.y = yaw
+      add(this.booster, strake, [pale, strakeEdge], 'ng-strake').rotation.y = yaw
     }
-
-    const strake = new THREE.Shape()
-    strake.moveTo(RADIUS - 0.08, 3.5)
-    strake.lineTo(RADIUS + 1.4, 4.5)
-    strake.lineTo(RADIUS + 0.95, 14.5)
-    strake.lineTo(RADIUS - 0.08, 21)
-    strake.closePath()
-    const strakeGeometry = new THREE.ExtrudeGeometry(strake, { depth: 0.28, bevelEnabled: false }).translate(0, 0, -0.14)
-    for (const angle of [0, Math.PI]) add(this.object, strakeGeometry, navy, 'ng-strake').rotation.y = angle
-
-    const fin = new THREE.Shape()
-    fin.moveTo(0, -1.3)
-    fin.lineTo(3.2, -1.2)
-    fin.lineTo(2.7, 0.55)
-    fin.lineTo(0, 1.3)
-    fin.closePath()
-    const finGeometry = new THREE.ExtrudeGeometry(fin, { depth: 0.24, bevelEnabled: false }).translate(0, 0, -0.12)
-    for (let i = 0; i < spec.gridFin.count; i++) {
+    const fin = sweptWing([[0, -1.2, 1.45, 0.22], [0.26, -1.24, 1.39, 0.19],
+      [2.9, -1.83, -0.06, 0.088], [3.2, -1.75, -0.29, 0.047]])
+    const housing = axialFairingGeometry({ angle: 0, y0: 46.7, y1: 50.45, width: 1.32,
+      taperLength: 0.86, radiusAt: () => RADIUS, riseAt: () => 0.34 })
+    const bearing = lathe([[0.24, 0], [0.38, 0.05], [0.38, 0.17], [0.29, 0.22],
+      [0.29, 0.4], [0.22, 0.46]], 32).rotateZ(-Math.PI / 2)
+    const port = lathe([[0.08, 0], [0.155, 0.13], [0.135, 0.13], [0.06, 0]], 20).rotateZ(-Math.PI / 2)
+    for (const yaw of spec.gridFin.azimuths!) {
       const radial = new THREE.Group()
-      radial.rotation.y = i * 2 * Math.PI / spec.gridFin.count
-      this.object.add(radial)
-      const surface = add(radial, finGeometry, navy, 'ng-forward-fin')
-      surface.position.set(RADIUS - 0.08, 48.5, 0)
-      this.fins.push(surface)
-      const port = new THREE.Object3D()
-      port.position.set(RADIUS + 0.05, 51, 0.65)
-      radial.add(port)
-      this.rcs.push(port)
+      radial.rotation.y = yaw
+      this.booster.add(radial)
+      add(radial, housing, pale, 'ng-fin-base')
+      add(radial, bearing, steel, 'ng-fin-bearing').position.set(RADIUS, 48.5, 0)
+      const blade = add(radial, fin, [dark, nickel], 'ng-forward-fin')
+      blade.position.set(RADIUS + 0.41, 48.5, 0)
+      this.fins.push(blade)
+      const cluster = new THREE.Group()
+      cluster.position.set(RADIUS - 0.02, INTERSTAGE + 1.03, 0)
+      radial.add(cluster)
+      add(cluster, new THREE.BoxGeometry(0.2, 0.44, 0.59), dark, 'ng-rcs-base')
+      add(cluster, port, steel, 'ng-rcs-nozzle').position.x = 0.105
+      const exit = new THREE.Object3D()
+      exit.position.x = 0.235
+      cluster.add(exit)
+      this.rcs.push(exit)
     }
 
-    const strutGeometry = new THREE.BoxGeometry(0.39, 1, 0.52)
-    const footGeometry = new THREE.CylinderGeometry(FOOT_RADIUS, FOOT_RADIUS, FOOT_HEIGHT, 16)
+    // 用六段裙板围出真实的舱门开口。门绕侧缘打开后露出内壁和铰座。
+    const step = Math.PI * 2 / spec.landingLegs.count, halfBay = 0.235
+    const bottom = 2.8, top = 9.88
+    const sector = (y0: number, y1: number, angle: number, sweep: number, inset = 0) => {
+      const segments = Math.ceil(96 * sweep / (2 * Math.PI))
+      const g = new THREE.CylinderGeometry(skirtRadiusAt(y1) - inset, skirtRadiusAt(y0) - inset,
+        y1 - y0, segments, 1, true, angle, sweep).translate(0, (y0 + y1) / 2, 0)
+      const uv = g.getAttribute('uv')
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, (angle + uv.getX(i) * sweep) / (2 * Math.PI),
+        (y0 + uv.getY(i) * (y1 - y0) - SKIRT_BASE) / (SKIRT_TOP - SKIRT_BASE))
+      return g
+    }
+    const fixed = [sector(SKIRT_BASE, bottom, 0, Math.PI * 2), sector(top, SKIRT_TOP, 0, Math.PI * 2)]
+    const pin = new THREE.CylinderGeometry(0.175, 0.175, 1.27, 24).rotateX(Math.PI / 2)
+    const arm = mergeAll([-1, 1].flatMap(side => [
+      beamGeometry(new THREE.Vector3(0, 0, side * 0.48), new THREE.Vector3(0, ANKLE.y, side * 0.16), 0.205),
+      beamGeometry(new THREE.Vector3(0, ANKLE.y * 0.24, side * 0.4), new THREE.Vector3(0, ANKLE.y * 0.48, 0), 0.1),
+    ]))
+    const shoe = lathe([[0, 0], [FOOT_RADIUS, 0], [FOOT_RADIUS, 0.055],
+      [FOOT_RADIUS, 0.11], [0.6, 0.16], [0.35, 0.2], [0.23, 0.32], [0, 0.32]], 40).scale(1, 1, 0.78)
+    const anklePin = new THREE.CylinderGeometry(0.135, 0.135, 0.54, 24).rotateX(Math.PI / 2)
+    const pickup = new THREE.CylinderGeometry(0.13, 0.13, 0.74, 24).rotateX(Math.PI / 2)
+    const sleeve = (r: number, bore: number) => lathe([[bore, 0], [r, 0], [r, SLEEVE_LENGTH - 0.18],
+      [r + 0.034, SLEEVE_LENGTH - 0.15], [r + 0.034, SLEEVE_LENGTH - 0.04], [bore, SLEEVE_LENGTH], [bore, 0]], 24)
+    const outer = sleeve(0.185, 0.15), middle = sleeve(0.14, 0.11), rod = sleeve(0.10, 0.065)
+    const doorAngle = Math.PI / 2 - halfBay
+    const doorPivot = new THREE.Vector3(skirtRadiusAt((bottom + top) / 2) * Math.cos(halfBay), 0,
+      skirtRadiusAt((bottom + top) / 2) * Math.sin(halfBay))
+    const innerPanel = sector(bottom + 0.04, top - 0.04, doorAngle + 0.003, halfBay * 2 - 0.006, 0.055)
+    // 舱门打开后可从箭体一侧看见内蒙皮与横肋。
+    const innerIndex = innerPanel.getIndex()!
+    for (let i = 0; i < innerIndex.count; i += 3) {
+      const b = innerIndex.getX(i + 1)
+      innerIndex.setX(i + 1, innerIndex.getX(i + 2))
+      innerIndex.setX(i + 2, b)
+    }
+    innerPanel.computeVertexNormals()
+    const liner = mergeAll([innerPanel, ...[3.1, 5.2, 7.35, 9.55].map(y =>
+      new THREE.BoxGeometry(0.12, 0.08, 2 * (skirtRadiusAt(y) - 0.1) * Math.sin(halfBay))
+        .translate(skirtRadiusAt(y) - 0.13, y, 0))]).translate(-doorPivot.x, 0, -doorPivot.z)
+    const jambs = mergeAll([-1, 1].map(sign => {
+      const rail = (y: number) => new THREE.Vector3((skirtRadiusAt(y) - 0.32) * Math.cos(halfBay),
+        y, sign * (skirtRadiusAt(y) - 0.32) * Math.sin(halfBay))
+      return beamGeometry(rail(bottom), rail(top), 0.15)
+    }))
     for (let i = 0; i < spec.landingLegs.count; i++) {
+      const yaw = (i + 0.5) * step
       const radial = new THREE.Group()
-      radial.rotation.y = i * 2 * Math.PI / spec.landingLegs.count
-      this.object.add(radial)
-      this.legs.push({
-        strut: add(radial, strutGeometry, steel, 'ng-leg'),
-        foot: add(radial, footGeometry, steel, 'ng-leg-foot'),
-      })
+      radial.rotation.y = yaw
+      this.booster.add(radial)
+      const angle = doorAngle + yaw
+      fixed.push(sector(bottom, top, angle + 2 * halfBay, step - 2 * halfBay))
+      const door = new THREE.Group()
+      door.name = 'ng-leg-door'
+      door.position.copy(doorPivot)
+      radial.add(door)
+      const panel = sector(bottom + 0.025, top - 0.025, angle + 0.003, halfBay * 2 - 0.006)
+        .rotateY(-yaw).translate(-doorPivot.x, 0, -doorPivot.z)
+      add(door, panel, skirt, 'ng-door-panel')
+      add(door, liner, steel, 'ng-door-liner')
+      const back = sector(bottom, top, doorAngle, halfBay * 2, 0.67)
+      add(radial, back, dark, 'ng-leg-well')
+      add(radial, jambs, steel, 'ng-bay-jambs')
+      const hinge = new THREE.Group()
+      hinge.position.set(HINGE_R, HINGE_Y, 0)
+      radial.add(hinge)
+      add(hinge, pin, steel, 'ng-leg-hinge')
+      const main = new THREE.Group()
+      main.name = 'ng-leg'
+      hinge.add(main)
+      add(main, arm, pale, 'ng-leg-arm')
+      add(main, pickup, steel, 'ng-strut-pin').position.copy(ROD_EYE)
+      add(main, anklePin, steel, 'ng-ankle').position.copy(ANKLE)
+      const foot = add(main, shoe, dark, 'ng-leg-foot')
+      const cylinder = new THREE.Group()
+      cylinder.position.copy(CYLINDER_MOUNT)
+      hinge.add(cylinder)
+      add(cylinder, outer, dark, 'ng-hydraulic-barrel')
+      this.legs.push({ door, main, foot, cylinder,
+        sleeve: add(cylinder, middle, steel, 'ng-hydraulic-sleeve'),
+        rod: add(cylinder, rod, nickel, 'ng-hydraulic-rod') })
     }
+    add(this.booster, mergeAll(fixed), skirt, 'ng-skirt')
+    add(this.booster, annularCollarGeometry(3.56, SKIRT_RADIUS, SKIRT_BASE, SKIRT_BASE + 0.09, 96), steel, 'ng-skirt-rim')
     this.reset()
   }
 
-  update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, _dt: number): void {
-    enuToThreeVector3(derived.enuPosition, this.object.position)
-    const frame = derived.localEnuFrame ?? derived.targetEnuFrame
-    if (frame) enuFrameToThreeQuaternion(frame, this.object.quaternion)
-    else this.object.quaternion.copy(attitudeToThreeQuaternion(derived.pitch, derived.yaw, derived.roll))
-
-    for (const gimbal of this.gimbals) gimbal.rotation.set(actuator.gimbalPitch, 0, actuator.gimbalYaw)
-    this.fins.forEach((fin, i) => { fin.rotation.x = actuator.gridfinActual[i]! })
-    this.setLegDeployment(actuator.legDeployRatio)
-    if (state.phase !== 'FAILED') this.upperStage.visible = ATTACHED_PHASES.has(state.phase)
-  }
-
-  private setLegDeployment(ratio: number): void {
-    const progress = THREE.MathUtils.smoothstep(ratio, 0, 1)
-    const x = THREE.MathUtils.lerp(RADIUS - 0.25, spec.landingLegs.span / 2 - FOOT_RADIUS, progress)
-    const y = THREE.MathUtils.lerp(NOZZLE_MOUNT_Y, FOOT_HEIGHT / 2, progress)
-    this.legDirection.set(x, y, 0).sub(LEG_HINGE)
-    const length = this.legDirection.length()
-    this.legRotation.setFromUnitVectors(UP, this.legDirection.multiplyScalar(1 / length))
-    for (const { strut, foot } of this.legs) {
-      strut.visible = foot.visible = ratio > 0
-      foot.position.set(x, y, 0)
-      strut.position.copy(LEG_HINGE).addScaledVector(this.legDirection, length / 2)
-      strut.scale.y = length
-      strut.quaternion.copy(this.legRotation)
+  private setLegDeployment(ratio: number, contact?: DerivedState['groundContact']): void {
+    const deploy = THREE.MathUtils.smoothstep(ratio, 0.17, 1)
+    for (const leg of this.legs) {
+      leg.door.rotation.y = -1.82 * THREE.MathUtils.smoothstep(ratio, 0, 0.2)
+      leg.main.visible = leg.cylinder.visible = ratio > 0
+      leg.main.rotation.z = THREE.MathUtils.lerp(Math.PI, LEG_ANGLE, deploy)
+      // 收拢时脚掌竖置；展开过程中脚踝独立回正，接地后补偿箭体倾角与支腿压缩。
+      leg.foot.rotation.set(0, 0, -leg.main.rotation.z - (1 - deploy) * Math.PI / 2)
+      leg.foot.position.copy(FOOT_OFFSET).applyQuaternion(leg.foot.quaternion).add(ANKLE)
+      if (ratio >= 1 && contact) {
+        plantLandingFoot(leg.main, leg.foot, ANKLE, FOOT_OFFSET, 0, contact.surfaceY, contact.upright)
+      }
+      const direction = this.direction.copy(ROD_EYE).applyAxisAngle(HINGE_AXIS, leg.main.rotation.z).sub(CYLINDER_MOUNT)
+      const extension = direction.length() - SLEEVE_LENGTH
+      leg.cylinder.quaternion.setFromUnitVectors(UP, direction.normalize())
+      leg.sleeve.position.y = extension / 2
+      leg.rod.position.y = extension
     }
   }
 
+  update(state: VehicleState, derived: DerivedState, actuator: ActuatorState, dt: number): void {
+    enuToThreeVector3(derived.enuPosition, this.booster.position)
+    const contact = derived.groundContact
+    if (contact?.upright) this.booster.position.y = contact.surfaceY - contact.compression
+    const frame = derived.localEnuFrame ?? derived.targetEnuFrame
+    if (frame) enuFrameToThreeQuaternion(frame, this.booster.quaternion)
+    else this.booster.quaternion.copy(attitudeToThreeQuaternion(derived.pitch, derived.yaw, derived.roll))
+    for (const pivot of this.gimbals) pivot.rotation.set(actuator.gimbalPitch, 0, actuator.gimbalYaw)
+    this.fins.forEach((fin, i) => { fin.rotation.x = actuator.gridfinActual[i]! })
+    this.setLegDeployment(actuator.legDeployRatio, contact ?? (state.phase === 'TOUCHDOWN'
+      ? { surfaceY: this.booster.position.y, compression: 0, upright: true } : undefined))
+
+    const rate = state.phase === 'ENTRY_BURN' ? actuator.throttleActual * 0.046
+      : state.phase === 'AERO_DESCENT' ? THREE.MathUtils.smoothstep(derived.dynamicPressure, 200, 4_000) * 0.018 : 0
+    if (rate > 0 && dt > 0 && this.sootLevel < 1) {
+      const to = Math.min(1, this.sootLevel + dt * rate)
+      this.exposure.push({ start: state.t - dt, end: state.t - dt + (to - this.sootLevel) / rate, from: this.sootLevel, to })
+      this.sootLevel = to
+      this.setSootEnabled(this.sootEnabled)
+    }
+    if (ATTACHED.has(state.phase) || (state.phase === 'FAILED' && this.separationTime === null && this.upper.visible)) {
+      this.sawStack = true
+      this.separationTime = null
+      this.attachUpper()
+    } else if (this.separationTime !== null) {
+      this.flyUpper(state.t - this.separationTime)
+    } else if (this.sawStack || state.phase === 'SEPARATION') {
+      this.attachUpper()
+      this.separationTime = state.t
+      this.upperOrigin.copy(this.upper.position)
+      this.upperAttitude.copy(this.upper.quaternion)
+      enuToThreeVector3(derived.enuVelocity, this.upperVelocity)
+      this.upperVelocity.addScaledVector(this.direction.copy(UP).applyQuaternion(this.upperAttitude), 12)
+    } else {
+      this.upper.visible = false
+    }
+  }
+
+  private attachUpper(): void {
+    this.upper.visible = true
+    this.upper.quaternion.copy(this.booster.quaternion)
+    this.upper.position.set(0, JOINT, 0).applyQuaternion(this.booster.quaternion).add(this.booster.position)
+  }
+
+  private flyUpper(elapsed: number): void {
+    this.upper.visible = elapsed < 18
+    this.upper.position.copy(this.upperOrigin).addScaledVector(this.upperVelocity, elapsed)
+    this.upper.quaternion.copy(this.upperAttitude)
+  }
+
+  rewindTo(timeS: number): void {
+    while (this.exposure.length && this.exposure[this.exposure.length - 1]!.start >= timeS) this.exposure.pop()
+    const last = this.exposure[this.exposure.length - 1]
+    if (last && last.end > timeS) {
+      last.to = THREE.MathUtils.lerp(last.from, last.to, (timeS - last.start) / (last.end - last.start))
+      last.end = timeS
+    }
+    this.sootLevel = last?.to ?? 0
+    this.setSootEnabled(this.sootEnabled)
+    if (this.separationTime !== null) {
+      if (timeS >= this.separationTime) this.flyUpper(timeS - this.separationTime)
+      else {
+        this.separationTime = null
+        this.attachUpper()
+      }
+    }
+  }
+
+  setSootEnabled(enabled: boolean): void {
+    this.sootEnabled = enabled
+    this.livery.soot.value = enabled ? 0.32 + 0.68 * this.sootLevel : 0
+  }
+
   reset(): void {
-    this.upperStage.visible = true
+    this.sawStack = false
+    this.separationTime = null
+    this.exposure.length = 0
+    this.sootLevel = 0
+    this.setSootEnabled(this.sootEnabled)
+    this.attachUpper()
     for (const gimbal of this.gimbals) gimbal.rotation.set(0, 0, 0)
     for (const fin of this.fins) fin.rotation.x = 0
     this.setLegDeployment(0)
@@ -173,22 +426,20 @@ export class NewGlennModel implements VehicleModel {
 
   getEngineExhaustMounts(): THREE.Object3D[] { return this.exhaust }
   getRcsMounts(): THREE.Object3D[] { return this.rcs }
-  getBasePosition(): THREE.Vector3 { return this.object.position }
-  getBodyQuaternion(): THREE.Quaternion { return this.object.quaternion }
+  getBasePosition(): THREE.Vector3 { return this.booster.position }
+  getBodyQuaternion(): THREE.Quaternion { return this.booster.quaternion }
   getOnboardCameraOffset(): THREE.Vector3 { return new THREE.Vector3(10, 0.75 * spec.length, 0) }
   getOnboardCameraAim(): THREE.Vector3 { return new THREE.Vector3() }
-
   getBodyPosition(): THREE.Vector3 {
-    return this.bodyPosition.set(0, spec.length / 2, 0).applyQuaternion(this.object.quaternion).add(this.object.position)
+    return this.bodyPosition.set(0, EXIT_Y + spec.length / 2, 0).applyQuaternion(this.booster.quaternion).add(this.booster.position)
   }
-
   getFramingPosition(): THREE.Vector3 {
-    const length = this.upperStage.visible ? this.stackLength : spec.length
-    return this.framingPosition.set(0, length / 2, 0).applyQuaternion(this.object.quaternion).add(this.object.position)
+    const length = this.upper.visible && this.separationTime === null ? this.stackLength : spec.length
+    return this.framingPosition.set(0, EXIT_Y + length / 2, 0).applyQuaternion(this.booster.quaternion).add(this.booster.position)
   }
-
   dispose(): void {
     for (const geometry of this.geometries) geometry.dispose()
     for (const material of this.materials) material.dispose()
+    for (const texture of this.livery.textures) texture.dispose()
   }
 }
