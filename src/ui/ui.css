@@ -1068,7 +1068,7 @@ body {
   transition: transform 260ms var(--ease), visibility 260ms, bottom 220ms var(--ease);
 }
 
-.ui-root:not(:has(.ui-broadcast-footer :is(.ui-overlay-bottom, .ui-arcbar):not([hidden]))) .ui-drawer {
+.ui-root:not(:has(.ui-broadcast-footer :is(.ui-overlay-bottom, .ui-arcbar):not([hidden]))) .ui-drawer:not(.tw2-drawer) {
   bottom: 0;
   -webkit-mask-image: none;
   mask-image: none;

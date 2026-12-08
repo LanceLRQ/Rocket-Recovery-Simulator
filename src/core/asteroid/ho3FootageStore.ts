@@ -75,6 +75,8 @@ export interface Ho3FootageStatus {
   cachedBytes: number
   offlineReady: boolean
   localVideoName?: string
+  targetChunkLoadedBytes?: number
+  targetChunkTotalBytes?: number
 }
 
 interface Ho3FootageOptions {
@@ -151,11 +153,18 @@ export function createHo3FootageStore(options: Ho3FootageOptions = {}) {
       : manifestRequest || pendingChunks.size ? 'loading' : failed ? 'error' : packs.size ? 'ready' : 'idle'
     const activeChunkId = targetChunk !== undefined && pendingChunks.has(targetChunk) ? targetChunk
       : pendingChunks.keys().next().value ?? targetChunk
+    const targetDescriptor = targetChunk !== undefined ? chunks.find(chunk => chunk.id === targetChunk) : undefined
+    const targetChunkTotalBytes = targetDescriptor?.bytes
+    const targetChunkLoadedBytes = targetDescriptor
+      ? (packs.has(targetDescriptor.id) ? targetDescriptor.bytes : pendingChunks.get(targetDescriptor.id)?.progress.bytes ?? 0)
+      : undefined
     return {
       state, activeChunkId, loadedChunks: packs.size, totalChunks: chunks.length, loadedBytes,
       totalBytes: manifest?.totalBytes ?? 0, cachedBytes,
       offlineReady: manifestCached && chunks.length > 0 && cachedChunks.size === chunks.length,
       localVideoName: local?.name,
+      targetChunkLoadedBytes,
+      targetChunkTotalBytes,
     }
   }
 

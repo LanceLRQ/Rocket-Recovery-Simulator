@@ -28,8 +28,16 @@ export function createAsteroidCompareDock(id: string, defaultOpen = true) {
   camera.setAttribute('role', 'img')
   bindLocale(camera, ['相机画面', 'Camera Frame'], 'aria-label')
   const placeholder = el('div', 'tw2-compare-dock__placeholder', ['拖入本地 MP4', 'Drop a local MP4'])
+  const loadingOverlay = el('div', 'tw2-compare-dock__loading')
+  loadingOverlay.setAttribute('role', 'status')
+  loadingOverlay.setAttribute('aria-live', 'polite')
+  const loadingSpinner = el('span', 'tw2-compare-dock__spinner')
+  loadingSpinner.setAttribute('aria-hidden', 'true')
+  const loadingText = el('span', 'tw2-compare-dock__loading-text')
+  loadingOverlay.append(loadingSpinner, loadingText)
+  loadingOverlay.hidden = true
   const frameMeta = el('p', 'tw2-compare-dock__meta')
-  sourceSquare.append(placeholder, camera)
+  sourceSquare.append(placeholder, camera, loadingOverlay)
   source.append(el('h3', undefined, ['相机画面', 'Camera Frame']), sourceSquare, frameMeta)
 
   const model = el('section', 'tw2-compare-dock__pane')
@@ -83,6 +91,7 @@ export function createAsteroidCompareDock(id: string, defaultOpen = true) {
   let active = false
   let clearing = false
   let cleared = false
+  let framePending = false
   let selected: CompareFrame | undefined
   let presented: CompareFrame | undefined
   let contactTime: number | undefined
@@ -113,9 +122,48 @@ export function createAsteroidCompareDock(id: string, defaultOpen = true) {
     source.hidden = next
     const square = next ? modelSquare : sourceSquare
     const pane = next ? model : source
-    square.append(camera)
+    square.append(camera, loadingOverlay)
     pane.append(frameMeta)
     updateOpacity()
+  }
+
+  function renderOverlay() {
+    const { state, localVideoName, targetChunkLoadedBytes, targetChunkTotalBytes } = status
+    const targetChunkPending = targetChunkTotalBytes === undefined || (targetChunkLoadedBytes ?? 0) < targetChunkTotalBytes
+    const remoteLoading = !clearing && !cleared && !localVideoName && (
+      (framePending && (state === 'loading' || state === 'idle') && (targetChunkPending || !presented)) ||
+      (!presented && (state === 'loading' || (state === 'idle' && active)))
+    )
+    const localLoading = !clearing && Boolean(localVideoName) && !presented && !localProblem
+    const showLoading = remoteLoading || localLoading
+    loadingOverlay.hidden = !showLoading
+    if (showLoading) {
+      let copy: string
+      if (localLoading) {
+        copy = bi('正在载入视频…', 'Loading video…')
+      } else if (targetChunkTotalBytes && targetChunkLoadedBytes !== undefined) {
+        if (targetChunkLoadedBytes >= targetChunkTotalBytes) {
+          copy = bi('正在解码影像…', 'Decoding frames…')
+        } else {
+          const pct = Math.min(99, Math.round(targetChunkLoadedBytes / targetChunkTotalBytes * 100))
+          copy = bi(`正在加载实拍影像 ${pct}%`, `Loading footage ${pct}%`)
+        }
+      } else {
+        copy = bi('正在加载实拍影像…', 'Loading footage…')
+      }
+      setText(loadingText, copy)
+    }
+    if (!showLoading && camera.hidden) {
+      const copy = state === 'error'
+        ? bi('实拍加载失败 · 可拖入本地 MP4', 'Load failed · Drop local MP4')
+        : cleared
+          ? bi('缓存已清除 · 切帧可重新加载', 'Cache cleared · Change frames to reload')
+          : bi('拖入本地 MP4', 'Drop a local MP4')
+      setText(placeholder, copy)
+      placeholder.hidden = false
+    } else {
+      placeholder.hidden = true
+    }
   }
 
   function renderStatus() {
@@ -140,6 +188,7 @@ export function createAsteroidCompareDock(id: string, defaultOpen = true) {
     else if (state === 'unavailable') message = bi('参考影像未提供 · 国家航天局（CNSA）/ 国防科工局', 'Reference footage unavailable · CNSA / SASTIND')
     else message = bi('影像来源：国家航天局（CNSA）/ 国防科工局', 'Footage source: CNSA / SASTIND')
     setText(footer, message)
+    renderOverlay()
   }
 
   function renderMetadata() {
@@ -165,18 +214,19 @@ export function createAsteroidCompareDock(id: string, defaultOpen = true) {
     drawing.imageSmoothingEnabled = image === video
     drawing.drawImage(image, (SIZE - w) / 2, (SIZE - h) / 2, w, h)
     camera.hidden = false
-    placeholder.hidden = true
+    renderOverlay()
   }
 
   function erase() {
     drawing?.clearRect(0, 0, SIZE, SIZE)
     presented = undefined
     camera.hidden = true
-    placeholder.hidden = false
+    renderOverlay()
   }
 
   function drawVideo() {
     if (!active || !video || video.readyState < 2 || video.seeking || video.currentTime === lastVideoTime) return
+    presented = selected
     draw(video, video.videoWidth, video.videoHeight)
     lastVideoTime = video.currentTime
   }
@@ -221,13 +271,15 @@ export function createAsteroidCompareDock(id: string, defaultOpen = true) {
     const result = store.requestFrame(frameIndex, signal)
     const show = (frame?: Ho3FootageFrame) => {
       if (!active || signal.aborted) return
+      framePending = false
       if (!frame) {
         if (presented) { erase(); renderMetadata() }
+        else renderOverlay()
         return
       }
       if (frame.kind === 'image') {
-        draw(frame.image)
         presented = selected
+        draw(frame.image)
         renderMetadata()
         store.prefetchRemaining()
       } else {
@@ -242,12 +294,19 @@ export function createAsteroidCompareDock(id: string, defaultOpen = true) {
           clearLocalVideo(true)
         }
         video.addEventListener('error', fail, options)
+        renderOverlay()
         if (video.error) fail()
         else seekVideo()
       }
     }
-    if (result instanceof Promise) void result.then(show)
-    else show(result)
+    if (result instanceof Promise) {
+      framePending = true
+      renderOverlay()
+      void result.then(show)
+    } else {
+      framePending = false
+      show(result)
+    }
   }
 
   function loadLocal(file: File | undefined) {
@@ -273,6 +332,7 @@ export function createAsteroidCompareDock(id: string, defaultOpen = true) {
 
   async function clearCache() {
     clearing = true
+    framePending = false
     localProblem = undefined
     request?.abort()
     detachVideo()
@@ -327,11 +387,13 @@ export function createAsteroidCompareDock(id: string, defaultOpen = true) {
         showFrame()
       } else {
         request?.abort()
+        framePending = false
         requestedIndex = undefined
         detachVideo()
         delete sourceSquare.dataset.dragging
         delete modelSquare.dataset.dragging
         store.pause()
+        renderOverlay()
       }
     },
     refreshLocale: renderStatus,

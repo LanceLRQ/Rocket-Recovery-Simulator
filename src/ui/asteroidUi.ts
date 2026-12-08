@@ -62,7 +62,9 @@ export function asteroidClock(t: number) {
 }
 
 export function numberText(value: number, digits: number) {
-  return Number.isFinite(value) ? value.toFixed(digits) : '—'
+  if (!Number.isFinite(value)) return '—'
+  const normalized = Math.abs(value) < 0.5 * 10 ** -digits ? 0 : value
+  return normalized.toFixed(digits)
 }
 
 export function asteroidButton(label: BilingualText, action: () => void,

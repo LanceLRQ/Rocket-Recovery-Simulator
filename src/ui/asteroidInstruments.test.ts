@@ -2,8 +2,15 @@
 import { describe, expect, it } from 'vitest'
 import { createAsteroidSimulation } from '@/sim/asteroidSimulation'
 import { createAsteroidInstruments, wingSeverity } from './asteroidInstruments'
+import { numberText } from './asteroidUi'
 
 describe('asteroid broadcast instruments', () => {
+  it('normalizes negative zero so readout widths do not jitter', () => {
+    expect(numberText(-0.0004, 3)).toBe('0.000')
+    expect(numberText(-0.04, 1)).toBe('0.0')
+    expect(numberText(-0.0006, 3)).toBe('-0.001')
+  })
+
   it('lights individual thrusters and switches the outer ring to sample progress', () => {
     const sim = createAsteroidSimulation()
     const hud = createAsteroidInstruments()

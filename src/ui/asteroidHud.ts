@@ -606,15 +606,16 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   element.append(header, nav, legend.element, sidePanels, footer, guidance.element, control.element, drawer.element, result, cleanControls, visibility.hint,
     ...dialogs.map(dialog => dialog.element))
   let lastFooterHeight = 0
-  const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
+  function syncFooterHeight(triggerRefresh = false) {
     if (element.hidden) return
     const height = Math.ceil(footer.getBoundingClientRect().height)
     if (height <= 0 || height === lastFooterHeight) return
     lastFooterHeight = height
-    requestAnimationFrame(() => {
-      element.style.setProperty('--tw2-footer', height + 'px')
-      if (!element.hidden) refresh(true)
-    })
+    element.style.setProperty('--tw2-footer', height + 'px')
+    if (triggerRefresh && !element.hidden) refresh(true)
+  }
+  const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
+    requestAnimationFrame(() => syncFooterHeight(true))
   })
   resize?.observe(footer)
   compactDrawer?.addEventListener?.('change', renderVisibility, { signal })
@@ -693,6 +694,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     for (const b of trailButtons) b.setAttribute('aria-pressed', String(trajectory))
     syncGuideControls()
     refresh(true)
+    requestAnimationFrame(() => syncFooterHeight(false))
   }
 
   function refresh(force = false) {
@@ -863,6 +865,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
     setFlightVisible(visible: boolean) {
       element.hidden = !visible
       if (!visible) lastProfile = undefined
+      else requestAnimationFrame(() => syncFooterHeight(false))
       syncSidePanels()
     },
     update(snapshot: AsteroidFlight, frameRate: number, telemetry: AsteroidNavTelemetry, frame?: typeof rehearsal,

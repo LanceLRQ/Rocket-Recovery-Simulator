@@ -261,6 +261,64 @@ describe('天问二号任务 HUD', () => {
     expect(revokeUrl).toHaveBeenLastCalledWith('blob:official-b')
   })
 
+  it('远程影像加载期间展示 loading 蒙层而非拖入提示，首帧就绪后隐藏且后台预取不遮挡画面', async () => {
+    vi.stubEnv('VITE_HO3_MEDIA_BASE_URL', 'https://media.example.com/tw2')
+    const pack0 = Uint8Array.of(84, 87, 50, 80, 1, 0, 1, 0, 0, 0, 18, 0, 0, 0, 1, 0, 0, 0, 42)
+    const pack1 = Uint8Array.of(84, 87, 50, 80, 1, 0, 1, 0, 1, 0, 18, 0, 0, 0, 1, 0, 0, 0, 43)
+    const manifest = {
+      version: 1, format: 'TW2P', frameCount: 2, totalBytes: pack0.length + pack1.length,
+      chunks: [
+        { id: 'c0', file: 'pack-0.tw2pack', sha256: '1234567890abcdef', start: 0, end: 0, bytes: pack0.length },
+        { id: 'c1', file: 'pack-1.tw2pack', sha256: 'fedcba0987654321', start: 1, end: 1, bytes: pack1.length },
+      ],
+    }
+    let resolveManifest!: (response: Response) => void
+    let resolvePack0!: (response: Response) => void
+    let resolvePack1!: (response: Response) => void
+    const fetch = vi.fn((url: string) => {
+      if (url.endsWith('/manifest.json')) return new Promise<Response>(resolve => { resolveManifest = resolve })
+      if (url.includes('pack-0.tw2pack')) return new Promise<Response>(resolve => { resolvePack0 = resolve })
+      return new Promise<Response>(resolve => { resolvePack1 = resolve })
+    })
+    vi.stubGlobal('fetch', fetch)
+    const bitmap = { close: vi.fn() }
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap))
+    const pen = { clearRect: vi.fn(), drawImage: vi.fn() }
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(pen as unknown as CanvasRenderingContext2D)
+
+    const { element, hud, replay, update } = mount('TW2_REHEARSAL_REPLAY')
+    const dock = element.querySelector<HTMLDetailsElement>('.tw2-compare-dock')!
+    const loading = dock.querySelector<HTMLElement>('.tw2-compare-dock__loading')!
+    const placeholder = dock.querySelector<HTMLElement>('.tw2-compare-dock__placeholder')!
+    expect(loading.hidden).toBe(false)
+    expect(placeholder.hidden).toBe(true)
+    expect(loading.textContent).toContain('正在加载实拍影像')
+    setLocale('en')
+    expect(loading.textContent).toContain('Loading footage')
+    setLocale('zh')
+
+    resolveManifest(Response.json(manifest))
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    expect(loading.hidden).toBe(false)
+    expect(placeholder.hidden).toBe(true)
+
+    resolvePack0(new Response(pack0))
+    await vi.waitFor(() => expect(pen.drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 256, 256))
+    expect(loading.hidden).toBe(true)
+    expect(placeholder.hidden).toBe(true)
+
+    // 跳至尚未下载的第二分包时应立即重新展示 loading 蒙层
+    replay!.seekTo(getHo3RehearsalFrames()[1]!.t)
+    update()
+    expect(loading.hidden).toBe(false)
+    expect(placeholder.hidden).toBe(true)
+
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+    resolvePack1(new Response(pack1))
+    await vi.waitFor(() => expect(loading.hidden).toBe(true))
+    hud.dispose()
+  })
+
   it('关闭对照栏或返回大厅时取消请求', () => {
     vi.stubEnv('VITE_HO3_MEDIA_BASE_URL', 'https://media.example.com/tw2')
     const fetch = vi.fn<typeof globalThis.fetch>((_url, options) => new Promise((_resolve, reject) => {
