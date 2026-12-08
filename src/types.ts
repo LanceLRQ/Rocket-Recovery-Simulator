@@ -227,6 +227,7 @@ export interface RenderInterpolation {
   readonly state: VehicleState
   readonly derived: DerivedState
   readonly alpha: number
+  readonly companion?: CompanionSnapshot | null
 }
 
 export type CameraMode = 'CHASE' | 'ONBOARD' | 'PAD' | 'ORBIT' | 'SPLIT' | 'TOWER' | 'ENTRY' | 'SHOWCASE'

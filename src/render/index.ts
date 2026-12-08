@@ -508,6 +508,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     context.altitude = derived.altitude
     context.targetGroundY = groundY
     context.rcsFiring = actuator.rcsFiring
+    context.rcsScale = setup.vehicle === 'NEW_SHEPARD' ? 0.28 : 1
     context.reentry = setup.vehicle === 'STARSHIP' ? model.getReentryParticles?.() : undefined
     if (actuator.rcsFiring) {
       model.object.updateMatrixWorld()
@@ -563,11 +564,12 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     lastEffectsTimeS = effectsTimeS
 
     // 双体均触地后仿真时钟冻结，沿用粒子尾效的帧步长让舱底扬尘散去。
-    const modelDt = dt === 0 && companionInput?.companion.phase === 'TOUCHDOWN'
+    const sampledCompanion = companionInput ? pose.sampleCompanion(companionInput.companion, previous) : null
+    const modelDt = dt === 0 && sampledCompanion?.phase === 'TOUCHDOWN'
       ? THREE.MathUtils.clamp(wallDt, 0, TIMING.maxFrameTime) : dt
     rocket.update(state, derived, actuator, modelDt, netCatchMechanism)
     rocket.setDragBrakeDeploy?.(actuator.dragBrakeDeploy ?? 0)
-    const capsule = rocket.setCompanionState?.(companionInput?.companion ?? null)
+    const capsule = rocket.setCompanionState?.(sampledCompanion)
     if (sides) {
       const perBooster = { ...actuator, enginesFiring: Math.min(9, actuator.enginesFiring) }
       plume.update(derived, perBooster, effectsTimeS)
@@ -615,8 +617,9 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     } else {
       cameraTarget.localUp = undefined
     }
-    if (!showcase && companionInput && capsule) {
-      const { companion, cameraFocus, boosterTouchdownTimeS } = companionInput
+    if (!showcase && companionInput && sampledCompanion && capsule) {
+      const { cameraFocus, boosterTouchdownTimeS } = companionInput
+      const companion = sampledCompanion
       capsuleCamera.position.set(0, 2, 0).applyQuaternion(capsule.quaternion).add(capsule.position)
       capsuleCamera.framingCenter.copy(capsuleCamera.position)
       capsuleCamera.framingRadius = 0

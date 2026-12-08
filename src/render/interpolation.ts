@@ -1,5 +1,5 @@
 import { Matrix4, Quaternion, Vector3 } from 'three'
-import type { DerivedState, RenderInterpolation, VehicleState } from '@/types'
+import type { CompanionSnapshot, DerivedState, RenderInterpolation, VehicleState } from '@/types'
 
 type EnuFrame = NonNullable<DerivedState['targetEnuFrame']>
 
@@ -14,6 +14,9 @@ export class RenderPose {
   private readonly attitude = new Quaternion()
   private readonly local = createFrame()
   private readonly target = createFrame()
+  private readonly companionPosition = new Vector3()
+  private readonly companionVelocity = new Vector3()
+  private readonly companionFrame = createFrame()
   private readonly from = new Quaternion()
   private readonly to = new Quaternion()
   private readonly basis = new Matrix4()
@@ -21,6 +24,8 @@ export class RenderPose {
   private readonly y = new Vector3()
   private readonly z = new Vector3()
   private source?: VehicleState
+  private companionSource?: CompanionSnapshot
+  private sampledCompanion?: { -readonly [K in keyof CompanionSnapshot]: CompanionSnapshot[K] }
   state!: VehicleState
   derived!: DerivedState
 
@@ -50,6 +55,37 @@ export class RenderPose {
     this.attitude.copy(previous.state.q).slerp(this.to.copy(state.q), alpha)
     this.derived.localEnuFrame = this.frame(previous.derived.localEnuFrame, derived.localEnuFrame, alpha, this.local)
     this.derived.targetEnuFrame = this.frame(previous.derived.targetEnuFrame, derived.targetEnuFrame, alpha, this.target)
+  }
+
+  /** 用与推进模块相同的亚步长 alpha 同步插值伴随载人舱，消除高速分离时的帧间相对抽搐。 */
+  sampleCompanion(companion: CompanionSnapshot, previous: RenderInterpolation | null): CompanionSnapshot {
+    const prev = previous?.companion
+    if (!prev || prev.phase !== companion.phase || companion.phase === 'ATTACHED') {
+      this.companionSource = undefined
+      return companion
+    }
+    const dt = companion.state.t - prev.state.t
+    if (dt <= 0) return companion
+    const maxTravel = 1 + dt * Math.max(companion.speedMs, prev.speedMs)
+    if (this.x.copy(companion.enuPosition).distanceToSquared(prev.enuPosition) > maxTravel ** 2) return companion
+    if (companion !== this.companionSource) {
+      this.companionSource = companion
+      this.sampledCompanion = {
+        ...companion,
+        enuPosition: this.companionPosition,
+        enuVelocity: this.companionVelocity,
+        enuFrame: this.companionFrame,
+      }
+    }
+    const alpha = previous!.alpha
+    const out = this.sampledCompanion!
+    this.companionPosition.lerpVectors(prev.enuPosition, companion.enuPosition, alpha)
+    this.companionVelocity.lerpVectors(prev.enuVelocity, companion.enuVelocity, alpha)
+    this.frame(prev.enuFrame, companion.enuFrame, alpha, this.companionFrame)
+    out.altitudeM = prev.altitudeM + (companion.altitudeM - prev.altitudeM) * alpha
+    out.altitudeAglM = prev.altitudeAglM + (companion.altitudeAglM - prev.altitudeAglM) * alpha
+    out.distanceFromPadM = Math.hypot(this.companionPosition.x, this.companionPosition.y)
+    return out
   }
 
   private rotation(frame: EnuFrame, out: Quaternion): Quaternion {

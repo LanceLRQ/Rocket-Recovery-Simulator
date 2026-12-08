@@ -4,7 +4,7 @@ import { Q, V } from '@/core/math'
 import { CORN_RANCH_LZ } from '@/core/sites'
 import { createInitialState, enuToEci, enuVectorToEci, siteEciVelocity } from '@/physics'
 import { newShepardConfig } from '@/vehicle/newShepard'
-import { createCompanionCapsule } from './companionCapsule'
+import { CAPSULE_SEPARATION_SPEED_MS, createCompanionCapsule } from './companionCapsule'
 
 const config = newShepardConfig()
 const initial = createInitialState(config)
@@ -20,7 +20,7 @@ describe('伴随载人舱', () => {
     capsule.step(separated, config)
     expect(capsule.snapshot.phase).toBe('COASTING')
     expect(capsule.snapshot.state.r).toEqual(attached.r)
-    expect(V.length(V.sub(V.sub(capsule.snapshot.state.v, attached.v), V.scale(axis, 1.2)))).toBeLessThan(1e-9)
+    expect(V.length(V.sub(V.sub(capsule.snapshot.state.v, attached.v), V.scale(axis, CAPSULE_SEPARATION_SPEED_MS)))).toBeLessThan(1e-9)
     const velocity = capsule.snapshot.state.v
     capsule.step({ ...separated, t: TIMING.physicsDt }, config)
     expect(V.length(V.sub(capsule.snapshot.state.v, velocity))).toBeLessThan(0.1)

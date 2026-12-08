@@ -87,6 +87,8 @@ export interface ParticleContext {
   /** 箭体所在处的海拔 (m)，决定尾迹烟是否还在稠密大气里 */
   altitude: number
   rcsFiring: boolean
+  /** RCS 羽流尺寸缩放（紧凑型亚轨道火箭按箭体尺度缩小）。 */
+  rcsScale?: number
   /** RCS 喷口世界坐标与朝外方向（4 组） */
   rcsNozzles: ReadonlyArray<{ position: THREE.Vector3; direction: THREE.Vector3 }>
   /** 发射台中心世界坐标（y 为台面地面） */
@@ -667,14 +669,15 @@ export class ParticleSystem {
     // 短命冷气羽流以箭底为平移基准，高速飞行时仍从喷口连成锥形。
     if (c.rcsFiring) {
       const { lerp, smoothstep } = THREE.MathUtils
+      const rcsScale = c.rcsScale ?? 1
       const highAlt = smoothstep(c.altitude, 2_000, 30_000)
-      const rate = lerp(52, 150, highAlt)
-      const startSize = lerp(0.55, 1.35, highAlt)
-      const endSize = lerp(1.3, 8.2, highAlt)
-      const lifeMin = lerp(0.18, 0.52, highAlt)
-      const lifeVariation = lerp(0.10, 0.28, highAlt)
-      const alpha = lerp(0.05, 0.12, highAlt)
-      const speedMin = lerp(20, 26, highAlt)
+      const rate = lerp(52, 150, highAlt) * Math.max(0.45, rcsScale)
+      const startSize = lerp(0.55, 1.35, highAlt) * rcsScale
+      const endSize = lerp(1.3, 8.2, highAlt) * rcsScale
+      const lifeMin = lerp(0.18, 0.52, highAlt) * Math.max(0.55, rcsScale)
+      const lifeVariation = lerp(0.10, 0.28, highAlt) * Math.max(0.55, rcsScale)
+      const alpha = lerp(0.05, 0.12, highAlt) * Math.max(0.55, rcsScale)
+      const speedMin = lerp(20, 26, highAlt) * Math.max(0.5, rcsScale)
       const coneSpread = lerp(0.04, 0.18, highAlt)
       const drag = lerp(2.5, 1.6, highAlt)
       c.rcsNozzles.forEach((nozzle, k) => {

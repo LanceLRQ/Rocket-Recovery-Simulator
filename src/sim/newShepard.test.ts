@@ -6,6 +6,7 @@ import { launchSiteFor, targetSiteFor } from '@/core/sites'
 import type { CompanionPhase, CompanionSnapshot } from '@/types'
 import { missionConfig, missionOf } from '@/vehicle/missions'
 import { vehicleSpec } from '@/vehicle/spec'
+import { RenderPose } from '@/render/interpolation'
 import { AlarmClock } from './alarmClock'
 import { AutoWarp } from './autoWarp'
 import { LaunchCountdown } from './launchCountdown'
@@ -18,7 +19,9 @@ function fly(windEnabled: boolean) {
   const sim = createSimulation({ ...config, windEnabled, windSpeed: windEnabled ? 5 : 0 })
   const capsuleEvents = new Map<CompanionPhase, CompanionSnapshot>()
   let apogee = 0
+  let capsuleApogee = 0
   let apogeeTimeS = 0
+  let minSeparationClearance = Infinity
   let peakAscentLoad = 0
   let legsAtContact = 0
   let brakesAtContact = 0
@@ -40,6 +43,11 @@ function fly(windEnabled: boolean) {
     if (sim.derived.altitude > apogee) {
       apogee = sim.derived.altitude
       apogeeTimeS = sim.state.t
+    }
+    if (cap.altitudeM > capsuleApogee) capsuleApogee = cap.altitudeM
+    if (cap.phase !== 'ATTACHED' && sim.state.t < 270) {
+      const clearance = cap.enuPosition.z - (sim.derived.enuPosition.z + vehicleSpec('NEW_SHEPARD').length)
+      if (clearance < minSeparationClearance) minSeparationClearance = clearance
     }
     if (sim.state.phase === 'MECO' && previous !== 'MECO') {
       meco = { groundSpeed: sim.derived.groundSpeed, verticalSpeed: sim.derived.verticalSpeed, propellant: sim.state.mProp }
@@ -75,7 +83,7 @@ function fly(windEnabled: boolean) {
       parkedAt: parked?.t, retroEnd: retro?.state.t,
     }))
   }
-  return { sim, capsuleEvents, apogee, peakAscentLoad, brakes, fullBrakes, descentSpeed, approach,
+  return { sim, capsuleEvents, apogee, capsuleApogee, minSeparationClearance, peakAscentLoad, brakes, fullBrakes, descentSpeed, approach,
     legsAtContact, brakesAtContact, mainSpeed, parked, retro }
 }
 
@@ -91,7 +99,7 @@ describe('新谢泼德亚轨道双体回收', () => {
   })
 
   it.each([false, true])('沿完整阶段序列双体软着陆（有风 %s）', windEnabled => {
-    const { sim, capsuleEvents, apogee, peakAscentLoad, brakes, fullBrakes, descentSpeed, approach,
+    const { sim, capsuleEvents, apogee, capsuleApogee, minSeparationClearance, peakAscentLoad, brakes, fullBrakes, descentSpeed, approach,
       legsAtContact, brakesAtContact, mainSpeed, parked } = fly(windEnabled)
     expect(sim.telemetry.events().map(event => event.phase)).toEqual([
       'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'MECO', 'SEPARATION', 'COAST',
@@ -102,6 +110,10 @@ describe('新谢泼德亚轨道双体回收', () => {
     ])
     expect(apogee).toBeGreaterThan(100_000)
     expect(apogee).toBeLessThan(112_000)
+    // 分离发生在近真空区，载人舱平滑远离推进模块绝不回撞穿模，且最高点高于推进模块约 100–350 m。
+    expect(minSeparationClearance).toBeGreaterThanOrEqual(-0.02)
+    expect(capsuleApogee - apogee).toBeGreaterThan(100)
+    expect(capsuleApogee - apogee).toBeLessThan(350)
     expect(peakAscentLoad).toBeLessThanOrEqual(3)
     expect(brakes?.height).toBeGreaterThan(21_800)
     expect(brakes?.height).toBeLessThanOrEqual(22_000)
@@ -140,8 +152,33 @@ describe('新谢泼德亚轨道双体回收', () => {
     }
     expect(sim.stopReason).toBe('TOUCHDOWN')
     expect(sim.state.t).toBeGreaterThan(600)
-    expect(sim.state.t).toBeLessThan(660)
+    expect(sim.state.t).toBeLessThan(670)
   }, 60_000)
+
+  it('高速分离段推进模块与载人舱共享亚步长插值，消除帧间相对抽搐', () => {
+    const sim = createSimulation(config)
+    sim.stepBy(162)
+    expect(sim.state.phase).toBe('COAST')
+    expect(sim.companion?.phase).toBe('COASTING')
+    // 先步进超过一个物理步（5 ms）建立插值基线，再以 3.7 ms 亚步长连续采样。
+    sim.advance(0.006)
+    const pose = new RenderPose()
+    const clearances: number[] = []
+    for (let i = 0; i < 8; i++) {
+      sim.advance(0.0037)
+      const prev = sim.renderInterpolation
+      expect(prev?.companion).toBeTruthy()
+      pose.sample(sim.state, sim.derived, prev)
+      const cap = pose.sampleCompanion(sim.companion!, prev)
+      clearances.push(cap.enuPosition.z - (pose.derived.enuPosition.z + vehicleSpec('NEW_SHEPARD').length))
+    }
+    for (let i = 1; i < clearances.length; i++) {
+      // 相对速度约 2.4 m/s，3.7 ms 帧间隔内间距单调平滑增加约 9 mm，不得出现米级上下抽搐。
+      const delta = clearances[i]! - clearances[i - 1]!
+      expect(delta).toBeGreaterThan(0)
+      expect(delta).toBeLessThan(0.05)
+    }
+  })
 
   it('单机倒计时建压，实际双体关键阶段进入 1× 并能恢复巡航', () => {
     const sim = createSimulation(config)

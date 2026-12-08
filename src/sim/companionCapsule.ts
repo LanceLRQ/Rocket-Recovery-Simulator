@@ -10,7 +10,12 @@ import { NEW_SHEPARD_SPEC } from '@/vehicle/newShepard'
 
 const AXIS = V.create(1)
 const MASS = NEW_SHEPARD_SPEC.upperStage.dryMass
-const BODY_CD_AREA = 11.34 * 1.15
+/** 载人舱上升滑行段尖头迎风阻力低，下降再入段钝底迎风阻力高。 */
+const BODY_CD_AREA_ASCENT = 11.34 * 0.45
+const BODY_CD_AREA_DESCENT = 11.34 * 1.15
+export const CAPSULE_SEPARATION_SPEED_MS = 2.4
+/** 真实载人舱在失重滑行段绕纵轴缓慢平稳自转，让六面观景窗 360° 俯瞰地球地平线。 */
+const COAST_ROLL_RATE_RAD_S = 3 * Math.PI / 180
 const CHUTES = NEW_SHEPARD_CAPSULE_CHUTES
 
 export function createCompanionCapsule(booster: VehicleState, config: SimConfig, site = targetSiteFor(config)) {
@@ -70,7 +75,7 @@ export function createCompanionCapsule(booster: VehicleState, config: SimConfig,
         const state = attached(booster)
         const released = booster.phase === 'SEPARATION'
         const releasedState = released ? {
-          ...state, v: V.add(state.v, V.scale(Q.rotate(state.q, AXIS), 1.2)),
+          ...state, v: V.add(state.v, V.scale(Q.rotate(state.q, AXIS), CAPSULE_SEPARATION_SPEED_MS)),
         } : state
         snapshot = readout(releasedState, released ? 'COASTING' : 'ATTACHED', environment(releasedState, config))
         return
@@ -83,16 +88,24 @@ export function createCompanionCapsule(booster: VehicleState, config: SimConfig,
       const air = environment(state, config)
       const result = stepParachuteSystem(CHUTES, parachutes, air.chuteInput, dt)
       parachutes = result.state
-      const bodyDrag = V.scale(air.air, -0.5 * air.chuteInput.density * air.airSpeed * BODY_CD_AREA)
+      const descending = air.chuteInput.verticalSpeed < 0
+      const bodyCdArea = descending ? BODY_CD_AREA_DESCENT : BODY_CD_AREA_ASCENT
+      const bodyDrag = V.scale(air.air, -0.5 * air.chuteInput.density * air.airSpeed * bodyCdArea)
       const force = V.add(V.add(bodyDrag, result.dragForce), V.scale(air.up, result.retroThrust))
       const acceleration = V.add(gravityAcceleration(state.r, config.j2Enabled), V.scale(force, 1 / MASS))
       const v = V.add(state.v, V.scale(acceleration, dt))
       const r = V.add(state.r, V.scale(V.add(state.v, v), dt / 2))
 
-      // 钝底在下降中逐渐迎风，低动压滑行保持已有姿态。
+      // 失重滑行期保持头朝上并绕纵轴缓慢自旋（约 3°/s）；再入稠密大气后随动压升高渐稳至钝底迎风。
       const alignment = clamp(air.dynamicPressurePa / 500, 0, 1)
-      const axis = V.dot(air.air, air.up) < 0 ? V.normalize(V.negate(air.air)) : air.up
-      const q = Q.slerp(state.q, Q.fromVectors(AXIS, axis), 1 - Math.exp(-dt * alignment / 0.6))
+      const currentAxis = Q.rotate(state.q, AXIS)
+      const targetAxis = descending && air.dynamicPressurePa > 20 ? V.normalize(V.negate(air.air)) : air.up
+      const alignedQ = Q.multiply(Q.fromVectors(currentAxis, targetAxis), state.q)
+      const alignBlend = 1 - Math.exp(-dt * Math.max(0.15, alignment) / 0.8)
+      let q = Q.slerp(state.q, alignedQ, alignBlend)
+      if (air.dynamicPressurePa < 200) {
+        q = Q.normalize(Q.multiply(q, Q.fromAxisAngle(AXIS, COAST_ROLL_RATE_RAD_S * dt)))
+      }
       const next = { t: booster.t, r, v, q }
       const motion = environment(next, config)
       if (motion.chuteInput.altitudeAgl <= 0 && motion.chuteInput.verticalSpeed < 0) {

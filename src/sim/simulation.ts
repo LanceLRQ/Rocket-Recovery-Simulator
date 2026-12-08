@@ -646,7 +646,12 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
   }
 
   initFlight(config)
-  const renderFrom = { state: state!, derived: derived!, alpha: 0 }
+  const renderFrom: {
+    state: VehicleState
+    derived: DerivedState
+    alpha: number
+    companion: CompanionSnapshot | null
+  } = { state: state!, derived: derived!, alpha: 0, companion: null }
 
   function step(): void {
     canInterpolate = false
@@ -927,6 +932,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     while (steps < MAX_STEPS_PER_ADVANCE && accumulator >= TIMING.physicsDt - ACCUMULATOR_EPSILON && stopReason === null) {
       renderFrom.state = state
       renderFrom.derived = derived
+      renderFrom.companion = companionCapsule?.snapshot ?? null
       step()
       accumulator -= TIMING.physicsDt
       steps++
@@ -934,7 +940,10 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     if (steps === MAX_STEPS_PER_ADVANCE && accumulator >= TIMING.physicsDt) {
       accumulator %= TIMING.physicsDt
     }
-    if (steps > 0) canInterpolate = renderFrom.state.phase === state.phase && stopReason === null
+    const companionReady = !companionCapsule || (
+      renderFrom.companion !== null && renderFrom.companion.phase === companionCapsule.snapshot.phase
+    )
+    if (steps > 0) canInterpolate = renderFrom.state.phase === state.phase && companionReady && stopReason === null
     renderFrom.alpha = clamp(accumulator / TIMING.physicsDt, 0, 1)
     return steps
   }

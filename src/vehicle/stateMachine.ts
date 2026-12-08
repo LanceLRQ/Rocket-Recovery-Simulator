@@ -380,7 +380,8 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
         }
 
         case 'MECO':
-          if (elapsed >= (suborbital ? 10 : SEPARATION_DELAY)) return goTo('SEPARATION', 'Stage Separation')
+          // 新谢泼德在 MECO 后滑行至 ~70 km 近真空区再分离，避免稠密大气阻力差导致推进模块追尾载人舱。
+          if (elapsed >= (suborbital ? 24 : SEPARATION_DELAY)) return goTo('SEPARATION', 'Stage Separation')
           break
 
         case 'SEPARATION':
