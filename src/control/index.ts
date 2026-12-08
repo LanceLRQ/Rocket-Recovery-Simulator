@@ -133,6 +133,7 @@ function combineGridfinCommand(
 export function createController(config: SimConfig): Controller {
   const spec = vehicleSpec(config.vehicle)
   const newGlenn = spec.id === 'NEW_GLENN'
+  const suborbital = spec.id === 'NEW_SHEPARD'
   let nextBellyAuthority = -Infinity, bellyAuthority = 0
   function compute(
     state: VehicleState,
@@ -217,7 +218,7 @@ export function createController(config: SimConfig): Controller {
     })
 
     // 新格伦按当地压强反解油门，使动压节流、过载限幅与悬停平衡采用同一推进模型。
-    const throttleResult = newGlenn ? cmd : computeThrottle({
+    const throttleResult = newGlenn || suborbital ? cmd : computeThrottle({
       spec,
       aCmd: cmd.aCmd,
       mass: derived.mass,
@@ -236,8 +237,9 @@ export function createController(config: SimConfig): Controller {
       ...(allocation.flap ? { flap: allocation.flap } : {}),
       rcsTorque: allocation.rcsTorque,
       // 新格伦前舵始终外露，上升段保持中立；其他箭型在级间分离后展开。
-      deployGridfins: newGlenn || gridfinDeployed,
+      deployGridfins: newGlenn || suborbital || gridfinDeployed,
       deployLegs: LEG_DEPLOY_PHASES.has(cmd.phase),
+      ...(cmd.deployDragBrakes ? { deployDragBrakes: true } : {}),
       ...(config.recoveryMode === 'NET_CATCH' && cmd.phase === 'LANDING_BURN' && derived.terminalHeight < 350
         ? { deployHooks: true } : {}),
     }

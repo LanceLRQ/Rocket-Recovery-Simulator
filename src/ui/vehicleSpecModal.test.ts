@@ -36,13 +36,13 @@ function mount(mission: MissionId = 'CZ10B_NET_CATCH') {
   return { prepare, container, dialog, trigger, tabs, panel, press, ui, callbacks }
 }
 
-it('按卡片顺序展示七份规格、模型尺寸和逐车公开出处', () => {
+it('按卡片顺序展示八份规格、模型尺寸和逐车出处', () => {
   const { prepare, dialog, trigger, tabs, panel } = mount()
   prepare()
   trigger('.lobby-setup__tools').click()
   expect(dialog.open).toBe(true)
   expect(dialog.getAttribute('aria-modal')).toBe('true')
-  expect(tabs().map(tab => tab.textContent)).toEqual(['长征十号乙', '朱雀三号', '猎鹰 9 号', '重型猎鹰', '超重助推器', '星舰上面级', '新格伦'])
+  expect(tabs().map(tab => tab.textContent)).toEqual(['长征十号乙', '朱雀三号', '猎鹰 9 号', '重型猎鹰', '超重助推器', '星舰上面级', '新格伦', '新谢泼德'])
 
   const cases = [
     ['CZ10B', 'YF-100N', 'spacechina.com'],
@@ -52,6 +52,7 @@ it('按卡片顺序展示七份规格、模型尺寸和逐车公开出处', () =
     ['SUPER_HEAVY', 'Raptor', 'faa.gov'],
     ['STARSHIP', 'Raptor', 'faa.gov'],
     ['NEW_GLENN', 'BE-4', 'blueorigin.com'],
+    ['NEW_SHEPARD', 'BE-3PM', null],
   ] as const
   for (const [index, [vehicle, engine, domain]] of cases.entries()) {
     const tab = tabs()[index]
@@ -79,9 +80,15 @@ it('按卡片顺序展示七份规格、模型尺寸和逐车公开出处', () =
     expect(active.textContent).toContain(`${spec.dryMass / 1000} t`)
     expect(active.textContent).toContain(`${spec.engine.thrustSeaLevel / 1000} kN / ${spec.engine.thrustVacuum / 1000} kN`)
     const links = [...active.querySelectorAll<HTMLAnchorElement>('a')]
-    expect(links.length).toBeGreaterThanOrEqual(2)
-    expect(links.some(link => new URL(link.href).hostname.endsWith(domain))).toBe(true)
-    expect(links.every(link => link.protocol === 'https:' && link.relList.contains('noopener'))).toBe(true)
+    if (domain) {
+      expect(links.length).toBeGreaterThanOrEqual(2)
+      expect(links.some(link => new URL(link.href).hostname.endsWith(domain))).toBe(true)
+      expect(links.every(link => link.protocol === 'https:' && link.relList.contains('noopener'))).toBe(true)
+    } else {
+      expect(links).toHaveLength(1)
+      expect(links[0].href).toContain('17-new-shepard-recovery')
+      expect(links[0].relList.contains('noopener')).toBe(true)
+    }
   }
   dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()
   for (const tab of tabs()) {
@@ -198,9 +205,10 @@ it('打开时选中当前任务载具，切换标签与语言保持焦点和对�
   press('ArrowRight')
   expect(document.activeElement).toBe(tabs()[0])
   press('ArrowLeft')
-  expect(document.activeElement).toBe(tabs()[6])
+  expect(document.activeElement).toBe(tabs()[7])
   press('Home')
   expect(document.activeElement).toBe(tabs()[0])
+  press('ArrowLeft')
   press('ArrowLeft')
   const glenn = panel()
   const language = dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!

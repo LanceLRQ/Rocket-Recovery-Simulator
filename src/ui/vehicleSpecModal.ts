@@ -1,7 +1,7 @@
 import { MISSION_MODULES, ZQ3_Y2_TIMELINE } from '@/app/missionModules'
 import { SITES } from '@/core/constants'
 import { DEG } from '@/core/math'
-import { JACKLYN_DECK, JACKLYN_SOLVED, JIUQUAN_RTLS_PAD, LINGHANGZHE_SOLVED, MINQIN_LP } from '@/core/sites'
+import { CORN_RANCH_LZ, JACKLYN_DECK, JACKLYN_SOLVED, JIUQUAN_RTLS_PAD, LINGHANGZHE_SOLVED, MINQIN_LP } from '@/core/sites'
 import type { BilingualText } from '@/i18n'
 import type { GeodeticSite, VehicleId } from '@/types'
 import { minLandingTWR, vehicleSpec } from '@/vehicle/spec'
@@ -48,6 +48,7 @@ const zhuque = vehicleSpec('zhuque3')
 const booster = vehicleSpec('SUPER_HEAVY')
 const ship = vehicleSpec('STARSHIP')
 const newGlenn = vehicleSpec('NEW_GLENN')
+const newShepard = vehicleSpec('NEW_SHEPARD')
 const ngReference = MISSION_MODULES.NEW_GLENN.published
 const ngHoverTwr = minLandingTWR(newGlenn, { residualPropellant: 5_000 }).toFixed(2)
 const czReference = MISSION_MODULES.CZ10B.published
@@ -360,6 +361,34 @@ const SHEETS: Record<VehicleId, {
       ['https://www.blueorigin.com/missions/ng-2', ['Blue Origin · NG-2 任务与 Jacklyn 回收', 'Blue Origin · NG-2 mission and Jacklyn recovery']],
       ['https://www.blueorigin.com/news/new-glenn-upgraded-engines-subcooled-components-drive-enhanced-performance',
         ['Blue Origin · BE-4 基线推力与升级', 'Blue Origin · BE-4 baseline thrust and upgrades']],
+    ],
+  },
+  NEW_SHEPARD: {
+    configuration: [
+      [HEIGHT, meters(newShepard.totalLength), 'estimate'],
+      [STAGE, meters(newShepard.length), 'estimate'],
+      [DIAMETER, meters(newShepard.diameter)],
+      [['载人舱底径', 'Capsule Base Diameter'], meters(newShepard.fairingDiameter!)],
+      [PROPELLANT, tonnes(newShepard.propellantMass), 'estimate'],
+    ],
+    propulsion: [
+      [ENGINE, ['1 台 BE-3PM', '1 BE-3PM'], 'official'],
+      [FUEL, ['液氧 / 液氢', 'LOX / liquid hydrogen'], 'official'],
+      [['海平面推力', 'Sea-level Thrust'], kilonewtons(newShepard.engine.thrustSeaLevel), 'official'],
+      [['最小着陆推重比', 'Minimum Landing TWR'], minLandingTWR(newShepard, { residualPropellant: 600 }).toFixed(2), 'sim'],
+    ],
+    recovery: [
+      [['气动控制面', 'Aerodynamic Surfaces'], ['8 片减速板 · 4 片可动尾翼', '8 drag brakes · 4 movable aft fins']],
+      [LEGS, ['4 条液压着陆腿', '4 hydraulic landing legs']],
+      [['载人舱回收', 'Capsule Recovery'], ['2 具减速伞 · 3 具主伞 · 反推缓冲', '2 drogues · 3 main parachutes · retro cushion']],
+      [RECOVERY, coords(CORN_RANCH_LZ)],
+    ],
+    simulationSequence: [
+      '载人舱分离 → 推进模块开减速板 → 单机着陆 → 载人舱主伞下降与反推缓冲',
+      'Capsule separation → booster drag brakes → single-engine landing → capsule descent under main chutes and retro cushion',
+    ],
+    sources: [
+      [new URL('../../docs/17-new-shepard-recovery.md', import.meta.url).href, ['新谢泼德仿真规格', 'New Shepard simulation specification']],
     ],
   },
 }

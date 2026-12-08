@@ -84,7 +84,9 @@ export function bodyAeroMoment(
  */
 function gridfinMomentGain(spec: VehicleSpec, dynamicPressure: number, deployRatio: number): number {
   const { area, liftSlope, armFromCoM } = spec.gridFin
-  return dynamicPressure * area * liftSlope * armFromCoM * deployRatio
+  const momentPerFin = dynamicPressure * area * liftSlope * armFromCoM * deployRatio
+  // 新谢泼德的差动偏角取两片尾翼平均，两片尾翼的同向横力在下方同时贡献力矩。
+  return spec.id === 'NEW_SHEPARD' ? 2 * momentPerFin : momentPerFin
 }
 
 /**

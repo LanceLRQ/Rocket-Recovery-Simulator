@@ -1,5 +1,5 @@
-import { bi, type BilingualText } from '@/i18n'
-import type { FocusTarget } from '@/types'
+import { bi, COMPANION_PHASE_LABELS, COMPANION_TARGET_LABELS, type BilingualText } from '@/i18n'
+import type { CompanionFocusTarget, FocusTarget } from '@/types'
 import type { UiSnapshot } from './index'
 import { bindLocale, el, setText } from './localizedDom'
 import { formatNumber, phaseLabel } from './panels'
@@ -67,6 +67,44 @@ export function createBoosterBar(onFocus?: (target: FocusTarget) => void) {
       setText(phase, status)
       setText(height, altitude)
       const title = `${name} · ${status} · ${altitude}`
+      if (button.title !== title) button.title = title
+    }
+  } }
+}
+
+export function createCompanionBar(onFocus?: (target: CompanionFocusTarget) => void) {
+  const element = el('div', 'ui-booster-bar ui-booster-bar--companion')
+  element.setAttribute('role', 'group')
+  bindLocale(element, ['飞行目标', 'Flight Target'], 'aria-label')
+  const entries = (['booster', 'capsule'] as const).map(target => {
+    const button = el('button', 'ui-booster-bar__button')
+    button.type = 'button'
+    button.dataset.target = target
+    const info = el('span', 'ui-booster-bar__status')
+    const phase = el('span')
+    const altitude = el('span')
+    info.append(phase, altitude)
+    button.append(el('span', 'ui-booster-bar__name', COMPANION_TARGET_LABELS[target]), info)
+    button.addEventListener('click', () => onFocus?.(target))
+    element.append(button)
+    return { target, button, phase, altitude }
+  })
+  return { element, update(snapshot: UiSnapshot, companion: NonNullable<UiSnapshot['companion']>) {
+    const { capsule, focusTarget } = companion
+    for (const { target, button, phase, altitude } of entries) {
+      const isCapsule = target === 'capsule'
+      const outcome = isCapsule ? capsule.outcome : snapshot.outcome
+      const height = isCapsule ? capsule.altitudeM : snapshot.derived.altitude
+      const status = isCapsule ? bi(...COMPANION_PHASE_LABELS[capsule.phase]) : phaseLabel(snapshot.state.phase)
+      const altitudeText = Math.abs(height) >= 1000 ? `${formatNumber(height / 1000)} km` : `${formatNumber(height)} m`
+      const pressed = String(target === focusTarget)
+      if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed)
+      button.disabled = isCapsule && capsule.phase === 'ATTACHED'
+      button.dataset.tone = outcome ? outcome.verdict === 'SUCCESS' ? 'success' : 'warning'
+        : !isCapsule && snapshot.actuator.enginesFiring > 0 ? 'firing' : 'idle'
+      setText(phase, status)
+      setText(altitude, altitudeText)
+      const title = `${bi(...COMPANION_TARGET_LABELS[target])} · ${status} · ${altitudeText}`
       if (button.title !== title) button.title = title
     }
   } }

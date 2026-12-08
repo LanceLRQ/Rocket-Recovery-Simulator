@@ -7,10 +7,11 @@
  */
 
 import type * as THREE from 'three'
-import type { ActuatorState, DerivedState, EngineCount, NetCatchMechanismState, VehicleState } from '@/types'
+import type { ActuatorState, CompanionSnapshot, DerivedState, EngineCount, NetCatchMechanismState, VehicleState } from '@/types'
+import type { PropellantType } from '@/vehicle/spec'
 import type { ReentryParticles } from './particles'
 
-export type PlumePropellant = 'KEROSENE' | 'METHANE'
+export type PlumePropellant = PropellantType
 
 /** 尾焰外形参数，由箭体按自己的发动机给出。 */
 export interface PlumeProfile {
@@ -37,6 +38,9 @@ export interface VehicleModel {
   getReentryParticles?(): ReentryParticles | undefined
   /** 可选：切换再入熏黑涂装（默认关闭，保持出厂洁净涂装）。 */
   setSootEnabled?(enabled: boolean): void
+  setDragBrakeDeploy?(ratio: number): void
+  /** 更新附着或分离舱，返回舱底节点供相机取景。 */
+  setCompanionState?(snapshot: CompanionSnapshot | null): THREE.Object3D
   dispose(): void
   getEngineExhaustMounts(): THREE.Object3D[]
   /** 4 组 RCS 挂点，局部 +X 径向朝外 */

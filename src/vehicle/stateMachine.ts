@@ -18,6 +18,7 @@ import { netContactSurfaceHeight } from '@/core/netGeometry'
 import { tipsOver, vehicleSpec, type VehicleSpec } from './spec'
 
 export interface StateMachineOptions {
+  shouldEndSuborbitalAscent?: () => boolean
   shouldTriggerLandingFlip?: () => boolean
   landingFlipComplete?: () => boolean
   /**
@@ -192,7 +193,7 @@ export function evaluateTouchdown(
   const enuP = derived.enuPosition
   const targetMiss = Math.hypot(enuP.x, enuP.y)
   const tiltAngle = V.angleBetween(bodyXAxisEci(state), localUpEci(state))
-  const missLimit = spec.landingLegs.span / 2
+  const missLimit = spec.id === 'NEW_SHEPARD' ? pad?.padHalfSize ?? 22 : spec.landingLegs.span / 2
   const squareHalfSize = pad?.padShape === 'square' ? pad.padHalfSize ?? missLimit : undefined
   const onSquare = squareHalfSize !== undefined
     && Math.abs(enuP.x) <= squareHalfSize && Math.abs(enuP.y) <= squareHalfSize
@@ -214,11 +215,15 @@ export function evaluateTouchdown(
     ? Math.abs(enuP.x) > JACKLYN_DECK.length / 2 || Math.abs(enuP.y) > (pad.padHalfSize ?? JACKLYN_DECK.width / 2)
     : squareHalfSize === undefined && targetMiss > missLimit
   if (missedTarget) return 'MISSED_TARGET'
+  if (spec.id === 'NEW_SHEPARD') {
+    return verticalSpeed < 2.5 && horizontalSpeed < 0.5 && targetMiss < 2.5 && tiltAngle < 2 * DEG ? 'SUCCESS' : 'HARD_LANDING'
+  }
   if (verticalSpeed < 2 && horizontalSpeed < 1 && (onSquare || targetMiss < 5) && tiltAngle < MAX_SUCCESS_TILT) return 'SUCCESS'
   return 'HARD_LANDING'
 }
 
 export function createStateMachine(config: SimConfig, options: StateMachineOptions = {}): StateMachine {
+  const suborbital = config.vehicle === 'NEW_SHEPARD'
   const launchSite = launchSiteFor(config)
   const launchElevation = launchSite.elevation
   const launchSurfaceElevation = surfaceElevationOf(launchSite)
@@ -354,7 +359,7 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
           const turnReady = config.vehicle === 'CZ10B'
             ? derived.altitude - launchElevation > 3_650
             : config.vehicle === 'NEW_GLENN' ? derived.altitude - launchElevation > 4_530
-              : flightPathDeviation > config.gravityTurnTrigger
+              : suborbital ? derived.altitude - launchElevation > 850 : flightPathDeviation > config.gravityTurnTrigger
           if (turnReady) {
             return goTo('GRAVITY_TURN', 'Gravity Turn')
           }
@@ -368,16 +373,18 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
         }
 
         case 'GRAVITY_TURN': {
+          if (suborbital && options.shouldEndSuborbitalAscent?.()) return goTo('MECO', 'MECO')
           const budget = options.mecoPropellantBudget?.() ?? defaultMecoBudget(config)
           if (state.mProp <= budget) return goTo('MECO', 'MECO')
           break
         }
 
         case 'MECO':
-          if (elapsed >= SEPARATION_DELAY) return goTo('SEPARATION', 'Stage Separation')
+          if (elapsed >= (suborbital ? 10 : SEPARATION_DELAY)) return goTo('SEPARATION', 'Stage Separation')
           break
 
         case 'SEPARATION':
+          if (suborbital) return goTo('COAST', 'Coast Start')
           return goTo('FLIP', 'Flip Maneuver Start')
 
         case 'FLIP': {
@@ -407,6 +414,12 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
         }
 
         case 'COAST': {
+          if (suborbital) {
+            if (derived.verticalSpeed < -50 && (derived.terminalHeight <= 35_000 || derived.dynamicPressure >= 1500)) {
+              return goTo('AERO_DESCENT', 'Aero Descent Start')
+            }
+            break
+          }
           const injected = options.shouldTriggerEntryBurn
           if (injected) {
             if (injected()) return goTo('ENTRY_BURN', 'Entry Burn Ignition')
@@ -484,7 +497,9 @@ export function createStateMachine(config: SimConfig, options: StateMachineOptio
         }
 
         case 'LANDING_BURN':
-          if (config.vehicle === 'NEW_GLENN') {
+          if (suborbital) {
+            if (derived.terminalHeight <= 35 && Math.abs(derived.verticalSpeed) <= 25) return goTo('LEG_DEPLOY', 'Leg Deploy')
+          } else if (config.vehicle === 'NEW_GLENN') {
             if (options.shouldDeployLegs?.()) return goTo('LEG_DEPLOY', 'Leg Deploy')
           } else if (config.recoveryMode !== 'NET_CATCH' && derived.terminalHeight < LEG_DEPLOY_ALTITUDE) return goTo('LEG_DEPLOY', 'Leg Deploy')
           break

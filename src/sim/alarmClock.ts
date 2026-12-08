@@ -1,5 +1,5 @@
-import { MISSION_MILESTONE_TIMES } from '@/core/missionMilestones'
-import { NET_CATCH_LABEL, NET_RECOVERY_BURN_LABEL, type BilingualText } from '@/i18n'
+import { MISSION_MILESTONE_TIMES, NS_COMPANION_MILESTONE_TIMES, NS_DRAG_BRAKES_TIME_S } from '@/core/missionMilestones'
+import { COMPANION_PHASE_LABELS, NET_CATCH_LABEL, NET_RECOVERY_BURN_LABEL, type BilingualText } from '@/i18n'
 import { PHASES, type MissionId, type Phase } from '@/types'
 
 export interface AlarmPreset {
@@ -97,13 +97,24 @@ export class AlarmClock {
   presetAlarmsForMission(mission: MissionId): readonly TimelineAlarm[] {
     const times: Partial<Record<Phase, number>> = MISSION_MILESTONE_TIMES[mission]
     const presets: AlarmPreset[] = []
+    const suborbital = mission === 'NS_SUBORBITAL'
     for (const phase of PHASES) {
       const timeS = times[phase]
       const label = mission === 'CZ10B_NET_CATCH' && phase === 'CATCH' ? NET_CATCH_LABEL
         : mission === 'CZ10B_NET_CATCH' && phase === 'LANDING_BURN' ? NET_RECOVERY_BURN_LABEL
-        : mission === 'NG_ASDS' && phase === 'LEG_DEPLOY' ? ['六腿展开', 'Landing Legs Deploy'] as const : PRESET_LABELS[phase]
+        : mission === 'NG_ASDS' && phase === 'LEG_DEPLOY' ? ['六腿展开', 'Landing Legs Deploy'] as const
+        : suborbital && phase === 'SEPARATION' ? ['载人舱分离', 'Capsule Separation'] as const
+        : suborbital && phase === 'TOUCHDOWN' ? ['推进模块触地', 'Booster Touchdown'] as const
+        : PRESET_LABELS[phase]
       if (timeS !== undefined && label !== undefined) {
-        presets.push({ timeS, label: label[0], labelEn: label[1], ...PRESET_HOLDS[phase] })
+        presets.push({ timeS, label: label[0], labelEn: label[1], ...(!suborbital && PRESET_HOLDS[phase]) })
+      }
+    }
+    if (suborbital) {
+      presets.push({ timeS: NS_DRAG_BRAKES_TIME_S, label: '减速板展开', labelEn: 'Drag Brake Deployment' })
+      for (const phase of ['DROGUE_DESCENT', 'MAIN_CHUTE_DESCENT', 'RETRO_CUSHION'] as const) {
+        const [label, labelEn] = COMPANION_PHASE_LABELS[phase]
+        presets.push({ timeS: NS_COMPANION_MILESTONE_TIMES[phase], label, labelEn })
       }
     }
     return this.presetAlarms(presets)

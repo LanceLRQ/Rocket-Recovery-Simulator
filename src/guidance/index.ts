@@ -25,6 +25,7 @@ import { createLandingGuidance } from './landing'
 import { attitudeFromEnuThrustDirection, type GuidanceContext } from './predictor'
 
 export type { GuidanceContext } from './predictor'
+export { shouldEndSuborbitalAscent } from './ascent'
 
 interface GuidanceSnapshot {
   boostback: ReturnType<ReturnType<typeof createBoostbackGuidance>['exportSnapshot']>
@@ -187,6 +188,13 @@ export function createGuidance(ctx: GuidanceContext, openEntry = false): Guidanc
   const landing = createLandingGuidance(ctx)
 
   function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
+    if (spec.id === 'NEW_SHEPARD' && (state.phase === 'PRELAUNCH' || state.phase === 'MECO'
+      || state.phase === 'SEPARATION' || state.phase === 'COAST')) {
+      return {
+        ...idleCommand(state.phase, state, ['亚轨道滑行，保持尾朝下', 'Suborbital coast, engines down']),
+        qCmd: Q.fromVectors(V.create(1), ctx.frames.localUp?.(state.r) ?? V.normalize(state.r)),
+      }
+    }
     if (ctx.config.vehicle === 'STARSHIP') {
       if (state.phase === 'BELLY_FLOP') {
         const prediction = landingFlip!.updateAltitude(state, derived, !bellyFlop!.isFlipPredictionTick(state.t))

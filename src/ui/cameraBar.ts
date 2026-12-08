@@ -20,6 +20,7 @@ export interface CameraBarPanel {
   setHudOpen(open: boolean): void
   setHudShortcut(chord: string | null): void
   setHeavyCameraState(state: HeavyCameraState | null): void
+  setCompanionDirector(enabled: boolean): void
 }
 
 export interface HeavyCameraState {
@@ -67,10 +68,11 @@ export function createHeavyCameraControls(
     return button
   })
   let state: HeavyCameraState | null = null
+  let companionDirector = false
   let currentMode: CameraMode = 'CHASE'
 
   function render(): void {
-    if (!state) {
+    if (!state && !companionDirector) {
       group.remove()
       return
     }
@@ -79,10 +81,11 @@ export function createHeavyCameraControls(
       host.insertBefore(group, before)
     }
     for (const button of cameras) {
-      button.disabled = button.dataset.mode === 'TRI_SPLIT' && !state.triSplitSupported
+      button.hidden = !state && button.dataset.mode !== 'DIRECTOR'
+      button.disabled = button.dataset.mode === 'TRI_SPLIT' && !state?.triSplitSupported
       button.setAttribute('aria-pressed', String(!button.disabled && button.dataset.mode === currentMode))
     }
-    if (currentMode === 'TRI_SPLIT' && state.triSplitSupported) {
+    if (currentMode === 'TRI_SPLIT' && state?.triSplitSupported) {
       if (!layouts.parentElement) {
         refreshLocalized(layouts)
         group.append(layouts)
@@ -92,6 +95,11 @@ export function createHeavyCameraControls(
   }
   return {
     setMode(mode: CameraMode) { currentMode = mode; render() },
+    setCompanionDirector(enabled: boolean) {
+      if (enabled === companionDirector) return
+      companionDirector = enabled
+      render()
+    },
     setHeavyCameraState(next: HeavyCameraState | null) {
       if (next?.triSplitLayout === state?.triSplitLayout && next?.triSplitSupported === state?.triSplitSupported) return
       state = next && { triSplitLayout: next.triSplitLayout, triSplitSupported: next.triSplitSupported }
@@ -182,5 +190,6 @@ export function createCameraBar(
   return {
     element, setMode, setRecoveryMode(mode: RecoveryMode) { recoveryMode = mode }, setHudOpen, setHudShortcut,
     setHeavyCameraState: heavy.setHeavyCameraState,
+    setCompanionDirector: heavy.setCompanionDirector,
   }
 }

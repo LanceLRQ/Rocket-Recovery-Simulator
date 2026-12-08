@@ -1631,6 +1631,10 @@ export function createMultiVehicleSimulation(config: SimConfig): MultiVehicleSim
 
   return {
     isMultiVehicle: true,
+    companion: null,
+    cameraFocus: 'booster',
+    boosterTouchdownTimeS: null,
+    setCameraFocus() {},
     worldOriginSite: FH_WORLD_ORIGIN,
     boosters: boostersProxy,
     get coupled() { return coupled },

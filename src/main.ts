@@ -123,7 +123,7 @@ function cancelBatch(): void {
 }
 
 function resetPlayback(): void {
-  if (isMultiVehicleSimulation(simulation)) renderer?.resetDirectorOverride()
+  if (isMultiVehicleSimulation(simulation) || simulation.companion) renderer?.resetDirectorOverride()
   rocketAudio.silence(true)
   finalAudioFramePlayed = false
   outcomeFeedbackTriggered = false
@@ -434,11 +434,17 @@ const ui = createUi(app, config, {
     simulation.setFocusTarget(target)
     renderer?.setDirectorManualMain(target)
   },
+  onCompanionFocusChange(target) {
+    simulation.setCameraFocus(target)
+    renderer?.setDirectorCompanionMain(target)
+  },
   onTriSplitLayoutChange(layout) { renderer?.setTriSplitLayout(layout) },
   onSwapDirectorPip() {
-    if (!isMultiVehicleSimulation(simulation)) return
     const pip = renderer?.getActiveViewportSlots().find(slot => slot.role === 'pip')
-    if (pip) {
+    if (pip?.companionTarget) {
+      renderer?.swapDirectorPip()
+      simulation.setCameraFocus(pip.companionTarget)
+    } else if (pip?.boosterId && isMultiVehicleSimulation(simulation)) {
       renderer?.swapDirectorPip()
       simulation.setFocusTarget(pip.boosterId)
     }
@@ -822,11 +828,13 @@ function frame(nowMs: number): void {
   if (view === 'SIMULATION') {
     const countingDown = countdown.status === 'running' || countdownPaused
     const timeS = alarmTimeS()
-    const terminalPhase = autoWarp.enabled && (isMultiVehicleSimulation(simulation) && !simulation.coupled
+    const companion = simulation.companion
+    const terminalPhase = autoWarp.enabled && !companion && (isMultiVehicleSimulation(simulation) && !simulation.coupled
       ? Object.values(simulation.boosters).some(booster => booster.stopReason === null && TERMINAL_PHASES.includes(booster.state.phase))
       : TERMINAL_PHASES.includes(simulation.state.phase))
     const warpRate = autoWarp.tick({ timeS, wallDt, alarms: alarmClock.alarms, paused: simulation.paused,
-      countingDown, finished: simulation.stopReason !== null, terminalPhase })
+      countingDown, finished: simulation.stopReason !== null, terminalPhase,
+      companion, boosterPhase: simulation.state.phase })
     const rate = autoWarp.enabled && countingDown ? 1 : warpRate
     if (rate !== null && rate !== simulation.config.timeScale) simulation.updateConfig({ timeScale: rate })
     if (countdown.status === 'running') {
@@ -874,6 +882,7 @@ function frame(nowMs: number): void {
   const renderedActuator = countdown.applyToActuator(actuator, state.t)
   let multiInputs: Record<BoosterId, MultiBoosterRenderInput> | undefined
   let multiBooster: UiSnapshot['multiBooster']
+  let companionView: UiSnapshot['companion']
   if (view === 'SIMULATION' && isMultiVehicleSimulation(simulation)) {
     const { boosters, coupled, focusTarget } = simulation
     const separationTimeS = coupled ? null : boosters.sideLeft.telemetry.events().find(event => event.phase === 'SEPARATION')?.t ?? null
@@ -895,7 +904,16 @@ function frame(nowMs: number): void {
       viewportSlots: renderer.getActiveViewportSlots(), triSplitLayout: renderer.getTriSplitLayout(),
       triSplitSupported: renderer.isTriSplitSupported() }
   } else {
-    renderer.render(state, derived, renderedActuator, countdownRemainingS, simulation.netCatchMechanism, wallDt, simulation.renderInterpolation)
+    const companion = view === 'SIMULATION' ? simulation.companion : null
+    const { cameraFocus, boosterTouchdownTimeS } = simulation
+    renderer.render(state, derived, renderedActuator, countdownRemainingS, simulation.netCatchMechanism, wallDt,
+      simulation.renderInterpolation, companion ? { companion, cameraFocus, boosterTouchdownTimeS } : undefined)
+    if (companion) {
+      const viewportSlots = renderer.getActiveViewportSlots()
+      companionView = { capsule: companion,
+        focusTarget: viewportSlots.find(slot => slot.role === 'main')?.companionTarget ?? cameraFocus,
+        viewportSlots }
+    }
   }
   const mechanism = simulation.catchMechanism
   if (mechanism) renderer.setCatchMechanism(mechanism)
@@ -1002,7 +1020,7 @@ function frame(nowMs: number): void {
     if (alarmToast && nowMs >= alarmToast.expiresMs) alarmToast = undefined
     ui.update({
       state, derived, command, telemetry, outcome, stopReason, paused, countdownRemainingS, countdownPaused,
-      actuator: displayedActuator, config: activeConfig, thrustN, initialFuel, multiBooster,
+      actuator: displayedActuator, config: activeConfig, thrustN, initialFuel, multiBooster, companion: companionView,
       alarms: alarmClock.alarms, missionTimeS: alarmTimeS(), alarmToast: alarmToast?.text, autoWarp: autoWarp.snapshot,
     })
   }

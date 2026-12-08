@@ -1,3 +1,6 @@
+import { TIMING } from '@/core/constants'
+import { NEW_SHEPARD_CAPSULE_CHUTES } from '@/physics/parachute'
+import type { CompanionSnapshot, Phase } from '@/types'
 import type { TimelineAlarm } from './alarmClock'
 
 export interface AutoWarpConfig {
@@ -27,6 +30,20 @@ interface AutoWarpFrame {
   countingDown?: boolean
   finished?: boolean
   terminalPhase?: boolean
+  companion?: CompanionSnapshot | null
+  boosterPhase?: Phase
+}
+
+function isSuborbitalObservation(companion: CompanionSnapshot, boosterPhase: Phase | undefined, leadS: number): boolean {
+  if (boosterPhase === 'LANDING_BURN' || boosterPhase === 'LEG_DEPLOY' || companion.phase === 'RETRO_CUSHION') return true
+  const { phase, chuteState, altitudeAglM, verticalSpeedMs } = companion
+  if (phase === 'ATTACHED' || phase === 'TOUCHDOWN' || verticalSpeedMs >= 0) return false
+  const [drogue, main] = NEW_SHEPARD_CAPSULE_CHUTES.stages
+  const trigger = phase === 'COASTING' ? drogue.deployAltitudeAgl
+    : phase === 'DROGUE_DESCENT' ? main.deployAltitudeAgl : NEW_SHEPARD_CAPSULE_CHUTES.retroCushion.triggerAltitudeAgl
+  const inflating = phase === 'DROGUE_DESCENT' ? chuteState[0]!.inflation < 1
+    : phase === 'MAIN_CHUTE_DESCENT' && chuteState[1]!.inflation < 1
+  return inflating || altitudeAglM - trigger <= -verticalSpeedMs * leadS
 }
 
 function buildSteppedBand(band: readonly number[], stride: number): number[] {
@@ -50,6 +67,7 @@ export class AutoWarp {
   private brakingAlarmId: string | null = null
   private timeS = 0
   private alarms: readonly Readonly<TimelineAlarm>[] = []
+  private observingSuborbital = false
   readonly leadInSeconds: number
   private readonly rampStepWallSeconds: number
   private readonly brakeStepWallSeconds: number
@@ -153,6 +171,7 @@ export class AutoWarp {
     this.sanitizeRates()
     this.timeS = 0
     this.alarms = []
+    this.observingSuborbital = false
     this.skippedFinalHold = false
     this.fastStart = false
     this.clearObservation()
@@ -192,12 +211,12 @@ export class AutoWarp {
       this.phase = alarm.terminalHold ? 'HOLD_FINAL' : 'OBSERVING'
       this.holdRemainingS = this.resolveHoldSeconds(alarm)
     }
-    this.rate = this.settings.watchRate
+    this.rate = this.observingSuborbital ? 1 : this.settings.watchRate
     return this.rate
   }
 
   /** 返回本帧接管的倍速。暂停、倒计时和手动播放时返回 null。 */
-  tick({ timeS, wallDt, alarms, paused, countingDown, finished, terminalPhase }: AutoWarpFrame): number | null {
+  tick({ timeS, wallDt, alarms, paused, countingDown, finished, terminalPhase, companion, boosterPhase }: AutoWarpFrame): number | null {
     this.timeS = timeS
     this.alarms = alarms
     if (!this.enabled) return null
@@ -208,6 +227,9 @@ export class AutoWarp {
     }
     if (countingDown) return null
     const { watchRate } = this.settings
+    const maxRate = this.settings.maxRate ?? this.availableSpeeds.at(-1) ?? watchRate
+    this.observingSuborbital = companion != null && isSuborbitalObservation(companion, boosterPhase,
+      this.leadInSeconds + TIMING.maxFrameTime * maxRate)
     if (this.phase !== 'HOLD_FINAL' && !this.skippedFinalHold) {
       const terminal = alarms.find(alarm => alarm.enabled && alarm.terminalHold &&
         alarm.timeS - this.leadInSeconds <= timeS + 1e-9)
@@ -221,6 +243,12 @@ export class AutoWarp {
       }
     }
     if (paused) return null
+    if (this.observingSuborbital) {
+      this.phase = 'OBSERVING'
+      this.rate = 1
+      this.holdRemainingS = Math.max(0, this.holdRemainingS - Math.min(wallDt, TIMING.maxFrameTime))
+      return this.rate
+    }
     if (this.phase === 'HOLD_FINAL') return watchRate
     const dt = Math.max(0, Math.min(wallDt, 0.1))
     if (this.phase === 'OBSERVING') {
@@ -237,7 +265,6 @@ export class AutoWarp {
       this.fastStart = false
       return watchRate
     }
-    const maxRate = this.settings.maxRate ?? this.availableSpeeds.at(-1) ?? watchRate
     const remainingToLead = next.timeS - this.leadInSeconds - timeS
     const band = this.speedBand(watchRate, maxRate)
     const rampSteps = this.rampUpSteps(band)

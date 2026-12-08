@@ -41,6 +41,7 @@ export interface AeroInput {
   gridfinDeployRatio: number
   /** 着陆腿展开比例 [0,1]，影响阻力系数 */
   legDeployRatio: number
+  dragBrakeDeploy?: number
   /** 飞船四片襟翼实际角度 */
   flapActual?: [number, number, number, number]
   /** 当前质量特性，力矩计算需要质心位置 */
@@ -87,7 +88,8 @@ export function aerodynamics(input: AeroInput): AeroResult {
   }
 
   const legDrag = legDeployRatio * spec.landingLegs.extraDragCoefficient
-  const cdTotal = dragCoefficient(spec, mach) + legDrag
+  let cdTotal = dragCoefficient(spec, mach) + legDrag
+  if (spec.dragBrakes) cdTotal += spec.dragBrakes.extraDragCoefficient * (input.dragBrakeDeploy ?? 0)
 
   // 轴向力沿箭体轴，方向与轴向相对气流分量相反（阻碍箭体沿轴向的运动，
   // 无论箭头还是箭尾在前）。
@@ -102,7 +104,13 @@ export function aerodynamics(input: AeroInput): AeroResult {
 
   let moment = V.cross(aeroLeverArm(spec, mach, massProps.comOffset), normalForce)
   if (gridfinDeployRatio > 0) {
-    moment = V.add(moment, gridfinMoment(spec, gridfinDeflections, dynamicPressure, gridfinDeployRatio))
+    const finMoment = gridfinMoment(spec, gridfinDeflections, dynamicPressure, gridfinDeployRatio)
+    moment = V.add(moment, finMoment)
+    if (spec.id === 'NEW_SHEPARD') {
+      // 尾翼位于质心下方，r = (-arm, 0, 0)，偏转同时产生横向力和控制力矩。
+      const arm = spec.gridFin.armFromCoM
+      force = V.add(force, Q.rotate(q, V.create(0, -finMoment.z / arm, finMoment.y / arm)))
+    }
   }
 
   return { force, moment, aoa, mach, dynamicPressure }
@@ -131,12 +139,15 @@ export function dragAcceleration(
   mass: number,
   densityScale = 1,
   precomputedAtmosphere?: AtmosphereState,
+  dragBrakeDeploy = 0,
 ): number {
   if (mass <= 0 || speed <= 0) return 0
   const atmosphere = precomputedAtmosphere ?? atmosphereAt(altitude, densityScale)
   const mach = atmosphere.speedOfSound > 0 ? speed / atmosphere.speedOfSound : 0
   const dynamicPressure = 0.5 * atmosphere.density * speed * speed
-  const dragForce = dragCoefficient(spec, mach) * dynamicPressure * spec.refArea
+  let cd = dragCoefficient(spec, mach)
+  if (spec.dragBrakes) cd += spec.dragBrakes.extraDragCoefficient * dragBrakeDeploy
+  const dragForce = cd * dynamicPressure * spec.refArea
   // 制导层的预报只用于分离之后，按栅格翼已展开算
   const finDragArea = gridfinDragArea(spec)
   if (finDragArea > 0) return (dragForce + finDragArea * dynamicPressure) / mass

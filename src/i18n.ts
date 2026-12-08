@@ -1,4 +1,4 @@
-import type { FlightVerdict } from '@/types'
+import type { CompanionFocusTarget, CompanionPhase, FlightVerdict } from '@/types'
 
 export type Locale = 'zh' | 'en'
 export type BilingualText = readonly [zh: string, en: string]
@@ -13,6 +13,19 @@ export const NET_CATCH_MISSION_LABEL = ['海上网系回收', 'Net Catch'] as co
 export const NET_RECOVERY_BURN_LABEL = ['回收点火', 'Recovery Burn'] as const satisfies BilingualText
 export const NG_ASDS_MISSION_LABEL = ['Jacklyn 悬停海收', 'Jacklyn Hover Landing'] as const satisfies BilingualText
 export const NG_LANDING_BURN_LABEL = ['三机着陆点火', '3-Engine Landing Burn'] as const satisfies BilingualText
+export const NS_SUBORBITAL_MISSION_LABEL = ['亚轨道双体回收', 'Suborbital Dual Recovery'] as const satisfies BilingualText
+export const COMPANION_TARGET_LABELS: Readonly<Record<CompanionFocusTarget, BilingualText>> = {
+  booster: ['推进模块', 'Booster'],
+  capsule: ['载人舱', 'Capsule'],
+}
+export const COMPANION_PHASE_LABELS: Readonly<Record<CompanionPhase, BilingualText>> = {
+  ATTACHED: ['整箭附着', 'Attached'],
+  COASTING: ['弹道滑行', 'Coasting'],
+  DROGUE_DESCENT: ['减速伞下降', 'Drogue Descent'],
+  MAIN_CHUTE_DESCENT: ['主伞下降', 'Main Chutes'],
+  RETRO_CUSHION: ['反推缓冲', 'Retro Cushion'],
+  TOUCHDOWN: ['触地', 'Touchdown'],
+}
 export const SELECT_ROCKET_LABEL = ['选择此火箭', 'Select Rocket'] as const satisfies BilingualText
 export const NET_CATCH_VERDICT_LABELS: Partial<Record<FlightVerdict, BilingualText>> = {
   CAUGHT: ['网系软捕获', 'Net Caught'],

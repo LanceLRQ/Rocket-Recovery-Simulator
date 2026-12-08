@@ -269,6 +269,11 @@ const FLIGHT_POINTS = {
     ENTRY_BURN: [397, 62], AERO_DESCENT: [462, 96], LANDING_BURN: [499, 146],
     LEG_DEPLOY: [563, 156], TOUCHDOWN: [563, 183],
   },
+  NEW_SHEPARD: {
+    PRELAUNCH: [60, 192], LIFTOFF: [86, 164], PITCH_KICK: [112, 136], GRAVITY_TURN: [150, 100],
+    MECO: [193, 67], SEPARATION: [238, 47], COAST: [306, 34], AERO_DESCENT: [401, 73],
+    LANDING_BURN: [455, 131], LEG_DEPLOY: [494, 160], TOUCHDOWN: [516, 188],
+  },
 } as const satisfies Record<Exclude<VehicleId, 'zhuque3'>, Partial<Record<Phase, Point>>>
 
 const FALCON_RTLS_RETURN = {

@@ -1,7 +1,7 @@
 import { SITES } from '@/core/constants'
 import { DEG } from '@/core/math'
-import { CAPE_LC36, HAINAN_LC2, JACKLYN_SOLVED, JIUQUAN_LC96B, LINGHANGZHE_SOLVED, targetSiteFor } from '@/core/sites'
-import { bi, NET_CATCH_MISSION_LABEL, NG_ASDS_MISSION_LABEL, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
+import { CAPE_LC36, CORN_RANCH_LP, HAINAN_LC2, JACKLYN_SOLVED, JIUQUAN_LC96B, LINGHANGZHE_SOLVED, targetSiteFor } from '@/core/sites'
+import { bi, NET_CATCH_MISSION_LABEL, NG_ASDS_MISSION_LABEL, NS_SUBORBITAL_MISSION_LABEL, ZQ3_RECOVERY_LABELS, type BilingualText } from '@/i18n'
 import type { CameraMode } from '@/render'
 import { defaultCountdownDurationS, formatCountdownClock, parseCountdownInput } from '@/sim/launchCountdown'
 import type { CelestialBodyId, HudPreset, MissionDomain, HeavyCoreRecoveryMode, HeavySideRecoveryMode, MissionId, Phase, SimConfig, VehicleId } from '@/types'
@@ -87,6 +87,7 @@ const PUBLISHED_SPECS = {
   SUPER_HEAVY: { reusablePayloadT: 100 },
   STARSHIP: { flapCount: 4 },
   NEW_GLENN: { upperStageEngineCount: 2 },
+  NEW_SHEPARD: {},
 } as const
 
 function makeModule<V extends VehicleId>(
@@ -115,11 +116,13 @@ function makeModule<V extends VehicleId>(
     get parameterGroups() { return parameterGroups.map(group => ({ ...group, title: bi(...group.title) })) },
     get badge() { return `${spec.length} m · ${engineCount}${bi(' 台', ' engines')}` },
     get specs() {
+      const newShepard = metadata.vehicle === 'NEW_SHEPARD'
+      const noseLabel = newShepard ? bi('载人舱', 'Capsule') : bi('整流罩', 'Fairing')
       return [
-        { label: bi('高度 / 直径', 'Height / Diameter'), value: `${spec.length} / ${spec.diameter} m${spec.totalLength === spec.length ? '' : ` · ${bi('全栈', 'Full stack')} ${spec.totalLength} m`}${spec.fairingDiameter === undefined ? '' : ` · ${bi('整流罩', 'Fairing')} Ø${spec.fairingDiameter} m`}` },
+        { label: bi('高度 / 直径', 'Height / Diameter'), value: `${spec.length} / ${spec.diameter} m${spec.totalLength === spec.length ? '' : ` · ${bi('全栈', 'Full stack')} ${spec.totalLength} m`}${spec.fairingDiameter === undefined ? '' : ` · ${noseLabel} Ø${spec.fairingDiameter} m`}` },
         { label: bi('发动机 / 推进剂', 'Engines / Propellant'), value: `${bi(...engines)} · ${bi(...propellant)}` },
         { label: metadata.vehicle === 'STARSHIP' ? bi('海平面标称推力', 'Nominal Sea-level Thrust') : bi('标称起飞推力', 'Nominal Liftoff Thrust'), value: `${thrust(ascent)} MN` },
-        { label: bi('标称着陆推力', 'Nominal Landing Thrust'), value: `${thrust(landingLow)}–${thrust(landingHigh)} MN` },
+        { label: bi('标称着陆推力', 'Nominal Landing Thrust'), value: `${newShepard ? (spec.engine.throttleMin * spec.engine.thrustSeaLevel / 1e6).toFixed(2) : thrust(landingLow)}–${thrust(landingHigh)} MN` },
       ]
     },
   }
@@ -145,6 +148,7 @@ export const MISSION_PHASES = {
   ZQ3_RTLS: RTLS_SEQUENCE,
   F9_ASDS: DOWNRANGE_SEQUENCE,
   NG_ASDS: DOWNRANGE_SEQUENCE,
+  NS_SUBORBITAL: [...ASCENT_PHASES, 'SEPARATION', 'COAST', 'AERO_DESCENT', 'LANDING_BURN', 'LEG_DEPLOY', 'TOUCHDOWN'],
   FH_TRIPLE: [...HEAVY_ASCENT, 'FLIP', ...LEG_RECOVERY_PHASES],
   FH_EXPENDABLE_CORE: [...HEAVY_ASCENT, 'FLIP', 'BOOSTBACK', ...LEG_RECOVERY_PHASES],
   FH_DUAL_ASDS_EXPENDABLE: [...HEAVY_ASCENT, 'FLIP', ...LEG_RECOVERY_PHASES],
@@ -345,6 +349,26 @@ export const MISSION_MODULES = {
     ],
     defaultCamera: 'CHASE',
   }, ['7 台 BE-4', '7 BE-4'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
+  NEW_SHEPARD: makeModule({
+    vehicle: 'NEW_SHEPARD', title: '新谢泼德', code: 'New Shepard',
+    site: {
+      ...CORN_RANCH_LP,
+      name: ['西德州 Corn Ranch', 'Corn Ranch, West Texas'],
+      description: ['西德州 · 一号发射场', 'West Texas · Launch Site One'],
+    },
+    profiles: [{
+      id: 'NS_SUBORBITAL', label: NS_SUBORBITAL_MISSION_LABEL, recovery: NS_SUBORBITAL_MISSION_LABEL,
+      target: ['推进模块落坪 · 载人舱伞降', 'Booster pad landing · Capsule parachute recovery'],
+    }],
+    manufacturer: { country: 'US', name: ['美国 · 蓝色起源', 'USA · Blue Origin'] },
+    thumbnail: new URL('../assets/vehicles/new-shepard.svg', import.meta.url).href,
+    parameterGroups: [
+      { title: MISSION_GROUP, fields: ['countdownDurationS', 'dryMass'] },
+      { title: ENVIRONMENT_GROUP, fields: ENVIRONMENT },
+      { title: GUIDANCE_GROUP, fields: ATTITUDE, advanced: true },
+    ],
+    defaultCamera: 'DIRECTOR',
+  }, ['1 台 BE-3PM', '1 BE-3PM'], ['液氧 / 液氢', 'LOX / Liquid Hydrogen']),
 } satisfies Record<VehicleId, MissionModule>
 
 export function missionModulesByDomain(domain: MissionDomain): MissionModule[] {
@@ -383,6 +407,7 @@ const MASS_RANGES = {
   zhuque3: { dryMass: [38_000, 42_000, 100], payloadMass: [0, 10_000, 500] },
   CZ10B: { dryMass: [43_000, 47_000, 100], payloadMass: [0, 16_000, 500] },
   NEW_GLENN: { dryMass: [106_000, 130_000, 1000], payloadMass: [0, 45_000, 500] },
+  NEW_SHEPARD: { dryMass: [9100, 13_600, 100], payloadMass: [0, 0, 1] },
 } as const
 
 const RANGES = {

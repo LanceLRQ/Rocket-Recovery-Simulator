@@ -204,4 +204,26 @@ export const MISSION_MILESTONE_TIMES = {
     LEG_DEPLOY: 558.4,
     TOUCHDOWN: 578.235,
   },
+  /** Corn Ranch 标称无风，推进模块先落坪，任务继续到载人舱触地。 */
+  NS_SUBORBITAL: {
+    LIFTOFF: 0,
+    PITCH_KICK: 17.190,
+    GRAVITY_TURN: 22.000,
+    MECO: 136.605,
+    SEPARATION: 146.615,
+    COAST: 146.620,
+    AERO_DESCENT: 364.455,
+    LANDING_BURN: 476.470,
+    LEG_DEPLOY: 494.075,
+    TOUCHDOWN: 498.745,
+  },
 } as const satisfies Record<MissionId, Partial<Record<Phase, number>>>
+
+/** 与推进模块里程碑取自同一次无风飞行。 */
+export const NS_DRAG_BRAKES_TIME_S = 382.300
+export const NS_COMPANION_MILESTONE_TIMES = {
+  DROGUE_DESCENT: 482.440,
+  MAIN_CHUTE_DESCENT: 514.315,
+  RETRO_CUSHION: 659.090,
+  TOUCHDOWN: 659.345,
+} as const

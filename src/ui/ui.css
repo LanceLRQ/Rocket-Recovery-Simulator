@@ -1417,6 +1417,11 @@ body {
   pointer-events: auto;
 }
 
+.ui-booster-bar--companion {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 270px;
+}
+
 .ui-root .ui-booster-bar__button {
   min-width: 0;
   padding: 3px 10px;
@@ -1514,6 +1519,7 @@ body {
     max-width: calc(100% - 12px);
   }
   .ui-root .ui-booster-bar__button { padding: 4px; }
+  .ui-booster-bar--companion { width: 258px; }
   .ui-booster-bar__status { max-width: 98px; font-size: 9px; }
   .ui-root[data-drawer='open'] .ui-booster-bar { visibility: hidden; }
 }

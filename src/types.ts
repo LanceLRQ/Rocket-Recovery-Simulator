@@ -96,13 +96,13 @@ export const PHASES: readonly Phase[] = [
 export type RecoveryMode = 'RTLS' | 'ASDS' | 'TOWER_CATCH' | 'NET_CATCH'
 
 /** 箭型。参数见 `vehicle/spec.ts::vehicleSpec`。 */
-export type VehicleId = 'FALCON9' | 'FALCON_HEAVY' | 'SUPER_HEAVY' | 'STARSHIP' | 'zhuque3' | 'CZ10B' | 'NEW_GLENN'
+export type VehicleId = 'FALCON9' | 'FALCON_HEAVY' | 'SUPER_HEAVY' | 'STARSHIP' | 'zhuque3' | 'CZ10B' | 'NEW_GLENN' | 'NEW_SHEPARD'
 
 /**
  * 任务 = 箭型 + 回收方式（docs/13 §4.1）。UI 只暴露这几个组合，默认配置见
  * `vehicle/missions.ts::missionConfig`。
  */
-export type MissionId = 'F9_RTLS' | 'F9_ASDS' | 'FH_TRIPLE' | 'FH_EXPENDABLE_CORE' | 'FH_TRIPLE_ASDS' | 'FH_DUAL_ASDS_EXPENDABLE' | 'SH_CATCH' | 'SHIP_CATCH' | 'ZQ3_DOWNRANGE' | 'ZQ3_RTLS' | 'CZ10B_NET_CATCH' | 'NG_ASDS'
+export type MissionId = 'F9_RTLS' | 'F9_ASDS' | 'FH_TRIPLE' | 'FH_EXPENDABLE_CORE' | 'FH_TRIPLE_ASDS' | 'FH_DUAL_ASDS_EXPENDABLE' | 'SH_CATCH' | 'SHIP_CATCH' | 'ZQ3_DOWNRANGE' | 'ZQ3_RTLS' | 'CZ10B_NET_CATCH' | 'NG_ASDS' | 'NS_SUBORBITAL'
 
 export type HoverLandingStage = 'APPROACH_3ENG' | 'HOVER_TRANSLATE' | 'FINAL_DESCENT'
 
@@ -114,6 +114,34 @@ export type EngineCount = number
 
 export type BoosterId = 'core' | 'sideLeft' | 'sideRight'
 export type FocusTarget = BoosterId | 'twin'
+
+export type CompanionFocusTarget = 'booster' | 'capsule'
+export type CompanionPhase = 'ATTACHED' | 'COASTING' | 'DROGUE_DESCENT' | 'MAIN_CHUTE_DESCENT' | 'RETRO_CUSHION' | 'TOUCHDOWN'
+
+export interface CompanionChuteVisual {
+  readonly id: string
+  readonly canopyCount: number
+  readonly inflation: number
+}
+
+export interface CompanionSnapshot {
+  readonly phase: CompanionPhase
+  /** 舱底位置、速度与 BODY → ECI 姿态。 */
+  readonly state: Readonly<Pick<VehicleState, 't' | 'r' | 'v' | 'q'>>
+  readonly enuPosition: Vec3
+  readonly enuVelocity: Vec3
+  readonly enuFrame: NonNullable<DerivedState['targetEnuFrame']>
+  readonly altitudeM: number
+  readonly altitudeAglM: number
+  readonly speedMs: number
+  readonly verticalSpeedMs: number
+  readonly mach: number
+  readonly dynamicPressurePa: number
+  readonly chuteState: readonly CompanionChuteVisual[]
+  readonly retroActive: boolean
+  readonly outcome: FlightOutcome | null
+  readonly distanceFromPadM: number
+}
 
 export interface BoosterWorldPose {
   readonly worldEnuPosition: Vec3
@@ -206,9 +234,8 @@ export type CameraMode = 'CHASE' | 'ONBOARD' | 'PAD' | 'ORBIT' | 'SPLIT' | 'TOWE
 
 export type TriSplitLayout = 'hero-two' | 'triple-col'
 
-export interface ViewportSlotInfo {
+interface ViewportSlotBounds {
   readonly role: 'main' | 'pip' | 'tri-hero' | 'tri-left' | 'tri-core' | 'tri-right'
-  readonly boosterId: FocusTarget
   /** CSS 像素，原点在画布左上角。 */
   readonly left: number
   readonly top: number
@@ -216,6 +243,11 @@ export interface ViewportSlotInfo {
   readonly height: number
   readonly swappable?: boolean
 }
+
+export type ViewportSlotInfo = ViewportSlotBounds & (
+  | { readonly boosterId: FocusTarget; readonly companionTarget?: never }
+  | { readonly boosterId?: never; readonly companionTarget: CompanionFocusTarget }
+)
 
 /** 空间音频所需的听者与箭底位姿，使用渲染世界坐标。 */
 export interface AudioListenerPose {
@@ -328,6 +360,7 @@ export interface GuidanceCommand {
   throttle: number
   /** 4 片栅格翼期望偏角 (rad)，仅气动段有效 */
   gridfinCmd?: [number, number, number, number]
+  deployDragBrakes?: boolean
   /** 算法内部状态，供决策日志面板展示 */
   debug: GuidanceDebug
 }
@@ -412,6 +445,7 @@ export interface ActuatorCommand {
   deployLegs: boolean
   /** 捕获挂钩展开指令。 */
   deployHooks?: boolean
+  deployDragBrakes?: boolean
 }
 
 /** 执行机构的实际状态（经一阶滞后与速率限幅后），直接参与力/力矩计算。 */
@@ -434,6 +468,8 @@ export interface ActuatorState {
   legDeployRatio: number
   /** 捕获挂钩展开比例，0 为贴壁收拢，1 为完全伸出。 */
   hookDeployRatio?: number
+  /** 气动减速板展开比例 [0, 1]。 */
+  dragBrakeDeploy?: number
   /**
    * 栅格翼展开比例 [0, 1]，与 legDeployRatio 同构。
    *
@@ -487,7 +523,7 @@ export interface GeodeticSite {
 }
 
 export interface Site extends GeodeticSite {
-  readonly biome: 'coastal' | 'gobi_desert'
+  readonly biome: 'coastal' | 'gobi_desert' | 'west_texas_desert'
   readonly padShape?: 'circle' | 'square' | 'ship' | 'tower'
   /** 圆坪半径、方坪半边长、船舶半宽或塔台半宽 (m)。 */
   readonly padHalfSize?: number
@@ -507,7 +543,7 @@ export interface EnvironmentModel {
    * 给定海拔、速率与质量下的阻力加速度大小 (m/s²)，恒为正，方向与速度相反。
    * 供一维快速预报使用，不考虑姿态与攻角。
    */
-  dragAcceleration(altitude: number, speed: number, mass: number): number
+  dragAcceleration(altitude: number, speed: number, mass: number, dragBrakeDeploy?: number): number
   /** 给定海拔的大气状态 */
   atmosphere(altitude: number): AtmosphereState
   /**

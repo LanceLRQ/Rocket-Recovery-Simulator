@@ -239,6 +239,9 @@ function estimateBoostbackReturnSpeed(derived: DerivedState, targetOffsetFromPad
  * budget = k·dryMass / (1-k)。
  */
 export function computeMecoPropellantBudget(derived: DerivedState, ctx: GuidanceContext): MecoBudgetResult {
+  if (ctx.config.vehicle === 'NEW_SHEPARD') {
+    return { budget: ctx.config.ascentPropellantReserve ?? 2400, deltaVBoostback: 0, deltaVTotal: 0 }
+  }
   const deltaVBoostback = budgetBoostbackDeltaV(derived, ctx)
   const deltaVEntry = estimateEntryDeltaV(derived, ctx.config)
   const landingDeltaV = ctx.config.recoveryMode === 'TOWER_CATCH' ? CATCH_LANDING_DELTA_V : LANDING_DELTA_V
@@ -336,8 +339,19 @@ export interface AscentGuidance {
   mecoBudget(derived: DerivedState): MecoBudgetResult
 }
 
+/** 以滑行段中点的重力及当前大气阻力估算惯性最高点。 */
+export function shouldEndSuborbitalAscent(derived: DerivedState, ctx: GuidanceContext): boolean {
+  const speed = Math.max(0, derived.verticalSpeed)
+  const height = speed ** 2 / (2 * ctx.env.gravityMagnitude(derived.altitude))
+  const gravity = ctx.env.gravityMagnitude(derived.altitude + height / 2)
+  // 大气阻损集中在滑行开始的若干公里，按大气标高折算平均减速度。
+  const drag = ctx.env.dragAcceleration(derived.altitude, speed, derived.mass) * Math.min(1, 7500 / Math.max(1, height))
+  return derived.altitude + speed ** 2 / (2 * (gravity + drag)) >= 106_000
+}
+
 export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
   const newGlenn = ctx.config.vehicle === 'NEW_GLENN'
+  const suborbital = ctx.config.vehicle === 'NEW_SHEPARD'
   const courseSite = newGlenn || ctx.config.vehicle === 'zhuque3' || ctx.config.vehicle === 'CZ10B' ? launchSiteFor(ctx.config) : undefined
 
   function mecoBudget(derived: DerivedState): MecoBudgetResult {
@@ -362,13 +376,25 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
       const heading = launchHeadingAt(state.r, ctx.config.launchAzimuth)
       // RTLS 按 RTLS_PITCH_KICK_SCALE 折减，弹道更"抬"；ASDS 原样使用面板值，
       // 见该常量的注释——两种剖面对返场燃料的需求完全不同，不能共用一个角度。
-      const kick = ctx.config.recoveryMode === 'RTLS' ? ctx.config.pitchKickAngle * RTLS_PITCH_KICK_SCALE : ctx.config.pitchKickAngle
+      const kick = ctx.config.recoveryMode === 'RTLS' && !suborbital ? ctx.config.pitchKickAngle * RTLS_PITCH_KICK_SCALE : ctx.config.pitchKickAngle
       // 从竖直方向朝发射方位角偏置 Δθ_kick，给引力转弯提供初始扰动。这是方位角
       // 唯一的注入点——此后引力转弯沿相对气流速度方向飞，方位由这次扰动确定并保持。
       thrustDirEci = V.normalize(V.add(V.scale(up, Math.cos(kick)), V.scale(heading, Math.sin(kick))))
       const pitch = (kick * (180 / Math.PI)).toFixed(1)
       const azimuth = ((ctx.config.launchAzimuth * 180) / Math.PI).toFixed(1)
       attitudeNote = [`Pitch Kick，俯仰偏置 ${pitch}°，方位角 ${azimuth}°`, `Pitch kick, pitch offset ${pitch}°, azimuth ${azimuth}°`]
+    } else if (suborbital) {
+      const { enuPosition: r, enuVelocity: v } = derived
+      const remaining = Math.max(90, 425 - state.t)
+      const coriolis = 2 * EARTH.rotationRate * Math.cos(ctx.targetSite.latitude * DEG) * derived.verticalSpeed
+      // 提前建立向东速度，抵消无动力上升到最高点期间积累的科里奥利偏移。
+      const lateral = V.clampMagnitude(V.create(
+        0.17 * (-r.x / remaining + 30 * coriolis - v.x) + coriolis,
+        0.17 * (-r.y / remaining - v.y),
+      ), 12 * Math.tan(ctx.config.pitchKickAngle))
+      const steering = ctx.frames.enuVectorToEci(V.scale(lateral, 1 / 12), ctx.targetSite, state.t)
+      thrustDirEci = V.normalize(V.add(ctx.frames.localUp?.(state.r) ?? localUpAt(state.r), steering))
+      attitudeNote = ['近竖直亚轨道上升，保持着陆坪航向', 'Near-vertical suborbital ascent toward the landing pad']
     } else {
       const vAir = velocityRelativeToAir(state)
       if (courseSite) {
@@ -389,17 +415,18 @@ export function createAscentGuidance(ctx: GuidanceContext): AscentGuidance {
     const peakQ = predictPeakDynamicPressure(derived, ctx.env)
     const inBucket = derived.dynamicPressure > MAX_Q_BUCKET_THRESHOLD * peakQ && peakQ > 0
     // 新格伦在动压升至 12–26 kPa 时逐步收油门，越过 Max-Q 后随动压回落恢复。
-    let throttle = newGlenn ? 1 - 0.37 * clamp((derived.dynamicPressure - 12_000) / 14_000, 0, 1)
+    let throttle = suborbital ? 1 : newGlenn ? 1 - 0.37 * clamp((derived.dynamicPressure - 12_000) / 14_000, 0, 1)
       : inBucket ? MAX_Q_BUCKET_THROTTLE : 1.0
     if (throttle < 1) saturated.push('max_q_bucket')
 
     // ---- 4g 轴向过载限幅 ----
     const pressure = ctx.env.atmosphere(altitude).pressure
     const perEngineThrust = engineThrust(spec, pressure, ctx.config.thrustScale)
-    const dragForce = mass * ctx.env.dragAcceleration(altitude, derived.speed, mass)
+    const dragForce = mass * ctx.env.dragAcceleration(altitude, suborbital ? derived.groundSpeed : derived.speed, mass)
     const thrustAtThrottle = engineCount * perEngineThrust * throttle
     const axialAccelG = (thrustAtThrottle - dragForce) / mass / G0
-    const loadLimit = newGlenn ? 3.12 : MAX_AXIAL_LOAD_G
+    // 给节流响应与 10 Hz 指令步长留出不到 1% 的过载余量。
+    const loadLimit = suborbital ? 2.98 : newGlenn ? 3.12 : MAX_AXIAL_LOAD_G
     if (axialAccelG > loadLimit) {
       throttle = (loadLimit * G0 * mass + dragForce) / (engineCount * perEngineThrust)
       throttle = clamp(throttle, ctx.config.throttleMin, 1.0)

@@ -14,9 +14,16 @@
 import * as THREE from 'three'
 import type { Phase } from '@/types'
 import { tileableNoiseTexture } from './textures'
+import type { PlumePropellant } from './vehicleModel'
 
 export const MAX_PARTICLES = 4000
 export type ImpactBurstKind = 'explosion' | 'hard' | 'splash'
+
+export const PARTICLE_GLOW_COLORS: Record<PlumePropellant, readonly [number, number, number]> = {
+  KEROSENE: [1.0, 0.55, 0.20],
+  METHANE: [0.36, 0.68, 1.0],
+  HYDROGEN: [0.72, 0.85, 1.0],
+}
 
 const IMPACT_GLOW_DURATION_S = 1.1
 const IMPACT_GLOW_PEAK = 1.65

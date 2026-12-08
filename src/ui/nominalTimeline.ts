@@ -62,6 +62,9 @@ export const ASDS_ARC_PHASES = [
 const NG_ASDS_ARC_PHASES = [
   'LIFTOFF', 'MECO', 'COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'LEG_DEPLOY', 'TOUCHDOWN',
 ] as const satisfies readonly Phase[]
+const NS_ARC_PHASES = [
+  'LIFTOFF', 'MECO', 'SEPARATION', 'AERO_DESCENT', 'LANDING_BURN', 'LEG_DEPLOY', 'TOUCHDOWN',
+] as const satisfies readonly Phase[]
 
 /**
  * 超重塔臂捕获弧上展示的节点（docs/13 §4.3）。热分离是超重的标志性事件，单列；不打
@@ -88,6 +91,7 @@ export type ArcPhase =
   | (typeof RTLS_ARC_PHASES)[number]
   | (typeof ASDS_ARC_PHASES)[number]
   | (typeof NG_ASDS_ARC_PHASES)[number]
+  | (typeof NS_ARC_PHASES)[number]
   | (typeof CATCH_ARC_PHASES)[number]
   | (typeof SHIP_ARC_PHASES)[number]
 
@@ -95,6 +99,7 @@ export type ArcPhase =
 export function arcPhasesFor(recoveryMode: RecoveryMode, vehicle?: VehicleId): readonly ArcPhase[] {
   if (vehicle === 'STARSHIP') return SHIP_ARC_PHASES
   if (vehicle === 'NEW_GLENN') return NG_ASDS_ARC_PHASES
+  if (vehicle === 'NEW_SHEPARD') return NS_ARC_PHASES
   if (recoveryMode === 'TOWER_CATCH') return CATCH_ARC_PHASES
   if (recoveryMode === 'NET_CATCH') return NET_ARC_PHASES
   return recoveryMode === 'ASDS' ? ASDS_ARC_PHASES : RTLS_ARC_PHASES
@@ -107,6 +112,7 @@ const ARC_LABELS: Record<ArcPhase, string> = {
   LANDING_FLIP: 'FLIP',
   LIFTOFF: 'LIFTOFF',
   MECO: 'MECO',
+  SEPARATION: 'SEP',
   BOOSTBACK: 'BOOSTBACK',
   COAST: 'COAST',
   ENTRY_BURN: 'ENTRY',
@@ -124,6 +130,7 @@ const ZH_ARC_LABELS: Record<ArcPhase, string> = {
   LANDING_FLIP: '翻转点火',
   LIFTOFF: '起飞',
   MECO: '主机关机',
+  SEPARATION: '分离',
   BOOSTBACK: '返场点火',
   COAST: '自由滑行',
   ENTRY_BURN: '再入点火',
@@ -174,7 +181,7 @@ export function mergeTimeline(
   profile?: MissionId,
 ): ArcNode[] {
   const mission = profile ?? missionOf({ vehicle: vehicle ?? (recoveryMode === 'TOWER_CATCH' ? 'SUPER_HEAVY' : recoveryMode === 'NET_CATCH' ? 'CZ10B' : 'FALCON9'), recoveryMode })
-  const phases = arcPhasesFor(recoveryMode, mission === 'NG_ASDS' ? 'NEW_GLENN' : vehicle)
+  const phases = arcPhasesFor(recoveryMode, mission === 'NG_ASDS' ? 'NEW_GLENN' : mission === 'NS_SUBORBITAL' ? 'NEW_SHEPARD' : vehicle)
   const nominal: Partial<Record<ArcPhase, number>> = MISSION_MILESTONE_TIMES[mission]
   const actualByPhase = new Map<Phase, number>()
   let netLabel: BilingualText = NET_CATCH_LABEL

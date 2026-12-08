@@ -10,8 +10,8 @@ import { attitudeToThreeQuaternion } from './adapters'
 import { RocketModel } from './rocket'
 import {
   CameraRig, computeDirectorPipViewport, computeTriSplitViewports, computeTwinGroupFraming, computeTwinPadCameraPose,
-  isTriSplitAvailable, padStandoffDirection, resolveSupportedCameraMode, selectDirectorShot, TRI_SPLIT_MIN_WIDTH_PX,
-  type DirectorStateInput, type MultiCameraUpdateInput,
+  isTriSplitAvailable, padStandoffDirection, resolveSupportedCameraMode, selectCompanionDirectorShot, selectDirectorShot, TRI_SPLIT_MIN_WIDTH_PX,
+  type CompanionCameraUpdateInput, type CompanionDirectorInput, type DirectorStateInput, type MultiCameraUpdateInput,
 } from './cameras'
 import type { CameraTarget, Viewport } from './cameras'
 import { launchPadWorldPosition, LAUNCH_PAD_CLUSTER_DIRECTION } from './world'
@@ -1807,5 +1807,55 @@ describe('多助推器导播', () => {
       }
     }
     rig.dispose()
+  })
+})
+
+describe('新谢泼德双体导播', () => {
+  const input: CompanionDirectorInput = {
+    companionPhase: 'ATTACHED', boosterPhase: 'PRELAUNCH', simTimeS: 0,
+    boosterDistanceFromPadM: 3210, boosterTouchdownTimeS: null,
+  }
+  const booster = { target: 'booster', style: 'CHASE' }
+  const pad = { target: 'booster', style: 'PAD' }
+  const capsule = { target: 'capsule', style: 'CHASE' }
+
+  it('分离前拍整箭，近坪切长焦，推进模块触地 5 秒后主拍载人舱', () => {
+    expect(selectCompanionDirectorShot(input)).toEqual({ main: booster, pip: null })
+    expect(selectCompanionDirectorShot({ ...input, boosterPhase: 'SEPARATION', companionPhase: 'COASTING' }))
+      .toEqual({ main: booster, pip: capsule })
+    const descending = { ...input, boosterPhase: 'AERO_DESCENT', companionPhase: 'COASTING' } as const
+    expect(selectCompanionDirectorShot({ ...descending, boosterDistanceFromPadM: 610 })).toEqual({ main: booster, pip: capsule })
+    expect(selectCompanionDirectorShot({ ...descending, boosterDistanceFromPadM: 590 })).toEqual({ main: pad, pip: capsule })
+    const touchdown: CompanionDirectorInput = {
+      ...input, boosterPhase: 'TOUCHDOWN', companionPhase: 'MAIN_CHUTE_DESCENT',
+      boosterDistanceFromPadM: 0, boosterTouchdownTimeS: 500, simTimeS: 504.999,
+    }
+    expect(selectCompanionDirectorShot(touchdown)).toEqual({ main: pad, pip: capsule })
+    expect(selectCompanionDirectorShot({ ...touchdown, simTimeS: 505 })).toEqual({ main: capsule, pip: pad })
+    expect(selectCompanionDirectorShot({ ...touchdown, simTimeS: 505, manualMain: 'booster' })).toEqual({ main: pad, pip: capsule })
+  })
+
+  it('宽屏支持点 PiP 互换，窄屏保留主镜头', () => {
+    const rig = new CameraRig(document.createElement('canvas'), new THREE.Vector3(), new THREE.Vector3())
+    try {
+      rig.resize(1200, 800)
+      rig.setMode('DIRECTOR')
+      const current: CompanionCameraUpdateInput = {
+        ...input, companionPhase: 'COASTING', boosterPhase: 'COAST',
+        targets: {
+          booster: { ...makeCameraTarget({ position: new THREE.Vector3(0, 70_000, 0) }), altitude: 70_000 },
+          capsule: { ...makeCameraTarget({ position: new THREE.Vector3(0, 70_041, 0) }), altitude: 70_041 },
+        },
+        focusTarget: 'booster',
+      }
+      rig.updateCompanion(0.016, current)
+      expect(rig.getActiveCameras().map(view => view.slotInfo?.companionTarget)).toEqual(['booster', 'capsule'])
+      rig.swapDirectorPip()
+      expect(rig.getActiveCameras().map(view => view.slotInfo?.companionTarget)).toEqual(['capsule', 'booster'])
+      rig.resize(500, 800)
+      expect(rig.getActiveCameras().map(view => view.slotInfo?.companionTarget)).toEqual(['capsule'])
+    } finally {
+      rig.dispose()
+    }
   })
 })

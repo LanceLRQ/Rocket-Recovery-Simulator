@@ -55,6 +55,7 @@ export function createViewSettings(vehicle: VehicleId, callbacks: {
   const camera = document.createElement('select')
   camera.className = 'ui-field__select ui-paramEditor__cameraSelect'
   for (const { label, value } of CAMERA_OPTIONS) camera.add(option(value, label))
+  const entryCamera = camera.querySelector<HTMLOptionElement>('[value="ENTRY"]')!
   const heavyCameras = HEAVY_CAMERAS.map(({ mode, label }) => option(mode, label))
   const triSplit = heavyCameras.find(node => node.value === 'TRI_SPLIT')!
   bindLocale(triSplit, TRI_SPLIT_REQUIREMENTS, 'title')
@@ -113,15 +114,17 @@ export function createViewSettings(vehicle: VehicleId, callbacks: {
   field(['音效音量', 'Audio Volume'], volume, volumeReadout)
 
   function setVehicle(next: VehicleId): void {
+    const suborbital = next === 'NEW_SHEPARD'
+    entryCamera.hidden = entryCamera.disabled = suborbital
     for (const node of heavyCameras) {
-      if (next !== 'FALCON_HEAVY') node.remove()
+      if (next !== 'FALCON_HEAVY' && !(suborbital && node.value === 'DIRECTOR')) node.remove()
       else if (!node.parentElement) {
         refreshLocalized(node)
         camera.add(node)
       }
     }
     bindLocale(tower, next === 'CZ10B' ? NET_PLATFORM_CAMERA_LABEL : ['塔顶机位', 'Tower'])
-    if (next === 'FALCON9' || next === 'NEW_GLENN') tower.remove()
+    if (next === 'FALCON9' || next === 'NEW_GLENN' || suborbital) tower.remove()
     else if (!tower.parentElement) {
       refreshLocalized(tower)
       camera.add(tower)

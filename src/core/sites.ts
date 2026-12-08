@@ -51,6 +51,16 @@ export const JACKLYN_SOLVED: Site = {
   ...JACKLYN_SEED,
 }
 
+export const CORN_RANCH_LP: Site = {
+  name: 'Corn Ranch LP', latitude: 31.4229, longitude: -104.7571,
+  elevation: 1120, surfaceElevation: 1120, biome: 'west_texas_desert',
+}
+
+export const CORN_RANCH_LZ: Site = {
+  name: 'Corn Ranch LZ', latitude: 31.4518, longitude: -104.7571,
+  elevation: 1120, surfaceElevation: 1120, biome: 'west_texas_desert', padShape: 'circle', padHalfSize: 22,
+}
+
 export const MISSION_PROFILES: Readonly<Record<MissionId, Pick<SimConfig, 'vehicle' | 'recoveryMode' | 'launchSite' | 'targetSite'>>> = {
   F9_RTLS: { vehicle: 'FALCON9', recoveryMode: 'RTLS' },
   F9_ASDS: { vehicle: 'FALCON9', recoveryMode: 'ASDS' },
@@ -64,6 +74,7 @@ export const MISSION_PROFILES: Readonly<Record<MissionId, Pick<SimConfig, 'vehic
   ZQ3_RTLS: { vehicle: 'zhuque3', recoveryMode: 'RTLS', launchSite: JIUQUAN_LC96B, targetSite: JIUQUAN_RTLS_PAD },
   CZ10B_NET_CATCH: { vehicle: 'CZ10B', recoveryMode: 'NET_CATCH', launchSite: HAINAN_LC2, targetSite: LINGHANGZHE_SOLVED },
   NG_ASDS: { vehicle: 'NEW_GLENN', recoveryMode: 'ASDS', launchSite: CAPE_LC36 },
+  NS_SUBORBITAL: { vehicle: 'NEW_SHEPARD', recoveryMode: 'RTLS', launchSite: CORN_RANCH_LP, targetSite: CORN_RANCH_LZ },
 }
 
 const VEHICLE_SITES: Record<VehicleId, { launch: Site; targets: Partial<Record<RecoveryMode, Site>> }> = {
@@ -74,6 +85,7 @@ const VEHICLE_SITES: Record<VehicleId, { launch: Site; targets: Partial<Record<R
   zhuque3: { launch: JIUQUAN_LC96B, targets: { RTLS: JIUQUAN_RTLS_PAD, ASDS: MINQIN_LP } },
   CZ10B: { launch: HAINAN_LC2, targets: { NET_CATCH: LINGHANGZHE_SOLVED } },
   NEW_GLENN: { launch: CAPE_LC36, targets: { ASDS: JACKLYN_SOLVED } },
+  NEW_SHEPARD: { launch: CORN_RANCH_LP, targets: { RTLS: CORN_RANCH_LZ } },
 }
 
 /** 发射工位为起飞时箭底所在位置。 */

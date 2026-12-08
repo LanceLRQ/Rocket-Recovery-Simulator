@@ -11,6 +11,7 @@ import { superHeavyCatchConfig } from './superHeavy'
 import { zhuque3Config } from './zhuque3'
 import { cz10bConfig } from './cz10b'
 import { newGlennConfig } from './newGlenn'
+import { newShepardConfig } from './newShepard'
 
 export const MISSIONS = Object.keys(MISSION_PROFILES) as readonly MissionId[]
 const vehicleConfig: Record<VehicleId, (recoveryMode: SimConfig['recoveryMode']) => SimConfig> = {
@@ -21,6 +22,7 @@ const vehicleConfig: Record<VehicleId, (recoveryMode: SimConfig['recoveryMode'])
   zhuque3: zhuque3Config,
   CZ10B: cz10bConfig,
   NEW_GLENN: newGlennConfig,
+  NEW_SHEPARD: newShepardConfig,
 }
 
 /** 任务的整套默认配置。`F9_RTLS` 与 `defaultSimConfig()` 逐字段相同。 */
@@ -52,6 +54,10 @@ export function missionOf(config: Pick<SimConfig, 'vehicle' | 'recoveryMode' | '
   if (config.vehicle === 'NEW_GLENN') {
     if (config.recoveryMode !== 'ASDS') throw new Error('新格伦只支持海上回收任务')
     return 'NG_ASDS'
+  }
+  if (config.vehicle === 'NEW_SHEPARD') {
+    if (config.recoveryMode !== 'RTLS') throw new Error('新谢泼德只支持亚轨道双体回收任务')
+    return 'NS_SUBORBITAL'
   }
   if (config.vehicle === 'zhuque3') return config.recoveryMode === 'ASDS' ? 'ZQ3_DOWNRANGE' : 'ZQ3_RTLS'
   return config.recoveryMode === 'ASDS' ? 'F9_ASDS' : 'F9_RTLS'

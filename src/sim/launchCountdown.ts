@@ -4,6 +4,7 @@ import { vehicleSpec } from '@/vehicle/spec'
 
 const IGNITION_REMAINING_S = 3
 const NEW_GLENN_IGNITION_REMAINING_S = 5.6
+const NEW_SHEPARD_IGNITION_REMAINING_S = 2
 const LIFTOFF_BLEND_S = 0.8
 const TIME_EPSILON_S = 1e-9
 export const MAX_COUNTDOWN_SECONDS = 99 * 3600 + 99 * 60 + 99
@@ -98,11 +99,13 @@ export class LaunchCountdown {
       }
     }
 
-    const ignitionRemainingS = this.vehicle === 'NEW_GLENN' ? NEW_GLENN_IGNITION_REMAINING_S : IGNITION_REMAINING_S
+    const ignitionRemainingS = this.vehicle === 'NEW_GLENN' ? NEW_GLENN_IGNITION_REMAINING_S
+      : this.vehicle === 'NEW_SHEPARD' ? NEW_SHEPARD_IGNITION_REMAINING_S : IGNITION_REMAINING_S
     const ignitionElapsedS = ignitionRemainingS - this.timeRemainingS
     if (ignitionElapsedS < -TIME_EPSILON_S) return { ...baseActuator, throttleActual: 0, enginesFiring: 0 }
 
-    let rampS = this.vehicle === 'FALCON9' ? 0.8 : this.vehicle === 'NEW_GLENN' ? NEW_GLENN_IGNITION_REMAINING_S : 2.4
+    let rampS = this.vehicle === 'FALCON9' ? 0.8
+      : this.vehicle === 'NEW_GLENN' || this.vehicle === 'NEW_SHEPARD' ? ignitionRemainingS : 2.4
     let enginesFiring = this.fullEngineCount
     if (this.vehicle === 'SUPER_HEAVY') {
       // 中心 3 台、中环 10 台、外环 20 台依次加入，环序与喷口挂点一致。

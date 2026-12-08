@@ -9,8 +9,9 @@
  * 上自动被拉开，不需要把标签分两层堆叠。
  */
 
-import type { FlightEvent, MissionId, Phase, RecoveryMode, VehicleId } from '@/types'
-import { bi, getLocale } from '@/i18n'
+import type { CompanionSnapshot, FlightEvent, MissionId, Phase, RecoveryMode, VehicleId } from '@/types'
+import { bi, COMPANION_PHASE_LABELS, getLocale } from '@/i18n'
+import { NS_COMPANION_MILESTONE_TIMES } from '@/core/missionMilestones'
 import { bindLocale, el, refreshLocalized, setText } from './localizedDom'
 import { createIcon, X } from './icons'
 import { attachTooltip } from './tooltip'
@@ -28,7 +29,7 @@ import './eventArc.css'
 export interface EventArcPanel {
   element: HTMLElement
   /** 每帧调用。t 为任务时间 T+ (s) */
-  update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number, profile?: MissionId): void
+  update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number, profile?: MissionId, companion?: CompanionSnapshot): void
   /** 折叠态下弧要停止自适应缩放（省算力），由外壳调用 */
   setCollapsed(collapsed: boolean): void
   readonly popoverOpen: boolean
@@ -368,11 +369,12 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
   // 构造时 `nodes` 还是空数组（recoveryMode 要到首次 update() 才知道），字体
   // 就绪回调改由 rebuildNodes() 在建出节点后按需重新排队，这里不用再注册一次。
 
-  function updateClock(t: number, arcNodes: readonly ArcNode[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number): void {
+  function updateClock(t: number, arcNodes: readonly ArcNode[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number, companion?: CompanionSnapshot): void {
     setText(clockTime, countdownRemainingS === undefined
       ? formatMissionClock(t, vehicle)
       : formatCountdownClock(countdownRemainingS))
-    setText(clockTask, currentTaskLabel(arcNodes, t, recoveryMode))
+    const boosterLanded = companion && byPhase.get('TOUCHDOWN')?.actual
+    setText(clockTask, boosterLanded ? bi(...COMPANION_PHASE_LABELS[companion.phase]) : currentTaskLabel(arcNodes, t, recoveryMode))
     setText(catchStatus, vehicle === 'STARSHIP' && arcNodes.some(n => n.phase === 'CATCH' && n.t === null)
       ? bi('捕获时间待验证', 'Catch time pending') : '')
   }
@@ -385,7 +387,7 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
   let times: number[] = []
   const byPhase = new Map<Phase, ArcNode>()
 
-  function update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number, profile?: MissionId): void {
+  function update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number, profile?: MissionId, companion?: CompanionSnapshot): void {
     const missionChanged = recoveryMode !== currentRecoveryMode || vehicle !== currentVehicle
     if (missionChanged || t < currentTime || countdownRemainingS !== undefined) {
       closePopover()
@@ -412,7 +414,7 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
     // 折叠态停止自适应缩放：不重算窗口、不重画节点/标签，只保留时钟——
     // 这是折叠态"省算力"的全部内容，弧本身在折叠时也不可见。
     if (collapsed) {
-      updateClock(t, arcNodes, recoveryMode, vehicle, countdownRemainingS)
+      updateClock(t, arcNodes, recoveryMode, vehicle, countdownRemainingS, companion)
       return
     }
 
@@ -432,7 +434,8 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
     }
 
     const terminal = byPhase.get('CATCH')?.t ?? byPhase.get('TOUCHDOWN')?.t
-    const touchdown = terminal ?? Math.max(t, ...times)
+    const touchdown = companion ? companion.outcome ? companion.state.t : Math.max(t, NS_COMPANION_MILESTONE_TIMES.TOUCHDOWN)
+      : terminal ?? Math.max(t, ...times)
     arcBase.setAttribute('d', arcSegmentPath(thetaOf(0, t, winSec), thetaOf(touchdown, t, winSec)))
     const runEnd = Math.min(t, touchdown)
     arcRun.setAttribute('d', arcSegmentPath(thetaOf(0, t, winSec), thetaOf(runEnd, t, winSec)))
@@ -493,7 +496,7 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
       node.text.style.opacity = withinArc && shown.has(node.phase) ? String(fade) : '0'
     }
 
-    updateClock(t, arcNodes, recoveryMode, vehicle, countdownRemainingS)
+    updateClock(t, arcNodes, recoveryMode, vehicle, countdownRemainingS, companion)
     if (selected) {
       if (localeChanged) refreshLocalized(popover)
       updatePopover(localeChanged)

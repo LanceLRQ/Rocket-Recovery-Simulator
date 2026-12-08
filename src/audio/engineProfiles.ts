@@ -25,4 +25,6 @@ export const ENGINE_ACOUSTIC_PROFILES: Readonly<Record<VehicleId, EngineAcoustic
   CZ10B: { subHz: 44, subGain: 1.05, roarGain: 0.96, roarLpfHz: 4900, crackleGain: 0.60, turbineHz: 2000, turbineGain: 0.16 },
   // 7 台大推力富氧补燃 BE-4，低频隆鸣配合清亮的甲烷射流。
   NEW_GLENN: { subHz: 46, subGain: 1.08, roarGain: 0.97, roarLpfHz: 6900, crackleGain: 0.39, turbineHz: 2850, turbineGain: 0.23 },
+  // 单台 BE-3PM 氢氧发动机。
+  NEW_SHEPARD: { subHz: 58, subGain: 0.80, roarGain: 0.79, roarLpfHz: 7600, crackleGain: 0.24, turbineHz: 3400, turbineGain: 0.27 },
 }

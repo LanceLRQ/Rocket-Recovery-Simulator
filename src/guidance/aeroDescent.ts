@@ -8,8 +8,10 @@
 
 import type { DerivedState, GuidanceCommand, GuidanceDebug, Vec3, VehicleState } from '@/types'
 import { DEG, Q, V, clamp } from '@/core/math'
-import { bodyAeroMoment, gridfinDeflectionsForMoment } from '@/vehicle/aeroModel'
-import { normalForceCoefficient, normalForceScale, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
+import { surfaceElevationOf } from '@/core/sites'
+import { aeroLeverArm, bodyAeroMoment, gridfinDeflectionsForMoment } from '@/vehicle/aeroModel'
+import { NEW_SHEPARD_DRAG_BRAKE_ALTITUDE } from '@/vehicle/newShepard'
+import { dragCoefficient, normalForceCoefficient, normalForceScale, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
 import { attitudeFromEnuThrustDirection, predictImpactPoint, type GuidanceContext } from './predictor'
 import { createLandingGuidance, type LandingGuidance } from './landing'
 import { catchDivertPoint } from './catchLanding'
@@ -143,7 +145,14 @@ export interface AeroDescentGuidance {
 export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuidance {
   const spec = vehicleSpec(ctx.config.vehicle)
   const newGlenn = spec.id === 'NEW_GLENN'
+  const suborbital = spec.id === 'NEW_SHEPARD'
   const landing: LandingGuidance = createLandingGuidance(ctx)
+  const brakeAltitude = surfaceElevationOf(ctx.targetSite) + NEW_SHEPARD_DRAG_BRAKE_ALTITUDE
+  const env = suborbital ? {
+    ...ctx.env,
+    dragAcceleration: (altitude: number, speed: number, mass: number) =>
+      ctx.env.dragAcceleration(altitude, speed, mass, altitude <= brakeAltitude ? 1 : 0),
+  } : ctx.env
 
   function compute(state: VehicleState, derived: DerivedState): GuidanceCommand {
     const saturated: string[] = []
@@ -152,7 +161,7 @@ export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuid
     const mass = derived.mass
     const q = derived.dynamicPressure
 
-    const prediction = predictImpactPoint({ t: 0, position: r, velocity: v, mass }, ctx.env, ctx.targetSite)
+    const prediction = predictImpactPoint({ t: 0, position: r, velocity: v, mass }, env, ctx.targetSite)
     const aimPoint = newGlenn ? OFF_BARGE_AIMPOINT
       : ctx.config.recoveryMode === 'TOWER_CATCH' ? catchDivertPoint(ctx.config.catchDivertOffset) : null
     const e = aimPoint === null ? V.negate(prediction.point) : V.sub(aimPoint, prediction.point)
@@ -169,8 +178,18 @@ export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuid
       aLatCmd = V.add(V.scale(aLatCmd, 1 - captureWeight), V.scale(braking, captureWeight))
     }
 
-    const refArea = spec.gridFin.count * spec.gridFin.area * normalForceScale(spec, derived.mach)
-    const aLatMax = (q * refArea * CN_MAX) / mass
+    const deployDragBrakes = suborbital && derived.altitude <= brakeAltitude
+    let refArea = spec.gridFin.count * spec.gridFin.area * normalForceScale(spec, derived.mach)
+    if (suborbital) {
+      const cpArm = aeroLeverArm(spec, derived.mach, derived.comOffset).x
+      const cd = dragCoefficient(spec, derived.mach) + (deployDragBrakes ? spec.dragBrakes!.extraDragCoefficient : 0)
+      // 小攻角下，配平尾翼与箭体法向力同向，轴向阻力的侧分量反向。
+      refArea = spec.refArea * Math.max(0, normalForceScale(spec, derived.mach) * (1 + cpArm / spec.gridFin.armFromCoM) - cd / 2)
+      const approachVelocity = V.clampMagnitude(V.scale(V.create(-r.x, -r.y), 0.04), 24)
+      const captureWeight = clamp((9500 - derived.terminalHeight) / 7000, 0, 1)
+      aLatCmd = V.lerp(aLatCmd, V.scale(V.sub(approachVelocity, vLateral), 0.38), captureWeight)
+    }
+    const aLatMax = (q * refArea * (suborbital ? normalForceCoefficient(8 * DEG) : CN_MAX)) / mass
     const aLatMagRaw = V.length(aLatCmd)
     // clampMagnitude 对 maxLen=0 也正确处理（退化为零矢量）——q̄ 过低时栅格翼
     // 完全没有横向权能（docs/03 4.3 节），必须能把指令压到零，而不是只在
@@ -245,6 +264,7 @@ export function createAeroDescentGuidance(ctx: GuidanceContext): AeroDescentGuid
       engineCount: 0,
       throttle: 0,
       gridfinCmd: allocation.deflections,
+      ...(deployDragBrakes ? { deployDragBrakes } : {}),
       debug,
     }
   }

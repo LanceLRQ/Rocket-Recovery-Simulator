@@ -20,6 +20,7 @@ import { SUPER_HEAVY_SPEC } from './superHeavy'
 import { ZHUQUE3_SPEC } from './zhuque3'
 import { CZ10B_SPEC } from './cz10b'
 import { NEW_GLENN_SPEC } from './newGlenn'
+import { NEW_SHEPARD_SPEC } from './newShepard'
 
 export interface EngineSpec {
   /** 总台数 */
@@ -151,7 +152,7 @@ export interface VehicleVariantMeta {
   readonly fairingLength?: number
 }
 
-export type PropellantType = 'KEROSENE' | 'METHANE'
+export type PropellantType = 'KEROSENE' | 'METHANE' | 'HYDROGEN'
 
 export interface VehicleSpec {
   id: VehicleId
@@ -204,6 +205,7 @@ export interface VehicleSpec {
   flaps?: { rate: number; frontArea: number; aftArea: number }
   rcs: RcsSpec
   landingLegs: LandingLegSpec
+  dragBrakes?: { count: number; extraDragCoefficient: number; deployDuration: number }
   hooks?: { count: number; span: number; height: number; deployDuration: number }
   upperStage: UpperStageSpec
   /** 整流罩与载荷的合计质量 (kg)，分离时随上面级一并移除 */
@@ -221,6 +223,7 @@ const SPECS: Record<VehicleId, VehicleSpec> = {
   zhuque3: ZHUQUE3_SPEC,
   CZ10B: CZ10B_SPEC,
   NEW_GLENN: NEW_GLENN_SPEC,
+  NEW_SHEPARD: NEW_SHEPARD_SPEC,
 }
 
 export function vehicleSpec(id: VehicleId): VehicleSpec {

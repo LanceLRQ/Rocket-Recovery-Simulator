@@ -18,6 +18,8 @@ import type {
   ActuatorCommand,
   ActuatorState,
   CatchMechanismState,
+  CompanionFocusTarget,
+  CompanionSnapshot,
   DerivedState,
   FlightOutcome,
   GuidanceCommand,
@@ -49,7 +51,7 @@ import { launchSiteFor, siteDatumEquals, surfaceElevationOf, targetSiteFor } fro
 import { clamp, DEG, V, Q } from '@/core/math'
 import { catchSettleMotion, contactSurfaceHeight } from '@/core/towerGeometry'
 import { NET_GANTRY, netContactSurfaceHeight } from '@/core/netGeometry'
-import { createGuidance, type Guidance, type GuidanceContext } from '@/guidance'
+import { createGuidance, shouldEndSuborbitalAscent, type Guidance, type GuidanceContext } from '@/guidance'
 import { CATCH_LANDING_DELTA_V, computeMecoPropellantBudget } from '@/guidance/ascent'
 import { shouldTriggerEntryBurn as triggerEntryBurn } from '@/guidance/entry'
 import { ballisticReferenceElevation } from '@/guidance/predictor'
@@ -57,6 +59,7 @@ import { createController, type Controller } from '@/control'
 import { allocateFlaps } from '@/control/allocation'
 import { starshipAero } from '@/vehicle/aeroModel'
 import { vehicleSpec } from '@/vehicle/spec'
+import { NEW_SHEPARD_DRAG_BRAKE_ALTITUDE } from '@/vehicle/newShepard'
 import { createActuatorState, updateActuator } from '@/vehicle/actuators'
 import { createStateMachine, evaluateTouchdown, type StateMachine } from '@/vehicle/stateMachine'
 import {
@@ -69,6 +72,7 @@ import {
 } from './catch'
 import { createNetCatchState, takePendingNetVerdict, updateNetCatch, type NetCatchState } from './netCatch'
 import { createTouchdownSettle } from './touchdownSettle'
+import { createCompanionCapsule } from './companionCapsule'
 
 /** 仿真停机原因。null 表示仍在运行，含触地和捕获后的缓冲。 */
 export type StopReason = 'TOUCHDOWN' | 'CATCH' | 'FAILED' | 'NUMERICAL' | null
@@ -91,6 +95,10 @@ export interface Simulation {
   /** 发射塔机构状态（夹臂、滑车、加注臂），只有塔臂捕获任务有，供渲染层同步 */
   readonly catchMechanism: CatchMechanismState | null
   readonly netCatchMechanism: NetCatchMechanismState | null
+  readonly companion: CompanionSnapshot | null
+  readonly cameraFocus: CompanionFocusTarget
+  readonly boosterTouchdownTimeS: number | null
+  setCameraFocus(target: CompanionFocusTarget): void
 
   /** 推进一个固定物理步（TIMING.physicsDt）。已停机时为空操作。 */
   step(): void
@@ -162,6 +170,7 @@ const KEYFRAME_INTERVAL_TICKS = 400
 const STARSHIP_KEYFRAME_INTERVAL_TICKS = 100
 const BOOSTER_DESCENT_KEYFRAME_INTERVAL_TICKS = 200
 const MAX_KEYFRAMES = 2500
+const SUBORBITAL_TIME_LIMIT_S = 900
 
 /** 低于此高度时着陆制导按物理步频率运行，见 step() 内的说明。 */
 const TERMINAL_GUIDANCE_ALTITUDE = 20 // m
@@ -271,6 +280,10 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
   let pendingTouchdownOutcome: FlightOutcome | null = null
   let touchdownSettle: ReturnType<typeof createTouchdownSettle> | null = null
   let catchAtRestTick: number | null = null
+  let companionCapsule: ReturnType<typeof createCompanionCapsule> | null = null
+  let cameraFocus: CompanionFocusTarget = 'booster'
+  let boosterTouchdownTimeS: number | null = null
+  let parkedBooster: { state: VehicleState; contactPosition: Vec3 } | null = null
 
   /**
    * 发射台压紧装置：单向闩锁，一旦为 true 永不复位（除了 reset）。
@@ -322,6 +335,10 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       stateMachine: stateMachine.exportSnapshot(),
       guidance: guidance.exportSnapshot(),
       controller: controller.exportSnapshot(),
+      companion: companionCapsule?.exportSnapshot(),
+      parkedBooster,
+      boosterTouchdownTimeS,
+      outcome,
       telemetryCounts: {
         totalRecorded: telemetry.totalRecorded(),
         totalDecisionsRecorded: telemetry.totalDecisionsRecorded(),
@@ -569,6 +586,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       shouldTriggerLandingFlip: () => derived.altitude <= (guidance.flipAltitude?.() ?? 1000),
       landingFlipComplete: () => command.engineCount === 1,
       mecoPropellantBudget,
+      shouldEndSuborbitalAscent: () => shouldEndSuborbitalAscent(derived, ctx),
       // 超重不打再入点火，状态机走自己的动压判据，不注入
       shouldTriggerEntryBurn: cfg.recoveryMode === 'TOWER_CATCH' ? undefined : shouldTriggerEntryBurn,
       boostbackConverged,
@@ -587,6 +605,10 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     })
 
     state = createInitialState(cfg)
+    companionCapsule = cfg.vehicle === 'NEW_SHEPARD' ? createCompanionCapsule(state, cfg, targetSite) : null
+    cameraFocus = 'booster'
+    boosterTouchdownTimeS = null
+    parkedBooster = null
     actuator = createActuatorState(vehicleSpec(cfg.vehicle))
     derived = deriveState(state, actuator, cfg, targetSite)
     if (actuator.flapActual && derived.bodyAirflow) {
@@ -632,6 +654,20 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
 
     tick++
 
+    if (parkedBooster !== null) {
+      const t = state.t + TIMING.physicsDt
+      const rest = parkedBooster.state
+      const rotation = Q.fromAxisAngle(V.create(0, 0, 1), EARTH.rotationRate * (t - rest.t))
+      state = { ...rest, t, r: Q.rotate(rotation, rest.r), v: Q.rotate(rotation, rest.v), q: Q.multiply(rotation, rest.q) }
+      companionCapsule!.step(state, cfg)
+      finishSuborbitalRecovery()
+      if (tick % TELEMETRY_STEP_INTERVAL === 0 || stopReason !== null) {
+        telemetry.record({ t, state, derived, actuator, debug: command.debug })
+      }
+      if (stopReason === null && tick % KEYFRAME_INTERVAL_TICKS === 0) recordKeyframe()
+      return
+    }
+
     if (touchdownSettle !== null) {
       const dt = TIMING.physicsDt
       actuator = updateActuator(actuator, actuatorCmd, dt, cfg, state.mRcs)
@@ -650,12 +686,20 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       }
       derived.altitude = settled.altitude
       derived.groundContact = settled.contact
+      companionCapsule?.step(state, cfg)
       if (tick % TELEMETRY_STEP_INTERVAL === 0 || settled.complete) {
         telemetry.record({ t: state.t, state, derived, actuator, debug: command.debug })
       }
       if (settled.complete) {
         outcome = pendingTouchdownOutcome
-        stopReason = state.phase === 'FAILED' ? 'FAILED' : 'TOUCHDOWN'
+        if (companionCapsule && companionCapsule.snapshot.phase !== 'ATTACHED') {
+          parkedBooster = { state, contactPosition: touchdownSettle.contactPosition }
+          touchdownSettle = null
+          finishSuborbitalRecovery()
+          if (stopReason === null) recordKeyframe()
+        } else {
+          stopReason = state.phase === 'FAILED' ? 'FAILED' : 'TOUCHDOWN'
+        }
       }
       return
     }
@@ -687,7 +731,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     const ignitionReserve = cfg.vehicle === 'zhuque3' ? ZHUQUE3_IGNITION_ALTITUDE_RESERVE
       : cfg.recoveryMode === 'TOWER_CATCH' ? CATCH_IGNITION_ALTITUDE_RESERVE
       : cfg.recoveryMode === 'NET_CATCH' ? NET_IGNITION_ALTITUDE_RESERVE
-      : cfg.vehicle === 'NEW_GLENN' ? 0 : IGNITION_ALTITUDE_RESERVE
+      : cfg.vehicle === 'NEW_GLENN' || companionCapsule ? 0 : IGNITION_ALTITUDE_RESERVE
     if (
       !ignitionLatched &&
       Number.isFinite(ignitionAltitude) &&
@@ -761,6 +805,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     if (result.phase !== state.phase) {
       state = { ...state, phase: result.phase }
     }
+    companionCapsule?.step(state, cfg)
     for (const event of result.events) telemetry.pushEvent(event)
 
     if (!wasCaught && state.phase === 'CATCH' && catchState !== null) {
@@ -798,6 +843,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     } else if (state.phase === 'TOUCHDOWN'
       || (state.phase === 'FAILED' && result.events.some(event => event.label === 'Ballistic Ground Impact'))) {
       pendingTouchdownOutcome = state.phase === 'TOUCHDOWN' ? buildOutcome() : null
+      if (companionCapsule) boosterTouchdownTimeS = state.t
       const spec = vehicleSpec(cfg.vehicle)
       const { x, y } = derived.enuPosition
       const onLaunchPad = phaseBeforeContact === 'LIFTOFF'
@@ -812,6 +858,9 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     } else if (state.phase === 'FAILED') {
       failureNote = failureNote ?? `派生量非有限，状态机于 T+${state.t.toFixed(3)}s 判定飞行失败`
       stopReason = 'FAILED'
+    } else if (companionCapsule && state.t >= SUBORBITAL_TIME_LIMIT_S) {
+      stopReason = 'FAILED'
+      failureNote = '双体回收超过任务安全时限'
     }
     const keyframeInterval = cfg.vehicle === 'STARSHIP' ? STARSHIP_KEYFRAME_INTERVAL_TICKS
       : cfg.vehicle === 'SUPER_HEAVY' && state.phase === 'AERO_DESCENT' ? BOOSTER_DESCENT_KEYFRAME_INTERVAL_TICKS
@@ -819,6 +868,15 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     if (stopReason === null && touchdownSettle === null
       && (tick % keyframeInterval === 0 || result.phase !== phaseBeforeContact)) {
       recordKeyframe()
+    }
+  }
+
+  function finishSuborbitalRecovery(): void {
+    if (companionCapsule!.snapshot.phase === 'TOUCHDOWN') {
+      stopReason = 'TOUCHDOWN'
+    } else if (state.t >= SUBORBITAL_TIME_LIMIT_S) {
+      stopReason = 'FAILED'
+      failureNote = '双体回收超过任务安全时限'
     }
   }
 
@@ -841,7 +899,10 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     guidance.restoreSnapshot(keyframe.guidance)
     controller.restoreSnapshot(keyframe.controller)
     touchdownSettle = null
-    outcome = null
+    outcome = keyframe.outcome
+    parkedBooster = keyframe.parkedBooster
+    boosterTouchdownTimeS = keyframe.boosterTouchdownTimeS
+    if (keyframe.companion) companionCapsule!.restoreSnapshot(keyframe.companion)
     pendingTouchdownOutcome = null
     stopReason = null
     failureNote = null
@@ -913,7 +974,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       return outcome
     },
     get touchdownPosition() {
-      return touchdownSettle?.contactPosition ?? null
+      return parkedBooster?.contactPosition ?? touchdownSettle?.contactPosition ?? null
     },
     get stopReason() {
       return stopReason
@@ -926,6 +987,12 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     },
     get netCatchMechanism() {
       return netCatchState?.mechanism ?? null
+    },
+    get companion() { return companionCapsule?.snapshot ?? null },
+    get cameraFocus() { return cameraFocus },
+    get boosterTouchdownTimeS() { return boosterTouchdownTimeS },
+    setCameraFocus(target) {
+      if (companionCapsule) cameraFocus = target
     },
 
     step,
@@ -996,14 +1063,19 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       const altitudeOffset = derived.altitude - (radialDistance(derived.enuPosition) - radius)
       const referenceRadius = (p: Vec3) => legacyLiftoff || !nearTarget(p) ? radius - altitudeOffset : radius
       const clearanceAt = (p: Vec3) => radialDistance(p) - referenceRadius(p) - stopAltitudeMsl(p)
+      const brakesDeployed = actuator.dragBrakeDeploy ?? 0
       const acceleration = (p: Vec3, v: Vec3): Vec3 => {
         const distance = radialDistance(p)
         const altitude = Math.max(0, distance - referenceRadius(p))
         const gravity = V.scale(V.create(-p.x, -p.y, -(centerDepth + p.z)), env.gravityMagnitude(altitude) / distance)
         const airVelocity = V.sub(v, env.wind(altitude))
         const airSpeed = V.length(airVelocity)
+        const brakeRatio = companionCapsule && v.z < 0 && altitude - targetSurface <= NEW_SHEPARD_DRAG_BRAKE_ALTITUDE
+          ? 1 : brakesDeployed
         const drag = airSpeed > 1e-9
-          ? V.scale(airVelocity, -env.dragAcceleration(altitude, airSpeed, derived.mass) / airSpeed)
+          ? V.scale(airVelocity, -(companionCapsule
+            ? env.dragAcceleration(altitude, airSpeed, derived.mass, brakeRatio)
+            : env.dragAcceleration(altitude, airSpeed, derived.mass)) / airSpeed)
           : V.zero()
         const coriolis = V.scale(V.cross(omega, v), -2)
         return V.add(V.add(gravity, drag), coriolis)

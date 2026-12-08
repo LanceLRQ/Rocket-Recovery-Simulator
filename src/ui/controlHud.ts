@@ -201,6 +201,12 @@ export function createControlHud(
       heavy.setMode(mode)
     },
     setHeavyCameraState: heavy.setHeavyCameraState,
+    setCompanionDirector(enabled: boolean) {
+      heavy.setCompanionDirector(enabled)
+      for (const { mode, button } of cameraButtons) {
+        if (mode === 'TOWER' || mode === 'ENTRY') button.hidden = enabled
+      }
+    },
     setRecoveryMode(mode: RecoveryMode) {
       recoveryMode = mode
       setRecoveryMode(mode)

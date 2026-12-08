@@ -33,6 +33,10 @@ const importFactories: Record<RenderVehicle, () => Promise<VehicleFactory>> = {
     const { NewGlennModel } = await import('./newGlenn')
     return () => new NewGlennModel()
   },
+  NEW_SHEPARD: async () => {
+    const { NewShepardModel } = await import('./newShepard')
+    return () => new NewShepardModel()
+  },
 }
 
 const modules = new Map<RenderVehicle, Promise<VehicleFactory>>()

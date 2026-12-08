@@ -5,7 +5,7 @@
 
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import type { BoosterId, CameraMode, FocusTarget, Phase, TriSplitLayout, ViewportSlotInfo } from '@/types'
+import type { BoosterId, CameraMode, CompanionFocusTarget, CompanionPhase, FocusTarget, Phase, TriSplitLayout, ViewportSlotInfo } from '@/types'
 import type { RenderQuality } from './quality'
 import { LAUNCH_PAD_CLUSTER_DIRECTION } from './world'
 
@@ -527,8 +527,9 @@ export function isTriSplitAvailable(quality: RenderQuality, viewportWidth: numbe
 }
 
 export function resolveSupportedCameraMode(mode: CameraMode, opts: {
-  isMultiVehicle: boolean; quality: RenderQuality; viewportWidth: number
+  isMultiVehicle: boolean; hasCompanion?: boolean; quality: RenderQuality; viewportWidth: number
 }): CameraMode {
+  if (mode === 'DIRECTOR' && opts.hasCompanion) return mode
   if (!opts.isMultiVehicle && (mode === 'DIRECTOR' || mode === 'TWIN_PAD' || mode === 'TRI_SPLIT')) return 'CHASE'
   if (mode === 'TRI_SPLIT' && !isTriSplitAvailable(opts.quality, opts.viewportWidth, opts.isMultiVehicle)) return 'DIRECTOR'
   return mode
@@ -642,6 +643,31 @@ export function selectDirectorShot(input: DirectorStateInput): DirectorDecision 
   }
 }
 
+export interface CompanionDirectorInput {
+  companionPhase: CompanionPhase
+  boosterPhase: Phase
+  simTimeS: number
+  boosterDistanceFromPadM: number
+  boosterTouchdownTimeS: number | null
+  manualMain?: CompanionFocusTarget | null
+}
+
+interface CompanionShot {
+  target: CompanionFocusTarget
+  style: 'CHASE' | 'PAD'
+}
+
+export function selectCompanionDirectorShot(input: CompanionDirectorInput): { main: CompanionShot; pip: CompanionShot | null } {
+  const { companionPhase, boosterPhase, simTimeS, boosterDistanceFromPadM, boosterTouchdownTimeS, manualMain } = input
+  if (companionPhase === 'ATTACHED') return { main: { target: 'booster', style: 'CHASE' }, pip: null }
+  const descending = boosterPhase === 'AERO_DESCENT' || boosterPhase === 'LANDING_BURN'
+    || boosterPhase === 'LEG_DEPLOY' || boosterPhase === 'TOUCHDOWN'
+  const booster: CompanionShot = { target: 'booster', style: descending && boosterDistanceFromPadM < 600 ? 'PAD' : 'CHASE' }
+  const capsule: CompanionShot = { target: 'capsule', style: 'CHASE' }
+  const focus = manualMain ?? (boosterTouchdownTimeS !== null && simTimeS >= boosterTouchdownTimeS + 5 ? 'capsule' : 'booster')
+  return focus === 'capsule' ? { main: capsule, pip: booster } : { main: booster, pip: capsule }
+}
+
 export function computeDirectorPipViewport(width: number, height: number): Viewport {
   const pipWidth = THREE.MathUtils.clamp(Math.round(width * 0.27), 200, 380)
   const pipHeight = Math.round(pipWidth * 9 / 16)
@@ -718,6 +744,11 @@ export interface MultiCameraUpdateInput {
   focusTarget: FocusTarget
 }
 
+export interface CompanionCameraUpdateInput extends CompanionDirectorInput {
+  targets: Readonly<Record<CompanionFocusTarget, CameraTarget & { altitude: number }>>
+  focusTarget: CompanionFocusTarget
+}
+
 const columnTargets = ['sideLeft', 'core', 'sideRight'] as const
 const columnRoles = { sideLeft: 'tri-left', core: 'tri-core', sideRight: 'tri-right' } as const
 
@@ -758,6 +789,8 @@ export class CameraRig {
   private readonly triViews = { sideLeft: broadcastView(), core: broadcastView(), sideRight: broadcastView() }
   private readonly triSlots = [this.triViews.core, this.triViews.sideLeft, this.triViews.sideRight]
   private lastMultiInput?: MultiCameraUpdateInput
+  private lastCompanionInput?: CompanionCameraUpdateInput
+  private directorCompanionMain: CompanionFocusTarget | null = null
 
   // CHASE 偏移向量（箭体系挂点，见 CHASE_POSITION_TAU 注释）与其阻尼状态；
   // 首帧直接对齐，避免从 0 向真实偏移收敛导致相机第一帧出现在箭体内部。
@@ -1274,6 +1307,7 @@ export class CameraRig {
   /** 更换起点时从新目标初始化阻尼，避免相机扫过上一条弹道。 */
   resetTracking(): void {
     this.lastMultiInput = undefined
+    this.lastCompanionInput = undefined
     this.views.DIRECTOR.length = 1
     for (const views of [...Object.values(this.views), this.transitionView, this.splitTransitionView]) {
       for (const view of views) {
@@ -1376,6 +1410,8 @@ export class CameraRig {
     this.layoutTriViews(this.lastMultiInput?.focusTarget ?? 'core')
     if (this.lastMultiInput && this.mode !== 'SHOWCASE') {
       this.updateMulti(0, this.lastMultiInput)
+    } else if (this.lastCompanionInput && this.mode !== 'SHOWCASE') {
+      this.updateCompanion(0, this.lastCompanionInput)
     } else {
       this.describeView(this.twinPadView, 'main', 'twin')
       this.describeView(this.directorMain, 'main', 'core')
@@ -1405,13 +1441,24 @@ export class CameraRig {
 
   swapDirectorPip(): void {
     if (this.mode !== 'DIRECTOR' || this.views.DIRECTOR.length < 2) return
-    this.directorManualPip = this.directorMain.slotInfo!.boosterId
-    this.directorManualMain = this.directorPip.slotInfo!.boosterId
+    const pip = this.directorPip.slotInfo
+    if (pip?.companionTarget) {
+      this.setDirectorCompanionMain(pip.companionTarget)
+      return
+    }
+    this.directorManualPip = this.directorMain.slotInfo?.boosterId ?? null
+    this.directorManualMain = pip?.boosterId ?? null
     if (this.lastMultiInput) this.updateMulti(0, this.lastMultiInput)
   }
 
   resetDirectorOverride(): void {
     this.setDirectorManualMain(null)
+    this.setDirectorCompanionMain(null)
+  }
+
+  setDirectorCompanionMain(target: CompanionFocusTarget | null): void {
+    this.directorCompanionMain = target
+    if (this.mode === 'DIRECTOR' && this.lastCompanionInput) this.updateCompanion(0, this.lastCompanionInput)
   }
 
   setDirectorManualMain(target: FocusTarget | null): void {
@@ -1563,12 +1610,13 @@ export class CameraRig {
     this.keepAboveSurface(camera.position)
   }
 
-  private describeView(view: ActiveCamera, role: ViewportSlotInfo['role'], id: FocusTarget,
+  private describeView(view: ActiveCamera, role: ViewportSlotInfo['role'], id: FocusTarget | CompanionFocusTarget,
     position?: THREE.Vector3, altitude?: number, swappable = false): void {
     const { x, y, width, height } = view.viewport
     view.focusPosition = position
     view.focusAltitudeM = altitude
-    view.slotInfo = { role, boosterId: id, left: x, top: this.fullViewport.height - y - height, width, height, swappable }
+    const target = id === 'booster' || id === 'capsule' ? { companionTarget: id } : { boosterId: id }
+    view.slotInfo = { role, ...target, left: x, top: this.fullViewport.height - y - height, width, height, swappable }
   }
 
   updateMulti(dt: number, input: MultiCameraUpdateInput): void {
@@ -1644,7 +1692,7 @@ export class CameraRig {
       if (previous?.focusTarget !== focusTarget || !this.triSlots[0].slotInfo) this.layoutTriViews(focusTarget)
       for (const view of this.triSlots) {
         const { boosterId, role } = view.slotInfo!
-        frameShot(view, { target: boosterId, style: 'CHASE' }, role)
+        frameShot(view, { target: boosterId!, style: 'CHASE' }, role)
       }
     } else {
       const group = focusTarget === 'twin' ? groupFor(this.viewsForMode()[0].camera) : null
@@ -1661,9 +1709,65 @@ export class CameraRig {
 
     if (this.transitionDurationS > 0) {
       const main = this.viewsForMode()[0]
-      const id = main.slotInfo!.boosterId
+      const id = main.slotInfo!.boosterId!
       this.update(dt, { ...boosters[id === 'twin' ? 'sideLeft' : id], position: main.focusPosition! })
       this.describeView(this.transitionView[0], 'main', id, main.focusPosition!, main.focusAltitudeM!)
+    }
+  }
+
+  updateCompanion(dt: number, input: CompanionCameraUpdateInput): void {
+    const previous = this.lastCompanionInput
+    this.lastCompanionInput = input
+    if (this.mode !== 'DIRECTOR') {
+      const id = input.companionPhase === 'ATTACHED' ? 'booster' : input.focusTarget
+      const target = input.targets[id]
+      this.update(dt, target)
+      for (const view of this.getActiveCameras()) {
+        this.describeView(view, 'main', id, target.framingCenter ?? target.position, target.altitude)
+      }
+      return
+    }
+
+    const frameShot = (view: BroadcastView, shot: CompanionShot, role: 'main' | 'pip') => {
+      const { camera } = view
+      const target = input.targets[shot.target]
+      const center = target.framingCenter ?? target.position
+      const continuing = previous && input.simTimeS >= previous.simTimeS && view.slotInfo?.companionTarget === shot.target
+      const fov = shot.style === 'PAD' ? PAD_TELEPHOTO_FOV : 50
+      if (camera.fov !== fov || camera.zoom !== 1) {
+        camera.fov = fov
+        camera.zoom = 1
+        camera.updateProjectionMatrix()
+      }
+      if (shot.style === 'PAD') {
+        camera.position.copy(this.padPositionTarget)
+      } else {
+        const heading = computeChaseHeading(target.velocity, continuing ? view.heading : 0)
+        view.heading = continuing ? dampAngleShortestPath(view.heading, heading, dt, CHASE_HEADING_TAU) : heading
+        const distance = shot.target === 'capsule' ? 26 : input.companionPhase === 'ATTACHED' ? 45 : 36
+        const offset = chaseOrbitOffset(DEFAULT_CHASE_ORBIT, this.scratchOffset).setLength(distance)
+        camera.position.copy(center).add(offsetAtHeading(view.heading, offset, offset))
+      }
+      this.keepAboveSurface(camera.position)
+      camera.lookAt(center)
+      updateNear(camera, camera.position.distanceTo(center))
+      view.style = shot.style
+      view.lightweight = role === 'pip'
+      this.describeView(view, role, shot.target, center, target.altitude, role === 'pip')
+    }
+
+    const { main, pip } = selectCompanionDirectorShot({ ...input, manualMain: this.directorCompanionMain })
+    frameShot(this.directorMain, main, 'main')
+    const views = this.views.DIRECTOR
+    views.length = 1
+    if (pip && this.fullViewport.width >= 768) {
+      frameShot(this.directorPip, pip, 'pip')
+      views.push(this.directorPip)
+    } else this.directorPip.slotInfo = undefined
+    if (this.transitionDurationS > 0) {
+      const target = input.targets[main.target]
+      this.update(dt, target)
+      this.describeView(this.transitionView[0], 'main', main.target, target.framingCenter ?? target.position, target.altitude)
     }
   }
 

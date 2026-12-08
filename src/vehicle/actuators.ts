@@ -15,6 +15,7 @@ import { updateRcs } from './rcs'
 export function createActuatorState(spec?: VehicleSpec): ActuatorState {
   return {
     ...(spec?.hooks ? { hookDeployRatio: 0 } : {}),
+    ...(spec?.dragBrakes ? { dragBrakeDeploy: 0 } : {}),
     ...(spec?.flaps ? { flapActual: [Math.PI/4, Math.PI/4, Math.PI/4, Math.PI/4] as [number, number, number, number] } : {}),
     throttleActual: 0,
     enginesFiring: 0,
@@ -24,7 +25,7 @@ export function createActuatorState(spec?: VehicleSpec): ActuatorState {
     rcsTorque: { x: 0, y: 0, z: 0 },
     rcsFiring: false,
     legDeployRatio: 0,
-    gridfinDeployRatio: spec?.id === 'NEW_GLENN' ? 1 : 0,
+    gridfinDeployRatio: spec?.id === 'NEW_GLENN' || spec?.id === 'NEW_SHEPARD' ? 1 : 0,
   }
 }
 
@@ -74,6 +75,10 @@ export function updateActuator(
   )
 
   return {
+    ...(spec.dragBrakes ? {
+      dragBrakeDeploy: Math.min(1, (current.dragBrakeDeploy ?? 0) +
+        (cmd.deployDragBrakes || (current.dragBrakeDeploy ?? 0) > 0 ? dt / spec.dragBrakes.deployDuration : 0)),
+    } : {}),
     ...(spec.hooks ? {
       hookDeployRatio: Math.min(1, (current.hookDeployRatio ?? 0) + (cmd.deployHooks ? dt / spec.hooks.deployDuration : 0)),
     } : {}),

@@ -165,7 +165,7 @@ function localEnuBasis(rEci: Vec3): { east: Vec3; north: Vec3; up: Vec3 } {
 }
 
 /** 风矢量（ENU）转换到 ECI 系，转换基准取箭体当前位置的当地水平面。 */
-function windEciAt(rEci: Vec3, altitude: number, config: SimConfig): Vec3 {
+export function windEciAt(rEci: Vec3, altitude: number, config: SimConfig): Vec3 {
   const wind = windAt(altitude, config)
   if (wind.x === 0 && wind.y === 0 && wind.z === 0) return V.zero()
   const { east, north, up } = localEnuBasis(rEci)
@@ -245,6 +245,7 @@ function stateDynamics(state: VehicleState, actuator: ActuatorState, config: Sim
     flapActual: actuator.flapActual,
     gridfinDeployRatio: actuator.gridfinDeployRatio,
     legDeployRatio: actuator.legDeployRatio,
+    dragBrakeDeploy: actuator.dragBrakeDeploy,
     massProps,
   })
 

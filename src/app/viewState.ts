@@ -15,7 +15,7 @@ export type ViewLocation =
   | { view: AppView; mission: RoutedMission; explicitMission: true }
 
 export const HOME_VEHICLE_DEFAULT_MISSIONS = [
-  'CZ10B_NET_CATCH', 'ZQ3_DOWNRANGE', 'F9_RTLS', 'FH_TRIPLE', 'SH_CATCH', 'SHIP_CATCH', 'NG_ASDS',
+  'CZ10B_NET_CATCH', 'ZQ3_DOWNRANGE', 'F9_RTLS', 'FH_TRIPLE', 'SH_CATCH', 'SHIP_CATCH', 'NG_ASDS', 'NS_SUBORBITAL',
 ] as const satisfies readonly MissionId[]
 
 const LAST_HOME_MISSION = 'rrs:lastHomeMission'

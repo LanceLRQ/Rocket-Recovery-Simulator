@@ -20,6 +20,7 @@ export * from './atmosphere'
 export * from './gravity'
 export * from './aerodynamics'
 export * from './rigidbody'
+export * from './parachute'
 
 /**
  * 制导层用的环境模型，转发到各子模块。
@@ -51,8 +52,8 @@ export function createEnvironmentModel(config: SimConfig): EnvironmentModel {
   }
   return {
     gravityMagnitude,
-    dragAcceleration: (altitude, speed, mass) =>
-      dragAcceleration(spec, altitude, speed, mass, densityScale, getAtm(altitude)),
+    dragAcceleration: (altitude, speed, mass, dragBrakeDeploy) =>
+      dragAcceleration(spec, altitude, speed, mass, densityScale, getAtm(altitude), dragBrakeDeploy),
     atmosphere: getAtm,
     wind: windOff
       ? () => ZERO_WIND

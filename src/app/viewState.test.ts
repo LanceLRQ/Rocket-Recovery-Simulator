@@ -10,6 +10,7 @@ describe('首页与仿真路由', () => {
     ['#home/F9_RTLS', 'HOME', 'F9_RTLS'],
     ['#sim/F9_RTLS', 'SIMULATION', 'F9_RTLS'],
     ['#sim/NG_ASDS', 'SIMULATION', 'NG_ASDS'],
+    ['#sim/NS_SUBORBITAL', 'SIMULATION', 'NS_SUBORBITAL'],
     ['#sim/INVALID', 'SIMULATION', 'CZ10B_NET_CATCH'],
   ])('%s 解析为指定视图和任务', (hash, view, mission) => {
     expect(readViewLocation(hash)).toEqual({ view, mission, explicitMission: true })
@@ -43,15 +44,15 @@ describe('首屏随机火箭', () => {
     expect(pickRandomHomeMission(storage, () => 0)).toBe('CZ10B_NET_CATCH')
   })
 
-  it('均匀的随机区间覆盖七种默认任务', () => {
-    expect(HOME_VEHICLE_DEFAULT_MISSIONS).toEqual(['CZ10B_NET_CATCH', 'ZQ3_DOWNRANGE', 'F9_RTLS', 'FH_TRIPLE', 'SH_CATCH', 'SHIP_CATCH', 'NG_ASDS'])
-    expect(Array.from({ length: 7 }, (_, i) => pickRandomHomeMission(null, () => (i + 0.5) / 7)))
+  it('均匀的随机区间覆盖八种默认任务', () => {
+    expect(HOME_VEHICLE_DEFAULT_MISSIONS).toEqual(['CZ10B_NET_CATCH', 'ZQ3_DOWNRANGE', 'F9_RTLS', 'FH_TRIPLE', 'SH_CATCH', 'SHIP_CATCH', 'NG_ASDS', 'NS_SUBORBITAL'])
+    expect(Array.from({ length: 8 }, (_, i) => pickRandomHomeMission(null, () => (i + 0.5) / 8)))
       .toEqual(HOME_VEHICLE_DEFAULT_MISSIONS)
   })
 
   it('存储读写异常时仍能返回任务', () => {
     const fail = vi.fn(() => { throw new Error('Storage unavailable') })
-    expect(pickRandomHomeMission({ getItem: fail, setItem: fail }, () => 0.9)).toBe('NG_ASDS')
+    expect(pickRandomHomeMission({ getItem: fail, setItem: fail }, () => 0.9)).toBe('NS_SUBORBITAL')
     expect(fail).toHaveBeenCalledTimes(2)
   })
 })

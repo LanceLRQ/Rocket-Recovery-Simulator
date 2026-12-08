@@ -35,10 +35,10 @@ it('灯箱按任务模块排序，每张卡片都显示 SVG 缩略图、国旗�
   const dock = root.querySelector('nav.lobby-dock')!
   const cards = [...dock.querySelectorAll('.lobby-card')]
   expect(cards.map(card => card.querySelector<HTMLButtonElement>('[data-vehicle]')?.dataset.vehicle))
-    .toEqual(['CZ10B', 'zhuque3', 'FALCON9', 'FALCON_HEAVY', 'SUPER_HEAVY', 'STARSHIP', 'NEW_GLENN'])
+    .toEqual(['CZ10B', 'zhuque3', 'FALCON9', 'FALCON_HEAVY', 'SUPER_HEAVY', 'STARSHIP', 'NEW_GLENN', 'NEW_SHEPARD'])
   const thumbnails = cards.map(card => card.querySelector<HTMLImageElement>('img.lobby-vehicle__thumbnail')?.src)
   expect(thumbnails).toEqual(Object.values(MISSION_MODULES).map(module => module.thumbnail))
-  expect(new Set(thumbnails).size).toBe(7)
+  expect(new Set(thumbnails).size).toBe(8)
   const cz10b = cards[0]!
   expect(cz10b.querySelector('svg[data-country="CN"]')).not.toBeNull()
   expect(cz10b.querySelector('.lobby-vehicle__manufacturer')?.textContent).toBe('中国航天科技集团一院')
@@ -49,7 +49,8 @@ it('灯箱按任务模块排序，每张卡片都显示 SVG 缩略图、国旗�
     expect(flag.getAttribute('viewBox')).toBe('0 0 1900 1000')
     expect(flag.querySelectorAll('rect')).toHaveLength(14)
     expect(flag.querySelectorAll('polygon')).toHaveLength(50)
-    expect(card.querySelector('.lobby-vehicle__manufacturer')?.textContent).toBe(card === cards.at(-1) ? '美国 · Blue Origin' : 'SpaceX')
+    const manufacturer = card === cards.at(-1) ? '美国 · 蓝色起源' : card === cards.at(-2) ? '美国 · Blue Origin' : 'SpaceX'
+    expect(card.querySelector('.lobby-vehicle__manufacturer')?.textContent).toBe(manufacturer)
   }
   const landSpace = cards[1]!
   const china = landSpace.querySelector('svg[data-country="CN"]')!
@@ -58,7 +59,7 @@ it('灯箱按任务模块排序，每张卡片都显示 SVG 缩略图、国旗�
   expect(china.querySelector('g')?.getAttribute('fill')).toBe('#ffde00')
   expect(china.querySelectorAll('polygon')).toHaveLength(5)
   expect(landSpace.querySelector('.lobby-vehicle__manufacturer')?.textContent).toBe('蓝箭航天')
-  expect(cards.map(card => card.querySelectorAll('span.lobby-card__profile').length)).toEqual([1, 2, 2, 1, 1, 1, 1])
+  expect(cards.map(card => card.querySelectorAll('span.lobby-card__profile').length)).toEqual([1, 2, 2, 1, 1, 1, 1, 1])
   const summary = cards[3]!.querySelector('[data-summary-pill="true"]')!
   expect(summary.textContent).toBe('多任务剖面')
   expect(summary.hasAttribute('data-current')).toBe(false)
@@ -135,7 +136,7 @@ it('载具圆点随选择和加载状态同步，在英文模式下刷新可访�
   cleanups.push(resetLocaleForTests)
   const dots = [...root.querySelectorAll<HTMLButtonElement>('.lobby-dots button')]
   const selected = () => dots.filter(dot => dot.getAttribute('aria-current') === 'true')
-  expect(dots).toHaveLength(7)
+  expect(dots).toHaveLength(8)
   expect(dots[0].getAttribute('aria-label')).toBe('长征十号乙')
   expect(selected()).toEqual([dots[0]])
   dots[2].click()
@@ -160,13 +161,14 @@ it('默认是灯箱，按钮、键盘和侧卡按最短偏移循环切箭', () =
   expect(root.querySelector<HTMLElement>('.lobby-setup')?.hidden).toBe(true)
   expect(root.querySelector('.lobby-setup')?.hasAttribute('inert')).toBe(true)
   expect(active()).toBe('CZ10B')
-  expect([...root.querySelectorAll<HTMLElement>('.lobby-card')].map(card => card.dataset.offset)).toEqual(['0', '1', '2', '3', '-3', '-2', '-1'])
+  expect([...root.querySelectorAll<HTMLElement>('.lobby-card')].map(card => card.dataset.offset)).toEqual(['0', '1', '2', '3', '-4', '-3', '-2', '-1'])
   click(root, '.lobby-prev')
-  expect(active()).toBe('NEW_GLENN')
+  expect(active()).toBe('NEW_SHEPARD')
+  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('NS_SUBORBITAL')
   click(root, '.lobby-next')
   expect(active()).toBe('CZ10B')
   press('ArrowLeft')
-  expect(active()).toBe('NEW_GLENN')
+  expect(active()).toBe('NEW_SHEPARD')
   press('ArrowRight')
   expect(active()).toBe('CZ10B')
   click(root, '[data-vehicle="FALCON9"]')
@@ -181,17 +183,17 @@ it('默认是灯箱，按钮、键盘和侧卡按最短偏移循环切箭', () =
   expect(active()).toBe('FALCON9')
 })
 
-it('七张卡片左右循环时，仅隐藏偏移为 ±3 的卡片并清除恢复可见卡片的隐藏属性', () => {
+it('八张卡片左右循环时，隐藏距中心超过两格的卡片并恢复移回可见区的卡片', () => {
   const style = document.createElement('style')
   style.textContent = readFileSync('src/ui/homeLobby.css', 'utf8')
   document.head.append(style)
   cleanups.push(() => style.remove())
   const { root } = mount('CZ10B_NET_CATCH')
   const cards = [...root.querySelectorAll<HTMLElement>('.lobby-card')]
-  expect(cards).toHaveLength(7)
+  expect(cards).toHaveLength(8)
   const opposite = () => {
-    const hidden = [...root.querySelectorAll<HTMLElement>('.lobby-card:is([data-offset="-3"], [data-offset="3"])')]
-    expect(hidden).toHaveLength(2)
+    const hidden = cards.filter(card => Math.abs(Number(card.dataset.offset)) > 2)
+    expect(hidden).toHaveLength(3)
     for (const card of hidden) {
       expect(card.dataset.hidden).toBe('true')
       expect(card.getAttribute('aria-hidden')).toBe('true')
@@ -211,12 +213,14 @@ it('七张卡片左右循环时，仅隐藏偏移为 ±3 的卡片并清除恢�
     }
     return hidden
   }
-  const [right, left] = opposite()
+  const initial = opposite()
+  const right = initial.find(card => card.dataset.offset === '3')!
+  const left = initial.find(card => card.dataset.offset === '-3')!
   click(root, '.lobby-prev')
   expect(opposite()).not.toContain(left)
   expect(left.dataset.offset).toBe('-2')
   click(root, '.lobby-next')
-  expect(opposite()).toEqual([right, left])
+  expect(opposite()).toEqual(initial)
   click(root, '.lobby-next')
   expect(opposite()).not.toContain(right)
   expect(right.dataset.offset).toBe('2')

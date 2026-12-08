@@ -6,11 +6,11 @@
  */
 
 import * as THREE from 'three'
-import type { BoosterId, BoosterWorldPose, FocusTarget, TriSplitLayout, ViewportSlotInfo, ActuatorState, AudioListenerPose, CatchMechanismState, DerivedState, NetCatchMechanismState, RenderInterpolation, SimConfig, Vec3, VehicleState } from '@/types'
+import type { BoosterId, BoosterWorldPose, CompanionFocusTarget, CompanionSnapshot, FocusTarget, TriSplitLayout, ViewportSlotInfo, ActuatorState, AudioListenerPose, CatchMechanismState, DerivedState, NetCatchMechanismState, RenderInterpolation, SimConfig, Vec3, VehicleState } from '@/types'
 import { createSceneContext, setSunShadowForAltitude, type SceneOptions } from './scene'
 import type { RenderQuality } from './quality'
 import { vehicleSpec } from '@/vehicle/spec'
-import type { PlumePropellant, VehicleModel } from './vehicleModel'
+import type { VehicleModel } from './vehicleModel'
 import { getCachedVehicleFactory, loadVehicleFactory, loadVehicleModel } from './vehicleLoader'
 import { yieldToNextFrame } from './nextFrame'
 import { renderSetupFor, type RenderSetup, type RenderVehicle } from './renderSetup'
@@ -24,7 +24,7 @@ import { enuToThreeVector3 } from './adapters'
 import { RenderPose } from './interpolation'
 import { SkyAtmosphere } from './sky'
 import { CloudLayer, CLOUD_UNIFORMS } from './clouds'
-import { ParticleSystem, type ImpactBurstKind, type ParticleContext } from './particles'
+import { PARTICLE_GLOW_COLORS, ParticleSystem, type ImpactBurstKind, type ParticleContext } from './particles'
 import { TIMING, TOWER } from '@/core/constants'
 import { siteDatumEquals } from '@/core/sites'
 import { PostProcessingPipeline } from './postprocessing'
@@ -37,9 +37,10 @@ export type { ImpactBurstKind } from './particles'
 export { defaultRenderQuality, type RenderQuality } from './quality'
 export type { RenderSetup } from './renderSetup'
 
-const PARTICLE_GLOW_COLORS: Record<PlumePropellant, readonly [number, number, number]> = {
-  KEROSENE: [1.0, 0.55, 0.20],
-  METHANE: [0.36, 0.68, 1.0],
+export interface CompanionRenderInput {
+  companion: CompanionSnapshot
+  cameraFocus: CompanionFocusTarget
+  boosterTouchdownTimeS: number | null
 }
 
 export interface MultiBoosterRenderInput extends BoosterWorldPose {
@@ -63,7 +64,7 @@ export interface Renderer {
   renderMulti(boosters: Readonly<Record<BoosterId, MultiBoosterRenderInput>>, coupled: boolean, focusTarget: FocusTarget, countdownRemainingS?: number, wallDt?: number, separationTimeS?: number | null): void
   /** 预测点使用公共世界 ENU。 */
   setPredictedPathFor(id: BoosterId, pointsEnu: readonly Vec3[]): void
-  render(state: VehicleState, derived: DerivedState, actuator: ActuatorState, countdownRemainingS?: number, netCatchMechanism?: NetCatchMechanismState | null, wallDt?: number, previous?: RenderInterpolation | null): void
+  render(state: VehicleState, derived: DerivedState, actuator: ActuatorState, countdownRemainingS?: number, netCatchMechanism?: NetCatchMechanismState | null, wallDt?: number, previous?: RenderInterpolation | null, companion?: CompanionRenderInput): void
   /** 最近一帧的场景世界坐标。数据由渲染器复用，只在当前帧内读取。 */
   getAudioListenerPose(boosterId?: BoosterId): AudioListenerPose | null
   triggerImpact(kind: ImpactBurstKind, shakeIntensity?: number): void
@@ -75,6 +76,7 @@ export interface Renderer {
   swapDirectorPip(): void
   resetDirectorOverride(): void
   setDirectorManualMain(target: FocusTarget | null): void
+  setDirectorCompanionMain(target: CompanionFocusTarget | null): void
   isTriSplitSupported(): boolean
   getActiveViewportSlots(): readonly ViewportSlotInfo[]
   setOnCameraModeFallback?(cb: ((mode: CameraMode) => void) | null): void
@@ -280,6 +282,12 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     onboardLocalOffset: rocket.getOnboardCameraOffset(),
     onboardLocalAim: rocket.getOnboardCameraAim(),
   }
+  const capsuleCamera = {
+    position: new THREE.Vector3(), framingCenter: new THREE.Vector3(),
+    quaternion: new THREE.Quaternion(), velocity: new THREE.Vector3(), localUp: new THREE.Vector3(),
+    onboardLocalOffset: new THREE.Vector3(1.5, 2, 0), onboardLocalAim: new THREE.Vector3(4, -8, 0),
+    altitude: 0,
+  }
   function createMultiCameraTargets(model: VehicleModel) {
     if (!isFalconHeavy(model)) return null
     const target = (id: BoosterId): MultiCameraUpdateInput['boosters'][BoosterId] => ({
@@ -386,7 +394,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
 
   function updateAtmosphere(camera: THREE.Camera): void {
     // 分屏视口的海拔可以差几十公里，天空和云场必须在当前视口绘制前同步。
-    sky.update(camera, setup.vehicle === 'STARSHIP' || setup.vehicle === 'FALCON_HEAVY' || world.gobiLanding, world.earthCenterY)
+    sky.update(camera, setup.vehicle === 'STARSHIP' || setup.vehicle === 'FALCON_HEAVY' || world.gobiLanding || world.westTexasDesert, world.earthCenterY)
     camera.getWorldPosition(cameraWorldPosition)
     clouds.updateForCamera(cameraWorldPosition, world.earthCenterY)
   }
@@ -462,7 +470,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     if (renderer.getContext().isContextLost()) return
     const active = cameraRig.getActiveCameras()
     const split = active.length > 1
-    const rebase = setup.vehicle === 'STARSHIP' || setup.vehicle === 'FALCON_HEAVY' || world.gobiLanding
+    const rebase = setup.vehicle === 'STARSHIP' || setup.vehicle === 'FALCON_HEAVY' || world.gobiLanding || world.westTexasDesert
     // 箭体几何中心：阴影窗口的焦点。返回的是 RocketModel 内部复用的暂存向量，只读。
     active.forEach(({ camera, viewport, focusPosition, focusAltitudeM, lightweight }, index) => {
       updateAtmosphere(camera)
@@ -510,10 +518,11 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
   function render(
     state: VehicleState, derived: DerivedState, actuator: ActuatorState,
     countdownRemainingS?: number, netCatchMechanism: NetCatchMechanismState | null = null,
-    wallDt = legacyWallDt(), previous: RenderInterpolation | null = null,
+    wallDt = legacyWallDt(), previous: RenderInterpolation | null = null, companionInput?: CompanionRenderInput,
   ): void {
     const mode = cameraRig.getMode()
     const showcase = mode === 'SHOWCASE'
+    const simTimeS = state.t
     trail.object.visible = trajectoryVisible && !(sides && showcase)
     // 历史轨迹只记录物理步，亚步长绘制不会产生额外轨迹点。
     if (!showcase) trail.recordSample(enuToThreeVector3(derived.enuPosition, trailPosition), state.phase, state.t)
@@ -533,7 +542,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
       }
       derived = showcaseDerived
     }
-    const localGroundY = world.gobiLanding
+    const localGroundY = world.gobiLanding || world.westTexasDesert
       ? world.surfaceHeightAt(derived.enuPosition.x, -derived.enuPosition.y) : undefined
     const { sun } = sceneContext
     const wasCastingShadow = sun.castShadow
@@ -547,6 +556,8 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     lastEffectsTimeS = effectsTimeS
 
     rocket.update(state, derived, actuator, dt, netCatchMechanism)
+    rocket.setDragBrakeDeploy?.(actuator.dragBrakeDeploy ?? 0)
+    const capsule = rocket.setCompanionState?.(companionInput?.companion ?? null)
     if (sides) {
       const perBooster = { ...actuator, enginesFiring: Math.min(9, actuator.enginesFiring) }
       plume.update(derived, perBooster, effectsTimeS)
@@ -594,7 +605,24 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     } else {
       cameraTarget.localUp = undefined
     }
-    cameraRig.update(cameraDt, cameraTarget)
+    if (!showcase && companionInput && capsule) {
+      const { companion, cameraFocus, boosterTouchdownTimeS } = companionInput
+      capsuleCamera.position.set(0, 2, 0).applyQuaternion(capsule.quaternion).add(capsule.position)
+      const chuteHeight = companion.phase === 'DROGUE_DESCENT' ? 3
+        : companion.phase === 'MAIN_CHUTE_DESCENT' || companion.phase === 'RETRO_CUSHION' ? 5 : 0
+      capsuleCamera.framingCenter.copy(capsuleCamera.position)
+      capsuleCamera.framingCenter.y += chuteHeight
+      capsuleCamera.quaternion.copy(capsule.quaternion)
+      enuToThreeVector3(companion.enuFrame.up, capsuleCamera.localUp)
+      enuToThreeVector3(companion.enuVelocity, capsuleCamera.velocity)
+      capsuleCamera.altitude = companion.altitudeM
+      cameraRig.updateCompanion(cameraDt, {
+        targets: { booster: { ...cameraTarget, altitude: derived.altitude }, capsule: capsuleCamera },
+        companionPhase: companion.phase, boosterPhase: state.phase, simTimeS,
+        boosterDistanceFromPadM: Math.hypot(derived.enuPosition.x, derived.enuPosition.y, derived.enuPosition.z - world.targetSurfaceY),
+        boosterTouchdownTimeS, focusTarget: cameraFocus,
+      })
+    } else cameraRig.update(cameraDt, cameraTarget)
 
     // 分屏读取首个视口，并在绘制临时移动浮动原点前采集世界坐标。
     updateListener(mode, wallDt, particleContext, onLaunch)
@@ -738,7 +766,8 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
 
   function setCameraMode(mode: CameraMode): void {
     const isMultiVehicle = setup.vehicle === 'FALCON_HEAVY'
-    const resolved = resolveSupportedCameraMode(mode, { isMultiVehicle, quality: renderQuality, viewportWidth: container.clientWidth })
+    const resolved = resolveSupportedCameraMode(mode, { isMultiVehicle, hasCompanion: setup.vehicle === 'NEW_SHEPARD',
+      quality: renderQuality, viewportWidth: container.clientWidth })
     cameraRig.setMode(resolved)
     if (resolved !== mode) onFallback?.(resolved, !isMultiVehicle ? 'single-vehicle' : renderQuality !== 'high' ? 'quality' : 'viewport-width')
   }
@@ -1050,6 +1079,7 @@ function buildRenderer(container: HTMLElement, config: SimConfig, options: Rende
     swapDirectorPip() { cameraRig.swapDirectorPip() },
     resetDirectorOverride() { cameraRig.resetDirectorOverride() },
     setDirectorManualMain(target) { cameraRig.setDirectorManualMain(target) },
+    setDirectorCompanionMain(target) { cameraRig.setDirectorCompanionMain(target) },
     isTriSplitSupported: () => isTriSplitAvailable(renderQuality, container.clientWidth, setup.vehicle === 'FALCON_HEAVY'),
     getActiveViewportSlots: () => cameraRig.getActiveCameras().map(({ slotInfo, viewport }) => slotInfo ?? {
       role: 'main', boosterId: focusId, left: viewport.x, top: Math.max(1, container.clientHeight) - viewport.y - viewport.height,

@@ -13,6 +13,7 @@ import { DEG, Q, V, bisect, clamp, newtonSolve, solveQuarticReal } from '@/core/
 import { surfaceElevationOf } from '@/core/sites'
 import { engineIsp, engineThrust, massFlowRate, vehicleSpec, type VehicleSpec } from '@/vehicle/spec'
 import { attitudeFromEnuThrustDirection, ballisticSurfaceHeight, type GuidanceContext } from './predictor'
+import { createSuborbitalLanding } from './suborbitalLanding'
 import { CATCH_FINAL_DECEL, createCatchBurnGuidance } from './catchLanding'
 import { createHoverLandingGuidance } from './hoverLanding'
 
@@ -1061,6 +1062,13 @@ export interface LandingGuidance {
 
 export function createLandingGuidance(ctx: GuidanceContext): LandingGuidance {
   const spec = vehicleSpec(ctx.config.vehicle)
+  if (spec.id === 'NEW_SHEPARD') {
+    return {
+      ...createSuborbitalLanding(ctx),
+      exportSnapshot: () => ({ prevTGo: null, prevEngineCount: null, cutOff: false, prevIgnitionAltitude: null, prevSingleUsable: null }),
+      restoreSnapshot() {},
+    }
+  }
   const hoverBurn = spec.id === 'NEW_GLENN' ? createHoverLandingGuidance(ctx) : null
   const surfaceElevation = ctx.targetSite.legacyPredictionDatum ? 0 : surfaceElevationOf(ctx.targetSite)
   const surfaceHeight = ballisticSurfaceHeight(ctx.targetSite)

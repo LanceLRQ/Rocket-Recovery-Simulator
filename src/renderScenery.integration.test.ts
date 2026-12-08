@@ -15,6 +15,32 @@ import { defaultSimConfig } from './vehicle/falcon9'
 import { missionConfig } from './vehicle/missions'
 
 describe('发射支座与仿真初始位置', () => {
+  it('Corn Ranch 的圆形着陆坪、发射台和氢氧箭体占位可独立构建', async () => {
+    const config = missionConfig('NS_SUBORBITAL')
+    const setup = renderSetupFor(config)
+    expect(setup).toEqual({ vehicle: 'NEW_SHEPARD', site: 'CORN_RANCH' })
+    const world = new WorldScenery({ ...config, ...setup })
+    const rocket = await loadVehicleModel(setup.vehicle)
+    try {
+      const sim = createSimulation(config)
+      rocket.update(sim.state, sim.derived, sim.actuator, 0)
+      const capsule = rocket.setCompanionState!(sim.companion)
+      expect(rocket.plumeProfile.propellant).toBe('HYDROGEN')
+      expect(rocket.getEngineExhaustMounts()).toHaveLength(1)
+      expect(capsule.position.distanceTo(rocket.getBasePosition())).toBeCloseTo(14.5)
+      expect(world.westTexasDesert).toBe(true)
+      expect(world.launchPadPosition.distanceTo(world.landingPadPositions.core)).toBeCloseTo(3205, 0)
+      const pad = world.object.getObjectByName('landing-pad')!
+      expect(new THREE.Box3().setFromObject(pad).getSize(new THREE.Vector3()).x).toBe(44)
+      expect(Math.abs(world.launchPadPosition.y - rocket.getBasePosition().y)).toBeLessThan(0.01)
+      const detached = rocket.setCompanionState!({ ...sim.companion!, phase: 'MAIN_CHUTE_DESCENT',
+        enuPosition: { x: 150, y: 0, z: 250 } })
+      expect(detached.position.toArray()).toEqual([150, 250, -0])
+    } finally {
+      rocket.dispose()
+      world.dispose()
+    }
+  })
   it.each(['RTLS', 'ASDS'] as const)('%s 支座顶面与 t=0 箭体几何最低点之差 < 0.1 m', (recoveryMode) => {
     const config = { ...defaultSimConfig(), recoveryMode }
     const world = new WorldScenery({ recoveryMode, droneShipSite: config.droneShipSite })

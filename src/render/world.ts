@@ -202,6 +202,7 @@ export class WorldScenery {
   readonly targetSurfaceY: number
   readonly touchdownGroundY: number
   readonly gobiLanding: boolean
+  readonly westTexasDesert: boolean
   private readonly landPatch: LandPatchSurface
   private readonly targetGobiPatch: LandPatchSurface | null
   private readonly landingPad: Required<Pick<Site, 'padShape' | 'padHalfSize'>> | null
@@ -231,7 +232,7 @@ export class WorldScenery {
 
   constructor(config: WorldSceneryConfig) {
     const { launch, target, vehicle } = scenerySites(config)
-    const site = config.site ?? (vehicle === 'CZ10B' ? 'WENCHANG' : vehicle === 'NEW_GLENN' ? 'CAPE_LC36' : undefined)
+    const site = config.site ?? (vehicle === 'CZ10B' ? 'WENCHANG' : vehicle === 'NEW_GLENN' ? 'CAPE_LC36' : vehicle === 'NEW_SHEPARD' ? 'CORN_RANCH' : undefined)
     const starbase = site === 'STARBASE'
     const wenchang = site === 'WENCHANG'
     const lc36 = site === 'CAPE_LC36'
@@ -239,6 +240,7 @@ export class WorldScenery {
     this.jacklyn = vehicle === 'NEW_GLENN' && config.recoveryMode === 'ASDS'
     const gobiLaunch = launch.biome === 'gobi_desert'
     this.gobiLanding = target.biome === 'gobi_desert'
+    this.westTexasDesert = target.biome === 'west_texas_desert'
     const launchGround = starbase ? { ...launch, elevation: launch.elevation - TOWER.mountTopHeight } : launch
     const targetElevation = surfaceElevationOf(target)
     // 发射场以实际海拔锚定，地球和大气的公共球心在目标 ENU 原点下方。
@@ -267,7 +269,7 @@ export class WorldScenery {
     this.targetSurfaceY = seaSides && !seaCore ? this.landingPadPositions.sideLeft.y
       : this.landingPadPositions.core.y + (heavy && !seaCore ? surfaceElevationOf(coreSite) - coreSite.elevation : 0)
     this.touchdownGroundY = starbase ? this.launchPadPosition.y + TOWER.mountTopHeight : this.targetSurfaceY
-    this.landingPad = !heavy && !starbase && !this.netRecovery && (config.recoveryMode === 'RTLS' || target.padShape === 'square' || this.gobiLanding)
+    this.landingPad = !heavy && !starbase && !this.netRecovery && (config.recoveryMode === 'RTLS' || target.padShape === 'square' || this.gobiLanding || this.westTexasDesert)
       ? { padShape: target.padShape ?? 'circle', padHalfSize: target.padHalfSize ?? RECOVERY_GEOMETRY.padRadiusM }
       : null
     this.surfaceAtmosphere = {
@@ -289,7 +291,7 @@ export class WorldScenery {
       tiltBlend: true,
       targetElevationM: heavy ? surfaceElevationOf(SITES.landingZone) : starbase || (gobiLaunch && !sharedGobi) ? launchGround.elevation : targetElevation,
       globeLevelY: -originAboveSea,
-      gobi: gobiLaunch ? true : undefined,
+      gobi: gobiLaunch || this.westTexasDesert ? true : undefined,
     }
     this.targetGobiPatch = this.gobiLanding && !sharedGobi ? {
       center: new THREE.Vector3(0, this.targetSurfaceY, 0),
@@ -303,9 +305,24 @@ export class WorldScenery {
     const trench = gobiLaunch && vehicle === 'zhuque3'
       ? LC96B_TRENCH_HALF_SCALE.clone().multiplyScalar(ZHUQUE3_SPEC.diameter) : undefined
     this.buildEarth(origin)
-    if (gobiLaunch) this.buildGobiPatch(this.landPatch, launch, trench)
+    if (gobiLaunch || this.westTexasDesert) this.buildGobiPatch(this.landPatch, launch, trench)
     else this.buildLandPatch(site, origin)
     if (this.targetGobiPatch) this.buildGobiPatch(this.targetGobiPatch, target)
+    if (this.westTexasDesert) {
+      const concrete = new THREE.MeshStandardMaterial({ color: 0x9b9890, roughness: 0.88 })
+      const launchSlab = new THREE.Mesh(new THREE.BoxGeometry(16, 0.7, 16), concrete)
+      launchSlab.name = 'launch-mount-top'
+      launchSlab.position.copy(this.launchPadPosition)
+      launchSlab.position.y -= 0.33
+      const padRadius = target.padHalfSize ?? RECOVERY_GEOMETRY.padRadiusM
+      const landingSlab = new THREE.Mesh(new THREE.CylinderGeometry(padRadius, padRadius, 0.35, 64), concrete)
+      landingSlab.name = 'landing-pad'
+      landingSlab.position.y = this.targetSurfaceY - 0.15
+      this.object.add(launchSlab, landingSlab)
+      this.track(launchSlab.geometry, concrete)
+      this.track(landingSlab.geometry, concrete)
+      return
+    }
     if (starbase) {
       this.starbase = this.buildStarbase()
       return
@@ -684,8 +701,8 @@ export class WorldScenery {
         uTrenchHalfExtent: { value: trenchHalfExtent },
         uApronHalfSize: { value: apronHalfSize },
         uGobiSeed: { value: new THREE.Vector2(site.longitude, site.latitude) },
-        uGobiGravel: { value: new THREE.Color(0x947249) },
-        uGobiSand: { value: new THREE.Color(0xcbae7a) },
+        uGobiGravel: { value: new THREE.Color(this.westTexasDesert ? 0x96664d : 0x947249) },
+        uGobiSand: { value: new THREE.Color(this.westTexasDesert ? 0xc3a37b : 0xcbae7a) },
       })
       injectGobiPatchShaderCode(shader)
     }
@@ -916,7 +933,7 @@ function scenerySites(config: WorldSceneryConfig) {
   const starbase = config.site === 'STARBASE'
   const sites = {
     ...config,
-    vehicle: config.vehicle ?? (starbase ? 'SUPER_HEAVY' : config.site === 'JIUQUAN' ? 'zhuque3' : config.site === 'WENCHANG' ? 'CZ10B' : config.site === 'CAPE_LC36' ? 'NEW_GLENN' : 'FALCON9'),
+    vehicle: config.vehicle ?? (starbase ? 'SUPER_HEAVY' : config.site === 'JIUQUAN' ? 'zhuque3' : config.site === 'WENCHANG' ? 'CZ10B' : config.site === 'CAPE_LC36' ? 'NEW_GLENN' : config.site === 'CORN_RANCH' ? 'NEW_SHEPARD' : 'FALCON9'),
     recoveryMode: starbase ? 'TOWER_CATCH' as const : config.recoveryMode,
   }
   return { launch: launchSiteFor(sites), target: targetSiteFor(sites), vehicle: sites.vehicle }

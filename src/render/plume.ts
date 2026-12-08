@@ -211,6 +211,17 @@ const PLUME_COLORS: Record<PlumePropellant, {
     outerBellRim: new THREE.Color(0.84, 0.34, 0.78),
     engineLight: 0xa698ff,
   },
+  HYDROGEN: {
+    seaCore: new THREE.Color(0.91, 0.96, 1),
+    seaBody: new THREE.Color(0.96, 0.77, 0.60),
+    seaRim: new THREE.Color(0.92, 0.59, 0.43),
+    vacuumCore: new THREE.Color(0.89, 0.95, 1),
+    vacuumBody: new THREE.Color(0.70, 0.81, 1),
+    vacuumRim: new THREE.Color(0.59, 0.70, 0.91),
+    outerBellCore: new THREE.Color(0.86, 0.92, 1),
+    outerBellRim: new THREE.Color(0.61, 0.74, 0.92),
+    engineLight: 0xcadcff,
+  },
 }
 
 export class PlumeSystem {

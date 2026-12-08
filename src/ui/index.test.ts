@@ -16,6 +16,7 @@ import { resetLocaleForTests } from '@/i18n'
 import { createKeybindings } from '@/app/keybindings'
 import { computeMonteCarloSummary, type MonteCarloProgress, type MonteCarloResult, type MonteCarloRunResult } from '@/sim/monteCarlo'
 import type { DecisionEntry, TelemetryView } from '@/sim/telemetry'
+import { createSimulation } from '@/sim/simulation'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { defaultSimConfig } from '@/vehicle/falcon9'
 import { missionConfig } from '@/vehicle/missions'
@@ -344,6 +345,47 @@ function makeCallbacks(): UiCallbacks {
     onExportRun: vi.fn(),
   }
 }
+
+it('新谢泼德独立显示导播、双目标选择和画中画互换', () => {
+  const container = document.body.appendChild(document.createElement('div'))
+  const config = missionConfig('NS_SUBORBITAL')
+  const simulation = createSimulation(config)
+  const onCompanionFocusChange = vi.fn()
+  const onSwapDirectorPip = vi.fn()
+  const ui = createUi(container, config, { ...makeCallbacks(), onCompanionFocusChange, onSwapDirectorPip })
+  onTestFinished(() => { ui.dispose(); container.remove() })
+  ui.setView('SIMULATION')
+  ui.setCameraMode(MISSION_MODULES.NEW_SHEPARD.defaultCamera)
+  const capsule = simulation.companion!
+  const companion = { capsule, focusTarget: 'booster', viewportSlots: [] } as const
+  ui.update(makeSnapshot({ config, companion }))
+  const bar = container.querySelector('.ui-booster-bar--companion')!
+  const booster = bar.querySelector<HTMLButtonElement>('[data-target="booster"]')!
+  const crew = bar.querySelector<HTMLButtonElement>('[data-target="capsule"]')!
+  expect(booster.textContent).toContain('推进模块')
+  expect(crew.textContent).toContain('载人舱')
+  expect(crew.disabled).toBe(true)
+  const cameraBar = container.querySelector('.ui-camerabar')!
+  expect(cameraBar.querySelector('[data-mode="DIRECTOR"]')?.getAttribute('aria-pressed')).toBe('true')
+  expect(cameraBar.querySelector<HTMLButtonElement>('[data-mode="TWIN_PAD"]')?.hidden).toBe(true)
+  ui.update(makeSnapshot({ config, companion: {
+    ...companion, capsule: { ...capsule, phase: 'MAIN_CHUTE_DESCENT', altitudeM: 1500 },
+    viewportSlots: [{ role: 'pip', companionTarget: 'capsule', left: 760, top: 16, width: 370, height: 210 }],
+  } }))
+  expect(crew.disabled).toBe(false)
+  expect(crew.textContent).toContain('主伞下降')
+  expect(crew.textContent).toContain('1.5 km')
+  crew.click()
+  expect(onCompanionFocusChange).toHaveBeenCalledWith('capsule')
+  const pip = container.querySelector<HTMLButtonElement>('.ui-viewport-slot__swap')!
+  expect(pip.getAttribute('aria-label')).toBe('切换主副画面')
+  pip.click()
+  expect(onSwapDirectorPip).toHaveBeenCalledOnce()
+  ui.applyConfig(missionConfig('F9_RTLS'))
+  expect(container.querySelector('.ui-booster-bar--companion')).toBeNull()
+  expect(container.querySelector('.ui-viewport-slot[data-role="pip"]')).toBeNull()
+  expect(cameraBar.querySelector('[data-mode="DIRECTOR"]')).toBeNull()
+})
 
 it('WebGL 上下文丢失时显示本地化恢复提示，恢复后隐藏并移走刷新按钮上的焦点', async () => {
   const container = document.body.appendChild(document.createElement('div'))
