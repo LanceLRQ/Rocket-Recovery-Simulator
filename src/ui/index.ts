@@ -288,7 +288,6 @@ export function createUi(
   const top = el('header', 'ui-top ui-topbar')
   root.appendChild(top)
   const alarmToast = createAlarmToast(callbacks.autoWarp?.onSkipObservation, viewportElement)
-  top.append(alarmToast.element)
 
   const topLeft = el('div', 'ui-top__left')
   const back = el('button', 'ui-button ui-button--with-icon ui-top__return')
@@ -932,7 +931,7 @@ export function createUi(
   instrumentsRow.append(instrumentsContent)
   arcbar.append(eventArc.element, instrumentsRow)
   const cornerHud = createCornerHud()
-  broadcast.append(cornerHud.element)
+  broadcast.append(cornerHud.element, alarmToast.element)
 
   const instrumentsToggle = el('button', 'ui-button ui-button--icon-only ui-instruments-collapse')
   instrumentsToggle.type = 'button'

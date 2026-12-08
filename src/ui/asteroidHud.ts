@@ -273,7 +273,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   disclaimerTrigger.setAttribute('aria-haspopup', 'dialog')
   topActions.append(drawerToggle, visibility.menu, tools, createLanguageToggle(), specTrigger, disclaimerTrigger)
   const alarmToast = createAlarmToast(callbacks.autoWarp?.onSkipObservation, viewport)
-  header.append(left, topActions, alarmToast.element)
+  header.append(left, topActions)
 
   const guidance = createGuidanceOverlay(() => visibility.setVisible('leftTelemetry', false))
   const nav = el('div', 'tw2-nav')
@@ -515,7 +515,7 @@ export function createAsteroidHud(callbacks: AsteroidHudCallbacks, bindings: Key
   cornerMission.append(cornerTime, cornerPhase)
   cornerTelemetry.append(cornerMission, cornerReadouts.element)
   corner.append(cornerTelemetry, mini.element)
-  footer.append(rail, strip, corner)
+  footer.append(rail, strip, corner, alarmToast.element)
 
   const control = createAsteroidControlHud(id + '-flight-control', callbacks, requestRestart,
     () => visibility.setVisible('controlHud', false), cameraGrid, createViewOptions(false, 'up-left'))

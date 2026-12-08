@@ -87,9 +87,8 @@ export function createAsteroidEngineering(id: string, callbacks: Pick<AsteroidHu
   element.id = id
   element.hidden = true
   bindLocale(element, ['工程数据面板', 'Engineering panel'], 'aria-label')
-  const header = el('header', 'tw2-drawer__header')
-  header.append(el('h2', undefined, ['工程数据', 'Engineering data']),
-    asteroidButton(['关闭工程数据面板', 'Close engineering panel'], onClose, X, true))
+  const close = asteroidButton(['关闭工程数据面板', 'Close engineering panel'], onClose, X, true)
+  close.classList.add('ui-drawer__close', 'tw2-drawer__close')
   const tabBar = el('div', 'tw2-tabs')
   tabBar.setAttribute('role', 'tablist')
   bindLocale(tabBar, ['工程数据面板', 'Engineering panel'], 'aria-label')
@@ -130,7 +129,7 @@ export function createAsteroidEngineering(id: string, callbacks: Pick<AsteroidHu
     tabBar.append(button)
     return button
   })
-  element.append(header, tabBar, ...panes)
+  element.append(close, tabBar, ...panes)
 
   const power = el('div', 'tw2-engineering-values')
   const fuel = asteroidReading(power, ['推进剂余量', 'Propellant'], 'kg')

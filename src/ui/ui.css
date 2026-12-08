@@ -1494,9 +1494,6 @@ body {
 .ui-root:has(.ui-booster-bar:not([hidden])) :is(.ui-countdown, .ui-launch-prompt, .ui-verdict) {
   top: calc(112px + var(--safe-top));
 }
-.ui-root:has(.ui-booster-bar:not([hidden])) .ui-alarm-toast {
-  inset-block-start: calc(100% + 58px);
-}
 @media (min-width: 768px) {
   .ui-root[data-view='SIMULATION']:has(.ui-booster-bar) .ui-viewport { right: var(--hud-inset); }
   .ui-root:has(.ui-viewport-slot[data-role='pip']) .ui-booster-bar {
