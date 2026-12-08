@@ -176,7 +176,7 @@ it('七个甲烷尾焰挂点和喷口出口在中立与摆动姿态下重合', (
   }
 })
 
-it('六扇弧形舱门先开，主臂与三级液压筒从舱内展开，六只脚掌尖到尖 19.5 m', () => {
+it('六扇整流罩盖板随主臂绕底铰向外下翻，主臂与三级液压筒从舱内展开，六只脚掌尖到尖 19.5 m', () => {
   const doors = model.object.getObjectsByProperty('name', 'ng-leg-door')
   const arms = model.object.getObjectsByProperty('name', 'ng-leg')
   const feet = meshes('ng-leg-foot')
@@ -188,8 +188,8 @@ it('六扇弧形舱门先开，主臂与三级液压筒从舱内展开，六只�
   probe.set(inward.clone().multiplyScalar(-8).setY(6), inward)
   model.object.updateMatrixWorld(true)
   expect(probe.intersectObjects(meshes('ng-door-panel'))[0]?.distance).toBeLessThan(4.5)
-  update('LEG_DEPLOY', 10, { legDeployRatio: 0.12 })
-  expect(doors.every(door => door.rotation.y < 0)).toBe(true)
+  update('LEG_DEPLOY', 10, { legDeployRatio: 0.06 })
+  expect(doors.every(door => door.rotation.z < 0 && door.rotation.y === 0)).toBe(true)
   expect(arms.every(arm => arm.visible && arm.rotation.z === Math.PI)).toBe(true)
   model.object.updateMatrixWorld(true)
   for (const piece of [...meshes('ng-leg-arm'), ...feet, ...meshes('ng-hydraulic-barrel')]) {
@@ -206,13 +206,17 @@ it('六扇弧形舱门先开，主臂与三级液压筒从舱内展开，六只�
     update('LEG_DEPLOY', 11 + progress, { legDeployRatio: progress })
     model.object.updateMatrixWorld(true)
     expect(arms.every(arm => arm.visible)).toBe(true)
-    expect(probe.intersectObjects(meshes('ng-door-panel'))).toHaveLength(0)
+    if (progress >= 0.65) expect(probe.intersectObjects(meshes('ng-door-panel'))).toHaveLength(0)
     const center = feet[0]!.getWorldPosition(new THREE.Vector3())
     expect(center.y).toBeLessThan(lastHeight)
     lastHeight = center.y
     const sleeve = meshes('ng-hydraulic-sleeve')[0]!, rod = meshes('ng-hydraulic-rod')[0]!
     expect(rod.position.y).toBeGreaterThan(sleeve.position.y)
     expect(rod.position.y - sleeve.position.y).toBeLessThan(2.38)
+  }
+  for (const panel of meshes('ng-door-panel')) {
+    // 盖板随腿下翻后贴附在主腿下方，不穿甲板也不侧翻外张。
+    expect(bounds(panel).min.y).toBeGreaterThan(0.2)
   }
   const tips = feet.map(foot => {
     expect(bounds(foot).min.y).toBeCloseTo(0, 6)
@@ -231,7 +235,7 @@ it('六扇弧形舱门先开，主臂与三级液压筒从舱内展开，六只�
   const nozzle = bounds(meshes('ng-nozzle')[0]!)
   expect(nozzle.min.y).toBeCloseTo(0.75)
   model.reset()
-  expect(doors.every(door => door.rotation.y === 0)).toBe(true)
+  expect(doors.every(door => door.rotation.z === 0 && door.rotation.y === 0)).toBe(true)
   expect(arms.every(arm => !arm.visible)).toBe(true)
 })
 

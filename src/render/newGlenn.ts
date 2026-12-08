@@ -254,9 +254,9 @@ export class NewGlennModel implements VehicleModel {
       this.rcs.push(exit)
     }
 
-    // 用六段裙板围出真实的舱门开口。门绕侧缘打开后露出内壁和铰座。
+    // 用六段裙板围出腿舱开口。盖板以底部铰轴随主腿向外下翻，贴附在主腿外侧（避免侧向敞开成门板）。
     const step = Math.PI * 2 / spec.landingLegs.count, halfBay = 0.235
-    const bottom = 2.8, top = 9.88
+    const bottom = 2.95, top = 8.75
     const sector = (y0: number, y1: number, angle: number, sweep: number, inset = 0) => {
       const segments = Math.ceil(96 * sweep / (2 * Math.PI))
       const g = new THREE.CylinderGeometry(skirtRadiusAt(y1) - inset, skirtRadiusAt(y0) - inset,
@@ -280,10 +280,8 @@ export class NewGlennModel implements VehicleModel {
       [r + 0.034, SLEEVE_LENGTH - 0.15], [r + 0.034, SLEEVE_LENGTH - 0.04], [bore, SLEEVE_LENGTH], [bore, 0]], 24)
     const outer = sleeve(0.185, 0.15), middle = sleeve(0.14, 0.11), rod = sleeve(0.10, 0.065)
     const doorAngle = Math.PI / 2 - halfBay
-    const doorPivot = new THREE.Vector3(skirtRadiusAt((bottom + top) / 2) * Math.cos(halfBay), 0,
-      skirtRadiusAt((bottom + top) / 2) * Math.sin(halfBay))
+    const doorPivot = new THREE.Vector3(HINGE_R, HINGE_Y, 0)
     const innerPanel = sector(bottom + 0.04, top - 0.04, doorAngle + 0.003, halfBay * 2 - 0.006, 0.055)
-    // 舱门打开后可从箭体一侧看见内蒙皮与横肋。
     const innerIndex = innerPanel.getIndex()!
     for (let i = 0; i < innerIndex.count; i += 3) {
       const b = innerIndex.getX(i + 1)
@@ -291,9 +289,9 @@ export class NewGlennModel implements VehicleModel {
       innerIndex.setX(i + 2, b)
     }
     innerPanel.computeVertexNormals()
-    const liner = mergeAll([innerPanel, ...[3.1, 5.2, 7.35, 9.55].map(y =>
+    const liner = mergeAll([innerPanel, ...[3.2, 5.0, 6.8, 8.45].map(y =>
       new THREE.BoxGeometry(0.12, 0.08, 2 * (skirtRadiusAt(y) - 0.1) * Math.sin(halfBay))
-        .translate(skirtRadiusAt(y) - 0.13, y, 0))]).translate(-doorPivot.x, 0, -doorPivot.z)
+        .translate(skirtRadiusAt(y) - 0.13, y, 0))]).translate(-doorPivot.x, -doorPivot.y, -doorPivot.z)
     const jambs = mergeAll([-1, 1].map(sign => {
       const rail = (y: number) => new THREE.Vector3((skirtRadiusAt(y) - 0.32) * Math.cos(halfBay),
         y, sign * (skirtRadiusAt(y) - 0.32) * Math.sin(halfBay))
@@ -311,7 +309,7 @@ export class NewGlennModel implements VehicleModel {
       door.position.copy(doorPivot)
       radial.add(door)
       const panel = sector(bottom + 0.025, top - 0.025, angle + 0.003, halfBay * 2 - 0.006)
-        .rotateY(-yaw).translate(-doorPivot.x, 0, -doorPivot.z)
+        .rotateY(-yaw).translate(-doorPivot.x, -doorPivot.y, -doorPivot.z)
       add(door, panel, skirt, 'ng-door-panel')
       add(door, liner, steel, 'ng-door-liner')
       const back = sector(bottom, top, doorAngle, halfBay * 2, 0.67)
@@ -342,11 +340,12 @@ export class NewGlennModel implements VehicleModel {
   }
 
   private setLegDeployment(ratio: number, contact?: DerivedState['groundContact']): void {
-    const deploy = THREE.MathUtils.smoothstep(ratio, 0.17, 1)
+    const deploy = THREE.MathUtils.smoothstep(ratio, 0.08, 1)
     for (const leg of this.legs) {
-      leg.door.rotation.y = -1.82 * THREE.MathUtils.smoothstep(ratio, 0, 0.2)
       leg.main.visible = leg.cylinder.visible = ratio > 0
       leg.main.rotation.z = THREE.MathUtils.lerp(Math.PI, LEG_ANGLE, deploy)
+      // 整流罩盖板绕底铰随主腿同步向外下翻（略微领先展腿，避免干涉腿臂），完全展开时贴附于主腿外下侧且离地留净空。
+      leg.door.rotation.z = THREE.MathUtils.lerp(0, LEG_ANGLE - Math.PI, THREE.MathUtils.smoothstep(ratio, 0, 0.96))
       // 收拢时脚掌竖置；展开过程中脚踝独立回正，接地后补偿箭体倾角与支腿压缩。
       leg.foot.rotation.set(0, 0, -leg.main.rotation.z - (1 - deploy) * Math.PI / 2)
       leg.foot.position.copy(FOOT_OFFSET).applyQuaternion(leg.foot.quaternion).add(ANKLE)
