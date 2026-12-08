@@ -78,7 +78,7 @@ export class NewGlennModel implements VehicleModel {
   readonly stackLength = spec.totalLength
   readonly plumeProfile: PlumeProfile = {
     propellant: spec.propellant, exitRadii: Array<number>(spec.engine.count).fill(EXIT_RADIUS),
-    minLength: 8, maxLength: 23, firingIndices: spec.firingNozzles,
+    minLength: 14, maxLength: 44, firingIndices: spec.firingNozzles,
     perEngineIntensity: count => count <= 1 ? 1 : 1.5 / Math.sqrt(count),
   }
   private readonly booster = new THREE.Group()

@@ -97,13 +97,14 @@ function createPlumeFixture(propellant: PlumeProfile['propellant'] = 'KEROSENE',
 }
 
 it.each([
-  { propellant: 'KEROSENE', core: [1.0, 0.90, 0.62], body: [1.0, 0.44, 0.08], lightHex: 0xffa860 },
-  { propellant: 'METHANE', core: [0.76, 0.92, 1.0], body: [0.18, 0.54, 1.0], lightHex: 0x78b4ff },
-] as const)('$propellant 在海平面使用对应的尾焰和灯光颜色', ({ propellant, core, body, lightHex }) => {
+  { propellant: 'KEROSENE', core: [1.0, 0.90, 0.62], body: [1.0, 0.44, 0.08], rim: [0.98, 0.24, 0.04], lightHex: 0xffa860 },
+  { propellant: 'METHANE', core: [0.80, 0.92, 1.0], body: [0.48, 0.66, 1.0], rim: [0.96, 0.34, 0.62], lightHex: 0xa698ff },
+] as const)('$propellant 在海平面使用对应的尾焰和灯光颜色', ({ propellant, core, body, rim, lightHex }) => {
   const { plumes, uniforms, light, update } = createPlumeFixture(propellant)
   update(1, 0)
   expect(uniforms.uCoreColor.value.toArray()).toEqual(core.map(channel => expect.closeTo(channel, 8)))
   expect(uniforms.uBodyColor.value.toArray()).toEqual(body.map(channel => expect.closeTo(channel, 8)))
+  expect(uniforms.uRimColor.value.toArray()).toEqual(rim.map(channel => expect.closeTo(channel, 8)))
   expect(light.color.getHex()).toBe(lightHex)
   plumes.dispose()
 })
@@ -216,8 +217,8 @@ it('甲烷预燃器在前 0.20 秒短暂偏向浅青白', () => {
   const body = uniforms.uBodyColor.value as THREE.Color
   const baseBody = body.clone()
   update(1, 0.10)
-  expect(body.r).toBeCloseTo(0.4365, 5)
-  expect(body.g).toBeCloseTo(0.711, 5)
+  expect(body.r).toBeCloseTo(0.6015, 5)
+  expect(body.g).toBeCloseTo(0.777, 5)
   update(1, 0.201)
   expect(body).toEqual(baseBody)
   plumes.dispose()

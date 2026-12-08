@@ -83,9 +83,9 @@ void main() {
     float vacuumShape = 1.0 + 1.8 * s + 2.2 * s * s;
     float baseShape = mix(seaShape, vacuumShape, uExpansion);
 
-    float tip = clamp((s - 0.8) / 0.2, 0.0, 1.0);
-    float seaTaper = mix(1.0, 0.55, smoothstep(0.0, 1.0, tip));
-    float dSeaTaperDs = -0.45 * 6.0 * tip * (1.0 - tip) / 0.2;
+    float tip = clamp((s - 0.58) / 0.42, 0.0, 1.0);
+    float seaTaper = mix(1.0, 0.14, smoothstep(0.0, 1.0, tip));
+    float dSeaTaperDs = -0.86 * 6.0 * tip * (1.0 - tip) / 0.42;
     float untaper = smoothstep(0.15, 0.65, uExpansion);
     float taper = mix(seaTaper, 1.0, untaper);
     float shape = baseShape * taper;
@@ -141,17 +141,20 @@ void main() {
     float body = pow(facing, mix(1.4, 2.0, uExpansion));
     // 噪声沿轴向流动，随仿真时间暂停。
     float turbulence = texture2D(uNoise, vec2(vAngle * 2.0, vS * 2.5 - uTime * 3.0)).g;
-    float tail = pow(max(1e-4, 1.0 - vS), mix(1.25, 2.1, uExpansion))
-               * (1.0 - smoothstep(0.75, 1.0, vS) * (1.0 - uExpansion * 0.65))
-               * (1.0 - smoothstep(0.94, 1.0, vS));
-    float core = exp(-vS * 8.0) * (1.0 - vS);
-    float diamondCos = max(0.0, cos(vS * 6.2831853 * uDiamondCount));
+    // 海平面与高空均在尾端平滑归零，避免圆筒几何底部硬截断。
+    float endFade = 1.0 - smoothstep(0.68, 0.995, vS);
+    float tail = pow(max(1e-4, 1.0 - vS), mix(1.15, 2.0, uExpansion))
+               * mix(endFade, 1.0 - smoothstep(0.86, 1.0, vS), uExpansion);
+    float core = exp(-vS * 7.5) * (1.0 - vS) * endFade;
+    float diamondCos = max(0.0, cos((vS * uDiamondCount - 0.35) * 6.2831853));
     float d2 = diamondCos * diamondCos;
     float d4 = d2 * d2;
     float d8 = d4 * d4;
-    float diamonds = d8 * d8 * (1.0 - vS) * uDiamondStrength;
+    float diamonds = d8 * d8 * exp(-vS * 2.2) * (1.0 - smoothstep(0.62, 0.88, vS)) * uDiamondStrength;
 
-    vec3 color = uBodyColor * tail * (0.55 + 0.7 * turbulence)
+    float rimMix = clamp(pow(1.0 - facing, 1.35) * 0.85 + smoothstep(0.18, 0.85, vS) * 0.55, 0.0, 1.0);
+    vec3 bodyTint = mix(uBodyColor, uRimColor, rimMix);
+    vec3 color = bodyTint * tail * (0.55 + 0.7 * turbulence)
                + uCoreColor * (core * 2.5 + diamonds * 2.0);
     gl_FragColor = vec4(color * body * uIntensity, 1.0);
   #endif
@@ -169,15 +172,18 @@ interface PlumeUniforms {
   uTime: THREE.IUniform<number>
   uCoreColor: THREE.IUniform<THREE.Color>
   uBodyColor: THREE.IUniform<THREE.Color>
+  uRimColor: THREE.IUniform<THREE.Color>
   uNoise: THREE.IUniform<THREE.Texture>
 }
 
-/** 内焰的线性 HDR 色在海平面和真空之间插值，外焰另设核心色和边缘色。 */
+/** 内焰的线性 HDR 色在海平面和真空之间插值，含外侧剪切层边缘色；外焰另设核心色和边缘色。 */
 const PLUME_COLORS: Record<PlumePropellant, {
   seaCore: THREE.Color
   seaBody: THREE.Color
+  seaRim: THREE.Color
   vacuumCore: THREE.Color
   vacuumBody: THREE.Color
+  vacuumRim: THREE.Color
   outerBellCore: THREE.Color
   outerBellRim: THREE.Color
   engineLight: number
@@ -185,20 +191,25 @@ const PLUME_COLORS: Record<PlumePropellant, {
   KEROSENE: {
     seaCore: new THREE.Color(1.0, 0.90, 0.62),
     seaBody: new THREE.Color(1.0, 0.44, 0.08),
+    seaRim: new THREE.Color(0.98, 0.24, 0.04),
     vacuumCore: new THREE.Color(1.0, 0.88, 0.72),
     vacuumBody: new THREE.Color(0.92, 0.52, 0.32),
+    vacuumRim: new THREE.Color(0.88, 0.38, 0.22),
     outerBellCore: new THREE.Color(0.98, 0.78, 0.58),
     outerBellRim: new THREE.Color(0.88, 0.48, 0.36),
     engineLight: 0xffa860,
   },
   METHANE: {
-    seaCore: new THREE.Color(0.76, 0.92, 1.0),
-    seaBody: new THREE.Color(0.18, 0.54, 1.0),
-    vacuumCore: new THREE.Color(0.72, 0.86, 1.0),
-    vacuumBody: new THREE.Color(0.30, 0.52, 1.0),
-    outerBellCore: new THREE.Color(0.42, 0.68, 1.0),
-    outerBellRim: new THREE.Color(0.46, 0.34, 0.96),
-    engineLight: 0x78b4ff,
+    // 液氧甲烷实拍特征：中心与马赫环炽白淡蓝，外侧剪切层与尾部呈紫红/玫粉紫辉光。
+    seaCore: new THREE.Color(0.80, 0.92, 1.0),
+    seaBody: new THREE.Color(0.48, 0.66, 1.0),
+    seaRim: new THREE.Color(0.96, 0.34, 0.62),
+    vacuumCore: new THREE.Color(0.76, 0.88, 1.0),
+    vacuumBody: new THREE.Color(0.52, 0.56, 1.0),
+    vacuumRim: new THREE.Color(0.86, 0.36, 0.78),
+    outerBellCore: new THREE.Color(0.58, 0.74, 1.0),
+    outerBellRim: new THREE.Color(0.84, 0.34, 0.78),
+    engineLight: 0xa698ff,
   },
 }
 
@@ -270,6 +281,7 @@ export class PlumeSystem {
         uTime: { value: 0 },
         uCoreColor: { value: colors.seaCore.clone() },
         uBodyColor: { value: colors.seaBody.clone() },
+        uRimColor: { value: colors.seaRim.clone() },
         uNoise: { value: this.noise },
       }
       const material = new THREE.ShaderMaterial({
@@ -386,6 +398,7 @@ export class PlumeSystem {
         u.uTime.value = phase
         u.uCoreColor.value.lerpColors(colors.vacuumCore, colors.seaCore, densityRatio)
         u.uBodyColor.value.lerpColors(colors.vacuumBody, colors.seaBody, densityRatio)
+        u.uRimColor.value.lerpColors(colors.vacuumRim, colors.seaRim, densityRatio)
         if (fade === 0) {
           this.shutdownAge[i] = -1
           mesh.visible = false
@@ -419,9 +432,11 @@ export class PlumeSystem {
       u.uIntensity.value = intensity * (0.85 + 0.3 * flicker) * intensityScale
       u.uCoreColor.value.lerpColors(colors.vacuumCore, colors.seaCore, densityRatio)
       u.uBodyColor.value.lerpColors(colors.vacuumBody, colors.seaBody, densityRatio)
+      u.uRimColor.value.lerpColors(colors.vacuumRim, colors.seaRim, densityRatio)
       if (flash > 0) {
         u.uCoreColor.value.lerp(kerosene ? TEA_TEB_CORE : METHANE_FLASH_COLOR, flash * (kerosene ? 0.82 : 0.45))
         u.uBodyColor.value.lerp(kerosene ? TEA_TEB_BODY : METHANE_FLASH_COLOR, flash * (kerosene ? 0.88 : 0.45))
+        u.uRimColor.value.lerp(kerosene ? TEA_TEB_BODY : METHANE_FLASH_COLOR, flash * (kerosene ? 0.72 : 0.35))
       }
       this.lastThrottle[i] = throttle
       this.lastLightEnvelope[i] = intensityScale

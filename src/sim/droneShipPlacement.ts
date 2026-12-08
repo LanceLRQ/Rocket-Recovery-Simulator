@@ -151,13 +151,13 @@ function impactOffsets(config: SimConfig, sites: ShipSites): ShipOffsets {
   for (let i = 0; i < MAX_STEPS && sim.stopReason === null; i++) {
     sim.step()
     if (newGlenn && !hoverCaptureOffset && sim.command.debug.hoverLandingStage === 'HOVER_TRANSLATE'
-      && sim.derived.terminalHeight <= 38) {
+      && sim.derived.terminalHeight <= 46) {
       const { enuPosition, enuVelocity } = sim.derived
       // 以悬停推力锥可用的水平减速度估算制动点，给远离船位的试飞提供粗调方向。
       const brakeTime = Math.hypot(enuVelocity.x, enuVelocity.y) / 1.7
       hoverCaptureOffset = {
         east: enuPosition.x + 0.5 * enuVelocity.x * brakeTime - OFF_BARGE_AIMPOINT.x,
-        north: enuPosition.y + 0.5 * enuVelocity.y * brakeTime,
+        north: enuPosition.y + 0.5 * enuVelocity.y * brakeTime - OFF_BARGE_AIMPOINT.y,
       }
     }
     // 站点布放量到捕获面，悬吊后的钟摆位移不应混入残差。

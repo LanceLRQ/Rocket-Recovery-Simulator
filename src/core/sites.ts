@@ -46,9 +46,9 @@ export const JACKLYN_SEED: Site = {
   elevation: 0, surfaceElevation: 0, biome: 'coastal', padShape: 'ship', padHalfSize: JACKLYN_DECK.width / 2,
 }
 
-/** 无风 NG_ASDS 从 JACKLYN_SEED 布放迭代四次，触地残差 0.254 m。 */
+/** 无风 NG_ASDS 从 JACKLYN_SEED 闭环布放，首轮触地残差 0.196 m。 */
 export const JACKLYN_SOLVED: Site = {
-  ...JACKLYN_SEED, latitude: 27.800007523896802, longitude: -74.39718895834116,
+  ...JACKLYN_SEED,
 }
 
 export const MISSION_PROFILES: Readonly<Record<MissionId, Pick<SimConfig, 'vehicle' | 'recoveryMode' | 'launchSite' | 'targetSite'>>> = {

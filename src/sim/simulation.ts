@@ -573,7 +573,15 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       shouldTriggerEntryBurn: cfg.recoveryMode === 'TOWER_CATCH' ? undefined : shouldTriggerEntryBurn,
       boostbackConverged,
       entryBurnComplete,
-      shouldDeployLegs: () => command.debug.hoverLandingStage === 'FINAL_DESCENT',
+      shouldDeployLegs: () => {
+        const stage = command.debug.hoverLandingStage
+        if (stage === 'FINAL_DESCENT') return true
+        // 贴合 NG-2 实拍：单机悬停侧移过半且高度降至 34 m 以下时同步展开六条着陆腿，飞进甲板时已完成展开。
+        const aim = command.debug.hoverLandingAimpoint
+        return stage === 'HOVER_TRANSLATE'
+          && aim !== undefined && Math.hypot(aim.x, aim.y) < 28
+          && derived.terminalHeight < 34
+      },
       catchResult: () => netCatchState !== null ? takePendingNetVerdict(netCatchState)
         : catchState === null ? null : takePendingVerdict(catchState),
     })
