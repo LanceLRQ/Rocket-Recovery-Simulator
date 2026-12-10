@@ -47,6 +47,8 @@ interface MissionProfile {
   extraFields?: readonly FieldId[]
 }
 
+export type LobbyRecovery = 'land' | 'sea' | 'catch' | 'suborbital'
+
 export interface MissionModule {
   domain: MissionDomain
   bodyId: CelestialBodyId
@@ -54,20 +56,18 @@ export interface MissionModule {
   vehicle: VehicleId
   title: string
   titleCopy: BilingualText
-  cardSummaryPill?: string
   code: string
+  hangar: { recovery: readonly LobbyRecovery[]; annotation: BilingualText; summary: BilingualText }
   site: { name: string; nameCopy: BilingualText; latitude: number; longitude: number; description: string }
   profiles: readonly MissionProfile[]
   specs: readonly { label: string; value: string }[]
-  badge: string
   thumbnail: string
   manufacturer: { country: 'US' | 'CN'; name: BilingualText }
   parameterGroups: readonly { title: string; fields: readonly FieldId[]; advanced?: boolean }[]
   defaultCamera: Exclude<CameraMode, 'SHOWCASE'>
 }
 
-type MissionDefinition = Omit<MissionModule, 'domain' | 'bodyId' | 'hudPreset' | 'titleCopy' | 'cardSummaryPill' | 'specs' | 'badge' | 'site' | 'profiles' | 'parameterGroups'> & {
-  cardSummaryPill?: BilingualText
+type MissionDefinition = Omit<MissionModule, 'domain' | 'bodyId' | 'hudPreset' | 'titleCopy' | 'specs' | 'site' | 'profiles' | 'parameterGroups'> & {
   site: Omit<MissionModule['site'], 'name' | 'nameCopy' | 'description'> & { name: BilingualText; description: BilingualText }
   profiles: readonly (Omit<MissionProfile, 'label' | 'cardLabel' | 'recovery' | 'recoveryCopy' | 'target'> & {
     label: BilingualText; cardLabel?: BilingualText; recovery: BilingualText; target: BilingualText
@@ -91,20 +91,19 @@ const PUBLISHED_SPECS = {
 } as const
 
 function makeModule<V extends VehicleId>(
-  { title, cardSummaryPill, site, profiles, parameterGroups, ...metadata }: MissionDefinition & { vehicle: V },
+  { title, hangar, site, profiles, parameterGroups, ...metadata }: MissionDefinition & { vehicle: V },
   engines: BilingualText,
   propellant: BilingualText,
 ): MissionModule & { published: (typeof PUBLISHED_SPECS)[V] } {
   const spec = vehicleSpec(metadata.vehicle)
   const { ascent, landingLow, landingHigh } = spec.engineUsage
   const thrust = (count: number) => (spec.engine.thrustSeaLevel * count / 1e6).toFixed(2)
-  const engineCount = metadata.vehicle === 'STARSHIP' ? spec.engineLayout.reduce((sum, ring) => sum + ring.count, 0) : ascent
   return {
     ...metadata,
     domain: 'EARTH_ROCKET', bodyId: 'EARTH', hudPreset: 'EARTH_ROCKET',
     published: PUBLISHED_SPECS[metadata.vehicle],
     titleCopy: [title, metadata.code],
-    get cardSummaryPill() { return cardSummaryPill && bi(...cardSummaryPill) },
+    hangar: { ...hangar, summary: [`${spec.length} m · ${hangar.summary[0]}`, `${spec.length} m · ${hangar.summary[1]}`] },
     get title() { return bi(title, metadata.code) },
     get site() { return { ...site, name: bi(...site.name), nameCopy: site.name, description: bi(...site.description) } },
     get profiles() {
@@ -114,7 +113,6 @@ function makeModule<V extends VehicleId>(
       }))
     },
     get parameterGroups() { return parameterGroups.map(group => ({ ...group, title: bi(...group.title) })) },
-    get badge() { return `${spec.length} m · ${engineCount}${bi(' 台', ' engines')}` },
     get specs() {
       const newShepard = metadata.vehicle === 'NEW_SHEPARD'
       const noseLabel = newShepard ? bi('载人舱', 'Capsule') : bi('整流罩', 'Fairing')
@@ -195,6 +193,7 @@ export const ZQ3_Y2_TIMELINE = [
 export const MISSION_MODULES = {
   CZ10B: makeModule({
     vehicle: 'CZ10B', title: '长征十号乙', code: 'Long March 10B',
+    hangar: { recovery: ['sea', 'catch'], annotation: ['网捕', 'Net catch'], summary: ['7×YF-100K/N · 液氧/煤油', '7×YF-100K/N · LOX / Kerosene'] },
     site: {
       ...HAINAN_LC2,
       name: ['海南商业航天发射场 LC-2', 'Hainan Commercial Space Launch Site LC-2'],
@@ -216,6 +215,7 @@ export const MISSION_MODULES = {
   }, ['7 台 YF-100K / YF-100N', '7 YF-100K / YF-100N'], ['液氧 / 煤油', 'LOX / Kerosene']),
   zhuque3: makeModule({
     vehicle: 'zhuque3', title: '朱雀三号', code: 'Zhuque-3',
+    hangar: { recovery: ['land'], annotation: ['2 剖面', '2 profiles'], summary: ['9×天鹊-12A · 液氧/液甲烷', '9×TQ-12A · LOX / Methane'] },
     site: {
       ...JIUQUAN_LC96B,
       name: ['酒泉 LC-96B', 'Jiuquan LC-96B'],
@@ -242,6 +242,7 @@ export const MISSION_MODULES = {
   }, ['9 台天鹊-12A（TQ-12A）', '9 Tianque-12A (TQ-12A)'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
   FALCON9: makeModule({
     vehicle: 'FALCON9', title: '猎鹰 9 号', code: 'Falcon 9',
+    hangar: { recovery: ['land', 'sea'], annotation: ['2 剖面', '2 profiles'], summary: ['9×Merlin 1D · 液氧/RP-1', '9×Merlin 1D · LOX / RP-1'] },
     site: {
       ...SITES.launchPad,
       name: ['卡纳维拉尔角 LC-39A', 'Cape Canaveral LC-39A'],
@@ -262,7 +263,7 @@ export const MISSION_MODULES = {
   }, ['9 台 Merlin 1D', '9 Merlin 1D'], ['液氧 / RP-1', 'LOX / RP-1']),
   FALCON_HEAVY: makeModule({
     vehicle: 'FALCON_HEAVY', title: '重型猎鹰', code: 'Falcon Heavy',
-    cardSummaryPill: ['多任务剖面', 'Multi-Profile'],
+    hangar: { recovery: ['land', 'sea'], annotation: ['4 剖面', '4 profiles'], summary: ['27×Merlin 1D · 三芯并联', '27×Merlin 1D · Triple core'] },
     site: {
       ...SITES.launchPad,
       name: ['卡纳维拉尔角 LC-39A', 'Cape Canaveral LC-39A'],
@@ -272,23 +273,26 @@ export const MISSION_MODULES = {
       {
         id: 'FH_TRIPLE',
         label: ['三箭全回收（双 RTLS + ASDS）', 'Triple Recovery (Dual RTLS + ASDS)'],
-        cardLabel: ['三箭全回收', 'Triple Recovery'],
+        cardLabel: ['双 RTLS + 芯级海收', 'Dual RTLS + Core Sea'],
         recovery: ['双侧返场 + 芯级驳船', 'Dual RTLS + Core ASDS'],
         target: ['卡纳维拉尔角 LZ-1 / LZ-2 + 远海驳船 OCISLY', 'Cape Canaveral LZ-1 / LZ-2 + Offshore Drone Ship OCISLY'],
         extraFields: ['solveDroneShipSite'],
       },
       {
         id: 'FH_EXPENDABLE_CORE', label: ['双侧返场，芯级弃用', 'Dual RTLS, Expendable Core'],
+        cardLabel: ['双 RTLS · 芯级弃用', 'Dual RTLS · Core Exp.'],
         recovery: ['双侧返场', 'Dual RTLS'], target: ['卡纳维拉尔角 LZ-1 / LZ-2', 'Cape Canaveral LZ-1 / LZ-2'],
       },
       {
         id: 'FH_DUAL_ASDS_EXPENDABLE', label: ['双侧海上回收，芯级弃用', 'Dual ASDS, Expendable Core'],
+        cardLabel: ['双海收 · 芯级弃用', 'Dual Sea · Core Exp.'],
         recovery: ['双侧驳船回收', 'Dual Drone Ship Landings'],
         target: ['大西洋双驳船 ASOG / JRTI（芯级一次性）', 'Atlantic Drone Ships ASOG / JRTI (Expendable Core)'],
         extraFields: ['solveDroneShipSite'],
       },
       {
         id: 'FH_TRIPLE_ASDS', label: ['三箭海上回收', 'Triple ASDS'],
+        cardLabel: ['三箭全海收', 'Triple ASDS'],
         recovery: ['三艘驳船回收', 'Three Drone Ship Landings'],
         target: ['双侧 ASOG / JRTI，芯级 OCISLY', 'Sides ASOG / JRTI, core OCISLY'],
         extraFields: ['solveDroneShipSite'],
@@ -305,6 +309,7 @@ export const MISSION_MODULES = {
   }, ['27 台 Merlin 1D（三芯 × 9）', '27 Merlin 1D (3 × 9)'], ['液氧 / RP-1', 'LOX / RP-1']),
   SUPER_HEAVY: makeModule({
     vehicle: 'SUPER_HEAVY', title: '超重助推器', code: 'Super Heavy', site: STARBASE,
+    hangar: { recovery: ['land', 'catch'], annotation: ['塔臂捕获', 'Tower catch'], summary: ['33×Raptor · 液氧/液甲烷', '33×Raptor · LOX / Methane'] },
     profiles: [{ id: 'SH_CATCH', label: TOWER_CATCH, recovery: TOWER_CATCH, target: ['Starbase OLP-2 · 助推器捕获塔', 'Starbase OLP-2 · Booster Catch Tower'] }],
     manufacturer: SPACEX,
     thumbnail: new URL('../assets/vehicles/super-heavy.svg', import.meta.url).href,
@@ -317,6 +322,7 @@ export const MISSION_MODULES = {
   }, ['33 台 Raptor', '33 Raptor'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
   STARSHIP: makeModule({
     vehicle: 'STARSHIP', title: '星舰上面级', code: 'Starship', site: STARBASE,
+    hangar: { recovery: ['land', 'catch'], annotation: ['再入捕获', 'Entry catch'], summary: ['6×Raptor · 高超升力再入', '6×Raptor · Lifting entry'] },
     profiles: [{ id: 'SHIP_CATCH', label: ['再入 · 塔臂捕获', 'Entry · Tower Catch'], recovery: TOWER_CATCH, target: ['从 EI 接入再入 · Starbase OLP-2 捕获', 'Entry Interface · Starbase OLP-2 Capture'] }],
     manufacturer: SPACEX,
     thumbnail: new URL('../assets/vehicles/starship.svg', import.meta.url).href,
@@ -329,6 +335,7 @@ export const MISSION_MODULES = {
   }, ['3 台 Raptor + 3 台真空型', '3 Raptor + 3 vacuum Raptor'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
   NEW_GLENN: makeModule({
     vehicle: 'NEW_GLENN', title: '新格伦', code: 'New Glenn',
+    hangar: { recovery: ['sea'], annotation: ['悬停海收', 'Hover sea'], summary: ['7×BE-4 · 液氧/液甲烷', '7×BE-4 · LOX / Methane'] },
     site: {
       ...CAPE_LC36,
       name: ['卡纳维拉尔角 LC-36', 'Cape Canaveral LC-36'],
@@ -351,6 +358,7 @@ export const MISSION_MODULES = {
   }, ['7 台 BE-4', '7 BE-4'], ['液氧 / 液甲烷', 'LOX / Liquid Methane']),
   NEW_SHEPARD: makeModule({
     vehicle: 'NEW_SHEPARD', title: '新谢泼德', code: 'New Shepard',
+    hangar: { recovery: ['land', 'suborbital'], annotation: ['双体伞降', 'Dual chute'], summary: ['1×BE-3PM · 液氧/液氢', '1×BE-3PM · LOX / LH2'] },
     site: {
       ...CORN_RANCH_LP,
       name: ['西德州 Corn Ranch', 'Corn Ranch, West Texas'],

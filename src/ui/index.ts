@@ -212,6 +212,7 @@ export interface UiRoot {
   openDisclaimer(trigger: HTMLElement): void
   setCameraMode(mode: CameraMode): void
   setContextLost(lost: boolean): void
+  setSceneFading(fading: boolean): void
   setAsteroidConfig(config: AsteroidSimConfig | null): Promise<void>
   setLobbyLoading(loading: boolean, mission?: MissionId, error?: BilingualText): void
   setSolveStatus(status: SolveStatus | null): void
@@ -296,6 +297,13 @@ export function createUi(
   const backdropCanvas = el('canvas', 'ui-backdrop')
   root.appendChild(backdropCanvas)
   const backdrop = createBackdrop(backdropCanvas)
+
+  const sceneFade = el('div', 'ui-scene-fade')
+  sceneFade.setAttribute('aria-hidden', 'true')
+  root.appendChild(sceneFade)
+  function setSceneFading(fading: boolean): void {
+    sceneFade.dataset.fading = String(fading)
+  }
 
   // ---- 电影广播顶栏与终局播报 ----
   const top = el('header', 'ui-top ui-topbar')
@@ -1587,6 +1595,7 @@ export function createUi(
     openDisclaimer: disclaimer.open,
     setCameraMode,
     setContextLost,
+    setSceneFading,
     async setAsteroidConfig(config) { await home?.setAsteroidConfig(config) },
     setLobbyLoading(loading, mission, error) { home?.setLoading(loading, mission, error) },
     setSolveStatus(status) { home?.setSolveStatus(status) },

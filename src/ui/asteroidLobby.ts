@@ -1,11 +1,12 @@
-import thumbnail from '@/assets/vehicles/tianwen2.svg'
 import type { AsteroidProfileId, AsteroidSimConfig } from '@/core/asteroid/types'
 import type { BilingualText } from '@/i18n'
 import { createAsteroidParamEditor } from './asteroidParamEditor'
 import { createCountryFlag } from './countryFlag'
 import type { HomeLobbyOptions } from './homeLobby'
-import { createIcon, Crosshair, Rocket, RotateCcw } from './icons'
+import { ASTEROID_VEHICLE } from './homeLobbyDomains'
+import { ArrowLeft, createIcon, Crosshair, Loader2, Rocket, RotateCcw } from './icons'
 import { bindLocale, el } from './localizedDom'
+import { attachTooltip } from './tooltip'
 import './asteroidLobby.css'
 
 const profiles = {
@@ -30,25 +31,37 @@ const profiles = {
   },
 } as const
 
-export function createAsteroidLobby(config: AsteroidSimConfig, callbacks: HomeLobbyOptions['callbacks'], id: string) {
+export function createAsteroidLobby(config: AsteroidSimConfig, callbacks: HomeLobbyOptions['callbacks'], id: string, onBack: () => void) {
   const element = el('aside', 'lobby-setup asteroid-lobby')
-  const heading = el('header', 'asteroid-lobby__header')
+  element.id = id + '-asteroid-setup'
+  element.setAttribute('role', 'dialog')
+  const heading = el('header', 'lobby-setup__header')
+  const identity = el('div', 'lobby-setup__heading')
   const origin = el('div', 'lobby-vehicle__origin')
-  origin.append(createCountryFlag('CN'), el('span', undefined, ['中国国家航天局 / 中国航天科技集团', 'CNSA / CASC']))
-  const title = el('h2', 'lobby-setup__title', ['天问二号', 'Tianwen-2'])
+  origin.append(createCountryFlag(ASTEROID_VEHICLE.manufacturer.country), el('span', undefined, ASTEROID_VEHICLE.manufacturer.name))
+  const title = el('h2', 'lobby-setup__title', ASTEROID_VEHICLE.name)
   title.id = id + '-tw2-title'
   element.setAttribute('aria-labelledby', title.id)
+  const back = el('button', 'lobby-back lobby-text-button ui-button--with-icon')
+  back.type = 'button'
+  back.append(createIcon(ArrowLeft, { size: 16 }), el('span', undefined, ['返回机库', 'Back']))
+  back.addEventListener('click', onBack)
+  attachTooltip(back, ['返回机库', 'Back'], { shortcut: 'Esc' })
+  const tools = el('div', 'lobby-setup__tools')
   const reset = el('button', 'lobby-text-button ui-button--icon-only')
   reset.type = 'button'
   reset.append(createIcon(RotateCcw, { size: 16 }))
   bindLocale(reset, ['恢复默认参数', 'Restore Defaults'], 'aria-label')
   reset.addEventListener('click', callbacks.onRestoreDefaults)
-  heading.append(origin, title, reset)
+  identity.append(origin, title)
+  tools.append(reset)
+  heading.append(back, identity, tools)
 
-  const scroll = el('div', 'asteroid-lobby__scroll')
-  const dossier = el('div', 'asteroid-lobby__dossier')
+  const body = el('div', 'lobby-setup__body')
+  const scroll = el('div', 'lobby-setup__scroll')
+  const dossier = el('div', 'lobby-dossier')
   const artwork = el('img', 'lobby-dossier__thumbnail')
-  artwork.src = thumbnail
+  artwork.src = ASTEROID_VEHICLE.artwork.src
   bindLocale(artwork, ['天问二号探测器', 'Tianwen-2 spacecraft'], 'alt')
   const target = el('p', 'asteroid-lobby__target', ['小行星 2016 HO3 (469219 Kamoʻoalewa)', 'Asteroid 2016 HO3 (469219 Kamoʻoalewa)'])
   const specs = el('dl', 'lobby-specs')
@@ -63,7 +76,7 @@ export function createAsteroidLobby(config: AsteroidSimConfig, callbacks: HomeLo
     row.append(el('dt', undefined, label), el('dd', undefined, value))
     specs.append(row)
   }
-  dossier.append(artwork, target, specs)
+  dossier.append(artwork, specs, target)
   const choices = el('div', 'lobby-profile')
   choices.setAttribute('role', 'group')
   bindLocale(choices, ['任务剖面', 'Mission profile'], 'aria-label')
@@ -82,14 +95,14 @@ export function createAsteroidLobby(config: AsteroidSimConfig, callbacks: HomeLo
   ])
   const editor = createAsteroidParamEditor(config, patch => callbacks.onAsteroidConfigChange?.(patch), id + '-tw2')
   params.append(el('summary', 'lobby-group__title', ['关键参数', 'Mission parameters']), editor.element)
-  scroll.append(dossier, choices, description, replayHint, params)
+  scroll.append(choices, description, replayHint, params)
+  body.append(dossier, scroll)
   const actions = el('footer', 'lobby-actions')
   const launch = el('button', 'lobby-launch ui-button--with-icon')
   launch.type = 'button'
   const launchText = el('span', 'lobby-launch__text')
   const launchMain = el('span', 'lobby-launch__main')
-  const launchSub = el('span', 'lobby-launch__sub')
-  launchText.append(launchMain, launchSub)
+  launchText.append(launchMain)
   launch.append(createIcon(Rocket, { size: 16 }), launchText)
   launch.addEventListener('click', callbacks.onLaunch)
   const mc = el('button', 'lobby-monte-carlo ui-button--with-icon')
@@ -97,22 +110,36 @@ export function createAsteroidLobby(config: AsteroidSimConfig, callbacks: HomeLo
   mc.setAttribute('aria-haspopup', 'dialog')
   mc.append(createIcon(Crosshair, { size: 15 }), el('span', undefined, ['蒙特卡洛打靶', 'Monte Carlo']))
   mc.addEventListener('click', callbacks.onMonteCarlo)
-  actions.append(launch, mc)
-  element.append(heading, scroll, actions)
+  const loadingNote = el('span', 'lobby-actions__loading')
+  loadingNote.append(createIcon(Loader2, { size: 14, className: 'lobby-spinner' }), el('span', undefined, ['加载任务…', 'Loading Mission…']))
+  actions.append(loadingNote, launch, mc)
+  element.append(heading, body, actions)
+  let loading = false
+  let replay = false
+
+  function setLoading(next: boolean): void {
+    loading = next
+    loadingNote.hidden = !loading
+    launch.disabled = reset.disabled = loading
+    mc.disabled = loading || replay
+    launch.setAttribute('aria-busy', String(loading))
+    mc.setAttribute('aria-busy', String(loading))
+    params.toggleAttribute('inert', loading)
+  }
+
   function update(next: AsteroidSimConfig) {
     for (const choice of buttons) choice.setAttribute('aria-pressed', String(choice.dataset.profile === next.profile))
     bindLocale(description, profiles[next.profile].description(next.targetSampleMassG))
-    const replay = next.profile === 'TW2_REHEARSAL_REPLAY'
+    replay = next.profile === 'TW2_REHEARSAL_REPLAY'
     if (replay) params.open = false
     params.hidden = reset.hidden = replay
     replayHint.hidden = !replay
-    mc.disabled = replay
+    setLoading(loading)
     bindLocale(mc, replay ? ['复盘使用固定反演轨迹，蒙特卡洛仅用于物理仿真', 'Replay uses a fixed trajectory. Monte Carlo is available in physics simulations.']
       : ['蒙特卡洛打靶', 'Monte Carlo'], 'title')
-    bindLocale(launchMain, replay ? ['开始复盘', 'START REPLAY'] : ['启动模拟', 'LAUNCH'])
-    bindLocale(launchSub, replay ? ['REPLAY', ''] : ['LAUNCH', ''])
+    bindLocale(launchMain, replay ? ['开始 4h 实拍复盘', 'Start 4h Replay'] : ['启动模拟', 'Launch Simulation'])
     if (!replay) editor.update(next)
   }
   update(config)
-  return { element, launch, update }
+  return { element, back, update, setLoading }
 }

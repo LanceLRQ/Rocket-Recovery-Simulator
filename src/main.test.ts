@@ -158,7 +158,7 @@ function prepare(): void {
   expect(get('.home-lobby').dataset.stage).toBe('prepare')
 }
 
-const focusedVehicle = () => get('.lobby-card[data-offset="0"] [data-vehicle]').dataset.vehicle
+const focusedVehicle = () => get('.lobby-rail [data-vehicle][aria-current="true"]').dataset.vehicle
 
 function mockXbox() {
   const pad = { connected: true, index: 0, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) }
@@ -271,7 +271,7 @@ it('Xbox 手柄使用真实 UI 机位、倍速和纯净画面状态，播控边�
   expect(get('.ui-countdown').dataset.paused).toBe('true')
 })
 
-it('Xbox 手柄在真实大厅切换火箭、进入整备、返回并启动模拟', async () => {
+it('Xbox 手柄切箭、退出任务整备，再从机库直飞', async () => {
   history.replaceState(null, '', '#home/F9_RTLS')
   const { sample } = mockXbox()
   await start()
@@ -279,14 +279,11 @@ it('Xbox 手柄在真实大厅切换火箭、进入整备、返回并启动模�
   sample(15)
   await vi.waitFor(() => expect(focusedVehicle()).not.toBe('FALCON9'))
   await vi.waitFor(() => expect(get<HTMLButtonElement>('.lobby-select').disabled).toBe(false))
-  sample(0)
-  expect(get('.home-lobby').dataset.stage).toBe('prepare')
-  sample(0)
+  prepare()
+  sample()
   expect(get('.ui-root').dataset.view).toBe('HOME')
   sample(1)
   expect(get('.home-lobby').dataset.stage).toBe('select')
-  sample(0)
-  sample()
   sample(0)
   expect(get('.ui-root').dataset.view).toBe('SIMULATION')
 })
@@ -824,26 +821,29 @@ it('地球自动加速在倒计时后接管，实时截停、暂停观察、跳�
   const tabs = document.querySelectorAll<HTMLButtonElement>('.ui-drawer [role="tab"]')
   tabs[tabs.length - 1]!.click()
   const time = get<HTMLInputElement>('.ui-alarm [name="time"]')
-  time.value = '18.103'
+  time.value = '68.103'
   time.form!.dispatchEvent(new Event('submit', { cancelable: true }))
   get<HTMLButtonElement>('.ui-button[data-speed="16"]').click()
   warp.click()
   get<HTMLButtonElement>('.ui-controlbar__play').click()
   renderFrame()
   const max = get<HTMLSelectElement>('.ui-alarm__autowarp [name="maxRate"]')
-  max.value = '4'
-  max.dispatchEvent(new Event('change'))
+  expect(max.value).toBe('4')
+  expect([...max.options].map(option => option.value)).toEqual(['', '2', '4', '8', '16'])
   expect(renderFrame(100)[3]).toBeCloseTo(4.9)
   expect(selectedSpeed()).toBe('1×')
   get<HTMLButtonElement>('.ui-countdown__skip').click()
   renderFrame()
-  let t = renderFrame(100)[0].t
+  expect(advanceFrames(11_900)[0].t).toBeCloseTo(11.9, 8)
+  expect(selectedSpeed()).toBe('1×')
+  expect(toast.textContent).toContain('起飞观察')
+  let t = advanceFrames(200)[0].t
   expect(selectedSpeed()).toBe('2×')
   expect(warp.getAttribute('aria-pressed')).toBe('true')
   for (let i = 0; i < 6; i++) t = renderFrame(100)[0].t
   expect(selectedSpeed()).toBe('4×')
-  for (let i = 0; i < 145 && !toast.querySelector('.ui-alarm-toast__skip'); i++) t = renderFrame(100)[0].t
-  expect(t).toBeCloseTo(16.1, 8)
+  for (let i = 0; i < 200 && !toast.querySelector('.ui-alarm-toast__skip'); i++) t = renderFrame(100)[0].t
+  expect(t).toBeCloseTo(65.1, 8)
   expect(selectedSpeed()).toBe('1×')
   expect(toast.textContent).toContain('到达节点：自定义节点 · 1× 观察中')
   expect(toast.querySelector('.ui-alarm-toast__skip')?.textContent).toBe('立即加速(15s)')
@@ -869,6 +869,28 @@ it('地球自动加速在倒计时后接管，实时截停、暂停观察、跳�
   expect(warp.getAttribute('aria-pressed')).toBe('false')
   expect(selectedSpeed()).toBe('8×')
 })
+
+it.each([['F9_RTLS', true], ['SHIP_CATCH', false]] as const)(
+  '%s 的立即加速可以跳过起飞保护，飞船再入直接加速', async (mission, hasGrace) => {
+    history.replaceState(null, '', `#sim/${mission}`)
+    await start()
+    get<HTMLButtonElement>('.ui-controlbar .ui-autowarp-toggle').click()
+    get<HTMLButtonElement>('.ui-controlbar__play').click()
+    get<HTMLButtonElement>('.ui-countdown__skip').click()
+    const before = renderFrame(100)[0].t
+    const skip = get<HTMLButtonElement>('.ui-alarm-toast__skip')
+    if (hasGrace) {
+      expect(selectedSpeed()).toBe('1×')
+      expect(skip).not.toBeNull()
+      skip.click()
+      expect(renderFrame(100)[0].t - before).toBeCloseTo(0.4, 8)
+      expect(selectedSpeed()).toBe('4×')
+    } else {
+      expect(skip).toBeNull()
+      expect(selectedSpeed()).toBe('2×')
+    }
+  },
+)
 
 it('地球已进入着陆点火时，关闭终段闹钟也能在回退和重启自动加速后保持观察倍速', async () => {
   history.replaceState(null, '', '#sim/F9_RTLS')
@@ -974,6 +996,86 @@ it('侧助推器停稳后，闹钟和回退控件继续使用重型猎鹰任务�
   expect(preview.rewindTo.mock.lastCall?.[0]).toBeCloseTo(elapsed - 15, 8)
 }, 30_000)
 
+it('重型猎鹰在侧箭着陆时临时观察，随后提速追芯级，并在芯级终段保持', async () => {
+  history.replaceState(null, '', '#sim/FH_TRIPLE')
+  const sessions = await import('@/sim/multiSimulation')
+  const sim = sessions.createMultiVehicleSimulation(missionConfig('FH_TRIPLE'))
+  vi.spyOn(sessions, 'createFlightSession').mockReturnValue(sim)
+  await import('./main')
+  renderFrame()
+  await vi.waitFor(() => expect(preview.renderMulti).toHaveBeenCalled())
+  get<HTMLButtonElement>('.ui-drawer [role="tab"]:last-child').click()
+  get<HTMLButtonElement>('.ui-controlbar .ui-autowarp-toggle').click()
+  renderFrame()
+  const watch = get<HTMLSelectElement>('.ui-alarm [name="watchRate"]')
+  watch.value = '2'
+  watch.dispatchEvent(new Event('change'))
+  const status = get('.ui-alarm__warp-status')
+
+  sim.stepBy(550)
+  const landing = () => [sim.boosters.sideLeft.state.phase, sim.boosters.sideRight.state.phase]
+    .some(phase => phase === 'LANDING_BURN' || phase === 'LEG_DEPLOY')
+  while (!landing() && sim.missionTimeS < 700) sim.stepBy(1)
+  expect(landing()).toBe(true)
+  expect(sim.boosters.core.state.phase).not.toBe('LANDING_BURN')
+  sim.setPaused(false)
+  renderFrame(100)
+  expect(selectedSpeed()).toBe('2×')
+  expect(status.textContent).toContain('观察')
+  while (sim.boosters.sideLeft.stopReason === null || sim.boosters.sideRight.stopReason === null) sim.stepBy(1)
+  expect(sim.missionTimeS).toBeLessThan(690)
+  renderFrame(100)
+  expect(selectedSpeed()).toBe('4×')
+  expect(status.textContent).toContain('巡航')
+
+  sim.stepBy(725 - sim.missionTimeS)
+  expect(sim.boosters.core.state.phase).toBe('LANDING_BURN')
+  renderFrame(100)
+  expect(selectedSpeed()).toBe('2×')
+  expect(status.textContent).toBe('终段保持')
+}, 30_000)
+
+it('新谢泼德在开伞与推进模块着陆时临时观察，随后巡航至载人舱终段', async () => {
+  history.replaceState(null, '', '#sim/NS_SUBORBITAL')
+  const sessions = await import('@/sim/multiSimulation')
+  const sim = sessions.createFlightSession(missionConfig('NS_SUBORBITAL'))
+  vi.spyOn(sessions, 'createFlightSession').mockReturnValue(sim)
+  await start()
+  get<HTMLButtonElement>('.ui-drawer [role="tab"]:last-child').click()
+  get<HTMLButtonElement>('.ui-controlbar .ui-autowarp-toggle').click()
+  renderFrame()
+  const watch = get<HTMLSelectElement>('.ui-alarm [name="watchRate"]')
+  watch.value = '2'
+  watch.dispatchEvent(new Event('change'))
+  const status = get('.ui-alarm__warp-status')
+
+  sim.stepBy(484)
+  sim.setPaused(false)
+  renderFrame(100)
+  expect(sim.state.phase).toBe('LANDING_BURN')
+  expect(sim.companion?.phase).toBe('DROGUE_DESCENT')
+  expect(selectedSpeed()).toBe('2×')
+  expect(status.textContent).toContain('观察')
+
+  sim.stepBy(530 - sim.state.t)
+  renderFrame(100)
+  expect(sim.state.phase).toBe('TOUCHDOWN')
+  expect(sim.companion?.phase).toBe('MAIN_CHUTE_DESCENT')
+  expect(selectedSpeed()).toBe('4×')
+  expect(status.textContent).toContain('巡航')
+
+  sim.stepBy(659.7 - sim.state.t)
+  renderFrame(100)
+  expect(selectedSpeed()).toBe('2×')
+  expect(status.textContent).toBe('终段保持')
+  renderFrame(100)
+  expect(sim.companion?.phase).toBe('RETRO_CUSHION')
+  expect(get('.ui-arc__clock-task').textContent).toBe('反推缓冲')
+  renderFrame(100)
+  expect(sim.companion?.phase).toBe('TOUCHDOWN')
+  expect(get('.ui-arc__clock-task').textContent).toBe('触地')
+}, 30_000)
+
 it('星舰由用户启动 3 秒再入接入倒计时，跳过与返回都能结束倒计时', async () => {
   history.replaceState(null, '', '#home/F9_RTLS')
   await start()
@@ -1055,7 +1157,7 @@ it('朱雀剖面在整备阶段切换，双语同步展台、场坪与飞行任�
   await start()
   const { resetLocaleForTests } = await import('@/i18n')
   onTestFinished(resetLocaleForTests)
-  const site = get('.lobby-site')
+  const site = get('.lobby-horizon')
   const language = get<HTMLButtonElement>('.home-lobby .ui-lang-toggle')
   expect(site.textContent).toContain('卡纳维拉尔角')
   language.click()
@@ -1065,9 +1167,9 @@ it('朱雀剖面在整备阶段切换，双语同步展台、场坪与飞行任�
   language.click()
   expect(site.textContent).toContain('博卡奇卡')
 
-  const minqin = get('.lobby-dock [data-profile="ZQ3_DOWNRANGE"]')
   get<HTMLButtonElement>('[data-vehicle="zhuque3"]').click()
   await vi.waitFor(() => expect(get<HTMLButtonElement>('.lobby-select').disabled).toBe(false), { interval: 5 })
+  const minqin = get('.lobby-profile-seg [data-profile="ZQ3_DOWNRANGE"]')
   prepare()
   const target = get('.lobby-placement')
   expect(location.hash).toBe('#home')
@@ -1084,7 +1186,7 @@ it('朱雀剖面在整备阶段切换，双语同步展台、场坪与飞行任�
   expect(site.textContent).toContain('Jiuquan LC-96B')
   expect(target.textContent).toContain('Minqin')
   expect(minqin.textContent).toBe('Minqin Downrange')
-  expect(minqin.hasAttribute('data-current')).toBe(true)
+  expect(minqin.getAttribute('aria-pressed')).toBe('true')
   expect(preview.applyConfigAsync).toHaveBeenCalledTimes(configUpdates)
 
   get<HTMLButtonElement>('.lobby-profile [data-mission="ZQ3_RTLS"]').click()
@@ -1359,6 +1461,43 @@ it('一次性芯级任务仅为两枚侧箭播放下降音爆', async () => {
 })
 
 
+it('未上线天体已隐藏，在地球与小行星之间切换时触发淡出淡入转场', async () => {
+  history.replaceState(null, '', '#home/F9_RTLS')
+  await start()
+  expect(document.querySelector('.lobby-domain[data-domain="LUNAR_LANDING"]')).toBeNull()
+  expect(document.querySelector('.lobby-domain[data-domain="MARS_EDL"]')).toBeNull()
+  const select = (domain: string) => get<HTMLButtonElement>(`.lobby-domain[data-domain="${domain}"]`).click()
+  select('ASTEROID_SAMPLING')
+  expect(get('.ui-scene-fade').dataset.fading).toBe('true')
+  expect(get('.lobby-rail .lobby-launch-direct').getAttribute('aria-busy')).toBe('true')
+  await vi.waitFor(() => expect(location.hash).toBe('#/home/TW2_SAMPLING'), { timeout: 3_000 })
+  await vi.waitFor(() => expect(get('.ui-scene-fade').dataset.fading).toBe('false'))
+  renderFrame()
+  expect(deepScene.renderShowcase).toHaveBeenCalled()
+  select('EARTH_ROCKET')
+  expect(get('.ui-scene-fade').dataset.fading).toBe('true')
+  await vi.waitFor(() => expect(get('.home-lobby').dataset.domain).toBe('EARTH_ROCKET'), { timeout: 3_000 })
+  await vi.waitFor(() => expect(get('.ui-scene-fade').dataset.fading).toBe('false'))
+  expect(deepScene.dispose).toHaveBeenCalledOnce()
+})
+
+it('深空整备内换剖面后保留整备态，同一场景可返回机库再启动', async () => {
+  history.replaceState(null, '', '#/home/TW2_SAMPLING')
+  await import('./main')
+  renderFrame()
+  await vi.waitFor(() => expect(deepScene.renderShowcase).toHaveBeenCalled())
+  prepare()
+  get<HTMLButtonElement>('.asteroid-lobby [data-profile="TW2_REHEARSAL_300M"]').click()
+  await vi.waitFor(() => expect(location.hash).toBe('#/home/TW2_REHEARSAL_300M'))
+  expect(get('.home-lobby').dataset.stage).toBe('prepare')
+  expect(get('.asteroid-lobby [aria-pressed="true"]').dataset.profile).toBe('TW2_REHEARSAL_300M')
+  get<HTMLButtonElement>('.asteroid-lobby .lobby-back').click()
+  expect(get('.home-lobby').dataset.stage).toBe('select')
+  get<HTMLButtonElement>('.lobby-rail .lobby-launch-direct').click()
+  expect(location.hash).toBe('#/mission/TW2_REHEARSAL_300M')
+  expect(createAsteroidScene).toHaveBeenCalledOnce()
+})
+
 it('切域前等候地球异步场景释放，复飞视图与地球首屏共用一个上下文位置', async () => {
   history.replaceState(null, '', '#home/F9_RTLS')
   await start()
@@ -1374,7 +1513,8 @@ it('切域前等候地球异步场景释放，复飞视图与地球首屏共用�
   expect(preview.dispose.mock.invocationCallOrder[0]).toBeLessThan(createAsteroidScene.mock.invocationCallOrder[0]!)
   renderFrame()
   expect(deepScene.renderShowcase).toHaveBeenCalled()
-  get<HTMLButtonElement>('.asteroid-lobby .lobby-launch').click()
+  expect(get('.home-lobby').dataset.stage).toBe('select')
+  get<HTMLButtonElement>('.lobby-rail .lobby-launch-direct').click()
   expect(location.hash).toBe('#/mission/TW2_SAMPLING')
   expect(get<HTMLButtonElement>('.tw2-playback .ui-autowarp-toggle').getAttribute('aria-pressed')).toBe('true')
   renderFrame()
@@ -1423,9 +1563,20 @@ it('深空演练直链从待机开始，不创建地球渲染器，切换剖面�
   expect(createRendererAsync).not.toHaveBeenCalled()
   expect(deepScene.render.mock.lastCall![0]).toMatchObject({ phase: 'HOVER_300M', t: 0 })
   expect(get<HTMLSelectElement>('.tw2-speed').options.length).toBe(10)
+  get<HTMLButtonElement>('.tw2-hud .ui-top__drawer').click()
+  get<HTMLButtonElement>('.tw2-drawer [role="tab"]:last-child').click()
+  const max = get<HTMLSelectElement>('.tw2-hud .ui-alarm [name="maxRate"]')
+  expect(max.value).toBe('')
   history.replaceState(null, '', '#/mission/TW2_SAMPLING')
   window.dispatchEvent(new HashChangeEvent('hashchange'))
   await vi.waitFor(() => expect(get<HTMLSelectElement>('.tw2-speed').options.length).toBe(6))
+  expect(max.value).toBe('4')
+  max.value = '8'
+  max.dispatchEvent(new Event('change'))
+  history.replaceState(null, '', '#/mission/TW2_REHEARSAL_300M')
+  window.dispatchEvent(new HashChangeEvent('hashchange'))
+  await vi.waitFor(() => expect(get<HTMLSelectElement>('.tw2-speed').options.length).toBe(10))
+  expect(max.value).toBe('8')
   expect(createAsteroidScene).toHaveBeenCalledOnce()
   expect(deepScene.dispose).not.toHaveBeenCalled()
 })
@@ -1438,7 +1589,7 @@ it('天问二号物理仿真在 0.5× 进入观察，手动选择倍速后退出
   const warp = get<HTMLButtonElement>('.tw2-playback .ui-autowarp-toggle')
   const toast = get('.tw2-hud .ui-alarm-toast')
   const time = get<HTMLInputElement>('.tw2-hud .ui-alarm [name="time"]')
-  time.value = '2.105'
+  time.value = '3.105'
   time.form!.dispatchEvent(new Event('submit', { cancelable: true }))
   get<HTMLButtonElement>('.tw2-hud .ui-top__drawer').click()
   get<HTMLButtonElement>('.tw2-drawer [role="tab"]:last-child').click()
@@ -1480,12 +1631,12 @@ it('天问二号回放在终段截停，跳转、回退和重启自动加速恢�
     slider.dispatchEvent(new Event('input', { bubbles: true }))
     renderFrame()
   }
-  seek('14496.5')
+  seek('14495.5')
   get<HTMLButtonElement>('.tw2-playback [aria-keyshortcuts="Space"]').click()
   renderFrame(100)
   renderFrame(100)
   renderFrame(100)
-  expect(deepScene.render.mock.lastCall![0].t).toBeCloseTo(14497, 8)
+  expect(deepScene.render.mock.lastCall![0].t).toBeCloseTo(14496, 8)
   expect(settings.textContent).toContain('终段保持')
   expect(get<HTMLSelectElement>('.tw2-speed').value).toBe('2')
   seek('14540')
@@ -1512,7 +1663,7 @@ it('天问二号回放在终段截停，跳转、回退和重启自动加速恢�
   window.dispatchEvent(new HashChangeEvent('hashchange'))
   await vi.waitFor(() => expect(get<HTMLSelectElement>('.tw2-speed').options.length).toBe(6))
   expect(warp.getAttribute('aria-pressed')).toBe('true')
-  expect(settings.querySelector<HTMLSelectElement>('[name="maxRate"]')!.value).toBe('')
+  expect(settings.querySelector<HTMLSelectElement>('[name="maxRate"]')!.value).toBe('4')
   expect(settings.querySelector<HTMLSelectElement>('[name="watchRate"]')!.value).toBe('2')
   expect(settings.querySelector<HTMLSelectElement>('[name="holdSeconds"]')!.value).toBe('30')
 })
@@ -1602,6 +1753,8 @@ it('从复盘大厅启动，前后跳段并切回物理仿真时复用场景', a
   await import('./main')
   renderFrame()
   await vi.waitFor(() => expect(deepScene.renderShowcase).toHaveBeenCalled())
+  expect(get('.lobby-rail .lobby-launch-direct').textContent).toBe('开始 4h 实拍复盘')
+  prepare()
   const lobby = get('.asteroid-lobby')
   expect(lobby.querySelectorAll('[data-profile]')).toHaveLength(3)
   expect(lobby.querySelector('.lobby-group')?.hasAttribute('hidden')).toBe(true)

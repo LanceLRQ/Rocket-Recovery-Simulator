@@ -3,7 +3,7 @@ import {
   XBOX_ACTION_IDS, XBOX_ACTIONS, XBOX_BUTTON_IDS, XBOX_BUTTONS,
   type KeybindingStore, type KeyboardAction, type XboxButton,
 } from '@/app/keybindings'
-import { bi, SELECT_ROCKET_LABEL, type BilingualText } from '@/i18n'
+import { bi, CONFIGURE_MISSION_LABEL, type BilingualText } from '@/i18n'
 import { TIME_SCALES } from './controlBar'
 import { REWIND_PRESETS } from './controlHud'
 import { createHudOverviewDiagram, createKeyboardLayoutDiagram, createXboxControllerDiagram } from './docDiagrams'
@@ -25,8 +25,8 @@ export function createHelpModal(bindings: KeybindingStore) {
   steps.setAttribute('role', 'list')
   const gettingStarted = [
     [Rocket, ['选载具和任务。', 'Pick a vehicle and mission.'],
-      [`在首页循环灯箱中浏览，点击「${SELECT_ROCKET_LABEL[0]}」，再在居中整备面板切换回收剖面和参数。`,
-        `Browse the lobby carousel, click ${SELECT_ROCKET_LABEL[1]}, then choose a recovery profile and adjust parameters in the centered setup panel.`]],
+      [`在首页选择天体、载具和任务剖面，再启动模拟或打开「${CONFIGURE_MISSION_LABEL[0]}」调整参数。`,
+        `Pick a domain, vehicle, and mission profile in the lobby. Launch the simulation or select ${CONFIGURE_MISSION_LABEL[1]} to adjust parameters.`]],
     [SlidersHorizontal, ['调整参数。', 'Adjust the parameters.'],
       ['点参数旁的「?」查看它的作用、调整方向和标称值。',
         'Use the ? button next to a parameter to learn what it does, how changes affect the run, and its nominal value.']],

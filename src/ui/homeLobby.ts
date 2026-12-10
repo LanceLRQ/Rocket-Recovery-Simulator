@@ -1,16 +1,18 @@
-import { heavyMissionForRecovery, heavyRecoveryForMission } from '@/app/missionModules'
+import { heavyMissionForRecovery, heavyRecoveryForMission, type MissionModule } from '@/app/missionModules'
 import type { AsteroidProfileId, AsteroidSimConfig } from '@/core/asteroid/types'
 import type { createAsteroidLobby } from './asteroidLobby'
-import { bi, SELECT_ROCKET_LABEL, type BilingualText } from '@/i18n'
+import { bi, CONFIGURE_MISSION_LABEL, type BilingualText } from '@/i18n'
 import type { RenderQuality, ShowcaseStage } from '@/render'
-import type { MissionId, SimConfig, VehicleId } from '@/types'
-import { createCountryFlag, type CountryCode } from './countryFlag'
+import type { MissionDomain, MissionId, SimConfig, VehicleId } from '@/types'
+import { createCountryFlag } from './countryFlag'
+import { createUpcomingStage, lobbySvg, vehicleArtwork } from './homeLobbyArtwork'
+import { ASTEROID_PROFILES, ASTEROID_VEHICLE, LOBBY_DOMAINS, LOBBY_FILTERS, PLANNED, VISIBLE_LOBBY_DOMAINS,
+  type HangarVehicle, type LobbyFilter, type ReadyLobbyDomain } from './homeLobbyDomains'
 import { PROJECT_GITHUB_URL } from './disclaimerModal'
 import {
   ArrowLeft,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
+  Layers,
   CircleHelp,
   createIcon,
   Crosshair,
@@ -23,7 +25,7 @@ import {
   Vibrate,
   X,
 } from './icons'
-import { bindLocale, createLanguageToggle, el, refreshLocalized } from './localizedDom'
+import { bindLocale, createLanguageToggle, el, refreshLocalized, setText } from './localizedDom'
 import { createBrandWordmarkSvg } from './brandWordmark'
 import { attachTooltip } from './tooltip'
 import './homeLobby.css'
@@ -65,28 +67,15 @@ export interface HomeLobbyModel {
   groups: readonly { title: string; advanced?: boolean; fields: readonly LobbyField[] }[]
 }
 
-interface LobbyVehicle {
-  vehicle: VehicleId
-  title: string
-  code: string
-  badge: string
-  thumbnail: string
-  manufacturer: { country: CountryCode; name: BilingualText }
-  site: { name: string; latitude: number; longitude: number; description: string }
-  cardSummaryPill?: string
-  profiles: readonly { id: MissionId; label: string; cardLabel: string; recovery: string; target: string }[]
-  specs: readonly { label: string; value: string }[]
-}
-
 export interface HomeLobbyOptions {
   model: HomeLobbyModel
-  vehicles: readonly LobbyVehicle[]
+  vehicles: readonly MissionModule[]
   guideButton?: HTMLButtonElement
   disclaimerButton?: HTMLButtonElement
   mastheadSpecsButton?: HTMLButtonElement
   specsButton?: HTMLButtonElement
   callbacks: {
-    onDomainChange?(domain: 'EARTH_ROCKET' | 'ASTEROID_SAMPLING'): void
+    onDomainChange?(domain: ReadyLobbyDomain): void
     onAsteroidProfileChange?(profile: AsteroidProfileId): void
     onAsteroidConfigChange?(patch: Partial<AsteroidSimConfig>): void
     onMissionChange(mission: MissionId): void
@@ -115,17 +104,41 @@ function button(className: string, label: string | BilingualText, onClick: () =>
   return node
 }
 
+function bindTabArrows(list: HTMLElement, tabs: readonly HTMLButtonElement[]): void {
+  const focusTab = (index: number) => {
+    tabs.forEach((tab, i) => { tab.tabIndex = i === index ? 0 : -1 })
+    tabs[index]?.focus()
+  }
+  list.addEventListener('keydown', event => {
+    const current = tabs.findIndex(tab => tab === event.target)
+    if (current < 0) return
+    const count = tabs.length
+    let next: number
+    switch (event.key) {
+      case 'ArrowLeft': next = (current - 1 + count) % count; break
+      case 'ArrowRight': next = (current + 1) % count; break
+      case 'Home': next = 0; break
+      case 'End': next = count - 1; break
+      default: return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    focusTab(next)
+  })
+  list.addEventListener('focusout', event => {
+    if (list.contains(event.relatedTarget as Node | null)) return
+    tabs.forEach(tab => { tab.tabIndex = tab.getAttribute('aria-selected') === 'true' ? 0 : -1 })
+  })
+}
+
 export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton, mastheadSpecsButton, specsButton, callbacks }: HomeLobbyOptions) {
   const id = `lobby-${++nextLobbyId}`
   const element = el('section', 'home-lobby')
   bindLocale(element, ['任务大厅', 'Mission Lobby'], 'aria-label')
 
   const masthead = el('header', 'lobby-masthead')
-  const identity = el('div', 'lobby-masthead__identity')
   const title = el('h1', 'lobby-title')
   title.append(createBrandWordmarkSvg(), el('span', 'lobby-title__sr', 'TouchdownLab'))
-  const site = el('p', 'lobby-site')
-  identity.append(title, el('p', 'lobby-subtitle', ['航天着陆实验室 · 航天器着陆与回收三维仿真系统', 'Spacecraft Landing & Recovery Simulator']), site)
   const preview = el('div', 'lobby-masthead__actions lobby-preview')
   preview.setAttribute('role', 'group')
   bindLocale(preview, ['场景预览设置', 'Scene Preview Settings'], 'aria-label')
@@ -156,7 +169,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   const qualityDisplay = el('span', 'lobby-preview__select-display')
   qualityDisplay.setAttribute('aria-hidden', 'true')
   const qualityLabel = el('span', 'lobby-preview__select-label')
-  qualityDisplay.append(qualityLabel, createIcon(ChevronDown, { size: 13 }))
+  qualityDisplay.append(createIcon(Layers, { size: 16, className: 'lobby-preview__quality-icon' }), qualityLabel, createIcon(ChevronDown, { size: 13 }))
   function syncQualityLabel(): void {
     qualityLabel.textContent = quality.value === 'balanced' ? balanced.textContent : high.textContent
   }
@@ -184,104 +197,189 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     attachTooltip(github, ['GitHub 仓库', 'GitHub Repository'])
     secondary.append(github)
   }
-  const languageToggle = createLanguageToggle()
+  const languageToggle = createLanguageToggle({ translateChineseOption: true })
   const more = button('lobby-masthead__more-toggle ui-button--icon-only', '', () => setMenuOpen(masthead.dataset.menuOpen !== 'true'))
   more.append(createIcon(SlidersHorizontal, { size: 16 }))
   more.setAttribute('aria-controls', secondary.id)
   bindLocale(more, ['更多设置', 'More Settings'], 'aria-label')
-  preview.append(light, languageToggle, more, secondary)
-  masthead.append(preview)
+  preview.append(light, more, secondary, languageToggle)
 
-  const selection = el('div', 'lobby-selection')
-  const controls = el('div', 'lobby-selection__controls')
-  const dock = el('nav', 'lobby-dock')
-  bindLocale(dock, ['选择载具', 'Select a Vehicle'], 'aria-label')
-  const track = el('div', 'lobby-dock__track')
-  const previous = button('lobby-arrow lobby-prev ui-button--icon-only', '', () => cycle(-1))
-  const next = button('lobby-arrow lobby-next ui-button--icon-only', '', () => cycle(1))
-  previous.append(createIcon(ChevronLeft, { size: 22 }))
-  next.append(createIcon(ChevronRight, { size: 22 }))
-  bindLocale(previous, ['上一款火箭', 'Previous Rocket'], 'aria-label')
-  bindLocale(next, ['下一款火箭', 'Next Rocket'], 'aria-label')
-  attachTooltip(previous, ['上一款火箭', 'Previous Rocket'], { shortcut: '←' })
-  attachTooltip(next, ['下一款火箭', 'Next Rocket'], { shortcut: '→' })
-  dock.append(track, previous, next)
-  const dots = el('nav', 'lobby-dots')
-  bindLocale(dots, ['载具导航', 'Vehicle Navigation'], 'aria-label')
-
-  const select = button('lobby-select ui-button--with-icon', '', () => {
-    if (!loading && stage === 'select') setStage('prepare')
+  const domains = el('nav', 'lobby-domains')
+  domains.setAttribute('role', 'tablist')
+  bindLocale(domains, ['天体任务域', 'Mission Domain'], 'aria-label')
+  const domainIds = [...VISIBLE_LOBBY_DOMAINS]
+  const domainTabs = domainIds.map(domainId => {
+    const info = LOBBY_DOMAINS[domainId]
+    const tab = button('lobby-domain', '', () => selectDomain(domainId))
+    tab.id = `${id}-${domainId}-tab`
+    tab.dataset.domain = domainId
+    tab.dataset.status = info.status
+    tab.style.setProperty('--tab-accent', info.accent)
+    const icon = lobbySvg('0 0 24 24', info.icon)
+    icon.classList.add('lobby-domain__icon')
+    const count = info.status === 'upcoming' ? ['规划中', 'Soon'] as const
+      : String(domainId === 'EARTH_ROCKET' ? vehicles.length : 1)
+    tab.append(icon, el('span', undefined, info.label), el('span', 'lobby-domain__count', count))
+    tab.setAttribute('role', 'tab')
+    tab.setAttribute('aria-controls', `${id}-${domainId}-panel`)
+    domains.append(tab)
+    return tab
   })
-  select.setAttribute('aria-controls', `${id}-setup`)
-  const selectLabel = el('span', undefined, SELECT_ROCKET_LABEL)
-  const selectBusyLabel = el('span', undefined, ['正在加载载具…', 'Loading Vehicle…'])
-  const selectIcon = createIcon(Rocket, { size: 18 })
-  const selectSpinner = el('span', 'lobby-select__spinner')
-  selectSpinner.append(createIcon(Loader2, { size: 18, className: 'lobby-spinner' }))
-  select.append(selectIcon, selectLabel, selectSpinner, selectBusyLabel)
-  attachTooltip(select, SELECT_ROCKET_LABEL)
-  controls.append(dock, dots, select)
-  selection.append(identity, controls)
+  bindTabArrows(domains, domainTabs)
+  masthead.append(title, domains, preview)
 
-  const vehicleButtons = new Map<VehicleId, { card: HTMLElement; item: HTMLButtonElement; name: HTMLElement; badge: HTMLElement; dot: HTMLButtonElement }>()
-  const summaryPills = new Map<VehicleId, HTMLElement>()
-  const profileBadges = new Map<MissionId, HTMLElement>()
-  const lastProfile = new Map<VehicleId, MissionId>()
-  for (const vehicle of vehicles) {
-    const card = el('div', 'lobby-card')
-    const item = button('lobby-vehicle', '', () => focusVehicle(vehicle))
-    item.dataset.vehicle = vehicle.vehicle
-    const artwork = el('span', 'lobby-vehicle__artwork')
-    const thumbnail = el('img', 'lobby-vehicle__thumbnail')
-    thumbnail.src = vehicle.thumbnail
-    thumbnail.alt = ''
-    artwork.append(thumbnail)
-    const info = el('span', 'lobby-vehicle__info')
-    const origin = el('span', 'lobby-vehicle__origin')
-    origin.id = `${id}-${vehicle.vehicle}-origin`
-    origin.append(createCountryFlag(vehicle.manufacturer.country), el('span', 'lobby-vehicle__manufacturer', vehicle.manufacturer.name))
-    const name = el('span', 'lobby-vehicle__name', vehicle.title)
-    const badge = el('span', 'lobby-vehicle__badge', vehicle.badge)
-    item.setAttribute('aria-label', vehicle.title)
-    item.setAttribute('aria-describedby', origin.id)
-    info.append(origin, name, badge)
-    item.append(artwork, info)
-    const choices = el('div', 'lobby-card__profiles')
-    if (vehicle.cardSummaryPill !== undefined) {
-      const summary = el('span', 'lobby-card__profile', vehicle.cardSummaryPill)
-      summary.dataset.summaryPill = 'true'
-      choices.append(summary)
-      summaryPills.set(vehicle.vehicle, summary)
-    } else {
-      for (const profile of vehicle.profiles) {
-        const choice = el('span', 'lobby-card__profile', profile.cardLabel)
-        choice.dataset.profile = profile.id
-        choices.append(choice)
-        profileBadges.set(profile.id, choice)
-      }
-    }
-    card.append(item, choices)
-    track.append(card)
-    const dot = button('lobby-dot', '', () => focusVehicle(vehicle))
-    dot.setAttribute('aria-label', vehicle.title)
-    dots.append(dot)
-    vehicleButtons.set(vehicle.vehicle, { card, item, name, badge, dot })
+  const horizon = el('div', 'lobby-horizon')
+  const horizonSite = el('p', 'lobby-horizon__site')
+  const horizonCoordinates = el('p', 'lobby-horizon__coords')
+  horizon.append(horizonSite, horizonCoordinates)
+
+  const lunarStage = createUpcomingStage('LUNAR_LANDING')
+  const marsStage = createUpcomingStage('MARS_EDL')
+  const plannedSelection = {
+    LUNAR_LANDING: LOBBY_DOMAINS.LUNAR_LANDING.vehicles[0]!,
+    MARS_EDL: LOBBY_DOMAINS.MARS_EDL.vehicles[0]!,
   }
+
+  const rail = el('aside', 'lobby-rail')
+  rail.id = `${id}-rail`
+  const railHeader = el('header', 'lobby-rail__head')
+  const railHeadingRow = el('div', 'lobby-rail__heading')
+  const railTitle = el('h2', 'lobby-rail__title')
+  railTitle.id = `${id}-rail-title`
+  rail.setAttribute('aria-labelledby', railTitle.id)
+  const railStatus = el('span', 'lobby-rail__status')
+  const railClose = button('lobby-rail__close', '', () => setSheet(false))
+  railClose.append(createIcon(X, { size: 17 }))
+  bindLocale(railClose, ['收起机库名录', 'Close Hangar'], 'aria-label')
+  const railHeadTools = el('div', 'lobby-rail__head-tools')
+  railHeadTools.append(railStatus, railClose)
+  railHeadingRow.append(railTitle, railHeadTools)
+
+  const railList = el('div', 'lobby-rail__list')
+  const rows = el('div', 'lobby-rail__vehicles')
+  rows.id = `${id}-vehicles`
+  const filters = el('div', 'lobby-rail__filters')
+  filters.setAttribute('role', 'tablist')
+  bindLocale(filters, ['按回收方式筛选', 'Filter by Recovery'], 'aria-label')
+  const filterTabs = LOBBY_FILTERS.map(([value, copy]) => {
+    const tab = button('lobby-filter', copy, () => setFilter(value))
+    tab.dataset.filter = value
+    tab.id = `${id}-filter-${value}`
+    tab.setAttribute('role', 'tab')
+    tab.setAttribute('aria-controls', rows.id)
+    filters.append(tab)
+    return tab
+  })
+  bindTabArrows(filters, filterTabs)
+  railHeader.append(railHeadingRow, filters)
+
+  const roadmap = el('div', 'lobby-roadmap')
+  railList.append(rows, roadmap)
+  const railFooter = el('footer', 'lobby-rail__foot')
+  const summary = el('div', 'lobby-rail__summary')
+  const summarySpecs = el('p')
+  const summaryTarget = el('p')
+  summary.append(summarySpecs, summaryTarget)
+  const profileSeg = el('div', 'lobby-profile-seg')
+  profileSeg.setAttribute('role', 'group')
+  bindLocale(profileSeg, ['任务剖面', 'Mission Profiles'], 'aria-label')
+
+  const railActions = el('div', 'lobby-rail__actions')
+  const mobileActions = el('div', 'lobby-rail__actions')
+  const actionButtons = [railActions, mobileActions].map(actions => {
+    const direct = button('lobby-launch-direct', '', launchSelected)
+    const icon = createIcon(Rocket, { size: 16 })
+    const label = el('span')
+    direct.append(icon, label)
+    const prepare = button('lobby-select lobby-prepare-trigger', '', () => {
+      if (stage !== 'select' || !canUseSelection()) return
+      prepareOrigin = prepare
+      setStage('prepare')
+    })
+    prepare.append(createIcon(SlidersHorizontal, { size: 15 }), el('span', undefined, CONFIGURE_MISSION_LABEL))
+    prepare.setAttribute('aria-haspopup', 'dialog')
+    prepare.setAttribute('aria-expanded', 'false')
+    actions.append(direct, prepare)
+    return { actions, direct, icon, label, prepare }
+  })
+  const railPrepare = actionButtons[0]!.prepare
+  const mobilePrepare = actionButtons[1]!.prepare
+  railFooter.append(summary, profileSeg, railActions)
+  rail.append(railHeader, railList, railFooter)
+
+  const sheetScrim = el('div', 'lobby-sheet-scrim')
+  sheetScrim.setAttribute('aria-hidden', 'true')
+  sheetScrim.addEventListener('click', () => setSheet(false))
+
+  const mobile = el('section', 'lobby-mobile-dock')
+  bindLocale(mobile, ['当前载具', 'Selected Vehicle'], 'aria-label')
+  const switchVehicle = button('lobby-mobile-dock__pick', '', () => setSheet(!sheetOpen))
+  switchVehicle.setAttribute('aria-controls', rail.id)
+  switchVehicle.setAttribute('aria-haspopup', 'dialog')
+  switchVehicle.setAttribute('aria-expanded', 'false')
+  const mobileThumb = el('span', 'lobby-mobile-dock__thumb')
+  const mobileIdentity = el('span', 'lobby-mobile-dock__identity')
+  const mobileName = el('span', 'lobby-mobile-dock__name')
+  const mobileSub = el('span', 'lobby-mobile-dock__sub')
+  const mobileSwitch = el('span', 'lobby-mobile-dock__switch')
+  mobileIdentity.append(mobileName, mobileSub)
+  switchVehicle.append(mobileThumb, mobileIdentity, mobileSwitch)
+  mobile.append(switchVehicle, mobileActions)
+
+  const lastProfile = new Map<VehicleId, MissionId>()
+  function createVehicleRow(vehicle: HangarVehicle, onClick: () => void) {
+    const row = button('lobby-vehicle', '', () => {
+      onClick()
+      if (sheetOpen) setSheet(false)
+    })
+    row.dataset.vehicle = vehicle.id
+    bindLocale(row, vehicle.name, 'aria-label')
+    const thumb = el('span', 'lobby-vehicle__thumb')
+    thumb.append(vehicleArtwork(vehicle.artwork))
+    const info = el('span', 'lobby-vehicle__info')
+    const manufacturer = el('span', 'lobby-vehicle__origin')
+    manufacturer.append(createCountryFlag(vehicle.manufacturer.country), el('span', 'lobby-vehicle__manufacturer', vehicle.manufacturer.name))
+    const mode = el('span', 'lobby-vehicle__mode')
+    mode.id = `${id}-${vehicle.id}-mode`
+    const annotation = el('span', undefined, vehicle.annotation)
+    const busy = el('span', 'lobby-vehicle__loading')
+    busy.append(createIcon(Loader2, { size: 13, className: 'lobby-spinner' }), el('span', undefined, ['加载中…', 'Loading…']))
+    busy.hidden = true
+    row.setAttribute('aria-describedby', mode.id)
+    mode.append(annotation, busy)
+    info.append(el('span', 'lobby-vehicle__name', vehicle.name), manufacturer)
+    row.append(thumb, info, mode)
+    return { vehicle, row, annotation, busy }
+  }
+
+  const earthRows = vehicles.map(module => ({
+    module,
+    ...createVehicleRow({
+      id: module.vehicle, name: module.titleCopy, artwork: { src: module.thumbnail },
+      manufacturer: module.manufacturer, annotation: module.hangar.annotation,
+    }, () => chooseRocket(module)),
+  }))
+  const asteroidRow = createVehicleRow(ASTEROID_VEHICLE, () => {})
+  const lunarRows = LOBBY_DOMAINS.LUNAR_LANDING.vehicles.map(vehicle =>
+    createVehicleRow(vehicle, () => { plannedSelection.LUNAR_LANDING = vehicle; renderSelection() }))
+  const marsRows = LOBBY_DOMAINS.MARS_EDL.vehicles.map(vehicle =>
+    createVehicleRow(vehicle, () => { plannedSelection.MARS_EDL = vehicle; renderSelection() }))
+  const rosters = { EARTH_ROCKET: earthRows, ASTEROID_SAMPLING: [asteroidRow], LUNAR_LANDING: lunarRows, MARS_EDL: marsRows }
 
   const setup = el('aside', 'lobby-setup')
   setup.id = `${id}-setup`
   const setupHeader = el('header', 'lobby-setup__header')
   const setupTitle = el('h2', 'lobby-setup__title')
   setupTitle.id = `${id}-title`
+  setup.setAttribute('role', 'dialog')
   setup.setAttribute('aria-labelledby', setupTitle.id)
   const reset = button('lobby-text-button ui-button--icon-only', '', callbacks.onRestoreDefaults)
   reset.append(createIcon(RotateCcw, { size: 15 }))
   bindLocale(reset, ['恢复默认', 'Restore Defaults'], 'aria-label')
   attachTooltip(reset, ['恢复默认参数', 'Restore Defaults'])
   const back = button('lobby-back lobby-text-button ui-button--with-icon', '', () => setStage('select'))
-  back.append(createIcon(ArrowLeft, { size: 16 }), el('span', undefined, ['重选', 'Back']))
-  bindLocale(back, ['重选火箭', 'Change Rocket'], 'aria-label')
-  attachTooltip(back, ['重选火箭', 'Change Rocket'], { shortcut: 'Esc' })
+  back.append(createIcon(ArrowLeft, { size: 16 }), el('span', undefined, ['返回机库', 'Back']))
+  attachTooltip(back, ['返回机库', 'Back'], { shortcut: 'Esc' })
   const heading = el('div', 'lobby-setup__heading')
   const headingTools = el('div', 'lobby-setup__tools')
   if (specsButton) headingTools.append(specsButton)
@@ -312,17 +410,14 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
 
   const actions = el('footer', 'lobby-actions')
   const launch = button('lobby-launch ui-button--with-icon', '', () => {
-    if (!loading && stage === 'prepare') callbacks.onLaunch()
+    if (domain === 'EARTH_ROCKET' && stage === 'prepare') launchSelected()
   })
   const launchText = el('span', 'lobby-launch__text')
-  launchText.append(
-    el('span', 'lobby-launch__main', ['启动模拟', 'LAUNCH']),
-    el('span', 'lobby-launch__sub', ['LAUNCH', '']),
-  )
+  launchText.append(el('span', 'lobby-launch__main', ['启动模拟', 'Launch Simulation']))
   launch.append(createIcon(Rocket, { size: 16 }), launchText)
   attachTooltip(launch, ['启动模拟', 'Launch Simulation'])
   const monteCarlo = button('lobby-monte-carlo ui-button--with-icon', '', () => {
-    if (!loading && stage === 'prepare' && currentModel.vehicle !== 'FALCON_HEAVY') callbacks.onMonteCarlo()
+    if (domain === 'EARTH_ROCKET' && stage === 'prepare' && !loading && currentModel.vehicle !== 'FALCON_HEAVY') callbacks.onMonteCarlo()
   })
   monteCarlo.setAttribute('aria-haspopup', 'dialog')
   monteCarlo.append(createIcon(Crosshair, { size: 15 }), el('span', undefined, ['蒙特卡洛打靶', 'Monte Carlo']))
@@ -334,7 +429,6 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   actions.append(setupLoading, launch, monteCarlo)
   setup.append(setupHeader, body, actions)
 
-  const loadBadge = el('span', 'lobby-card__loading', ['加载 3D 模型…', 'Loading 3D…'])
   const notice = el('p', 'lobby-notice')
   notice.setAttribute('role', 'status')
   notice.hidden = true
@@ -365,81 +459,36 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     return value
   })
   popup.append(popupHeader, popupSummary, popupDetails)
-  const earthPanel = el('div')
-  const asteroidPanel = el('div')
-  earthPanel.append(selection, setup)
-  const domains = el('div', 'lobby-domains')
-  domains.setAttribute('role', 'tablist')
-  bindLocale(domains, ['天体任务域', 'Mission domain'], 'aria-label')
-  const tabs = ([
-    ['EARTH_ROCKET', ['地球 · 火箭回收', 'Earth · Rocket Recovery'], earthPanel],
-    ['ASTEROID_SAMPLING', ['小行星 · 天问二号', 'Asteroid · Tianwen-2'], asteroidPanel],
-  ] as const).map(([domain, copy, panel]) => {
-    const tab = button('lobby-domain', copy, () => callbacks.onDomainChange?.(domain))
-    tab.dataset.domain = domain
-    tab.id = `${id}-${domain}-tab`
-    panel.id = `${id}-${domain}-panel`
-    tab.setAttribute('role', 'tab')
-    tab.setAttribute('aria-controls', panel.id)
+  const panels = new Map(domainIds.map(domainId => {
+    const panel = el('div')
+    panel.id = `${id}-${domainId}-panel`
     panel.setAttribute('role', 'tabpanel')
-    panel.setAttribute('aria-labelledby', tab.id)
-    domains.append(tab)
-    return tab
-  })
-  domains.addEventListener('keydown', event => {
-    if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return
-    event.preventDefault()
-    event.stopPropagation()
-    const index = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : Number(event.target === tabs[0])
-    for (const [i, tab] of tabs.entries()) tab.tabIndex = i === index ? 0 : -1
-    tabs[index]!.focus()
-  })
-  domains.addEventListener('focusout', event => {
-    if (domains.contains(event.relatedTarget as Node | null)) return
-    for (const tab of tabs) tab.tabIndex = tab.getAttribute('aria-selected') === 'true' ? 0 : -1
-  })
-  element.append(masthead, domains, earthPanel, asteroidPanel, popup, notice)
-
-  let asteroidConfig: AsteroidSimConfig | null = null
-  let asteroidLobby: ReturnType<typeof createAsteroidLobby> | undefined
-
-  async function setAsteroidConfig(config: AsteroidSimConfig | null) {
-    const domainChanged = !!config !== !!asteroidConfig
-    asteroidConfig = config
-    const domain = config ? 'ASTEROID_SAMPLING' : 'EARTH_ROCKET'
-    element.dataset.domain = domain
-    for (const tab of tabs) {
-      const selected = tab.dataset.domain === domain
-      tab.setAttribute('aria-selected', String(selected))
-      tab.tabIndex = selected ? 0 : -1
-    }
-    earthPanel.hidden = !!config
-    asteroidPanel.hidden = !config
-    // 地球光照、镜头微震和火箭档案只作用于地球展台。
-    light.hidden = shake.hidden = !!config
-    if (mastheadSpecsButton) mastheadSpecsButton.hidden = !!config
-    if (domainChanged) setStage('select', false)
-    if (!config) return
-    if (!asteroidLobby) {
-      const { createAsteroidLobby } = await import('./asteroidLobby')
-      if (!asteroidConfig) return
-      if (!asteroidLobby) {
-        asteroidLobby = createAsteroidLobby(asteroidConfig, callbacks, id)
-        asteroidPanel.append(asteroidLobby.element)
-        return
-      }
-    }
-    if (asteroidConfig) asteroidLobby.update(asteroidConfig)
-  }
+    panel.setAttribute('aria-labelledby', `${id}-${domainId}-tab`)
+    return [domainId, panel] as const
+  }))
+  const upcomingStages = [
+    ...(domainIds.includes('LUNAR_LANDING') ? [lunarStage.element] : []),
+    ...(domainIds.includes('MARS_EDL') ? [marsStage.element] : []),
+  ]
+  element.append(...upcomingStages, el('div', 'lobby-scrim'), horizon, masthead,
+    ...panels.values(), sheetScrim, setup, popup, notice)
 
   let helpTrigger: HTMLButtonElement | undefined
   let currentMission: MissionId | undefined
   let currentModel = model
   let stage: ShowcaseStage = 'select'
-  let activeIndex = 0
+  let domain: MissionDomain = 'EARTH_ROCKET'
+  let sceneDomain: ReadyLobbyDomain = 'EARTH_ROCKET'
+  let requestedSceneDomain: ReadyLobbyDomain = sceneDomain
+  let filter: LobbyFilter = 'all'
+  let sheetOpen = false
   let focusMission = model.mission
+  let mobileVehicle: HangarVehicle | undefined
+  let asteroidConfig: AsteroidSimConfig | null = null
+  let asteroidProfile: AsteroidProfileId = 'TW2_SAMPLING'
+  let asteroidLobby: ReturnType<typeof createAsteroidLobby> | undefined
   let loading = false
-  let loadError: BilingualText | undefined
+  let prepareOrigin: HTMLButtonElement | undefined
   let solveStatus: SolveStatus | null = null
   let updateSolveRow: (() => void) | undefined
   let refreshMissionCopy: ((next: HomeLobbyModel) => void) | undefined
@@ -450,7 +499,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     more.setAttribute('aria-expanded', String(open))
   }
 
-  function onOutsidePointerDown(event: PointerEvent): void {
+  function onOutsideSettings(event: Event): void {
     const target = event.target as Node
     if (masthead.dataset.menuOpen === 'true' && !more.contains(target) && !secondary.contains(target)) setMenuOpen(false)
   }
@@ -468,7 +517,8 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     else if (masthead.dataset.menuOpen === 'true') {
       setMenuOpen(false)
       more.focus({ preventScroll: true })
-    } else return false
+    } else if (sheetOpen) setSheet(false)
+    else return false
     return true
   }
 
@@ -483,8 +533,19 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     popup.style.top = `${top}px`
   }
 
+  function isSheetViewport(): boolean {
+    return window.innerWidth <= 820 && !(window.innerHeight <= 460 && window.innerWidth > window.innerHeight)
+  }
+
   function onResize(): void {
-    if (window.innerWidth > 767 && masthead.dataset.menuOpen === 'true') setMenuOpen(false)
+    if (masthead.dataset.menuOpen === 'true') setMenuOpen(false)
+    const compact = isSheetViewport()
+    const focus = document.activeElement
+    if (!compact && sheetOpen) setSheet(false, false)
+    syncStage()
+    if (stage === 'select' && (compact && !sheetOpen && rail.contains(focus) || !compact && mobile.contains(focus))) {
+      focusSelection()
+    }
     positionHelp()
   }
 
@@ -522,6 +583,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   }
 
   function onOutsideClick(event: MouseEvent): void {
+    onOutsideSettings(event)
     const target = event.target as Node
     if (helpTrigger && !popup.contains(target) && !helpTrigger.contains(target) && !languageToggle.contains(target)) {
       closeHelp(popup.contains(document.activeElement))
@@ -532,125 +594,358 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     if (element.dataset.active !== 'true' || element.closest('[inert]') || event.defaultPrevented || event.isComposing
       || event.altKey || event.ctrlKey || event.metaKey || document.querySelector('dialog[open]')) return
     const menuOpen = masthead.dataset.menuOpen === 'true'
-    if (event.key === 'Escape' && (helpTrigger || stage === 'prepare' || menuOpen)) {
-      event.preventDefault()
-      if (!dismissOverlay()) setStage('select')
+    if (event.key === 'Escape') {
+      if (dismissOverlay()) event.preventDefault()
+      else if (stage === 'prepare') {
+        event.preventDefault()
+        setStage('select')
+      }
       return
     }
-    if (asteroidConfig || stage !== 'select' || helpTrigger || menuOpen || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+    if (sheetOpen && event.key === 'Tab') {
+      const focusable = Array.from(rail.querySelectorAll<HTMLButtonElement>('button:enabled'))
+        .filter(button => button.tabIndex >= 0 && !button.closest('[hidden]'))
+      const edge = event.shiftKey ? focusable[0] : focusable.at(-1)
+      if (document.activeElement === edge || !rail.contains(document.activeElement)) {
+        event.preventDefault()
+        const next = event.shiftKey ? focusable.at(-1) : focusable[0]
+        next?.focus()
+      }
+      return
+    }
+    if (stage !== 'select' || helpTrigger || menuOpen || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return
     if (event.target instanceof HTMLElement && event.target.closest('input, select, textarea, [contenteditable]')) return
+    const row = cycle(event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 1)
+    if (!row) return
     event.preventDefault()
-    cycle(event.key === 'ArrowLeft' ? -1 : 1)
+    if (event.target instanceof Node && rows.contains(event.target)) row.focus({ preventScroll: true })
+    row.scrollIntoView?.({ block: 'nearest' })
+  }
+
+  function syncStage(): void {
+    const preparing = stage === 'prepare'
+    const earthSetup = preparing && domain === 'EARTH_ROCKET'
+    setup.hidden = !earthSetup
+    setup.toggleAttribute('inert', !earthSetup)
+    if (asteroidLobby) {
+      const asteroidSetup = preparing && domain === 'ASTEROID_SAMPLING'
+      asteroidLobby.element.hidden = !asteroidSetup
+      asteroidLobby.element.toggleAttribute('inert', !asteroidSetup)
+    }
+    const compact = isSheetViewport()
+    rail.toggleAttribute('inert', preparing || (compact && !sheetOpen))
+    mobile.toggleAttribute('inert', preparing || sheetOpen || !compact)
+    masthead.toggleAttribute('inert', sheetOpen)
+    horizon.setAttribute('aria-hidden', String(preparing))
+    railClose.hidden = !sheetOpen
+    switchVehicle.setAttribute('aria-expanded', String(sheetOpen))
+    for (const { prepare } of actionButtons) {
+      prepare.setAttribute('aria-expanded', String(preparing))
+      prepare.setAttribute('aria-controls', domain === 'ASTEROID_SAMPLING' ? `${id}-asteroid-setup` : setup.id)
+    }
+  }
+
+  function setSheet(open: boolean, restoreFocus = true): void {
+    if (open === sheetOpen || (open && (!isSheetViewport() || stage !== 'select'))) return
+    sheetOpen = open
+    element.dataset.sheet = open ? 'open' : 'closed'
+    if (open) {
+      setMenuOpen(false)
+      rail.setAttribute('role', 'dialog')
+      rail.setAttribute('aria-modal', 'true')
+      currentRow()?.scrollIntoView?.({ block: 'nearest' })
+    } else {
+      rail.removeAttribute('role')
+      rail.removeAttribute('aria-modal')
+    }
+    syncStage()
+    if (open) railClose.focus({ preventScroll: true })
+    else if (restoreFocus) switchVehicle.focus({ preventScroll: true })
+  }
+
+  function currentRow(): HTMLButtonElement | null {
+    return rows.querySelector<HTMLButtonElement>('[aria-current="true"]')
+  }
+
+  function focusSelection(): void {
+    const compact = isSheetViewport()
+    const preferred = compact ? mobilePrepare : railPrepare
+    const target = !preferred.disabled && !preferred.hidden ? preferred
+      : compact ? switchVehicle : currentRow()
+    target?.focus({ preventScroll: true })
   }
 
   function setStage(next: ShowcaseStage, focus = true): void {
     const changed = next !== stage
+    const wasSheetOpen = sheetOpen
     stage = next
     closeHelp()
     setMenuOpen(false)
-    element.dataset.stage = next
-    const preparing = next === 'prepare'
-    setup.hidden = !preparing
-    setup.toggleAttribute('inert', !preparing)
-    selection.hidden = preparing
-    select.setAttribute('aria-expanded', String(preparing))
+    setSheet(false, false)
+    element.dataset.stage = stage
+    syncStage()
     if (changed) callbacks.onShowcaseStageChange?.(next)
-    if (focus) (preparing ? back : select.disabled ? vehicleButtons.get(vehicles[activeIndex]!.vehicle)!.item : select).focus({ preventScroll: true })
+    if (!focus) return
+    if (next === 'prepare') {
+      const trigger = domain === 'ASTEROID_SAMPLING' ? asteroidLobby?.back : back
+      trigger?.focus({ preventScroll: true })
+      if (wasSheetOpen) prepareOrigin = undefined
+    } else if (prepareOrigin && !prepareOrigin.disabled && !prepareOrigin.hidden && !prepareOrigin.closest('[inert]')) {
+      prepareOrigin.focus({ preventScroll: true })
+    } else focusSelection()
   }
 
-  function focusVehicle(vehicle: LobbyVehicle): void {
-    if (!asteroidConfig && stage === 'select') callbacks.onMissionChange(lastProfile.get(vehicle.vehicle) ?? vehicle.profiles[0]!.id)
+  function selectDomain(next: MissionDomain): void {
+    if (next === domain && stage === 'select') return
+    showDomain(next)
+    if ((next === 'EARTH_ROCKET' || next === 'ASTEROID_SAMPLING') && next !== requestedSceneDomain) {
+      requestedSceneDomain = next
+      callbacks.onDomainChange?.(next)
+    }
   }
 
-  function cycle(direction: number): void {
-    focusVehicle(vehicles[(activeIndex + direction + vehicles.length) % vehicles.length]!)
+  function showDomain(next: MissionDomain): void {
+    domain = next
+    const info = LOBBY_DOMAINS[next]
+    element.dataset.domain = next
+    element.dataset.status = info.status
+    element.style.setProperty('--domain-accent', info.accent)
+    for (const [i, tab] of domainTabs.entries()) {
+      const selected = domainIds[i] === next
+      tab.setAttribute('aria-selected', String(selected))
+      tab.tabIndex = selected ? 0 : -1
+      panels.get(domainIds[i]!)!.hidden = !selected
+    }
+    lunarStage.element.dataset.active = String(next === 'LUNAR_LANDING')
+    marsStage.element.dataset.active = String(next === 'MARS_EDL')
+    light.hidden = shake.hidden = next !== 'EARTH_ROCKET'
+    if (mastheadSpecsButton) mastheadSpecsButton.hidden = next !== 'EARTH_ROCKET'
+    rows.replaceChildren(...rosters[next].map(entry => entry.row))
+    roadmap.replaceChildren()
+    if (next === 'ASTEROID_SAMPLING') roadmap.append(...LOBBY_DOMAINS[next].brief.map(line => el('p', undefined, line)))
+    if (info.status === 'upcoming') {
+      const items = el('ul')
+      items.append(...info.roadmap.map(line => el('li', undefined, line)))
+      roadmap.append(items)
+    }
+    roadmap.hidden = !roadmap.childElementCount
+    filters.hidden = next !== 'EARTH_ROCKET' || vehicles.length < 5
+    if (filters.hidden) {
+      rows.removeAttribute('role')
+      rows.removeAttribute('aria-labelledby')
+    } else rows.setAttribute('role', 'tabpanel')
+    filter = 'all'
+    railList.scrollTop = 0
+    panels.get(next)!.append(rail, mobile)
+    refreshLocalized(rail)
+    setStage('select', false)
+    renderSelection()
+  }
+
+  async function setAsteroidConfig(config: AsteroidSimConfig | null) {
+    asteroidConfig = config
+    sceneDomain = requestedSceneDomain = config ? 'ASTEROID_SAMPLING' : 'EARTH_ROCKET'
+    if (config) asteroidProfile = config.profile
+    if (LOBBY_DOMAINS[domain].status === 'ready' && domain !== sceneDomain) showDomain(sceneDomain)
+    else renderSelection()
+    if (!config) return
+    if (!asteroidLobby) {
+      const { createAsteroidLobby } = await import('./asteroidLobby')
+      if (!asteroidConfig) return
+      if (!asteroidLobby) {
+        asteroidLobby = createAsteroidLobby(asteroidConfig, callbacks, id, () => setStage('select'))
+        element.insertBefore(asteroidLobby.element, popup)
+      }
+    }
+    if (!asteroidConfig) return
+    asteroidLobby.update(asteroidConfig)
+    asteroidLobby.setLoading(loading)
+    syncStage()
+  }
+
+  function canUseSelection(): boolean {
+    return !loading && domain === sceneDomain
+  }
+
+  function launchSelected(): void {
+    if (canUseSelection()) callbacks.onLaunch()
+  }
+
+  function chooseRocket(vehicle: MissionModule): void {
+    if (domain !== 'EARTH_ROCKET' || stage !== 'select') return
+    callbacks.onMissionChange(lastProfile.get(vehicle.vehicle) ?? vehicle.profiles[0]!.id)
+  }
+
+  function visibleEarthRows() {
+    return earthRows.filter(({ module }) => filter === 'all' || module.hangar.recovery.includes(filter))
+  }
+
+  function setFilter(next: LobbyFilter): void {
+    if (domain !== 'EARTH_ROCKET') return
+    filter = next
+    const visible = visibleEarthRows()
+    const focus = earthRows.find(({ module }) => module.profiles.some(profile => profile.id === focusMission))
+    if (focus && !visible.includes(focus) && visible[0]) chooseRocket(visible[0].module)
+    renderSelection()
+    railList.scrollTop = 0
+  }
+
+  function cycle(direction: number): HTMLButtonElement | undefined {
+    if (stage !== 'select') return
+    const visible = Array.from(rows.querySelectorAll<HTMLButtonElement>('[data-vehicle]:not([hidden])'))
+    if (visible.length < 2) return
+    const index = visible.findIndex(row => row.getAttribute('aria-current') === 'true')
+    const next = visible[(index + direction + visible.length) % visible.length]!
+    if (domain === 'EARTH_ROCKET') chooseRocket(earthRows.find(entry => entry.row === next)!.module)
+    else if (domain === 'LUNAR_LANDING') {
+      plannedSelection.LUNAR_LANDING = LOBBY_DOMAINS[domain].vehicles.find(vehicle => vehicle.id === next.dataset.vehicle)!
+      renderSelection()
+    }
+    return next
+  }
+
+  function syncProfiles<ProfileId extends string>(
+    profiles: readonly { id: ProfileId; label: string }[], selected: ProfileId, onChange: (id: ProfileId) => void,
+  ): void {
+    profileSeg.hidden = profiles.length < 2
+    profileSeg.dataset.rows = profiles.length > 3 ? '2' : '1'
+    if (profileSeg.hidden) {
+      profileSeg.replaceChildren()
+      return
+    }
+    if ((profileSeg.firstElementChild as HTMLElement | null)?.dataset.profile !== profiles[0]?.id) {
+      profileSeg.replaceChildren(...profiles.map(({ id, label }) => {
+        const choice = button('lobby-profile-seg__option', label, () => {
+          if (stage === 'select') onChange(id)
+        })
+        choice.dataset.profile = id
+        return choice
+      }))
+    }
+    for (const [index, choice] of Array.from(profileSeg.children).entries()) {
+      const profile = profiles[index]!
+      setText(choice, profile.label)
+      choice.setAttribute('aria-pressed', String(profile.id === selected))
+    }
+  }
+
+  function renderSelection(): void {
+    const info = LOBBY_DOMAINS[domain]
+    const entries = rosters[domain]
+    let vehicle: HangarVehicle
+    let site: string, coordinates: string, specsText: string, target: string, profile: string
+    if (domain === 'EARTH_ROCKET') {
+      const entry = earthRows.find(({ module }) => module.profiles.some(profile => profile.id === focusMission))!
+      const module = entry.module
+      const profiles = module.profiles
+      const selected = profiles.find(profile => profile.id === focusMission)!
+      vehicle = entry.vehicle
+      site = module.site.name
+      coordinates = siteCoordinates(module.site.latitude, module.site.longitude)
+      specsText = bi(...module.hangar.summary)
+      target = selected.target
+      profile = selected.cardLabel
+      syncProfiles(profiles.map(option => ({ id: option.id, label: option.cardLabel })), focusMission, next => callbacks.onMissionChange(next))
+      const visible = visibleEarthRows()
+      for (const entry of earthRows) entry.row.hidden = !visible.includes(entry)
+      for (const tab of filterTabs) {
+        const selected = tab.dataset.filter === filter
+        tab.tabIndex = selected ? 0 : -1
+        tab.setAttribute('aria-selected', String(selected))
+        if (selected && !filters.hidden) rows.setAttribute('aria-labelledby', tab.id)
+      }
+    } else if (domain === 'ASTEROID_SAMPLING') {
+      const selected = ASTEROID_PROFILES.find(profile => profile.id === asteroidProfile)!
+      vehicle = ASTEROID_VEHICLE
+      site = bi(...ASTEROID_VEHICLE.site)
+      coordinates = bi(...ASTEROID_VEHICLE.coordinates)
+      specsText = bi(...ASTEROID_VEHICLE.summary)
+      target = bi(...selected.target(asteroidConfig?.targetSampleMassG ?? 100))
+      profile = bi(selected.label[0], selected.label[1])
+      syncProfiles(ASTEROID_PROFILES.map(option => ({ id: option.id, label: bi(option.label[0], option.label[1]) })), asteroidProfile, next => {
+        if (next === asteroidProfile) return
+        asteroidProfile = next
+        renderSelection()
+        callbacks.onAsteroidProfileChange?.(next)
+      })
+    } else {
+      const planned = plannedSelection[domain]
+      vehicle = planned
+      site = bi(...planned.site)
+      coordinates = planned.coordinates
+      specsText = bi(...planned.summary)
+      target = bi(...planned.target)
+      profile = bi(...planned.profile)
+      profileSeg.hidden = true
+      profileSeg.replaceChildren()
+      const preview = domain === 'LUNAR_LANDING' ? lunarStage.vehicle : marsStage.vehicle
+      if (preview.dataset.previewVehicle !== planned.id) {
+        preview.dataset.previewVehicle = planned.id
+        preview.replaceChildren(vehicleArtwork(planned.artwork))
+      }
+    }
+
+    const upcoming = info.status === 'upcoming'
+    const busy = !upcoming && !canUseSelection()
+    for (const entry of entries) {
+      const selected = entry.vehicle.id === vehicle.id
+      entry.row.setAttribute('aria-current', String(selected))
+      entry.row.setAttribute('aria-busy', String(selected && busy))
+      entry.annotation.hidden = selected && busy
+      entry.busy.hidden = !selected || !busy
+    }
+    const count = entries.length
+    setText(railTitle, bi(info.heading[0], info.heading[1]))
+    setText(railStatus, upcoming ? bi(...PLANNED) : bi(`${count} 款已就绪`, domain === 'EARTH_ROCKET' ? `${count} vehicles` : '1 spacecraft'))
+    setText(summarySpecs, specsText)
+    setText(summaryTarget, target)
+    const name = bi(...vehicle.name)
+    setText(horizonSite, `${name} · ${site}`)
+    setText(horizonCoordinates, coordinates)
+    if (mobileVehicle?.id !== vehicle.id) {
+      mobileThumb.replaceChildren(vehicleArtwork(vehicle.artwork))
+      mobileVehicle = vehicle
+    }
+    setText(mobileName, name)
+    setText(mobileSub, `${profile} · ${bi(...vehicle.manufacturer.name)}`)
+    setText(mobileSwitch, bi(`切换 (${count}) ▴`, `Switch (${count}) ▴`))
+
+    const label = upcoming ? bi('规划中 · 暂未开放', 'Planned · Coming soon')
+      : domain === 'ASTEROID_SAMPLING' && asteroidProfile === 'TW2_REHEARSAL_REPLAY'
+        ? bi('开始 4h 实拍复盘', 'Start 4h Replay') : bi('启动模拟', 'Launch Simulation')
+    for (const action of actionButtons) {
+      action.actions.dataset.single = String(upcoming)
+      action.icon.toggleAttribute('hidden', upcoming)
+      action.prepare.hidden = upcoming
+      action.direct.disabled = action.prepare.disabled = busy || upcoming
+      action.direct.setAttribute('aria-busy', String(busy))
+      action.prepare.setAttribute('aria-busy', String(busy))
+      setText(action.label, label)
+    }
   }
 
   function updateFocus(mission: MissionId): void {
     focusMission = mission
-    activeIndex = vehicles.findIndex(vehicle => vehicle.profiles.some(profile => profile.id === mission))
-    const count = vehicles.length
-    const middle = Math.floor(count / 2)
-    vehicles.forEach((vehicle, index) => {
-      const { card, item, dot } = vehicleButtons.get(vehicle.vehicle)!
-      const offset = ((index - activeIndex + count + middle) % count) - middle
-      const previousOffset = Number(card.dataset.offset)
-      card.toggleAttribute('data-wrap', Math.abs(previousOffset - offset) > middle)
-      card.style.setProperty('--offset', String(offset))
-      card.dataset.offset = String(offset)
-      const hidden = Math.abs(offset) > 2
-      card.toggleAttribute('inert', hidden)
-      if (hidden) {
-        card.dataset.hidden = 'true'
-        card.setAttribute('aria-hidden', 'true')
-      } else {
-        delete card.dataset.hidden
-        card.removeAttribute('aria-hidden')
-      }
-      item.setAttribute('aria-pressed', String(offset === 0))
-      if (offset === 0) dot.setAttribute('aria-current', 'true')
-      else dot.removeAttribute('aria-current')
-      if (offset === 0) card.append(loadBadge)
-      summaryPills.get(vehicle.vehicle)?.toggleAttribute('data-current', offset === 0)
-      for (const profile of vehicle.profiles) {
-        profileBadges.get(profile.id)?.toggleAttribute('data-current', profile.id === mission || profile.id === lastProfile.get(vehicle.vehicle) && offset !== 0)
-      }
-    })
-    const { name, latitude, longitude } = vehicles[activeIndex]!.site
-    site.textContent = `${name} · ${siteCoordinates(latitude, longitude)}`
+    if (domain === 'EARTH_ROCKET' && !visibleEarthRows().some(({ module }) => module.profiles.some(profile => profile.id === mission))) {
+      filter = 'all'
+    }
+    renderSelection()
   }
 
   function setLoading(busy: boolean, mission = currentModel.mission, error?: BilingualText): void {
     loading = busy
-    loadError = error
     updateFocus(mission)
-    loadBadge.hidden = !busy
-    selectIcon.classList.toggle('lobby-icon--hidden', busy)
-    selectLabel.hidden = busy
-    selectSpinner.hidden = !busy
-    selectBusyLabel.hidden = !busy
     setupLoading.hidden = !busy
-    for (const action of [select, launch]) {
-      action.disabled = busy
-      action.setAttribute('aria-busy', String(busy))
-    }
+    launch.disabled = busy
     monteCarlo.disabled = busy || currentModel.vehicle === 'FALCON_HEAVY'
+    launch.setAttribute('aria-busy', String(busy))
     monteCarlo.setAttribute('aria-busy', String(busy))
     reset.disabled = busy
     scroll.toggleAttribute('inert', busy)
+    asteroidLobby?.setLoading(busy)
     notice.hidden = !error
-    notice.textContent = error ? bi(...error) : ''
+    bindLocale(notice, error ?? ['', ''])
   }
-
-  let swipeStart: Touch | undefined
-  track.addEventListener('touchstart', event => { swipeStart = event.touches.length === 1 ? event.touches[0] : undefined }, { passive: true })
-  track.addEventListener('touchend', event => {
-    const start = swipeStart
-    swipeStart = undefined
-    const end = Array.from(event.changedTouches).find(touch => touch.identifier === start?.identifier)
-    if (!start || !end) return
-    const dx = end.clientX - start.clientX
-    if (Math.abs(dx) < 35 || Math.abs(dx) < Math.abs(end.clientY - start.clientY)) return
-    if (event.cancelable) event.preventDefault()
-    cycle(dx < 0 ? 1 : -1)
-  }, { passive: false })
-  let wheelDelta = 0
-  let wheelHandled = false
-  let lastWheelMs = -Infinity
-  track.addEventListener('wheel', event => {
-    if (event.ctrlKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return
-    if (event.cancelable) event.preventDefault()
-    if (event.timeStamp - lastWheelMs > 200) {
-      wheelHandled = false
-      wheelDelta = 0
-    }
-    lastWheelMs = event.timeStamp
-    if (wheelHandled) return
-    wheelDelta += event.deltaX * (event.deltaMode === 1 ? 16 : 1)
-    if (Math.abs(wheelDelta) < 35) return
-    wheelHandled = true
-    cycle(wheelDelta > 0 ? 1 : -1)
-  }, { passive: false })
 
   function addField(parent: HTMLElement, field: LobbyField): void {
     const row = el('div', `lobby-field lobby-field--${field.kind}`)
@@ -893,52 +1188,45 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   }
 
   document.addEventListener('click', onOutsideClick)
-  document.addEventListener('pointerdown', onOutsidePointerDown)
+  document.addEventListener('pointerdown', onOutsideSettings)
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('resize', onResize)
   element.addEventListener('scroll', positionHelp, true)
-  void setAsteroidConfig(null)
+  element.dataset.sheet = 'closed'
+  showDomain('EARTH_ROCKET')
   update(model)
-  setStage('select', false)
   setLoading(false)
 
   return {
     element,
-    get stage() { return asteroidConfig ? 'prepare' as const : stage },
-    get overlayOpen() { return !!helpTrigger || masthead.dataset.menuOpen === 'true' },
+    get stage() { return stage },
+    get overlayOpen() { return !!helpTrigger || masthead.dataset.menuOpen === 'true' || sheetOpen },
     dismissOverlay,
     cycle,
-    confirm() { (asteroidConfig ? asteroidLobby?.launch : stage === 'select' ? select : launch)?.click() },
-    backToSelection() { if (!asteroidConfig) back.click() },
+    confirm: launchSelected,
+    backToSelection() { if (stage === 'prepare') setStage('select') },
     setAsteroidConfig,
     update,
     refreshLocale() {
       refreshLocalized(element)
-      notice.textContent = loadError ? bi(...loadError) : ''
-      updateFocus(focusMission)
       updateLighting(light.getAttribute('aria-pressed') === 'true')
       syncQualityLabel()
-      for (const vehicle of vehicles) {
-        const { item, name, badge, dot } = vehicleButtons.get(vehicle.vehicle)!
-        item.setAttribute('aria-label', vehicle.title)
-        dot.setAttribute('aria-label', vehicle.title)
-        name.textContent = vehicle.title
-        badge.textContent = vehicle.badge
-        const summary = summaryPills.get(vehicle.vehicle)
-        if (summary) summary.textContent = vehicle.cardSummaryPill!
-        for (const profile of vehicle.profiles) {
-          const choice = profileBadges.get(profile.id)
-          if (choice) choice.textContent = profile.cardLabel
-        }
-      }
       update(currentModel, true)
+      renderSelection()
     },
     setActive(active: boolean) {
+      if (element.dataset.active === String(active)) return
       element.dataset.active = String(active)
       element.toggleAttribute('inert', !active)
-      setStage('select', false)
+      if (active && LOBBY_DOMAINS[domain].status === 'upcoming') showDomain(sceneDomain)
+      else setStage('select', false)
     },
-    focus() { (asteroidConfig ? tabs[1]! : select.disabled ? vehicleButtons.get(vehicles[activeIndex]!.vehicle)!.item : select).focus({ preventScroll: true }) },
+    focus() {
+      const focused = document.activeElement
+      if (focused?.closest('.home-lobby') === element && !focused.closest('[hidden], [inert]')) return
+      if (stage === 'prepare') (domain === 'ASTEROID_SAMPLING' ? asteroidLobby?.back : back)?.focus({ preventScroll: true })
+      else focusSelection()
+    },
     setLoading,
     setPreferences(preferences: ViewPreferences) {
       updateLighting(preferences.night)
@@ -950,7 +1238,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     dispose() {
       asteroidConfig = null
       document.removeEventListener('click', onOutsideClick)
-      document.removeEventListener('pointerdown', onOutsidePointerDown)
+      document.removeEventListener('pointerdown', onOutsideSettings)
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('resize', onResize)
       element.removeEventListener('scroll', positionHelp, true)

@@ -347,7 +347,7 @@ it('界面导览标注六个区域，并随进度回退说明即时切换语言'
   for (const label of ['顶栏', '制导遥测', '飞行控制', '工程观测', '底栏控制', '任务事件弧', '单步', '图层 / G', '图层 / F']) {
     expect(labels()).toContain(label)
   }
-  for (const copy of ['选择此火箭', '进度回退', '从「图层」打开「飞行控制」', '-5s', '-60s', 'mm:ss', '自动暂停', '重新演算']) {
+  for (const copy of ['任务整备', '进度回退', '从「图层」打开「飞行控制」', '-5s', '-60s', 'mm:ss', '自动暂停', '重新演算']) {
     expect(dialog.textContent).toContain(copy)
   }
   dialog.querySelector<HTMLButtonElement>('.ui-lang-toggle')!.click()

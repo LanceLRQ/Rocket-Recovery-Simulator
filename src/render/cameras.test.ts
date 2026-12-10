@@ -1072,6 +1072,64 @@ it.each(['CHASE', 'ORBIT'] as const)('%s 向地面拖拽时保持当地净空，
 })
 
 describe('SHOWCASE 展示与起飞转场', () => {
+  it.each([[1024, 146], [1440, 162], [1920, 167]] as const)('桌面 %s px 展台首帧直接对齐右侧 %s px，不从中心横移', (width, offset) => {
+    const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3())
+    rig.resize(width, 768)
+    rig.setMode('SHOWCASE')
+    const camera = rig.getActiveCameras()[0]!.camera
+    const target = makeCameraTarget({ position: new THREE.Vector3(0, 50, 0) })
+    rig.update(0, target)
+    expect(camera.view).toMatchObject({ enabled: true, fullWidth: width, fullHeight: 768, width, height: 768, offsetY: 0 })
+    expect(camera.view!.offsetX).toBeCloseTo(-offset, 2)
+    rig.update(1 / 60, target)
+    expect(camera.view!.offsetX).toBeCloseTo(-offset, 2)
+    expect(camera.projectionMatrix.elements[8]).toBeCloseTo(-2 * offset / width, 5)
+    rig.dispose()
+  })
+
+  it('首帧与重设尺寸直接对齐投影偏移不横移，整备归中且小屏与离开展台均清除偏移', () => {
+    const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3())
+    const target = makeCameraTarget({ position: new THREE.Vector3(0, 50, 0) })
+    rig.resize(1280, 720)
+    rig.setMode('SHOWCASE')
+    rig.update(0, target)
+    const camera = rig.getActiveCameras()[0]!.camera
+    const offset = camera.view!.offsetX
+    expect(camera.view?.enabled).toBe(true)
+    expect(offset).toBeLessThan(0)
+    rig.update(1 / 60, target)
+    expect(camera.view!.offsetX).toBe(offset)
+
+    rig.setShowcaseStage('prepare')
+    rig.update(1 / 60, target)
+    expect(camera.view!.offsetX).toBeGreaterThan(offset)
+    expect(camera.view!.offsetX).toBeLessThan(0)
+    rig.update(4, target)
+    expect(camera.view?.enabled).not.toBe(true)
+    expect(camera.projectionMatrix.elements[8]).toBe(0)
+
+    rig.setShowcaseStage('select')
+    rig.update(4, target)
+    rig.resize(1440, 800)
+    expect(camera.view).toMatchObject({ enabled: true, fullWidth: 1440, fullHeight: 800 })
+    rig.resize(820, 844)
+    expect(camera.view?.enabled).not.toBe(true)
+    expect(camera.projectionMatrix.elements[8]).toBe(0)
+
+    rig.resize(1440, 800)
+    rig.update(4, target)
+    rig.startLaunchTransition()
+    expect(camera.view?.enabled).not.toBe(true)
+    rig.setMode('CHASE')
+    rig.update(1 / 60, target)
+    expect(rig.getActiveCameras()[0]!.camera.projectionMatrix.elements[8]).toBe(0)
+    rig.setMode('SHOWCASE')
+    rig.update(4, target)
+    rig.setMode('PAD')
+    expect(camera.view?.enabled).not.toBe(true)
+    rig.dispose()
+  })
+
   const target = makeCameraTarget({ position: new THREE.Vector3(0, 35, 0) })
   function makeSeededRandom(values: readonly number[]): () => number {
     let index = 0
@@ -1119,7 +1177,7 @@ describe('SHOWCASE 展示与起飞转场', () => {
     rig.dispose()
   })
 
-  it('宽屏箭体水平居中，自动环绕与上下扫掠在不同帧率下路径一致', () => {
+  it('宽屏箭体首帧对齐右侧展台，自动环绕与上下扫掠在不同帧率下路径一致', () => {
     function run(hz: number): THREE.Vector3 {
       const rng = makeSeededRandom([0.1, 0.5, 0.5, 0.2, 0.4, 0.2, 0.5, 0.5, 0.2])
       const rig = new CameraRig(document.createElement('div'), new THREE.Vector3(), new THREE.Vector3(), () => 0, rng)
@@ -1128,7 +1186,7 @@ describe('SHOWCASE 展示与起飞转场', () => {
       rig.update(0, target)
       const camera = rig.getActiveCameras()[0]!.camera
       camera.updateMatrixWorld(true)
-      expect(target.position.clone().project(camera).x).toBeCloseTo(0, 8)
+      expect(target.position.clone().project(camera).x).toBeCloseTo(2 * Math.round(324 * 0.45) / 1280, 6)
       expect(camera.position.y).toBeGreaterThanOrEqual(1.5)
       const initialY = camera.position.y
       // 起始在高位俯拍，推进一段时间后应向低位平滑扫掠

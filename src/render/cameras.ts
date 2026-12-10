@@ -852,6 +852,7 @@ export class CameraRig {
   private showcaseStage: ShowcaseStage = 'select'
   private showcaseStageZoom = 1
   private showcaseAimOffset: number | undefined
+  private showcaseViewOffsetX = 0
   private showcaseReady = false
   private showcaseDefaultAzimuth = 0
   private showcaseAzimuth = 0
@@ -1264,6 +1265,7 @@ export class CameraRig {
 
   /** 先保存当前展示镜头，再用 setMode 选择过渡目标。 */
   startLaunchTransition(durationS = 0.9, globeCenterY?: number): void {
+    if (this.mode === 'SHOWCASE') this.clearShowcaseViewOffset()
     if (this.reducedMotion || this.mode !== 'SHOWCASE' || !this.showcaseReady || !(durationS > 0)) return
     if (globeCenterY === undefined) {
       // 从发射台大厅进入仿真时，将 CHASE 初始方位对齐到发射场正面无遮挡安全方位，避免转到塔架背后。
@@ -1394,6 +1396,12 @@ export class CameraRig {
     this.onboardCamera.aspect = fullAspect
     this.orbitCamera.aspect = fullAspect
     this.showcaseCamera.aspect = fullAspect
+    if (this.mode === 'SHOWCASE') {
+      const targetOffsetPx = this.showcaseTargetViewOffsetPx(width)
+      this.applyShowcaseViewOffset(width, height, targetOffsetPx)
+    } else {
+      this.clearShowcaseViewOffset()
+    }
     this.transitionCamera.aspect = activeAspect
     this.towerCamera.aspect = fullAspect
     this.towerCamera.updateProjectionMatrix()
@@ -1533,6 +1541,25 @@ export class CameraRig {
       narrow ? SHOWCASE_NARROW_MAX_ELEVATION : SHOWCASE_MAX_ELEVATION)
   }
 
+  private showcaseTargetViewOffsetPx(width: number): number {
+    if (width <= 820 || this.showcaseStage === 'prepare') return 0
+    return Math.round(THREE.MathUtils.clamp(width * 0.25, 324, 372) * 0.45)
+  }
+
+  private applyShowcaseViewOffset(width: number, height: number, offsetPx: number): void {
+    this.showcaseViewOffsetX = offsetPx
+    if (offsetPx > 0.5 && width > 0 && height > 0) {
+      this.showcaseCamera.setViewOffset(width, height, -offsetPx, 0, width, height)
+    } else if (this.showcaseCamera.view?.enabled) {
+      this.showcaseCamera.clearViewOffset()
+    }
+  }
+
+  private clearShowcaseViewOffset(): void {
+    this.showcaseViewOffsetX = 0
+    if (this.showcaseCamera.view?.enabled) this.showcaseCamera.clearViewOffset()
+  }
+
   private updateShowcase(dt: number, target: CameraTarget): void {
     if (!this.showcaseChoreographyInitialized) this.initShowcaseChoreography()
 
@@ -1571,12 +1598,20 @@ export class CameraRig {
 
     const camera = this.showcaseCamera
     const center = target.showcaseCenter ?? target.position
-    const narrow = this.fullViewport.width <= 820
+    const { width, height } = this.fullViewport
+    const narrow = width <= 820
     const preparing = this.showcaseStage === 'prepare'
-    const selectAim = narrow ? -0.28 : -0.14
-    this.showcaseAimOffset = expDamp(this.showcaseAimOffset ?? selectAim, preparing ? 0 : selectAim, dt, SHOWCASE_DAMPING_TAU)
-    this.showcaseStageZoom = expDamp(this.showcaseStageZoom, preparing ? 1.12 : 1, dt, SHOWCASE_DAMPING_TAU)
-    const { height } = this.fullViewport
+    const targetOffsetPx = this.showcaseTargetViewOffsetPx(width)
+    const nextOffsetPx = !this.showcaseReady || this.reducedMotion ? targetOffsetPx
+      : expDamp(this.showcaseViewOffsetX, targetOffsetPx, dt, SHOWCASE_DAMPING_TAU)
+    this.applyShowcaseViewOffset(width, height, nextOffsetPx)
+    const selectAim = narrow && height > width ? -0.28 : -0.04
+    const targetAim = preparing ? 0 : selectAim
+    this.showcaseAimOffset = !this.showcaseReady ? targetAim
+      : expDamp(this.showcaseAimOffset ?? selectAim, targetAim, dt, SHOWCASE_DAMPING_TAU)
+    const targetStageZoom = preparing ? 1.12 : 1
+    this.showcaseStageZoom = !this.showcaseReady ? targetStageZoom
+      : expDamp(this.showcaseStageZoom, targetStageZoom, dt, SHOWCASE_DAMPING_TAU)
     const frameScale = narrow
       ? Math.max(height <= 600 ? 2.45 : 2.1, 0.9 / camera.aspect)
       : 1.85 * Math.max(1, 680 / Math.max(height, 460))

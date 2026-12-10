@@ -176,6 +176,24 @@ body {
   user-select: none;
 }
 
+.ui-scene-fade {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: #070b12;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms var(--ease);
+}
+
+.ui-scene-fade[data-fading='true'] {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-scene-fade { transition: none; }
+}
+
 .ui-context-recovery {
   position: absolute;
   z-index: 34;
@@ -1369,7 +1387,6 @@ body {
   background: linear-gradient(155deg, rgb(20 28 40 / 0.95) 0%, rgb(13 19 29 / 0.97) 100%);
 }
 
-.ui-root[data-quality='balanced'] .lobby-masthead__actions::before,
 .ui-root[data-quality='balanced'] .lobby-masthead__secondary {
   background: rgb(12 18 28 / 0.94);
 }

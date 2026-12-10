@@ -26,7 +26,7 @@ export const COMPANION_PHASE_LABELS: Readonly<Record<CompanionPhase, BilingualTe
   RETRO_CUSHION: ['反推缓冲', 'Retro Cushion'],
   TOUCHDOWN: ['触地', 'Touchdown'],
 }
-export const SELECT_ROCKET_LABEL = ['选择此火箭', 'Select Rocket'] as const satisfies BilingualText
+export const CONFIGURE_MISSION_LABEL = ['任务整备', 'Configure'] as const satisfies BilingualText
 export const NET_CATCH_VERDICT_LABELS: Partial<Record<FlightVerdict, BilingualText>> = {
   CAUGHT: ['网系软捕获', 'Net Caught'],
   HARD_CATCH: ['网系硬捕获', 'Hard Net Catch'],

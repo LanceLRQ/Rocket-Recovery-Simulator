@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { resetLocaleForTests, setLocale } from '@/i18n'
@@ -8,7 +7,6 @@ import type { AsteroidProfileId, AsteroidSimConfig } from '@/core/asteroid/types
 import { missionConfig } from '@/vehicle/missions'
 import type { MissionId, SimConfig } from '@/types'
 import { createHomeLobby } from './homeLobby'
-import { refreshLocalized } from './localizedDom'
 
 const cleanups: (() => void)[] = []
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup() })
@@ -22,7 +20,9 @@ function mount(mission: MissionId = 'F9_RTLS') {
     onRestoreDefaults: vi.fn(), onLaunch: vi.fn(), onMonteCarlo: vi.fn(), onSolve: vi.fn(),
     onNightModeChange: vi.fn(), onRenderQualityChange: vi.fn(), onCameraShakeChange: vi.fn(),
   }
-  const lobby = createHomeLobby({ vehicles: Object.values(MISSION_MODULES), model: missionLobbyModel(missionConfig(mission)), callbacks })
+  const mastheadSpecsButton = document.createElement('button')
+  mastheadSpecsButton.className = 'test-specs'
+  const lobby = createHomeLobby({ vehicles: Object.values(MISSION_MODULES), model: missionLobbyModel(missionConfig(mission)), mastheadSpecsButton, callbacks })
   document.body.append(lobby.element)
   lobby.setActive(true)
   callbacks.onMissionChange.mockImplementation(next => lobby.update(missionLobbyModel(missionConfig(next))))
@@ -30,54 +30,99 @@ function mount(mission: MissionId = 'F9_RTLS') {
   return { lobby, callbacks, root: lobby.element }
 }
 
-it('灯箱按任务模块排序，每张卡片都显示 SVG 缩略图、国旗和只读任务胶囊', () => {
-  const { root, callbacks } = mount()
-  const dock = root.querySelector('nav.lobby-dock')!
-  const cards = [...dock.querySelectorAll('.lobby-card')]
-  expect(cards.map(card => card.querySelector<HTMLButtonElement>('[data-vehicle]')?.dataset.vehicle))
-    .toEqual(['CZ10B', 'zhuque3', 'FALCON9', 'FALCON_HEAVY', 'SUPER_HEAVY', 'STARSHIP', 'NEW_GLENN', 'NEW_SHEPARD'])
-  const thumbnails = cards.map(card => card.querySelector<HTMLImageElement>('img.lobby-vehicle__thumbnail')?.src)
+const click = (root: HTMLElement, selector: string) => root.querySelector<HTMLButtonElement>(selector)!.click()
+const press = (key: string, target: EventTarget = window, shiftKey = false) =>
+  target.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }))
+const currentVehicle = (root: HTMLElement) =>
+  root.querySelector<HTMLButtonElement>('.lobby-rail [data-vehicle][aria-current="true"]')
+const visibleVehicles = (root: HTMLElement) =>
+  [...root.querySelectorAll<HTMLButtonElement>('.lobby-rail [data-vehicle]:not([hidden])')].map(row => row.dataset.vehicle)
+
+it('地球机库按任务模块顺序显示 8 款载具的 SVG、国旗和单行回收标注', () => {
+  const { root } = mount()
+  const rows = [...root.querySelectorAll('.lobby-rail button[data-vehicle]')]
+  expect(visibleVehicles(root)).toEqual(['CZ10B', 'zhuque3', 'FALCON9', 'FALCON_HEAVY', 'SUPER_HEAVY', 'STARSHIP', 'NEW_GLENN', 'NEW_SHEPARD'])
+  const thumbnails = rows.map(row => row.querySelector<HTMLImageElement>('img')?.src)
   expect(thumbnails).toEqual(Object.values(MISSION_MODULES).map(module => module.thumbnail))
-  expect(new Set(thumbnails).size).toBe(8)
-  const cz10b = cards[0]!
-  expect(cz10b.querySelector('svg[data-country="CN"]')).not.toBeNull()
-  expect(cz10b.querySelector('.lobby-vehicle__manufacturer')?.textContent).toBe('中国航天科技集团一院')
-  expect(cz10b.querySelector('[data-profile="CZ10B_NET_CATCH"]')?.textContent).toBe('海上网系回收')
   expect(thumbnails.every(url => /^(data:image\/svg\+xml[,;])|\.svg$/.test(url ?? ''))).toBe(true)
-  for (const card of cards.slice(2)) {
-    const flag = card.querySelector('svg[data-country="US"]')!
-    expect(flag.getAttribute('viewBox')).toBe('0 0 1900 1000')
-    expect(flag.querySelectorAll('rect')).toHaveLength(14)
-    expect(flag.querySelectorAll('polygon')).toHaveLength(50)
-    const manufacturer = card === cards.at(-1) ? '美国 · 蓝色起源' : card === cards.at(-2) ? '美国 · Blue Origin' : 'SpaceX'
-    expect(card.querySelector('.lobby-vehicle__manufacturer')?.textContent).toBe(manufacturer)
-  }
-  const landSpace = cards[1]!
-  const china = landSpace.querySelector('svg[data-country="CN"]')!
-  expect(china.getAttribute('viewBox')).toBe('0 0 30 20')
-  expect(china.querySelector('rect')?.getAttribute('fill')).toBe('#de2910')
-  expect(china.querySelector('g')?.getAttribute('fill')).toBe('#ffde00')
-  expect(china.querySelectorAll('polygon')).toHaveLength(5)
-  expect(landSpace.querySelector('.lobby-vehicle__manufacturer')?.textContent).toBe('蓝箭航天')
-  expect(cards.map(card => card.querySelectorAll('span.lobby-card__profile').length)).toEqual([1, 2, 2, 1, 1, 1, 1, 1])
-  const summary = cards[3]!.querySelector('[data-summary-pill="true"]')!
-  expect(summary.textContent).toBe('多任务剖面')
-  expect(summary.hasAttribute('data-current')).toBe(false)
-  expect(dock.querySelector('button[data-profile]')).toBeNull()
-  dock.querySelector<HTMLElement>('[data-profile="F9_ASDS"]')!.click()
-  expect(callbacks.onMissionChange).not.toHaveBeenCalled()
+  expect(rows.map(row => row.querySelector('[data-country]')?.getAttribute('data-country')))
+    .toEqual(['CN', 'CN', 'US', 'US', 'US', 'US', 'US', 'US'])
+  expect(rows[2]?.querySelector('svg[data-country="US"]')?.querySelectorAll('polygon')).toHaveLength(50)
+  expect(rows[0]?.querySelector('svg[data-country="CN"]')?.querySelectorAll('polygon')).toHaveLength(5)
+  expect(rows.map(row => row.querySelector('.lobby-vehicle__mode > :not([hidden])')?.textContent))
+    .toEqual(['网捕', '2 剖面', '2 剖面', '4 剖面', '塔臂捕获', '再入捕获', '悬停海收', '双体伞降'])
+  expect(root.querySelector('.lobby-dock, .lobby-dots, .lobby-card, .lobby-vehicle__badge')).toBeNull()
 })
 
-const click = (root: HTMLElement, selector: string) => root.querySelector<HTMLButtonElement>(selector)!.click()
-const press = (key: string, target: EventTarget = window) => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+it.each([
+  ['land', ['zhuque3', 'FALCON9', 'FALCON_HEAVY', 'SUPER_HEAVY', 'STARSHIP', 'NEW_SHEPARD']],
+  ['sea', ['CZ10B', 'FALCON9', 'FALCON_HEAVY', 'NEW_GLENN']],
+  ['catch', ['CZ10B', 'SUPER_HEAVY', 'STARSHIP']],
+  ['suborbital', ['NEW_SHEPARD']],
+] as const)('回收筛选 %s 于可见列表内选择与循环', (filter, expected) => {
+  const { root, lobby } = mount('NS_SUBORBITAL')
+  click(root, `[data-filter="${filter}"]`)
+  expect(root.querySelector(`[data-filter="${filter}"]`)?.getAttribute('aria-selected')).toBe('true')
+  expect(visibleVehicles(root)).toEqual(expected)
+  const current = currentVehicle(root)!
+  expect(expected).toContain(current.dataset.vehicle)
+  current.focus()
+  press('ArrowDown', current)
+  const next = expected[(expected.findIndex(id => id === current.dataset.vehicle) + 1) % expected.length]
+  expect(currentVehicle(root)?.dataset.vehicle).toBe(next)
+  expect(document.activeElement).toBe(currentVehicle(root))
+  press('ArrowUp', currentVehicle(root)!)
+  expect(currentVehicle(root)).toBe(current)
+  lobby.cycle(1)
+  expect(currentVehicle(root)?.dataset.vehicle).toBe(next)
+  click(root, '[data-filter="all"]')
+  expect(visibleVehicles(root)).toHaveLength(8)
+})
 
-it('新格伦独立卡片进入 Jacklyn 海上任务，可解算船位和打靶', () => {
+it.each([
+  ['F9_RTLS', ['F9_RTLS', 'F9_ASDS']],
+  ['ZQ3_DOWNRANGE', ['ZQ3_DOWNRANGE', 'ZQ3_RTLS']],
+  ['FH_TRIPLE', ['FH_TRIPLE', 'FH_EXPENDABLE_CORE', 'FH_DUAL_ASDS_EXPENDABLE', 'FH_TRIPLE_ASDS']],
+] as const)('%s 的剖面可从机库直接切换', (initial, profiles) => {
+  const { root, lobby, callbacks } = mount(initial)
+  const seg = root.querySelector<HTMLElement>('.lobby-profile-seg')!
+  expect(seg.hidden).toBe(false)
+  expect(seg.dataset.rows).toBe(profiles.length === 4 ? '2' : '1')
+  expect([...seg.querySelectorAll<HTMLButtonElement>('button')].map(button => button.dataset.profile)).toEqual(profiles)
+  for (const profile of profiles.slice(1)) {
+    const choice = seg.querySelector<HTMLButtonElement>(`[data-profile="${profile}"]`)!
+    choice.focus()
+    choice.click()
+    expect(callbacks.onMissionChange).toHaveBeenLastCalledWith(profile)
+    expect(seg.querySelector('[aria-pressed="true"]')).toBe(choice)
+    expect(document.activeElement).toBe(choice)
+    expect(lobby.stage).toBe('select')
+  }
+})
+
+it('机库主操作与 confirm 一步启动，任务整备独立打开并可返回', () => {
+  const { root, lobby, callbacks } = mount()
+  click(root, '.lobby-rail .lobby-launch-direct')
+  lobby.confirm()
+  expect(callbacks.onLaunch).toHaveBeenCalledTimes(2)
+  expect(lobby.stage).toBe('select')
+  click(root, '.lobby-rail .lobby-select')
+  expect(lobby.stage).toBe('prepare')
+  expect(root.querySelector('.lobby-rail')?.hasAttribute('inert')).toBe(true)
+  lobby.confirm()
+  expect(callbacks.onLaunch).toHaveBeenCalledTimes(3)
+  press('Escape')
+  expect(lobby.stage).toBe('select')
+  expect(document.activeElement).toBe(root.querySelector('.lobby-select'))
+})
+
+it('新格伦进入 Jacklyn 海上任务，可解算船位和打靶', () => {
   const { root, callbacks, lobby } = mount('CZ10B_NET_CATCH')
   cleanups.push(resetLocaleForTests)
   click(root, '[data-vehicle="NEW_GLENN"]')
-  const card = root.querySelector('.lobby-card[data-offset="0"]')!
-  expect(card.querySelector('[data-vehicle]')?.getAttribute('aria-label')).toBe('新格伦')
-  expect(card.querySelector('[data-profile="NG_ASDS"]')?.textContent).toBe('液氧甲烷 · 悬停海收')
+  const row = currentVehicle(root)!
+  expect(row.getAttribute('aria-label')).toBe('新格伦')
+  expect(row.querySelector('.lobby-vehicle__mode > :not([hidden])')?.textContent).toBe('悬停海收')
   expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('NG_ASDS')
   click(root, '.lobby-select')
   const placement = root.querySelector('[data-param="solveDroneShipSite"]')!
@@ -88,10 +133,9 @@ it('新格伦独立卡片进入 Jacklyn 海上任务，可解算船位和打靶'
   click(root, '.lobby-monte-carlo')
   expect(callbacks.onMonteCarlo).toHaveBeenCalledOnce()
   setLocale('en')
-  refreshLocalized(root)
   lobby.refreshLocale()
-  expect(card.querySelector('[data-vehicle]')?.getAttribute('aria-label')).toBe('New Glenn')
-  expect(card.querySelector('[data-profile="NG_ASDS"]')?.textContent).toBe('Methalox · Hover Landing')
+  expect(row.getAttribute('aria-label')).toBe('New Glenn')
+  expect(row.querySelector('.lobby-vehicle__mode > :not([hidden])')?.textContent).toBe('Hover sea')
   expect(placement.textContent).toContain('Compute Jacklyn Position')
 })
 
@@ -131,141 +175,98 @@ it('更多设置保留原生画质下拉，并在外部按下、Escape、横屏�
   expect(more.getAttribute('aria-expanded')).toBe('false')
 })
 
-it('载具圆点随选择和加载状态同步，在英文模式下刷新可访问名称', () => {
+it('预览偏好双向同步，非地球域隐藏地球专用工具', async () => {
+  const { root, callbacks, lobby } = mount()
+  const night = root.querySelector<HTMLButtonElement>('[aria-label="夜间光照"]')!
+  const shake = root.querySelector<HTMLButtonElement>('[aria-label="镜头微震"]')!
+  const specs = root.querySelector<HTMLButtonElement>('.test-specs')!
+  const quality = root.querySelector<HTMLSelectElement>('.lobby-preview__select')!
+  lobby.setPreferences({ night: true, shake: false, quality: 'balanced', muted: false, volume: 1 })
+  expect(night.getAttribute('aria-pressed')).toBe('true')
+  expect(shake.getAttribute('aria-pressed')).toBe('false')
+  expect(quality.value).toBe('balanced')
+  expect(root.querySelector('.lobby-preview__select-label')?.textContent).toBe('流畅优先')
+  night.click()
+  shake.click()
+  expect(callbacks.onNightModeChange).toHaveBeenCalledExactlyOnceWith(false)
+  expect(callbacks.onCameraShakeChange).toHaveBeenCalledExactlyOnceWith(true)
+  await lobby.setAsteroidConfig(defaultAsteroidSimConfig())
+  click(root, '.lobby-domain[data-domain="ASTEROID_SAMPLING"]')
+  expect([night.hidden, shake.hidden, specs.hidden, quality.hidden]).toEqual([true, true, true, false])
+  click(root, '.lobby-domain[data-domain="EARTH_ROCKET"]')
+  await lobby.setAsteroidConfig(null)
+  expect([night.hidden, shake.hidden, specs.hidden]).toEqual([false, false, false])
+  expect(night.getAttribute('aria-pressed')).toBe('true')
+  expect(quality.value).toBe('balanced')
+})
+
+it('加载期间标记当前载具并锁住两种操作，失败后恢复已就绪场景', () => {
   const { root, callbacks, lobby } = mount('CZ10B_NET_CATCH')
-  cleanups.push(resetLocaleForTests)
-  const dots = [...root.querySelectorAll<HTMLButtonElement>('.lobby-dots button')]
-  const selected = () => dots.filter(dot => dot.getAttribute('aria-current') === 'true')
-  expect(dots).toHaveLength(8)
-  expect(dots[0].getAttribute('aria-label')).toBe('长征十号乙')
-  expect(selected()).toEqual([dots[0]])
-  dots[2].click()
-  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('F9_RTLS')
-  expect(selected()).toEqual([dots[2]])
-  press('ArrowRight')
-  expect(selected()).toEqual([dots[3]])
-  lobby.setLoading(true, 'SHIP_CATCH')
-  expect(selected()).toEqual([dots[5]])
-  setLocale('en')
-  refreshLocalized(root)
-  lobby.refreshLocale()
-  expect(dots[0].getAttribute('aria-label')).toBe('Long March 10B')
-  expect(root.querySelector('.lobby-masthead__more-toggle')?.getAttribute('aria-label')).toBe('More Settings')
-  expect(dots.map(dot => dot.getAttribute('aria-label')).join(' ')).not.toMatch(/\p{Script=Han}/u)
-})
-
-it('默认是灯箱，按钮、键盘和侧卡按最短偏移循环切箭', () => {
-  const { root, callbacks } = mount('CZ10B_NET_CATCH')
-  const active = () => root.querySelector<HTMLElement>('.lobby-card[data-offset="0"] [data-vehicle]')?.dataset.vehicle
-  expect(root.dataset.stage).toBe('select')
-  expect(root.querySelector<HTMLElement>('.lobby-setup')?.hidden).toBe(true)
-  expect(root.querySelector('.lobby-setup')?.hasAttribute('inert')).toBe(true)
-  expect(active()).toBe('CZ10B')
-  expect([...root.querySelectorAll<HTMLElement>('.lobby-card')].map(card => card.dataset.offset)).toEqual(['0', '1', '2', '3', '-4', '-3', '-2', '-1'])
-  click(root, '.lobby-prev')
-  expect(active()).toBe('NEW_SHEPARD')
-  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('NS_SUBORBITAL')
-  click(root, '.lobby-next')
-  expect(active()).toBe('CZ10B')
-  press('ArrowLeft')
-  expect(active()).toBe('NEW_SHEPARD')
-  press('ArrowRight')
-  expect(active()).toBe('CZ10B')
-  click(root, '[data-vehicle="FALCON9"]')
-  expect(active()).toBe('FALCON9')
-  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('F9_RTLS')
-  press('ArrowRight', root.querySelector('.lobby-preview__select')!)
-  expect(active()).toBe('FALCON9')
-  const modal = document.createElement('dialog')
-  modal.open = true
-  root.append(modal)
-  press('ArrowRight')
-  expect(active()).toBe('FALCON9')
-})
-
-it('八张卡片左右循环时，隐藏距中心超过两格的卡片并恢复移回可见区的卡片', () => {
-  const style = document.createElement('style')
-  style.textContent = readFileSync('src/ui/homeLobby.css', 'utf8')
-  document.head.append(style)
-  cleanups.push(() => style.remove())
-  const { root } = mount('CZ10B_NET_CATCH')
-  const cards = [...root.querySelectorAll<HTMLElement>('.lobby-card')]
-  expect(cards).toHaveLength(8)
-  const opposite = () => {
-    const hidden = cards.filter(card => Math.abs(Number(card.dataset.offset)) > 2)
-    expect(hidden).toHaveLength(3)
-    for (const card of hidden) {
-      expect(card.dataset.hidden).toBe('true')
-      expect(card.getAttribute('aria-hidden')).toBe('true')
-      expect(card.hasAttribute('inert')).toBe(true)
-      const computed = getComputedStyle(card)
-      expect(computed.getPropertyValue('--card-scale')).toBe('0.6')
-      expect(computed.zIndex).toBe('-1')
-      expect(computed.opacity).toBe('0')
-      expect(computed.pointerEvents).toBe('none')
-      expect(computed.visibility).toBe('hidden')
-    }
-    for (const visible of cards.filter(item => !hidden.includes(item))) {
-      expect(visible.dataset.hidden).toBeUndefined()
-      expect(visible.hasAttribute('aria-hidden')).toBe(false)
-      expect(visible.hasAttribute('inert')).toBe(false)
-      expect(getComputedStyle(visible).visibility).toBe('visible')
-    }
-    return hidden
-  }
-  const initial = opposite()
-  const right = initial.find(card => card.dataset.offset === '3')!
-  const left = initial.find(card => card.dataset.offset === '-3')!
-  click(root, '.lobby-prev')
-  expect(opposite()).not.toContain(left)
-  expect(left.dataset.offset).toBe('-2')
-  click(root, '.lobby-next')
-  expect(opposite()).toEqual(initial)
-  click(root, '.lobby-next')
-  expect(opposite()).not.toContain(right)
-  expect(right.dataset.offset).toBe('2')
-})
-
-it('横向触屏滑动和触控板滚动可切换，纵向滚动不切换', () => {
-  const { root, callbacks } = mount('CZ10B_NET_CATCH')
-  const track = root.querySelector('.lobby-dock__track')!
-  function touch(type: string, property: string, clientX: number, clientY: number): void {
-    const event = new Event(type, { cancelable: true })
-    Object.defineProperty(event, property, { value: [{ identifier: 1, clientX, clientY }] })
-    track.dispatchEvent(event)
-  }
-  touch('touchstart', 'touches', 250, 80)
-  touch('touchend', 'changedTouches', 192, 84)
-  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('ZQ3_DOWNRANGE')
-  track.dispatchEvent(new WheelEvent('wheel', { deltaX: -40, deltaY: 1, cancelable: true }))
-  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('CZ10B_NET_CATCH')
-  track.dispatchEvent(new WheelEvent('wheel', { deltaX: -40, deltaY: 1, cancelable: true }))
-  track.dispatchEvent(new WheelEvent('wheel', { deltaX: 2, deltaY: 40 }))
-  expect(callbacks.onMissionChange).toHaveBeenCalledTimes(2)
-})
-
-it('加载期间焦点先切换，选择按钮不可用，灯箱仍接受其他切换', () => {
-  const { root, callbacks, lobby } = mount('CZ10B_NET_CATCH')
-  const select = root.querySelector<HTMLButtonElement>('.lobby-select')!
   lobby.setLoading(true, 'F9_RTLS')
-  expect(root.querySelector('.lobby-card[data-offset="0"] [data-vehicle]')?.getAttribute('data-vehicle')).toBe('FALCON9')
-  expect(root.querySelector('.lobby-site')?.textContent).toContain('LC-39A')
-  expect(select.disabled).toBe(true)
-  expect(select.getAttribute('aria-busy')).toBe('true')
-  select.click()
-  expect(root.dataset.stage).toBe('select')
-  click(root, '.lobby-next')
+  expect(currentVehicle(root)?.dataset.vehicle).toBe('FALCON9')
+  expect(currentVehicle(root)?.getAttribute('aria-busy')).toBe('true')
+  expect(currentVehicle(root)?.querySelector('.lobby-vehicle__loading')?.textContent).toContain('加载')
+  expect(root.querySelector('.lobby-horizon')?.textContent).toContain('LC-39A')
+  for (const action of root.querySelectorAll<HTMLButtonElement>('.lobby-launch-direct, .lobby-select')) {
+    expect(action.disabled).toBe(true)
+    expect(action.getAttribute('aria-busy')).toBe('true')
+    action.click()
+  }
+  expect(lobby.stage).toBe('select')
+  expect(callbacks.onLaunch).not.toHaveBeenCalled()
+  press('ArrowDown')
   expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('FH_TRIPLE')
-  lobby.setLoading(false)
-  select.click()
+  lobby.setLoading(false, 'CZ10B_NET_CATCH', ['载具加载失败，请重试。', 'Vehicle load failed. Try again.'])
+  expect(currentVehicle(root)?.dataset.vehicle).toBe('CZ10B')
+  expect(currentVehicle(root)?.getAttribute('aria-busy')).not.toBe('true')
+  expect(root.querySelector('.lobby-notice')?.textContent).toContain('载具加载失败')
+  click(root, '.lobby-select')
+  expect(lobby.stage).toBe('prepare')
+})
+
+it('手机底栏打开底部抽屉，Esc、遮罩、关闭按钮和选箭均可收起', () => {
+  vi.stubGlobal('innerWidth', 390)
+  vi.stubGlobal('innerHeight', 844)
+  cleanups.push(() => vi.unstubAllGlobals())
+  const { root, callbacks } = mount()
+  const dock = root.querySelector<HTMLElement>('.lobby-mobile-dock')!
+  const trigger = dock.querySelector<HTMLButtonElement>('[aria-controls]')!
+  const rail = root.querySelector('.lobby-rail')!
+  expect(rail.hasAttribute('inert')).toBe(true)
+  click(dock, '.lobby-launch-direct')
+  expect(callbacks.onLaunch).toHaveBeenCalledOnce()
+  for (const dismiss of [
+    () => press('Escape'),
+    () => click(root, '.lobby-sheet-scrim'),
+    () => click(root, '.lobby-rail__close'),
+    () => click(root, '[data-vehicle="STARSHIP"]'),
+  ]) {
+    trigger.click()
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(root.dataset.sheet).toBe('open')
+    expect(rail.getAttribute('role')).toBe('dialog')
+    expect(rail.getAttribute('aria-modal')).toBe('true')
+    const close = rail.querySelector<HTMLButtonElement>('.lobby-rail__close')!
+    expect(document.activeElement).toBe(close)
+    press('Tab', close, true)
+    expect(document.activeElement).toBe(rail.querySelector('.lobby-select'))
+    dismiss()
+    expect(rail.hasAttribute('inert')).toBe(true)
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger)
+  }
+  expect(callbacks.onMissionChange).toHaveBeenLastCalledWith('SHIP_CATCH')
+  click(dock, '.lobby-select')
   expect(root.dataset.stage).toBe('prepare')
+  press('Escape')
+  expect(document.activeElement).toBe(dock.querySelector('.lobby-select'))
 })
 
 it('整备栏切换剖面并按任务显示参数，重选时记住已选剖面', () => {
   const { root, callbacks } = mount()
   click(root, '.lobby-select')
   expect(root.querySelector<HTMLElement>('.lobby-setup')?.hidden).toBe(false)
-  expect(root.querySelector<HTMLElement>('nav.lobby-dock')?.closest<HTMLElement>('.lobby-selection')?.hidden).toBe(true)
+  expect(root.querySelector('.lobby-rail')?.hasAttribute('inert')).toBe(true)
   expect(root.querySelectorAll('dl.lobby-specs dt')).toHaveLength(4)
   expect(root.querySelector('[data-param="solveDroneShipSite"]')).toBeNull()
   click(root, '[data-mission="F9_ASDS"]')
@@ -286,12 +287,11 @@ it('整备栏切换剖面并按任务显示参数，重选时记住已选剖面'
 it('重型猎鹰按双侧与芯级选择任务，开放全部四种组合并保留键盘焦点', () => {
   const { root, callbacks, lobby } = mount('FH_TRIPLE')
   const row = root.querySelector<HTMLElement>('.lobby-profile')!
-  const card = root.querySelector('[data-vehicle="FALCON_HEAVY"]')!.closest('.lobby-card')!
+  const heavy = root.querySelector('[data-vehicle="FALCON_HEAVY"]')!
   const option = (id: string) => row.querySelector<HTMLButtonElement>(`[data-heavy-option="${id}"]`)!
   const picked = () => [...row.querySelectorAll<HTMLElement>('[aria-pressed="true"]')].map(node => node.dataset.heavyOption)
   const solver = () => root.querySelector('[data-param="solveDroneShipSite"]')
-  const summary = card.querySelector('[data-summary-pill="true"]')!
-  expect(summary.hasAttribute('data-current')).toBe(true)
+  expect(heavy.getAttribute('aria-current')).toBe('true')
   option('side:ASDS').click()
   expect(callbacks.onMissionChange).not.toHaveBeenCalled()
   click(root, '.lobby-select')
@@ -310,7 +310,7 @@ it('重型猎鹰按双侧与芯级选择任务，开放全部四种组合并保�
     expect(callbacks.onMissionChange).toHaveBeenLastCalledWith(mission)
     expect(row.querySelector('button:disabled')).toBeNull()
     expect(document.activeElement).toBe(option(id))
-    expect(summary.hasAttribute('data-current')).toBe(true)
+    expect(heavy.getAttribute('aria-current')).toBe('true')
   }
   choose('core:EXPENDABLE', 'FH_EXPENDABLE_CORE')
   expect(picked()).toEqual(['side:RTLS', 'core:EXPENDABLE'])
@@ -326,13 +326,13 @@ it('重型猎鹰按双侧与芯级选择任务，开放全部四种组合并保�
   cleanups.push(resetLocaleForTests)
   setLocale('en')
   lobby.refreshLocale()
-  expect(summary.textContent).toBe('Multi-Profile')
+  expect(heavy.querySelector('.lobby-vehicle__mode > :not([hidden])')?.textContent).toBe('4 profiles')
   expect([...row.querySelectorAll('[data-heavy-group]')].map(group => group.getAttribute('aria-label')))
     .toEqual(['Sides', 'Core'])
   expect([...row.querySelectorAll('[data-heavy-option]')].map(node => node.textContent))
     .toEqual(['Land RTLS', 'Sea ASDS', 'Sea ASDS', 'Expendable'])
   expect(row.querySelector('button:disabled')).toBeNull()
-  expect(card.outerHTML + row.outerHTML).not.toMatch(/\p{Script=Han}/u)
+  expect(heavy.outerHTML + row.outerHTML).not.toMatch(/\p{Script=Han}/u)
   choose('side:RTLS', 'FH_EXPENDABLE_CORE')
   choose('core:ASDS', 'FH_TRIPLE')
   expect(row.querySelector('[data-heavy-option][title]')).toBeNull()
@@ -341,7 +341,7 @@ it('重型猎鹰按双侧与芯级选择任务，开放全部四种组合并保�
   expect(row.dataset.layout).toBeUndefined()
   expect(row.querySelector('[data-heavy-group]')).toBeNull()
   expect(row.querySelectorAll('[data-mission]')).toHaveLength(2)
-  expect(summary.hasAttribute('data-current')).toBe(false)
+  expect(heavy.getAttribute('aria-current')).not.toBe('true')
 })
 
 it('每个参数的说明从按钮打开，可用 ESC、再次点击或点击外部关闭', () => {
@@ -460,7 +460,7 @@ it('发射方位角显示方位并按弧度回传，载荷按千克回传', () =
   expect(root.querySelector('[data-param="atmosphereDensityScale"]')).toBeNull()
 })
 
-it('剖面加载保护发射操作，Escape 退回灯箱，恢复默认沿用当前剖面', () => {
+it('剖面加载保护发射操作，Escape 退回机库，恢复默认沿用当前剖面', () => {
   const { root, callbacks, lobby } = mount()
   click(root, '.lobby-select')
   lobby.setLoading(true, 'F9_ASDS')
@@ -498,52 +498,78 @@ it('重型猎鹰整备页禁用蒙特卡洛打靶，切回单箭后恢复可用'
 })
 
 
-it('任务域 Tab 保留地球选择，双语切换刷新品牌、档案、剖面与无障碍状态', async () => {
+it('已上线天体支持漫游焦点、手动激活与双语文本，未上线月球火星已隐藏', () => {
   const { root, lobby, callbacks } = mount('F9_ASDS')
-  const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-  const selected = () => tabs.find(tab => tab.getAttribute('aria-selected') === 'true')!
-  expect(root.querySelector('.lobby-title')?.textContent).toBe('TouchdownLab')
-  expect(root.querySelector('.lobby-subtitle')?.textContent).toBe('航天着陆实验室 · 航天器着陆与回收三维仿真系统')
-  expect(selected().textContent).toBe('地球 · 火箭回收')
-  expect(root.querySelector('.asteroid-lobby')).toBeNull()
+  const tabs = [...root.querySelectorAll<HTMLButtonElement>('.lobby-domains [role="tab"]')]
+  expect(tabs.map(tab => tab.textContent)).toEqual(['地球8', '小行星1'])
+  expect(tabs.map(tab => tab.tabIndex)).toEqual([0, -1])
+  expect(root.querySelector('.lobby-domain[data-domain="LUNAR_LANDING"]')).toBeNull()
+  expect(root.querySelector('.lobby-domain[data-domain="MARS_EDL"]')).toBeNull()
+  expect(root.querySelector('.lobby-upcoming-stage')).toBeNull()
+  expect(root.querySelector('.lobby-title__sr')?.textContent).toBe('TouchdownLab')
   tabs[0]!.focus()
-  press('ArrowRight', tabs[0]!)
-  expect(document.activeElement).toBe(tabs[1])
-  expect(tabs[1]!.tabIndex).toBe(0)
+  for (const [key, index] of [['ArrowLeft', 1], ['Home', 0], ['End', 1], ['ArrowRight', 0], ['ArrowRight', 1]] as const) {
+    press(key, document.activeElement!)
+    expect(document.activeElement).toBe(tabs[index])
+    expect(tabs.map(tab => tab.tabIndex)).toEqual(tabs.map((_, i) => i === index ? 0 : -1))
+  }
+  expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
   expect(callbacks.onDomainChange).not.toHaveBeenCalled()
-  // 原生按钮由 Enter / Space 或指针激活。
+  // 原生按钮用 Enter 或 Space 激活，jsdom 以 click 模拟这一步。
   tabs[1]!.click()
-  expect(callbacks.onDomainChange).toHaveBeenCalledWith('ASTEROID_SAMPLING')
-  expect(callbacks.onMissionChange).not.toHaveBeenCalled()
-  await lobby.setAsteroidConfig(defaultAsteroidSimConfig())
-  const panel = root.querySelector('.asteroid-lobby')!
-  expect(selected().textContent).toBe('小行星 · 天问二号')
-  expect(root.querySelector('.lobby-dock')?.closest<HTMLElement>('[role="tabpanel"]')?.hidden).toBe(true)
-  expect(panel.querySelector('[data-country="CN"]')).not.toBeNull()
-  expect(panel.querySelector('img')?.getAttribute('alt')).toBe('天问二号探测器')
-  expect(panel.textContent).toContain('中国国家航天局 / 中国航天科技集团')
-  expect(panel.textContent).toContain('2016 HO3 (469219 Kamoʻoalewa)')
-  expect(panel.textContent).toContain('29.8 × 19.6 × 13.5 m')
-  expect(panel.textContent).toContain('≥100 g')
-  expect(panel.querySelector('[aria-pressed="true"]')?.textContent).toBe('末段接触采样 · 34 m')
-  press('ArrowLeft')
-  expect(callbacks.onMissionChange).not.toHaveBeenCalled()
-  panel.querySelector<HTMLButtonElement>('[data-profile="TW2_REHEARSAL_300M"]')!.click()
-  expect(callbacks.onAsteroidProfileChange).toHaveBeenCalledWith('TW2_REHEARSAL_300M')
-  await lobby.setAsteroidConfig(defaultAsteroidSimConfig('TW2_REHEARSAL_300M'))
-  expect(panel.textContent).toContain('3.6 m 折返复飞')
+  expect(tabs[1]!.getAttribute('aria-selected')).toBe('true')
+  expect(callbacks.onDomainChange).toHaveBeenCalledExactlyOnceWith('ASTEROID_SAMPLING')
+  expect(root.querySelector('[role="tabpanel"]:not([hidden])')?.id).toBe(tabs[1]!.getAttribute('aria-controls'))
   cleanups.push(resetLocaleForTests)
   setLocale('en')
   lobby.refreshLocale()
-  expect(root.querySelector('.lobby-subtitle')?.textContent).toBe('Spacecraft Landing & Recovery Simulator')
-  expect(selected().textContent).toBe('Asteroid · Tianwen-2')
-  expect(panel.textContent).toContain('CNSA / CASC')
-  expect(panel.outerHTML).not.toMatch(/\p{Script=Han}/u)
+  expect(tabs.map(tab => tab.textContent)).toEqual(['Earth8', 'Asteroid1'])
+  expect(root.outerHTML).not.toMatch(/\p{Script=Han}/u)
   tabs[0]!.click()
-  expect(callbacks.onDomainChange).toHaveBeenLastCalledWith('EARTH_ROCKET')
-  await lobby.setAsteroidConfig(null)
-  expect(root.querySelector('[data-vehicle="FALCON9"]')?.getAttribute('aria-pressed')).toBe('true')
-  expect(root.querySelector('.lobby-dock')?.closest<HTMLElement>('[role="tabpanel"]')?.hidden).toBe(false)
+  expect(root.querySelector('.lobby-profile-seg [aria-pressed="true"]')?.getAttribute('data-profile')).toBe('F9_ASDS')
+  expect(root.outerHTML).not.toMatch(/\p{Script=Han}/u)
+})
+
+it('天问二号机库可切换 3 个剖面并直飞，整备态独立打开和返回', async () => {
+  const { root, lobby, callbacks } = mount()
+  await lobby.setAsteroidConfig(defaultAsteroidSimConfig())
+  const panel = root.querySelector<HTMLElement>('.asteroid-lobby')!
+  const rail = root.querySelector('.lobby-rail')!
+  const seg = rail.querySelector('.lobby-profile-seg')!
+  expect(lobby.stage).toBe('select')
+  expect(panel.hidden).toBe(true)
+  expect(root.querySelector<HTMLButtonElement>('.lobby-rail__filters')?.hidden).toBe(true)
+  expect(visibleVehicles(root)).toEqual(['TIANWEN2'])
+  expect(currentVehicle(root)?.querySelector('[data-country="CN"]')).not.toBeNull()
+  expect(currentVehicle(root)?.querySelector<HTMLImageElement>('img')?.getAttribute('src')).toContain('tianwen2.svg')
+  expect(currentVehicle(root)?.textContent).toContain('国家航天局 / 航天科技')
+  expect(rail.querySelector('.lobby-roadmap')?.textContent).toMatch(/2016 HO3.*6-DOF/)
+  expect(root.querySelector('.lobby-horizon')?.textContent).toContain('49.7 min')
+  expect([...seg.querySelectorAll('button')].map(button => button.textContent)).toEqual(['34 m 实采', '300 m 演练', '4h 实拍复盘'])
+  for (const profile of ['TW2_REHEARSAL_300M', 'TW2_REHEARSAL_REPLAY', 'TW2_SAMPLING'] as const) {
+    click(root, `.lobby-profile-seg [data-profile="${profile}"]`)
+    expect(callbacks.onAsteroidProfileChange).toHaveBeenLastCalledWith(profile)
+    await lobby.setAsteroidConfig(defaultAsteroidSimConfig(profile))
+    expect(seg.querySelector('[aria-pressed="true"]')?.getAttribute('data-profile')).toBe(profile)
+    if (profile === 'TW2_REHEARSAL_REPLAY') expect(rail.querySelector('.lobby-launch-direct')?.textContent).toBe('开始 4h 实拍复盘')
+  }
+  click(root, '.lobby-rail .lobby-launch-direct')
+  lobby.confirm()
+  expect(callbacks.onLaunch).toHaveBeenCalledTimes(2)
+  click(root, '.lobby-rail .lobby-select')
+  expect(lobby.stage).toBe('prepare')
+  expect(panel.hidden).toBe(false)
+  expect(document.activeElement).toBe(panel.querySelector('.lobby-back'))
+  lobby.confirm()
+  expect(callbacks.onLaunch).toHaveBeenCalledTimes(3)
+  await lobby.setAsteroidConfig(defaultAsteroidSimConfig('TW2_REHEARSAL_REPLAY'))
+  expect(lobby.stage).toBe('prepare')
+  expect(panel.querySelector<HTMLDetailsElement>('details')?.hidden).toBe(true)
+  expect(panel.querySelector<HTMLButtonElement>('.lobby-monte-carlo')?.disabled).toBe(true)
+  press('Escape')
+  expect(lobby.stage).toBe('select')
+  expect(panel.hidden).toBe(true)
+  expect(callbacks.onMissionChange).not.toHaveBeenCalled()
 })
 
 it('深空编辑器校验量纲和边界、转发复位与两种启动操作', async () => {
@@ -559,6 +585,7 @@ it('深空编辑器校验量纲和边界、转发复位与两种启动操作', a
     void lobby.setAsteroidConfig(config)
   })
   const panel = root.querySelector<HTMLElement>('.asteroid-lobby')!
+  click(root, '.lobby-rail .lobby-select')
   const input = (key: string) => panel.querySelector<HTMLInputElement>(`[data-param="${key}"] input`)!
   function edit(key: string, value: string) {
     input(key).value = value
@@ -591,4 +618,14 @@ it('深空编辑器校验量纲和边界、转发复位与两种启动操作', a
   click(panel, '.lobby-monte-carlo')
   expect(callbacks.onLaunch).toHaveBeenCalledOnce()
   expect(callbacks.onMonteCarlo).toHaveBeenCalledOnce()
+})
+
+it('移动端首次挂载默认收起机库抽屉，不遮挡底部直飞栏', () => {
+  vi.stubGlobal('innerWidth', 390)
+  vi.stubGlobal('innerHeight', 844)
+  cleanups.push(() => vi.unstubAllGlobals())
+  const { root } = mount()
+  expect(root.dataset.sheet).toBe('closed')
+  expect(root.querySelector('.lobby-rail')?.hasAttribute('inert')).toBe(true)
+  expect(root.querySelector('.lobby-mobile-dock')?.hasAttribute('inert')).toBe(false)
 })

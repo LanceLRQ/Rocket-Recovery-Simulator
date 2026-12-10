@@ -14,6 +14,7 @@ import { siteDatumEquals } from '@/core/sites'
 import { createFlightSession, isMultiVehicleSimulation, type BoosterSnapshot } from '@/sim/multiSimulation'
 import { boosterWorldPose } from '@/sim/boosterWorldPose'
 import { eciToEnu, enuToEci } from '@/physics/frames'
+import { NEW_SHEPARD_CAPSULE_CHUTES } from '@/physics/parachute'
 import { advanceToAlarm, AlarmClock } from '@/sim/alarmClock'
 import { AutoWarp } from '@/sim/autoWarp'
 import { LaunchCountdown } from '@/sim/launchCountdown'
@@ -41,7 +42,7 @@ import type { LobbySolver } from '@/ui/homeLobby'
 import { workerErrorText } from '@/ui/workerError'
 import { missionConfig, missionOf } from '@/vehicle/missions'
 import { vehicleSpec } from '@/vehicle/spec'
-import type { BoosterId, MissionId, Phase, SimConfig, Vec3, VehicleState } from '@/types'
+import type { BoosterId, CompanionSnapshot, MissionId, Phase, SimConfig, Vec3, VehicleState } from '@/types'
 
 const TERMINAL_PHASES: readonly Phase[] = ['LANDING_BURN', 'LEG_DEPLOY', 'TOUCHDOWN', 'CATCH']
 
@@ -78,7 +79,7 @@ let prevMach = simulation.derived.mach
 const boosterBooms = new BoosterSonicBoomTracker()
 const alarmClock = new AlarmClock()
 alarmClock.presetAlarmsForMission(missionOf(config))
-const autoWarp = new AutoWarp(TIME_SCALES)
+const autoWarp = new AutoWarp(TIME_SCALES, { maxRate: 4 })
 let initialFuel = { mProp: simulation.state.mProp, mRcs: simulation.state.mRcs }
 let alarmToast: { text: BilingualText; expiresMs: number } | undefined
 let countdown = new LaunchCountdown(config.vehicle, config.countdownDurationS)
@@ -165,11 +166,41 @@ function prefetchNeighbors(): void {
   prefetchVehicleModels([-1, 1, -2, 2].map(offset => vehicles[(activeIndex + offset + vehicles.length) % vehicles.length]!))
 }
 
+const SCENE_FADE_OUT_MS = 180
+
+function shouldFadeScene(): boolean {
+  return !booting && !reducedMotion?.matches && !/jsdom/i.test(navigator.userAgent)
+}
+
+function waitSceneFadeOut(signal?: AbortSignal): Promise<void> {
+  if (!shouldFadeScene() || signal?.aborted) return Promise.resolve()
+  return new Promise(resolve => {
+    const finish = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, SCENE_FADE_OUT_MS)
+    signal?.addEventListener('abort', finish, { once: true })
+  })
+}
+
+function revealScene(isCurrent: () => boolean): void {
+  if (!shouldFadeScene()) {
+    if (isCurrent()) ui.setSceneFading(false)
+    return
+  }
+  requestAnimationFrame(() => {
+    if (isCurrent()) ui.setSceneFading(false)
+  })
+}
+
 function cancelSceneSwitch(): void {
   switchToken++
   sceneSwitch?.abort()
   sceneSwitch = undefined
   ui.setLobbyLoading(false)
+  if (!changingDomain) ui.setSceneFading(false)
 }
 
 async function switchScene(next: SimConfig, apply: () => void): Promise<void> {
@@ -178,8 +209,14 @@ async function switchScene(next: SimConfig, apply: () => void): Promise<void> {
   const token = ++switchToken
   const controller = new AbortController()
   sceneSwitch = controller
+  const fade = view === 'HOME'
+  if (fade) ui.setSceneFading(true)
   ui.setLobbyLoading(true, missionOf(next))
   try {
+    if (fade && shouldFadeScene()) {
+      await waitSceneFadeOut(controller.signal)
+      if (token !== switchToken) return
+    }
     const load = renderer.applyConfigAsync(next, { signal: controller.signal })
     pendingSceneLoads.add(load)
     try { await load } finally { pendingSceneLoads.delete(load) }
@@ -188,6 +225,7 @@ async function switchScene(next: SimConfig, apply: () => void): Promise<void> {
     console.error(error)
     sceneSwitch = undefined
     ui.setLobbyLoading(false, undefined, ['载具加载失败，请重试。', 'Vehicle load failed. Try again.'])
+    if (fade) ui.setSceneFading(false)
     writeHash(true)
     return
   }
@@ -195,6 +233,7 @@ async function switchScene(next: SimConfig, apply: () => void): Promise<void> {
   apply()
   sceneSwitch = undefined
   ui.setLobbyLoading(false)
+  if (fade) revealScene(() => token === switchToken && !changingDomain)
   prefetchNeighbors()
 }
 
@@ -633,9 +672,12 @@ function navigateDomain(mission: RoutedMission, destination: AppView, replace = 
   cancelBatch()
   rocketAudio.silence(true)
   simulation.setPaused(true)
+  const fade = !booting
+  if (fade) ui.setSceneFading(true)
   ui.setLobbyLoading(true)
   domainWork = domainWork.then(async () => {
     await Promise.allSettled(pendingSceneLoads)
+    if (fade && shouldFadeScene()) await waitSceneFadeOut()
     if (revision !== domainRevision) return
     if (isAsteroidProfile(mission)) {
       if (!asteroid) {
@@ -703,6 +745,7 @@ function navigateDomain(mission: RoutedMission, destination: AppView, replace = 
     if (revision === domainRevision) {
       changingDomain = false
       lastFrameMs = null
+      if (fade) revealScene(() => revision === domainRevision && !sceneSwitch)
     }
   })
   return domainWork
@@ -780,6 +823,18 @@ const frameTimes: number[] = []
 let lastFpsUpdateMs: number | undefined
 let currentFps = 0
 
+function observeSuborbital(companion: CompanionSnapshot, boosterPhase: Phase, leadS: number): boolean {
+  const { phase, chuteState, altitudeAglM, verticalSpeedMs } = companion
+  if (boosterPhase === 'LANDING_BURN' || boosterPhase === 'LEG_DEPLOY' || phase === 'RETRO_CUSHION') return true
+  if (phase === 'ATTACHED' || phase === 'TOUCHDOWN' || verticalSpeedMs >= 0) return false
+  const [drogue, main] = NEW_SHEPARD_CAPSULE_CHUTES.stages
+  const trigger = phase === 'COASTING' ? drogue.deployAltitudeAgl
+    : phase === 'DROGUE_DESCENT' ? main.deployAltitudeAgl : NEW_SHEPARD_CAPSULE_CHUTES.retroCushion.triggerAltitudeAgl
+  const inflating = phase === 'DROGUE_DESCENT' ? chuteState[0]!.inflation < 1
+    : phase === 'MAIN_CHUTE_DESCENT' && chuteState[1]!.inflation < 1
+  return inflating || altitudeAglM - trigger <= -verticalSpeedMs * leadS
+}
+
 function stateAtAlarmBoundary(state: VehicleState, alarmLeadS?: number): VehicleState {
   // 仅校正截停帧展示的时间，保留积分和遥测中的原始时间。
   return alarmLeadS !== undefined && state.t !== alarmLeadS && Math.abs(state.t - alarmLeadS) <= 1e-9
@@ -828,13 +883,25 @@ function frame(nowMs: number): void {
   if (view === 'SIMULATION') {
     const countingDown = countdown.status === 'running' || countdownPaused
     const timeS = alarmTimeS()
-    const companion = simulation.companion
-    const terminalPhase = autoWarp.enabled && !companion && (isMultiVehicleSimulation(simulation) && !simulation.coupled
-      ? Object.values(simulation.boosters).some(booster => booster.stopReason === null && TERMINAL_PHASES.includes(booster.state.phase))
-      : TERMINAL_PHASES.includes(simulation.state.phase))
+    let terminalPhase = false
+    let momentaryHold = false
+    if (autoWarp.enabled) {
+      const companion = simulation.companion
+      if (companion) {
+        const maxRate = autoWarp.snapshot.config.maxRate ?? TIME_SCALES.at(-1)!
+        momentaryHold = observeSuborbital(companion, simulation.state.phase, autoWarp.leadInSeconds + TIMING.maxFrameTime * maxRate)
+      } else if (isMultiVehicleSimulation(simulation) && !simulation.coupled) {
+        const active = Object.values(simulation.boosters).filter(booster => booster.stopReason === null
+          && (booster.id !== 'core' || simulation.config.heavyCoreMode !== 'EXPENDABLE'))
+        terminalPhase = active.length > 0 && active.every(booster => TERMINAL_PHASES.includes(booster.state.phase))
+        momentaryHold = !terminalPhase && active.some(booster => booster.id !== 'core' && TERMINAL_PHASES.includes(booster.state.phase))
+      } else {
+        terminalPhase = TERMINAL_PHASES.includes(simulation.state.phase)
+      }
+    }
     const warpRate = autoWarp.tick({ timeS, wallDt, alarms: alarmClock.alarms, paused: simulation.paused,
-      countingDown, finished: simulation.stopReason !== null, terminalPhase,
-      companion, boosterPhase: simulation.state.phase })
+      countingDown, finished: simulation.stopReason !== null, terminalPhase, momentaryHold,
+      liftoffGraceSeconds: simulation.config.vehicle === 'STARSHIP' ? 0 : 12 })
     const rate = autoWarp.enabled && countingDown ? 1 : warpRate
     if (rate !== null && rate !== simulation.config.timeScale) simulation.updateConfig({ timeScale: rate })
     if (countdown.status === 'running') {
@@ -844,12 +911,13 @@ function frame(nowMs: number): void {
     } else if (countdownPaused) {
       countdownRemainingS = countdown.remainingS
     } else if (!simulation.paused && simulation.stopReason === null) {
+      const leadSeconds = autoWarp.enabled ? autoWarp.leadInSeconds : 2
       const alarm = advanceToAlarm(alarmClock, simulation, {
         timeS, wallDt: Math.min(wallDt, TIMING.maxFrameTime), physicsDt: TIMING.physicsDt,
-        allowRealTime: autoWarp.enabled, leadSeconds: autoWarp.leadInSeconds,
+        allowRealTime: autoWarp.enabled, leadSeconds,
       })
       if (alarm) {
-        alarmLeadS = alarm.timeS - autoWarp.leadInSeconds
+        alarmLeadS = alarm.timeS - leadSeconds
         const watchRate = autoWarp.enabled ? autoWarp.onAlarmTriggered(alarm, alarmTimeS()) : 1
         if (simulation.config.timeScale !== watchRate) simulation.updateConfig({ timeScale: watchRate })
         alarmToast = { text: alarmReachedText(alarm, watchRate, autoWarp.enabled), expiresMs: nowMs + 3000 }
