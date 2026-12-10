@@ -13,7 +13,9 @@ import {
 } from './eventArc'
 import { mergeTimeline } from './nominalTimeline'
 import { resetLocaleForTests, setLocale } from '@/i18n'
+import { createSimulation } from '@/sim/simulation'
 import type { FlightEvent } from '@/types'
+import { missionConfig } from '@/vehicle/missions'
 
 const HALF = 0.235
 
@@ -135,6 +137,77 @@ it('网系事件弧以实际判定替换标称捕获节点，并即时切换双�
   setLocale('en')
   panel.update(548, events, 'NET_CATCH', 'CZ10B')
   expect(task.textContent).toBe('Hard Net Catch')
+})
+
+it('新谢泼德以独立节点显示载人舱事件，从标称空心点切到实测点并支持回退', ({ onTestFinished }) => {
+  const rewind = vi.fn()
+  const panel = createEventArc(rewind)
+  onTestFinished(() => { panel.dispose(); resetLocaleForTests() })
+  setLocale('zh')
+  document.body.append(panel.element)
+  const events: FlightEvent[] = []
+  panel.update(525, events, 'RTLS', 'NEW_SHEPARD')
+  const dot = (id: string) => panel.element.querySelector<SVGCircleElement>(`[data-node-id="${id}"]`)!
+  const drogue = dot('CAPSULE_DROGUE')
+  const main = dot('CAPSULE_MAIN_CHUTE')
+  const booster = dot('TOUCHDOWN')
+  const touchdown = dot('CAPSULE_TOUCHDOWN')
+  expect(panel.element.querySelectorAll('.ui-arc__dot')).toHaveLength(9)
+  expect(panel.element.querySelectorAll('.ui-arc__dot--companion[data-track="companion"]')).toHaveLength(3)
+  expect(panel.element.querySelectorAll('.ui-arc__label--companion')).toHaveLength(3)
+  expect(panel.element.querySelector('[data-phase="LEG_DEPLOY"]')).toBeNull()
+  expect(main.classList.contains('ui-arc__dot--actual')).toBe(false)
+  expect(booster.dataset.track).toBe('primary')
+
+  events.push(
+    { t: 484, phase: 'LANDING_BURN', companionPhase: 'DROGUE_DESCENT', label: 'Drogue', snapshot: snapshot() },
+    { t: 499, phase: 'TOUCHDOWN', label: 'Booster Touchdown', snapshot: snapshot() },
+    { t: 517.5, phase: 'TOUCHDOWN', companionPhase: 'MAIN_CHUTE_DESCENT', label: 'Main', snapshot: snapshot() },
+  )
+  panel.update(525, events, 'RTLS', 'NEW_SHEPARD')
+  expect([drogue, booster, main].every(node => node.classList.contains('ui-arc__dot--actual'))).toBe(true)
+  expect(touchdown.classList.contains('ui-arc__dot--actual')).toBe(false)
+  expect(main.getAttribute('aria-label')).toBe('主伞展开 T+08:37')
+
+  main.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  const popover = panel.element.querySelector<HTMLElement>('.ui-arc__popover')!
+  expect(popover.hidden).toBe(false)
+  expect(popover.querySelector('strong')?.textContent).toBe('主伞展开')
+  expect(popover.querySelector('time')?.textContent).toBe('T+08:37')
+  setLocale('en')
+  panel.update(525, events, 'RTLS', 'NEW_SHEPARD')
+  expect(popover.querySelector('strong')?.textContent).toBe('MAIN CHUTE')
+  popover.querySelector<HTMLButtonElement>('.ui-arc__confirm')!.click()
+  expect(rewind).toHaveBeenCalledExactlyOnceWith(517.5)
+
+  panel.update(500, events.slice(0, 2), 'RTLS', 'NEW_SHEPARD')
+  expect(main.classList.contains('ui-arc__dot--actual')).toBe(false)
+  panel.update(0, [], 'RTLS', 'FALCON9')
+  expect(panel.element.querySelectorAll('.ui-arc__dot')).toHaveLength(8)
+  expect(panel.element.querySelector('.ui-arc__dot--companion')).toBeNull()
+})
+
+it('新谢泼德弧心在推进触地后显示载人舱相位，弧线在实测载人舱触地处结束', ({ onTestFinished }) => {
+  const panel = createEventArc()
+  onTestFinished(() => { panel.dispose(); resetLocaleForTests() })
+  setLocale('zh')
+  const companion = createSimulation(missionConfig('NS_SUBORBITAL')).companion!
+  const events: FlightEvent[] = [
+    { t: 498.865, phase: 'TOUCHDOWN', label: 'Booster Touchdown', snapshot: snapshot() },
+    { t: 515.05, phase: 'TOUCHDOWN', companionPhase: 'MAIN_CHUTE_DESCENT', label: 'Main', snapshot: snapshot() },
+    { t: 659.815, phase: 'TOUCHDOWN', companionPhase: 'RETRO_CUSHION', label: 'Retro', snapshot: snapshot() },
+  ]
+  const task = panel.element.querySelector('.ui-arc__clock-task')!
+  panel.update(659.815, events, 'RTLS', 'NEW_SHEPARD', undefined, 'NS_SUBORBITAL', { ...companion, phase: 'RETRO_CUSHION' })
+  expect(task.textContent).toBe('反推缓冲')
+  events.push({ t: 660.068, phase: 'TOUCHDOWN', companionPhase: 'TOUCHDOWN', label: 'Capsule Touchdown', snapshot: snapshot() })
+  panel.update(660.1, events, 'RTLS', 'NEW_SHEPARD', undefined, 'NS_SUBORBITAL', { ...companion, phase: 'TOUCHDOWN' })
+  expect(task.textContent).toBe('触地')
+  const capsule = panel.element.querySelector('[data-node-id="CAPSULE_TOUCHDOWN"]')!
+  expect(capsule.classList.contains('ui-arc__dot--actual')).toBe(true)
+  const end = ` ${capsule.getAttribute('cx')} ${capsule.getAttribute('cy')}`
+  expect(panel.element.querySelector('.ui-arc__base')!.getAttribute('d')?.endsWith(end)).toBe(true)
+  expect(panel.element.querySelector('.ui-arc__run')!.getAttribute('d')?.endsWith(end)).toBe(true)
 })
 
 describe('computeMinGap / computeTargetWindow —— 固定前瞻窗，不自激振荡', () => {

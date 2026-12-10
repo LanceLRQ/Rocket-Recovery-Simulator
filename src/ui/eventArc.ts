@@ -9,9 +9,8 @@
  * 上自动被拉开，不需要把标签分两层堆叠。
  */
 
-import type { CompanionSnapshot, FlightEvent, MissionId, Phase, RecoveryMode, VehicleId } from '@/types'
+import type { CompanionSnapshot, FlightEvent, MissionId, RecoveryMode, VehicleId } from '@/types'
 import { bi, COMPANION_PHASE_LABELS, getLocale } from '@/i18n'
-import { NS_COMPANION_MILESTONE_TIMES } from '@/core/missionMilestones'
 import { bindLocale, el, refreshLocalized, setText } from './localizedDom'
 import { createIcon, X } from './icons'
 import { attachTooltip } from './tooltip'
@@ -23,7 +22,7 @@ import { phaseLabel } from './panels'
 import { formatMissionClock } from '@/core/missionClock'
 import { formatCountdownClock } from '@/sim/launchCountdown'
 export { formatClock } from '@/core/missionClock'
-import { arcPhasesFor, mergeTimeline, type ArcNode } from './nominalTimeline'
+import { mergeTimeline, type ArcNode } from './nominalTimeline'
 import './eventArc.css'
 
 export interface EventArcPanel {
@@ -44,9 +43,13 @@ export interface EventArcPanel {
 /** 当前任务名小字：最后一个已经过去的节点标签，尚未起飞时用第一个节点。 */
 function currentTaskLabel(nodes: readonly ArcNode[], tNow: number, recoveryMode: RecoveryMode): string {
   let label = nodes[0]?.label ?? ''
+  let latestTime = -Infinity
   for (const node of nodes) {
     if (recoveryMode === 'NET_CATCH' && node.phase === 'CATCH' && !node.actual) continue
-    if (node.t !== null && node.t <= tNow) label = node.label
+    if (node.t !== null && node.t >= latestTime && node.t <= tNow) {
+      label = node.label
+      latestTime = node.t
+    }
   }
   return label
 }
@@ -76,7 +79,7 @@ function arcSegmentPath(theta0: number, theta1: number): string {
 }
 
 interface NodeVisual {
-  phase: Phase
+  id: string
   dot: SVGCircleElement
   text: SVGTextElement
   /** 标签实测像素宽度，未测出前为 0（回退按字符数估算） */
@@ -128,32 +131,35 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
   cursorDot.setAttribute('cx', String(head.x))
   cursorDot.setAttribute('cy', String(head.y))
 
-  // 节点集合随 recoveryMode 变化（RTLS/ASDS 走不同的状态机路径，见
-  // nominalTimeline.ts 的 arcPhasesFor），不能在构造时按固定长度建 SVG 元素。
-  // 首次 update() 调用时才知道 recoveryMode，`nodes` 延迟到那时才建立；
-  // 之后只有 recoveryMode 真的变化才重建（见 update() 里的 rebuildNodes 调用）。
+  // 首帧和任务切换时，按任务时间线建立对应的 SVG 节点。
   let nodes: NodeVisual[] = []
   let currentRecoveryMode: RecoveryMode | null = null
   let currentVehicle: VehicleId | undefined
 
-  function rebuildNodes(recoveryMode: RecoveryMode, vehicle?: VehicleId): void {
+  function rebuildNodes(arcNodes: readonly ArcNode[], recoveryMode: RecoveryMode, vehicle?: VehicleId): void {
     for (const node of nodes) {
       node.dot.remove()
       node.text.remove()
     }
-    nodes = arcPhasesFor(recoveryMode, vehicle).map((phase) => {
+    nodes = arcNodes.map(({ id, phase, track }) => {
       const dot = svgEl(svg, 'circle', 'ui-arc__dot')
       dot.setAttribute('r', '3.2')
       dot.dataset.phase = phase
+      dot.dataset.nodeId = id
+      dot.dataset.track = track ?? 'primary'
       const text = svgEl(svg, 'text', 'ui-arc__label')
-      dot.addEventListener('click', () => chooseNode(phase, dot))
+      if (track === 'companion') {
+        dot.classList.add('ui-arc__dot--companion')
+        text.classList.add('ui-arc__label--companion')
+      }
+      dot.addEventListener('click', () => chooseNode(id, dot))
       dot.addEventListener('keydown', event => {
         if (event.key !== 'Enter' && event.key !== ' ') return
         event.preventDefault()
         event.stopPropagation()
-        chooseNode(phase, dot)
+        chooseNode(id, dot)
       })
-      return { phase, dot, text, width: 0 }
+      return { id, dot, text, width: 0 }
     })
     currentRecoveryMode = recoveryMode
     currentVehicle = vehicle
@@ -204,7 +210,7 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
   popover.append(close, details, hint, actions)
   element.append(popover)
 
-  let selected: { target: number; past: boolean; phase?: Phase; from: SVGElement; x: number; y: number } | undefined
+  let selected: { target: number; past: boolean; nodeId?: string; event?: FlightEvent; from: SVGElement; x: number; y: number } | undefined
   let currentTime = 0
   let interactive = false
 
@@ -241,12 +247,14 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
 
   function updatePopover(position = false): void {
     if (!selected) return
-    const { target, past, phase, x, y } = selected
+    const { target, past, nodeId, event, x, y } = selected
     const wasPast = !details.hidden
     details.hidden = actions.hidden = confirm.hidden = !past
     if (past) {
-      setText(targetPhase, phase ? byPhase.get(phase)?.label ?? phaseLabel(phase)
-        : currentTaskLabel(arcNodes, target, currentRecoveryMode!))
+      const node = byId.get(nodeId ?? event?.phase ?? '')
+      const label = event?.companionPhase ? bi(...COMPANION_PHASE_LABELS[event.companionPhase])
+        : node?.label ?? (event ? phaseLabel(event.phase) : currentTaskLabel(arcNodes, target, currentRecoveryMode!))
+      setText(targetPhase, label)
       setText(targetClock, formatMissionClock(target, currentVehicle, true))
       setText(rewindDuration, `-${Math.max(0, currentTime - target).toFixed(1)} s`)
     }
@@ -259,17 +267,18 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
     }
   }
 
-  function openPopover(target: number, x: number, y: number, from: SVGElement, phase?: Phase): void {
+  function openPopover(target: number, x: number, y: number, from: SVGElement, nodeId?: string): void {
     closePopover()
     hidePreview()
     const past = target < currentTime
-    if (past && phase === undefined && previousEvents) {
+    let event: FlightEvent | undefined
+    if (past && nodeId === undefined && previousEvents) {
       for (let i = previousEvents.length - 1; i >= 0; i--) {
-        const event = previousEvents[i]!
-        if (event.t <= target) { phase = event.phase; break }
+        const entry = previousEvents[i]!
+        if (entry.t <= target) { event = entry; break }
       }
     }
-    selected = { target, past, phase, from, x, y }
+    selected = { target, past, nodeId, event, from, x, y }
     popover.hidden = false
     if (nativePopover) popover.showPopover()
     updatePopover(true)
@@ -317,13 +326,12 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
     if (point) openPopover(point.target, point.clientX, point.clientY, svg)
   })
 
-  function chooseNode(phase: Phase, dot: SVGCircleElement): void {
+  function chooseNode(id: string, dot: SVGCircleElement): void {
     if (!interactive || !dot.hasAttribute('tabindex')) return
-    const target = byPhase.get(phase)?.t
+    const target = byId.get(id)?.t
     if (target === undefined || target === null) return
     const rect = dot.getBoundingClientRect()
-    openPopover(target, rect.left + rect.width / 2, rect.top + rect.height / 2, dot,
-      target < currentTime ? phase : undefined)
+    openPopover(target, rect.left + rect.width / 2, rect.top + rect.height / 2, dot, id)
   }
 
   let collapsed = false
@@ -373,7 +381,7 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
     setText(clockTime, countdownRemainingS === undefined
       ? formatMissionClock(t, vehicle)
       : formatCountdownClock(countdownRemainingS))
-    const boosterLanded = companion && byPhase.get('TOUCHDOWN')?.actual
+    const boosterLanded = companion && byId.get('TOUCHDOWN')?.actual
     setText(clockTask, boosterLanded ? bi(...COMPANION_PHASE_LABELS[companion.phase]) : currentTaskLabel(arcNodes, t, recoveryMode))
     setText(catchStatus, vehicle === 'STARSHIP' && arcNodes.some(n => n.phase === 'CATCH' && n.t === null)
       ? bi('捕获时间待验证', 'Catch time pending') : '')
@@ -385,10 +393,10 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
   let locale = getLocale()
   let arcNodes: ArcNode[] = []
   let times: number[] = []
-  const byPhase = new Map<Phase, ArcNode>()
+  const byId = new Map<string, ArcNode>()
 
   function update(t: number, events: readonly FlightEvent[], recoveryMode: RecoveryMode, vehicle?: VehicleId, countdownRemainingS?: number, profile?: MissionId, companion?: CompanionSnapshot): void {
-    const missionChanged = recoveryMode !== currentRecoveryMode || vehicle !== currentVehicle
+    const missionChanged = recoveryMode !== currentRecoveryMode || vehicle !== currentVehicle || profile !== previousProfile
     if (missionChanged || t < currentTime || countdownRemainingS !== undefined) {
       closePopover()
       hidePreview()
@@ -398,18 +406,18 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
     element.classList.toggle('ui-arc--interactive', interactive)
     // 事件缓冲只追加，重置会换数组。标签和节点时刻只在事件、任务或语言变化时重算。
     const localeChanged = locale !== getLocale()
-    if (missionChanged || previousProfile !== profile || previousEvents !== events || eventCount !== events.length || localeChanged) {
+    if (missionChanged || previousEvents !== events || eventCount !== events.length || localeChanged) {
       arcNodes = mergeTimeline(events, recoveryMode, vehicle, profile)
       previousProfile = profile
-      times = arcNodes.flatMap(n => n.t === null ? [] : [n.t])
-      byPhase.clear()
-      for (const node of arcNodes) byPhase.set(node.phase, node)
+      times = arcNodes.flatMap(n => n.t === null ? [] : [n.t]).sort((a, b) => a - b)
+      byId.clear()
+      for (const node of arcNodes) byId.set(node.id, node)
       previousEvents = events
       eventCount = events.length
       locale = getLocale()
       bindLocale(element, timelineLabel, 'aria-label')
     }
-    if (missionChanged) rebuildNodes(recoveryMode, vehicle)
+    if (missionChanged) rebuildNodes(arcNodes, recoveryMode, vehicle)
 
     // 折叠态停止自适应缩放：不重算窗口、不重画节点/标签，只保留时钟——
     // 这是折叠态"省算力"的全部内容，弧本身在折叠时也不可见。
@@ -420,7 +428,7 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
 
     let labelsChanged = false
     for (const node of nodes) {
-      const label = byPhase.get(node.phase)?.label ?? node.phase
+      const label = byId.get(node.id)?.label ?? node.id
       if (node.text.textContent === label) continue
       node.text.textContent = label
       labelsChanged = true
@@ -433,31 +441,32 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
       lastWindowT = t
     }
 
-    const terminal = byPhase.get('CATCH')?.t ?? byPhase.get('TOUCHDOWN')?.t
-    const touchdown = companion ? companion.outcome ? companion.state.t : Math.max(t, NS_COMPANION_MILESTONE_TIMES.TOUCHDOWN)
-      : terminal ?? Math.max(t, ...times)
+    const capsuleTouchdown = byId.get('CAPSULE_TOUCHDOWN')
+    const touchdown = capsuleTouchdown?.t != null
+      ? capsuleTouchdown.actual ? capsuleTouchdown.t : Math.max(t, capsuleTouchdown.t)
+      : byId.get('CATCH')?.t ?? byId.get('TOUCHDOWN')?.t ?? Math.max(t, ...times)
     arcBase.setAttribute('d', arcSegmentPath(thetaOf(0, t, winSec), thetaOf(touchdown, t, winSec)))
     const runEnd = Math.min(t, touchdown)
     arcRun.setAttribute('d', arcSegmentPath(thetaOf(0, t, winSec), thetaOf(runEnd, t, winSec)))
     arcRun.style.display = t > 0 ? '' : 'none'
 
     const candidates: LabelCandidate[] = []
-    const thetaByPhase = new Map<Phase, number>()
+    const thetaById = new Map<string, number>()
     for (const node of nodes) {
-      const time = byPhase.get(node.phase)?.t
+      const time = byId.get(node.id)?.t
       if (time === null || time === undefined) continue
       const theta = thetaOf(time, t, winSec)
-      thetaByPhase.set(node.phase, theta)
+      thetaById.set(node.id, theta)
       if (Math.abs(theta) > ARC.HALF * 1.02) continue
       const half = (node.width || node.text.textContent!.length * 6.4) / 2
       const { x } = arcPoint(theta, labelRadius)
       if (x - half < 0 || x + half > ARC.WIDTH) continue
-      candidates.push({ id: node.phase, theta, x, halfWidth: half })
+      candidates.push({ id: node.id, theta, x, halfWidth: half })
     }
     const shown = pickShownLabels(candidates)
 
     for (const node of nodes) {
-      const arcNode = byPhase.get(node.phase)
+      const arcNode = byId.get(node.id)
       if (arcNode?.t === null || arcNode?.t === undefined) {
         node.dot.style.opacity = '0'
         node.dot.removeAttribute('tabindex')
@@ -466,14 +475,14 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
         node.text.classList.remove('ui-arc__label--done')
         continue
       }
-      const theta = thetaByPhase.get(node.phase) ?? 0
+      const theta = thetaById.get(node.id) ?? 0
       const withinArc = Math.abs(theta) <= ARC.HALF * 1.02
       const fade = withinArc ? clamp((ARC.HALF * 1.02 - Math.abs(theta)) / (ARC.HALF * 0.24), 0, 1) : 0
       const dotPoint = arcPoint(theta)
 
       node.dot.setAttribute('cx', String(dotPoint.x))
       node.dot.setAttribute('cy', String(dotPoint.y))
-      const done = t >= arcNode.t && (recoveryMode !== 'NET_CATCH' || node.phase !== 'CATCH' || arcNode.actual)
+      const done = t >= arcNode.t && (recoveryMode !== 'NET_CATCH' || arcNode.phase !== 'CATCH' || arcNode.actual)
       node.dot.classList.toggle('ui-arc__dot--actual', arcNode.actual)
       node.dot.classList.toggle('ui-arc__dot--done', done)
       node.dot.style.opacity = withinArc ? String(fade) : '0'
@@ -493,7 +502,7 @@ export function createEventArc(onRewindTo?: (timeS: number) => void): EventArcPa
       node.text.setAttribute('y', String(labelPoint.y))
       node.text.setAttribute('transform', `rotate(${(theta * 180) / Math.PI} ${labelPoint.x} ${labelPoint.y})`)
       node.text.classList.toggle('ui-arc__label--done', done)
-      node.text.style.opacity = withinArc && shown.has(node.phase) ? String(fade) : '0'
+      node.text.style.opacity = withinArc && shown.has(node.id) ? String(fade) : '0'
     }
 
     updateClock(t, arcNodes, recoveryMode, vehicle, countdownRemainingS, companion)

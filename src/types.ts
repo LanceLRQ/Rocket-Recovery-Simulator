@@ -794,6 +794,7 @@ export interface TelemetrySample {
 export interface FlightEvent {
   t: number
   phase: Phase
+  companionPhase?: CompanionPhase
   /** 事件标签，如 'Max-Q' / 'MECO' / 'Landing Burn Ignition' */
   label: string
   snapshot: {

@@ -63,6 +63,9 @@
 
 .ui-arc__dot--done { stroke: var(--ink); }
 
+.ui-arc__dot--companion { stroke: var(--brand); }
+.ui-arc__dot--companion.ui-arc__dot--actual { fill: var(--brand); }
+
 .ui-arc__label {
   font: 600 calc(10px * var(--arc-svg-scale, 2.45))/1 var(--font-display);
   fill: rgb(255 255 255 / 0.55);
@@ -72,6 +75,9 @@
 }
 
 .ui-arc__label--done { fill: var(--ink-2); }
+
+.ui-arc__label--companion { fill: rgb(132 204 255 / 0.72); }
+.ui-arc__label--companion.ui-arc__label--done { fill: #9dd6ff; }
 
 .ui-arc__clock {
   text-align: center;

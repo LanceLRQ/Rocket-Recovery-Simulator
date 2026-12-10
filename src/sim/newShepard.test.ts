@@ -7,8 +7,6 @@ import type { CompanionPhase, CompanionSnapshot } from '@/types'
 import { missionConfig, missionOf } from '@/vehicle/missions'
 import { vehicleSpec } from '@/vehicle/spec'
 import { RenderPose } from '@/render/interpolation'
-import { AlarmClock } from './alarmClock'
-import { AutoWarp } from './autoWarp'
 import { LaunchCountdown } from './launchCountdown'
 import { createSimulation } from './simulation'
 
@@ -101,13 +99,31 @@ describe('新谢泼德亚轨道双体回收', () => {
   it.each([false, true])('沿完整阶段序列双体软着陆（有风 %s）', windEnabled => {
     const { sim, capsuleEvents, apogee, capsuleApogee, minSeparationClearance, peakAscentLoad, brakes, fullBrakes, descentSpeed, approach,
       legsAtContact, brakesAtContact, mainSpeed, parked } = fly(windEnabled)
-    expect(sim.telemetry.events().map(event => event.phase)).toEqual([
+    const primaryEvents = sim.telemetry.events().filter(event => event.companionPhase === undefined)
+    expect(primaryEvents.map(event => event.phase)).toEqual([
       'LIFTOFF', 'PITCH_KICK', 'GRAVITY_TURN', 'MECO', 'SEPARATION', 'COAST',
       'AERO_DESCENT', 'LANDING_BURN', 'LEG_DEPLOY', 'TOUCHDOWN',
     ])
     expect([...capsuleEvents.keys()]).toEqual([
       'ATTACHED', 'COASTING', 'DROGUE_DESCENT', 'MAIN_CHUTE_DESCENT', 'RETRO_CUSHION', 'TOUCHDOWN',
     ])
+    const companionEvents = sim.telemetry.events().filter(event => event.companionPhase !== undefined)
+    expect(companionEvents.map(({ companionPhase, label }) => [companionPhase, label])).toEqual([
+      ['DROGUE_DESCENT', 'Capsule Drogue Deploy'],
+      ['MAIN_CHUTE_DESCENT', 'Capsule Main Chutes Deploy'],
+      ['RETRO_CUSHION', 'Capsule Retro Cushion'],
+      ['TOUCHDOWN', 'Capsule Touchdown'],
+    ])
+    for (const event of companionEvents) {
+      const capsule = capsuleEvents.get(event.companionPhase!)!
+      expect(event.t).toBe(capsule.state.t)
+      expect(event.snapshot).toEqual({
+        altitude: capsule.altitudeM, speed: capsule.speedMs, mach: capsule.mach,
+        dynamicPressure: capsule.dynamicPressurePa, mass: vehicleSpec('NEW_SHEPARD').upperStage.dryMass,
+      })
+    }
+    expect(primaryEvents.at(-1)?.t).toBe(sim.boosterTouchdownTimeS)
+    expect(primaryEvents.at(-1)!.t).toBeLessThan(companionEvents.at(-1)!.t)
     expect(apogee).toBeGreaterThan(100_000)
     expect(apogee).toBeLessThan(112_000)
     // 分离发生在近真空区，载人舱平滑远离推进模块绝不回撞穿模，且最高点高于推进模块约 100–350 m。
@@ -142,12 +158,13 @@ describe('新谢泼德亚轨道双体回收', () => {
     if (!windEnabled) {
       expect(sim.outcome!.targetMiss).toBeLessThan(1)
       expect(brakes!.t).toBeCloseTo(NS_DRAG_BRAKES_TIME_S, 3)
-      for (const event of sim.telemetry.events()) {
+      for (const event of primaryEvents) {
         const nominal = MISSION_MILESTONE_TIMES.NS_SUBORBITAL[event.phase as keyof typeof MISSION_MILESTONE_TIMES.NS_SUBORBITAL]
         expect(event.t).toBeCloseTo(nominal, 1)
       }
-      for (const phase of ['DROGUE_DESCENT', 'MAIN_CHUTE_DESCENT', 'RETRO_CUSHION', 'TOUCHDOWN'] as const) {
-        expect(capsuleEvents.get(phase)!.state.t).toBeCloseTo(NS_COMPANION_MILESTONE_TIMES[phase], 2)
+      for (const event of companionEvents) {
+        const phase = event.companionPhase as keyof typeof NS_COMPANION_MILESTONE_TIMES
+        expect(event.t).toBeCloseTo(NS_COMPANION_MILESTONE_TIMES[phase], 2)
       }
     }
     expect(sim.stopReason).toBe('TOUCHDOWN')
@@ -180,7 +197,7 @@ describe('新谢泼德亚轨道双体回收', () => {
     }
   })
 
-  it('单机倒计时建压，实际双体关键阶段进入 1× 并能恢复巡航', () => {
+  it('单机倒计时建压', () => {
     const sim = createSimulation(config)
     const countdown = new LaunchCountdown('NEW_SHEPARD')
     countdown.start()
@@ -189,19 +206,6 @@ describe('新谢泼德亚轨道双体回收', () => {
     countdown.update(1.5)
     expect(countdown.applyToActuator(sim.actuator)).toMatchObject({ enginesFiring: 1, throttleActual: 0.5 })
 
-    const alarms = new AlarmClock().presetAlarmsForMission('NS_SUBORBITAL')
-    const warp = new AutoWarp([1, 2, 4, 8, 16], { enabled: true, watchRate: 4, holdSeconds: 0 })
-    const capsule = sim.companion!
-    const update = (timeS: number, phase: CompanionPhase, altitudeAglM: number, verticalSpeedMs: number) =>
-      warp.tick({ timeS, wallDt: 0.1, alarms, boosterPhase: 'TOUCHDOWN',
-        companion: { ...capsule, phase, altitudeAglM, verticalSpeedMs,
-          chuteState: capsule.chuteState.map(stage => ({ ...stage, inflation: 1 })) } })
-    expect(alarms.find(alarm => alarm.labelEn === 'Booster Touchdown')?.terminalHold).toBeUndefined()
-    expect(update(410, 'COASTING', 2700, -90)).toBe(1)
-    expect(update(420, 'DROGUE_DESCENT', 1290, -40)).toBe(1)
-    expect(update(580, 'MAIN_CHUTE_DESCENT', 500, -7.7)).toBeGreaterThan(1)
-    expect(update(620, 'MAIN_CHUTE_DESCENT', 18, -7.6)).toBe(1)
-    expect(update(622, 'RETRO_CUSHION', 0.8, -4)).toBe(1)
   })
 
   it('从分离前和推进模块静置后的关键帧精确复现双体结局', () => {
@@ -210,24 +214,30 @@ describe('新谢泼德亚轨道双体回收', () => {
     const booster = sim.state
     const outcome = sim.outcome
     const contact = sim.touchdownPosition
+    const events = [...sim.telemetry.events()]
     sim.setCameraFocus('capsule')
     expect(sim.cameraFocus).toBe('capsule')
     expect(sim.rewindTo(retro!.state.t).rewound).toBe(true)
     expect(sim.companion).toEqual(retro)
+    expect(sim.telemetry.events()).toEqual(events.filter(event => event.t <= retro!.state.t))
     expect(sim.rewindTo(parked!.t).rewound).toBe(true)
     expect(sim.companion).toEqual(parked!.capsule)
     expect(sim.state).toEqual(parked!.booster)
+    expect(sim.telemetry.events()).toEqual(events.filter(event => event.t <= parked!.t))
     sim.stepBy(900)
     expect(sim.companion).toEqual(cap)
     expect(sim.state).toEqual(booster)
+    expect(sim.telemetry.events()).toEqual(events)
     const separation = sim.telemetry.events().find(event => event.phase === 'SEPARATION')!
     expect(sim.rewindTo(separation.t - dt).rewound).toBe(true)
     expect(sim.companion!.phase).toBe('ATTACHED')
+    expect(sim.telemetry.events().some(event => event.companionPhase)).toBe(false)
     sim.stepBy(900)
     expect(sim.companion).toEqual(cap)
     expect(sim.state).toEqual(booster)
     expect(sim.outcome).toEqual(outcome)
     expect(sim.touchdownPosition).toEqual(contact)
+    expect(sim.telemetry.events()).toEqual(events)
     sim.reset()
     expect(sim.cameraFocus).toBe('booster')
     expect(sim.companion!.phase).toBe('ATTACHED')

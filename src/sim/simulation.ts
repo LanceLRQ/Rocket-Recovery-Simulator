@@ -19,6 +19,7 @@ import type {
   ActuatorState,
   CatchMechanismState,
   CompanionFocusTarget,
+  CompanionPhase,
   CompanionSnapshot,
   DerivedState,
   FlightOutcome,
@@ -59,7 +60,7 @@ import { createController, type Controller } from '@/control'
 import { allocateFlaps } from '@/control/allocation'
 import { starshipAero } from '@/vehicle/aeroModel'
 import { vehicleSpec } from '@/vehicle/spec'
-import { NEW_SHEPARD_DRAG_BRAKE_ALTITUDE } from '@/vehicle/newShepard'
+import { NEW_SHEPARD_DRAG_BRAKE_ALTITUDE, NEW_SHEPARD_SPEC } from '@/vehicle/newShepard'
 import { createActuatorState, updateActuator } from '@/vehicle/actuators'
 import { createStateMachine, evaluateTouchdown, type StateMachine } from '@/vehicle/stateMachine'
 import {
@@ -76,6 +77,13 @@ import { createCompanionCapsule } from './companionCapsule'
 
 /** 仿真停机原因。null 表示仍在运行，含触地和捕获后的缓冲。 */
 export type StopReason = 'TOUCHDOWN' | 'CATCH' | 'FAILED' | 'NUMERICAL' | null
+
+const CAPSULE_EVENT_LABELS: Partial<Record<CompanionPhase, string>> = {
+  DROGUE_DESCENT: 'Capsule Drogue Deploy',
+  MAIN_CHUTE_DESCENT: 'Capsule Main Chutes Deploy',
+  RETRO_CUSHION: 'Capsule Retro Cushion',
+  TOUCHDOWN: 'Capsule Touchdown',
+}
 
 export interface Simulation {
   readonly renderInterpolation: RenderInterpolation | null
@@ -653,6 +661,25 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     companion: CompanionSnapshot | null
   } = { state: state!, derived: derived!, alpha: 0, companion: null }
 
+  function stepCompanion(): void {
+    if (!companionCapsule) return
+    const previousPhase = companionCapsule.snapshot.phase
+    companionCapsule.step(state, cfg)
+    const next = companionCapsule.snapshot
+    const label = CAPSULE_EVENT_LABELS[next.phase]
+    if (next.phase === previousPhase || label === undefined) return
+    telemetry.pushEvent({
+      t: next.state.t,
+      phase: state.phase,
+      companionPhase: next.phase,
+      label,
+      snapshot: {
+        altitude: next.altitudeM, speed: next.speedMs, mach: next.mach,
+        dynamicPressure: next.dynamicPressurePa, mass: NEW_SHEPARD_SPEC.upperStage.dryMass,
+      },
+    })
+  }
+
   function step(): void {
     canInterpolate = false
     if (stopReason !== null) return
@@ -664,7 +691,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       const rest = parkedBooster.state
       const rotation = Q.fromAxisAngle(V.create(0, 0, 1), EARTH.rotationRate * (t - rest.t))
       state = { ...rest, t, r: Q.rotate(rotation, rest.r), v: Q.rotate(rotation, rest.v), q: Q.multiply(rotation, rest.q) }
-      companionCapsule!.step(state, cfg)
+      stepCompanion()
       finishSuborbitalRecovery()
       if (tick % TELEMETRY_STEP_INTERVAL === 0 || stopReason !== null) {
         telemetry.record({ t, state, derived, actuator, debug: command.debug })
@@ -691,7 +718,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
       }
       derived.altitude = settled.altitude
       derived.groundContact = settled.contact
-      companionCapsule?.step(state, cfg)
+      stepCompanion()
       if (tick % TELEMETRY_STEP_INTERVAL === 0 || settled.complete) {
         telemetry.record({ t: state.t, state, derived, actuator, debug: command.debug })
       }
@@ -810,7 +837,7 @@ export function createSimulation(config: SimConfig, options: { openEntry?: boole
     if (result.phase !== state.phase) {
       state = { ...state, phase: result.phase }
     }
-    companionCapsule?.step(state, cfg)
+    stepCompanion()
     for (const event of result.events) telemetry.pushEvent(event)
 
     if (!wasCaught && state.phase === 'CATCH' && catchState !== null) {

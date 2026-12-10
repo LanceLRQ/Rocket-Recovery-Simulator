@@ -1,7 +1,9 @@
 import { TIMING } from '@/core/constants'
-import { NEW_SHEPARD_CAPSULE_CHUTES } from '@/physics/parachute'
-import type { CompanionSnapshot, Phase } from '@/types'
 import type { TimelineAlarm } from './alarmClock'
+
+const MIN_SKIP_GAP_SECONDS = 12
+const MIN_SAVED_WALL_SECONDS = 8
+const FINAL_BRAKE_WALL_SECONDS = 1.25
 
 export interface AutoWarpConfig {
   enabled: boolean
@@ -10,7 +12,7 @@ export interface AutoWarpConfig {
   holdSeconds: number
 }
 
-export type AutoWarpPhase = 'OFF' | 'ACCELERATING' | 'CRUISING' | 'DECELERATING' | 'OBSERVING' | 'HOLD_FINAL' | 'IDLE'
+export type AutoWarpPhase = 'OFF' | 'ACCELERATING' | 'CRUISING' | 'DECELERATING' | 'OBSERVING' | 'HOLD_GAP' | 'HOLD_FINAL' | 'IDLE'
 
 export interface AutoWarpSnapshot {
   readonly config: Readonly<AutoWarpConfig>
@@ -18,11 +20,12 @@ export interface AutoWarpSnapshot {
   readonly phase: AutoWarpPhase
   readonly rate: number
   readonly holdRemainingS: number
+  readonly canSkipObservation: boolean
   readonly observedAlarm: Readonly<TimelineAlarm> | null
   readonly nextAlarm: Readonly<TimelineAlarm> | null
 }
 
-interface AutoWarpFrame {
+export interface AutoWarpFrame {
   timeS: number
   wallDt: number
   alarms: readonly Readonly<TimelineAlarm>[]
@@ -30,20 +33,8 @@ interface AutoWarpFrame {
   countingDown?: boolean
   finished?: boolean
   terminalPhase?: boolean
-  companion?: CompanionSnapshot | null
-  boosterPhase?: Phase
-}
-
-function isSuborbitalObservation(companion: CompanionSnapshot, boosterPhase: Phase | undefined, leadS: number): boolean {
-  if (boosterPhase === 'LANDING_BURN' || boosterPhase === 'LEG_DEPLOY' || companion.phase === 'RETRO_CUSHION') return true
-  const { phase, chuteState, altitudeAglM, verticalSpeedMs } = companion
-  if (phase === 'ATTACHED' || phase === 'TOUCHDOWN' || verticalSpeedMs >= 0) return false
-  const [drogue, main] = NEW_SHEPARD_CAPSULE_CHUTES.stages
-  const trigger = phase === 'COASTING' ? drogue.deployAltitudeAgl
-    : phase === 'DROGUE_DESCENT' ? main.deployAltitudeAgl : NEW_SHEPARD_CAPSULE_CHUTES.retroCushion.triggerAltitudeAgl
-  const inflating = phase === 'DROGUE_DESCENT' ? chuteState[0]!.inflation < 1
-    : phase === 'MAIN_CHUTE_DESCENT' && chuteState[1]!.inflation < 1
-  return inflating || altitudeAglM - trigger <= -verticalSpeedMs * leadS
+  liftoffGraceSeconds?: number
+  momentaryHold?: boolean
 }
 
 function buildSteppedBand(band: readonly number[], stride: number): number[] {
@@ -57,46 +48,63 @@ function buildSteppedBand(band: readonly number[], stride: number): number[] {
 
 export class AutoWarp {
   private settings: AutoWarpConfig
+  private defaultMaxRate: number | null
+  private preferredMaxRate?: number | null
   private phase: AutoWarpPhase = 'OFF'
   private rate = 1
   private holdRemainingS = 0
   private observedAlarm: Readonly<TimelineAlarm> | null = null
   private skippedFinalHold = false
+  private skippedLiftoffGrace = false
+  private liftoffGraceRemainingS = 0
   private rampStepElapsedS = 0
   private fastStart = false
   private brakingAlarmId: string | null = null
   private timeS = 0
   private alarms: readonly Readonly<TimelineAlarm>[] = []
-  private observingSuborbital = false
+  private momentaryHold = false
   readonly leadInSeconds: number
   private readonly rampStepWallSeconds: number
   private readonly brakeStepWallSeconds: number
   private readonly minCruiseGapSeconds: number
+  private readonly minCruiseWallSeconds: number
 
   constructor(
     private availableSpeeds: readonly number[],
     config: Partial<AutoWarpConfig> = {},
     {
-      leadInSeconds = 2,
+      leadInSeconds = 3,
       rampStepWallSeconds = 0.45,
       brakeStepWallSeconds = 0.8,
-      minCruiseGapSeconds = 15,
+      minCruiseGapSeconds = 25,
+      minCruiseWallSeconds = 3.5,
     } = {},
   ) {
     this.settings = { enabled: false, maxRate: null, watchRate: 1, holdSeconds: 15, ...config }
+    this.defaultMaxRate = config.maxRate ?? null
     this.leadInSeconds = leadInSeconds
     this.rampStepWallSeconds = rampStepWallSeconds
     this.brakeStepWallSeconds = brakeStepWallSeconds
     this.minCruiseGapSeconds = minCruiseGapSeconds
+    this.minCruiseWallSeconds = minCruiseWallSeconds
     this.reset()
   }
 
   get enabled(): boolean { return this.settings.enabled }
 
   get snapshot(): AutoWarpSnapshot {
+    const nextAlarm = this.enabled ? this.nextAlarm() : null
+    const holdRemainingS = Math.max(this.holdRemainingS, this.liftoffGraceRemainingS / this.settings.watchRate)
+    const remainingToLead = nextAlarm ? nextAlarm.timeS - this.leadInSeconds - this.timeS : 0
+    let canSkipObservation = false
+    if (this.phase === 'OBSERVING' && !this.momentaryHold && holdRemainingS > 0 && remainingToLead >= MIN_SKIP_GAP_SECONDS) {
+      const band = this.speedBand()
+      const cap = this.comfortCeiling(band, this.rampUpSteps(band), this.brakeSteps(band), remainingToLead, true)
+      canSkipObservation = this.worthCruising(remainingToLead, cap, true)
+    }
     return {
       config: this.settings, availableSpeeds: this.availableSpeeds, phase: this.phase, rate: this.rate,
-      holdRemainingS: this.holdRemainingS, observedAlarm: this.observedAlarm, nextAlarm: this.enabled ? this.nextAlarm() : null,
+      holdRemainingS, canSkipObservation, observedAlarm: this.observedAlarm, nextAlarm,
     }
   }
 
@@ -113,7 +121,10 @@ export class AutoWarp {
     const { maxRate, watchRate } = this.settings
     const speeds = this.availableSpeeds
     const watch = speeds.includes(watchRate) ? watchRate : speeds.includes(1) ? 1 : speeds[0] ?? 1
-    const max = maxRate !== null && maxRate > watch && speeds.includes(maxRate) ? maxRate : null
+    const compatible = (rate: number) => rate > watch && speeds.includes(rate)
+    if (typeof this.preferredMaxRate === 'number' && !compatible(this.preferredMaxRate)) this.preferredMaxRate = undefined
+    const candidate = this.preferredMaxRate === undefined ? this.defaultMaxRate : this.preferredMaxRate
+    const max = candidate !== null && compatible(candidate) ? candidate : null
     if (watch !== watchRate || max !== maxRate) this.settings = { ...this.settings, watchRate: watch, maxRate: max }
   }
 
@@ -134,8 +145,9 @@ export class AutoWarp {
     return Math.max(base, alarm.holdS ?? 0)
   }
 
-  private speedBand(watchRate: number, maxRate: number): number[] {
-    const band = this.availableSpeeds.filter(speed => speed >= watchRate && speed <= maxRate)
+  private speedBand(): number[] {
+    const { watchRate, maxRate } = this.settings
+    const band = this.availableSpeeds.filter(speed => speed >= watchRate && (maxRate === null || speed <= maxRate))
     return band.length ? band : [watchRate]
   }
 
@@ -151,28 +163,71 @@ export class AutoWarp {
     return buildSteppedBand(band, stride)
   }
 
-  /** 按当前节点距离计算大跨度利落刹车的允许上限倍速。 */
-  private brakeCeiling(steps: readonly number[], remainingToLead: number): number {
-    if (steps.length <= 1 || remainingToLead <= 0) return steps[0]!
-    let threshold = 0
+  private initialRate(steps: readonly number[], fastStart: boolean): number {
+    return steps[Math.min(fastStart ? 2 : 1, steps.length - 1)]!
+  }
+
+  private rampDuration(fastStart: boolean): number {
+    return this.rampStepWallSeconds * (fastStart ? 0.55 : 1)
+  }
+
+  private brakeDistance(steps: readonly number[], rate: number): number {
+    // 高倍速的一帧也可能跨过刹车点，先为该帧和回到观察档后的缓冲留出距离。
+    let distance = TIMING.maxFrameTime * rate + FINAL_BRAKE_WALL_SECONDS * steps[0]!
+    for (let i = 1; i < steps.length && steps[i]! < rate; i++) {
+      distance += this.brakeStepWallSeconds * steps[i]!
+    }
+    return distance
+  }
+
+  private brakeCeiling(steps: readonly number[], remainingToLead: number, rate: number): number {
+    if (rate <= steps[0]! || remainingToLead >= this.brakeDistance(steps, rate)) return rate
     let allowed = steps[0]!
     for (let i = 1; i < steps.length; i++) {
-      const lower = steps[i - 1]!
-      const stepSpan = i === 1 ? 0.5 * lower : this.brakeStepWallSeconds * lower
-      threshold += stepSpan
-      if (remainingToLead < threshold) break
-      allowed = steps[i]!
+      const lower = steps[i]!
+      if (lower >= rate || remainingToLead < this.brakeDistance(steps, lower)) break
+      allowed = lower
     }
     return allowed
   }
 
-  reset(availableSpeeds = this.availableSpeeds): void {
+  private comfortCeiling(
+    band: readonly number[], rampSteps: readonly number[], brakeSteps: readonly number[],
+    remainingToLead: number, fastStart: boolean,
+  ): number {
+    const watchRate = band[0]!
+    const stepDuration = this.rampDuration(fastStart)
+    const initialRate = this.initialRate(rampSteps, fastStart)
+    // 首档适合温和过渡，更高档为近邻节点预留观察距离，扣除巡航已覆盖的观察档距离。
+    const extraGap = Math.max(0, this.minCruiseGapSeconds - this.minCruiseWallSeconds * watchRate)
+    let rampDistance = this.rate > watchRate ? Math.max(0, stepDuration - this.rampStepElapsedS) * this.rate : 0
+    let allowed = watchRate
+    for (let i = 1; i < band.length; i++) {
+      const rate = band[i]!
+      const cruiseDistance = this.minCruiseWallSeconds * rate + (i === 1 ? 0 : extraGap)
+      if (rampDistance + cruiseDistance + this.brakeDistance(brakeSteps, rate) > remainingToLead) break
+      allowed = rate
+      if (rate >= initialRate && rate > this.rate && rampSteps.includes(rate)) rampDistance += stepDuration * rate
+    }
+    return allowed
+  }
+
+  private worthCruising(remainingToLead: number, cap: number, fastStart: boolean): boolean {
+    const { watchRate } = this.settings
+    const minGap = fastStart ? Math.min(MIN_SKIP_GAP_SECONDS, this.minCruiseGapSeconds) : this.minCruiseGapSeconds
+    return remainingToLead >= minGap && remainingToLead / watchRate - remainingToLead / cap >= MIN_SAVED_WALL_SECONDS
+  }
+
+  reset(availableSpeeds = this.availableSpeeds, defaultMaxRate = this.defaultMaxRate): void {
     this.availableSpeeds = availableSpeeds
+    this.defaultMaxRate = defaultMaxRate
     this.sanitizeRates()
     this.timeS = 0
     this.alarms = []
-    this.observingSuborbital = false
+    this.momentaryHold = false
     this.skippedFinalHold = false
+    this.skippedLiftoffGrace = false
+    this.liftoffGraceRemainingS = 0
     this.fastStart = false
     this.clearObservation()
   }
@@ -180,10 +235,12 @@ export class AutoWarp {
   updateConfig(patch: Partial<AutoWarpConfig>): void {
     const previous = this.settings
     this.settings = { ...previous, ...patch }
+    if (patch.maxRate !== undefined) this.preferredMaxRate = patch.maxRate
     this.sanitizeRates()
     if (previous.enabled !== this.enabled) {
       this.skippedFinalHold = false
       this.fastStart = false
+      this.liftoffGraceRemainingS = 0
       this.clearObservation()
     }
     if (this.rate === previous.watchRate) this.rate = this.settings.watchRate
@@ -194,10 +251,11 @@ export class AutoWarp {
 
   skipObservation(): void {
     if (this.phase === 'HOLD_FINAL') this.skippedFinalHold = true
-    if (this.phase === 'OBSERVING' || this.phase === 'HOLD_FINAL') {
-      this.fastStart = true
-      this.clearObservation()
-    }
+    else if (this.phase !== 'OBSERVING' || this.momentaryHold) return
+    if (this.liftoffGraceRemainingS > 0) this.skippedLiftoffGrace = true
+    this.liftoffGraceRemainingS = 0
+    this.fastStart = true
+    this.clearObservation()
   }
 
   onAlarmTriggered(alarm: Readonly<TimelineAlarm>, timeS: number): number {
@@ -211,133 +269,94 @@ export class AutoWarp {
       this.phase = alarm.terminalHold ? 'HOLD_FINAL' : 'OBSERVING'
       this.holdRemainingS = this.resolveHoldSeconds(alarm)
     }
-    this.rate = this.observingSuborbital ? 1 : this.settings.watchRate
+    this.rate = this.settings.watchRate
     return this.rate
   }
 
   /** 返回本帧接管的倍速。暂停、倒计时和手动播放时返回 null。 */
-  tick({ timeS, wallDt, alarms, paused, countingDown, finished, terminalPhase, companion, boosterPhase }: AutoWarpFrame): number | null {
+  tick({
+    timeS, wallDt, alarms, paused, countingDown, finished, terminalPhase, liftoffGraceSeconds = 0, momentaryHold = false,
+  }: AutoWarpFrame): number | null {
     this.timeS = timeS
     this.alarms = alarms
     if (!this.enabled) return null
     if (finished) {
       this.fastStart = false
+      this.liftoffGraceRemainingS = 0
       this.clearObservation()
       return null
     }
     if (countingDown) return null
     const { watchRate } = this.settings
-    const maxRate = this.settings.maxRate ?? this.availableSpeeds.at(-1) ?? watchRate
-    this.observingSuborbital = companion != null && isSuborbitalObservation(companion, boosterPhase,
-      this.leadInSeconds + TIMING.maxFrameTime * maxRate)
+    this.momentaryHold = momentaryHold
+    this.liftoffGraceRemainingS = this.skippedLiftoffGrace || timeS + 1e-9 >= liftoffGraceSeconds
+      ? 0 : liftoffGraceSeconds - timeS
     if (this.phase !== 'HOLD_FINAL' && !this.skippedFinalHold) {
       const terminal = alarms.find(alarm => alarm.enabled && alarm.terminalHold &&
         alarm.timeS - this.leadInSeconds <= timeS + 1e-9)
       if (terminal || terminalPhase) {
+        this.clearObservation()
         this.phase = 'HOLD_FINAL'
-        this.rate = watchRate
-        this.holdRemainingS = 0
-        this.rampStepElapsedS = 0
-        this.brakingAlarmId = null
         this.observedAlarm = terminal ?? null
       }
     }
     if (paused) return null
-    if (this.observingSuborbital) {
-      this.phase = 'OBSERVING'
-      this.rate = 1
-      this.holdRemainingS = Math.max(0, this.holdRemainingS - Math.min(wallDt, TIMING.maxFrameTime))
-      return this.rate
-    }
     if (this.phase === 'HOLD_FINAL') return watchRate
-    const dt = Math.max(0, Math.min(wallDt, 0.1))
-    if (this.phase === 'OBSERVING') {
-      this.holdRemainingS = Math.max(0, this.holdRemainingS - dt)
-      if (this.holdRemainingS > 1e-9) return watchRate
-      this.clearObservation()
-    }
-    const next = this.nextAlarm()
-    if (!next) {
-      this.phase = 'IDLE'
+    const dt = Math.max(0, Math.min(wallDt, TIMING.maxFrameTime))
+    this.holdRemainingS = Math.max(0, this.holdRemainingS - dt)
+    if (momentaryHold || this.liftoffGraceRemainingS > 0 || this.holdRemainingS > 1e-9) {
+      this.phase = 'OBSERVING'
       this.rate = watchRate
       this.rampStepElapsedS = 0
-      this.brakingAlarmId = null
+      return watchRate
+    }
+    if (this.phase === 'OBSERVING') this.clearObservation()
+    const next = this.nextAlarm()
+    if (!next) {
       this.fastStart = false
+      this.clearObservation()
       return watchRate
     }
     const remainingToLead = next.timeS - this.leadInSeconds - timeS
-    const band = this.speedBand(watchRate, maxRate)
-    const rampSteps = this.rampUpSteps(band)
+    const band = this.speedBand()
     const brakeSteps = this.brakeSteps(band)
-    const brakeLimit = this.brakeCeiling(brakeSteps, remainingToLead)
-    // 短间隔内仅允许维持当前档位或继续减速，防止刚观察完或调高上限时逆向急加速。
-    const shortGapCap = remainingToLead < this.minCruiseGapSeconds ? this.rate : maxRate
-    const ceiling = Math.min(maxRate, shortGapCap, brakeLimit)
+    const brakeLimit = this.brakeCeiling(brakeSteps, remainingToLead, Math.min(this.rate, band.at(-1)!))
 
     // 已经针对该节点进入刹车段后，只允许维持或继续向下收束。
-    const alreadyBraking = this.brakingAlarmId === next.id
-    let rate: number
-    if (alreadyBraking || ceiling < this.rate) {
+    if (this.brakingAlarmId === next.id || brakeLimit < this.rate) {
       this.brakingAlarmId = next.id
       this.rampStepElapsedS = 0
       this.fastStart = false
-      rate = brakeSteps[0]!
-      for (const speed of brakeSteps) {
-        if (speed > ceiling) break
-        rate = speed
-      }
-      if (rate > this.rate) rate = this.rate
-      this.phase = 'DECELERATING'
-    } else if (this.rate >= ceiling) {
+      this.rate = Math.max(watchRate, brakeLimit)
+      this.phase = this.rate > watchRate ? 'DECELERATING' : 'HOLD_GAP'
+      return this.rate
+    }
+
+    const rampSteps = this.rampUpSteps(band)
+    const starting = this.rate <= watchRate
+    if (!starting) this.rampStepElapsedS += dt
+    const comfortCap = this.comfortCeiling(band, rampSteps, brakeSteps, remainingToLead, this.fastStart)
+    if (starting && !this.worthCruising(remainingToLead, comfortCap, this.fastStart)) {
+      this.phase = 'HOLD_GAP'
+      this.rate = watchRate
       this.rampStepElapsedS = 0
       this.fastStart = false
-      rate = ceiling
-      this.phase = rate === maxRate && rate > watchRate ? 'CRUISING' : 'DECELERATING'
-    } else {
-      // 渐进启动：按墙钟节拍逐步抬升倍速，点击「立即加速」时起步更利落。
-      const stepDuration = this.fastStart ? this.rampStepWallSeconds * 0.55 : this.rampStepWallSeconds
-      if (this.rate <= watchRate) {
-        // 刚起跑即抬升至第一加速档（若主动跳过且有多档则起步更干脆），避免停在 1× 显得没响应。
-        const initialIndex = this.fastStart && rampSteps.length > 2 ? 2 : 1
-        const candidate = rampSteps[Math.min(initialIndex, rampSteps.length - 1)]!
-        rate = Math.min(candidate, ceiling)
-        // 把候选档位向下对齐到合法档位
-        let snapped = band[0]!
-        for (const speed of band) {
-          if (speed > rate) break
-          snapped = speed
-        }
-        rate = snapped
-        this.rampStepElapsedS = 0
-      } else {
-        this.rampStepElapsedS += dt
-        if (this.rampStepElapsedS + 1e-9 >= stepDuration) {
-          this.rampStepElapsedS = 0
-          const nextStep = rampSteps.find(speed => speed > this.rate) ?? ceiling
-          let snapped = band[0]!
-          for (const speed of band) {
-            if (speed > Math.min(nextStep, ceiling)) break
-            snapped = speed
-          }
-          rate = snapped
-        } else {
-          rate = this.rate
-        }
-      }
-      if (rate >= maxRate && rate > watchRate) {
-        this.phase = 'CRUISING'
-        this.fastStart = false
-      } else if (rate >= ceiling && brakeLimit < maxRate) {
-        this.brakingAlarmId = next.id
-        this.phase = 'DECELERATING'
-        this.fastStart = false
-      } else if (rate > watchRate) {
-        this.phase = 'ACCELERATING'
-      } else {
-        this.phase = 'DECELERATING'
-      }
+      return watchRate
     }
-    this.rate = rate
-    return rate
+    if (starting) {
+      this.rate = Math.min(this.initialRate(rampSteps, this.fastStart), comfortCap)
+      this.rampStepElapsedS = 0
+    } else if (this.rate < comfortCap && this.rampStepElapsedS + 1e-9 >= this.rampDuration(this.fastStart)) {
+      const nextStep = rampSteps.find(speed => speed > this.rate) ?? comfortCap
+      this.rate = Math.min(nextStep, comfortCap)
+      this.rampStepElapsedS = 0
+    }
+    // 舒适上限只约束继续升档；保持当前巡航档，直到接近实际刹车点。
+    this.phase = this.rate < comfortCap ? 'ACCELERATING' : 'CRUISING'
+    if (this.phase === 'CRUISING') {
+      this.rampStepElapsedS = 0
+      this.fastStart = false
+    }
+    return this.rate
   }
 }

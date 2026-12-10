@@ -49,11 +49,15 @@ function createSession(config: AsteroidSimConfig) {
   return config.profile === 'TW2_REHEARSAL_REPLAY' ? createAsteroidReplay(config) : createAsteroidSimulation(config)
 }
 
+function defaultMaxRate(profile: AsteroidProfileId): number | null {
+  return profile === 'TW2_SAMPLING' ? 4 : null
+}
+
 export function createAsteroidMission(
   viewport: HTMLElement, scene: AsteroidSceneController, initialConfig: AsteroidSimConfig,
   onHome: () => void, onFlight: () => void, onToggleQuality: () => void,
   onDisclaimer: (trigger: HTMLElement) => void, bindings: KeybindingStore,
-  autoWarp = new AutoWarp(ASTEROID_PLAYBACK_SPEEDS[initialConfig.profile], { enabled: true }),
+  autoWarp = new AutoWarp(ASTEROID_PLAYBACK_SPEEDS[initialConfig.profile], { enabled: true, maxRate: defaultMaxRate(initialConfig.profile) }),
 ) {
   let flying = false
   let fps = 0
@@ -144,7 +148,7 @@ export function createAsteroidMission(
 
   function updateAutoWarp(wallDt = 0) {
     const rate = autoWarp.tick({ timeS: sim.state.t, wallDt, alarms: alarmClock.alarms, paused: sim.paused,
-      finished: !!sim.outcome, terminalPhase: sim.state.phase === 'COMPLETE' })
+      finished: !!sim.outcome, terminalPhase: sim.state.phase === 'COMPLETE', liftoffGraceSeconds: 0 })
     if (rate !== null && rate !== sim.config.timeScale) sim.updateConfig({ timeScale: rate })
   }
 
@@ -157,7 +161,7 @@ export function createAsteroidMission(
     } else {
       alarmClock.resetTriggered()
     }
-    autoWarp.reset(ASTEROID_PLAYBACK_SPEEDS[config.profile])
+    autoWarp.reset(ASTEROID_PLAYBACK_SPEEDS[config.profile], defaultMaxRate(config.profile))
     alarmToast = undefined
     const replay = config.profile === 'TW2_REHEARSAL_REPLAY'
     if (replay === ('seekTo' in sim)) sim.reset(config)
@@ -225,7 +229,7 @@ export function createAsteroidMission(
       if (!sim.paused && !sim.outcome) {
         const alarm = advanceToAlarm(alarmClock, sim, {
           timeS, wallDt, physicsDt: ASTEROID_PHYSICS_DT,
-          allowRealTime: autoWarp.enabled, leadSeconds: autoWarp.leadInSeconds,
+          allowRealTime: autoWarp.enabled, leadSeconds: autoWarp.enabled ? autoWarp.leadInSeconds : 2,
         })
         if (alarm) {
           const watchRate = autoWarp.enabled ? autoWarp.onAlarmTriggered(alarm, sim.state.t) : 1

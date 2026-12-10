@@ -23,9 +23,10 @@ export function autoWarpStatus(warp?: AutoWarpSnapshot): string {
     case 'ACCELERATING': return bi(`加速中 ${warp.rate}×`, `Ramping ${warp.rate}×`)
     case 'CRUISING': return bi(`巡航 ${warp.rate}×`, `Cruising ${warp.rate}×`)
     case 'DECELERATING': return bi('减速中', 'Decelerating')
+    case 'HOLD_GAP': return bi('临近节点', 'Near next')
     case 'OBSERVING': {
       const seconds = remainingSeconds(warp)
-      return bi(`观察 ${seconds}s`, `Holding ${seconds}s`)
+      return seconds > 0 ? bi(`观察 ${seconds}s`, `Holding ${seconds}s`) : bi('观察中', 'Observing')
     }
     case 'HOLD_FINAL': return bi('终段保持', 'Final hold')
     case 'IDLE': return bi('待机', 'Idle')
@@ -115,16 +116,17 @@ export function createAlarmToast(onSkipObservation?: () => void, focusTarget?: H
 
   function update(fallback: string | BilingualText = '', warp?: AutoWarpSnapshot) {
     const alarm = warp?.observedAlarm
-    if (onSkipObservation && warp?.phase === 'OBSERVING' && warp.nextAlarm && alarm) {
-      const key = `observe:${alarm.id}`
+    const canSkip = !!onSkipObservation && !!warp?.canSkipObservation
+    if (warp?.phase === 'OBSERVING' && warp.nextAlarm && (alarm || canSkip)) {
+      const key = `observe:${alarm?.id ?? 'liftoff'}`
       currentKey = key
       if (dismissedKey === key) { clearToast(); return }
       dismissedKey = undefined
       const seconds = remainingSeconds(warp)
       setText(skipLabel, bi('立即加速', 'Skip wait'))
       setText(timer, `(${seconds}s)`)
-      show('observe', bi(`到达节点：${alarm.label} · ${warp.rate}× 观察中`,
-        `Reached ${alarm.labelEn ?? alarm.label} · ${warp.rate}× holding`), true)
+      show('observe', alarm ? bi(`到达节点：${alarm.label} · ${warp.rate}× 观察中`,
+        `Reached ${alarm.labelEn ?? alarm.label} · ${warp.rate}× holding`) : bi('起飞观察', 'Watching liftoff'), canSkip)
       return
     }
     const fallbackText = typeof fallback === 'string' ? fallback : bi(...fallback)

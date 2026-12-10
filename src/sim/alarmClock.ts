@@ -1,5 +1,5 @@
 import { MISSION_MILESTONE_TIMES, NS_COMPANION_MILESTONE_TIMES, NS_DRAG_BRAKES_TIME_S } from '@/core/missionMilestones'
-import { COMPANION_PHASE_LABELS, NET_CATCH_LABEL, NET_RECOVERY_BURN_LABEL, type BilingualText } from '@/i18n'
+import { NET_CATCH_LABEL, NET_RECOVERY_BURN_LABEL, type BilingualText } from '@/i18n'
 import { PHASES, type MissionId, type Phase } from '@/types'
 
 export interface AlarmPreset {
@@ -19,6 +19,7 @@ export interface TimelineAlarm extends AlarmPreset {
 }
 
 const PRESET_LABELS: Partial<Record<Phase, BilingualText>> = {
+  BECO: ['侧箭关机分离', 'Booster Engine Cutoff'],
   MECO: ['主机关机', 'Main Engine Cutoff'],
   HOT_STAGING: ['热分离', 'Hot Staging'],
   BOOSTBACK: ['返场点火', 'Boostback Burn'],
@@ -98,6 +99,8 @@ export class AlarmClock {
     const times: Partial<Record<Phase, number>> = MISSION_MILESTONE_TIMES[mission]
     const presets: AlarmPreset[] = []
     const suborbital = mission === 'NS_SUBORBITAL'
+    // 重型猎鹰从最后一批回收箭体的实际相位判定终段。
+    const usePhaseHolds = !suborbital && !mission.startsWith('FH_')
     for (const phase of PHASES) {
       const timeS = times[phase]
       const label = mission === 'CZ10B_NET_CATCH' && phase === 'CATCH' ? NET_CATCH_LABEL
@@ -107,15 +110,16 @@ export class AlarmClock {
         : suborbital && phase === 'TOUCHDOWN' ? ['推进模块触地', 'Booster Touchdown'] as const
         : PRESET_LABELS[phase]
       if (timeS !== undefined && label !== undefined) {
-        presets.push({ timeS, label: label[0], labelEn: label[1], ...(!suborbital && PRESET_HOLDS[phase]) })
+        presets.push({ timeS, label: label[0], labelEn: label[1], ...(usePhaseHolds && PRESET_HOLDS[phase]) })
       }
     }
     if (suborbital) {
-      presets.push({ timeS: NS_DRAG_BRAKES_TIME_S, label: '减速板展开', labelEn: 'Drag Brake Deployment' })
-      for (const phase of ['DROGUE_DESCENT', 'MAIN_CHUTE_DESCENT', 'RETRO_CUSHION'] as const) {
-        const [label, labelEn] = COMPANION_PHASE_LABELS[phase]
-        presets.push({ timeS: NS_COMPANION_MILESTONE_TIMES[phase], label, labelEn })
-      }
+      presets.push(
+        { timeS: NS_DRAG_BRAKES_TIME_S, label: '减速板展开', labelEn: 'Drag Brake Deployment', holdScale: 0.6 },
+        { timeS: NS_COMPANION_MILESTONE_TIMES.DROGUE_DESCENT, label: '载人舱减速伞展开', labelEn: 'Drogue Chutes Deploy' },
+        { timeS: NS_COMPANION_MILESTONE_TIMES.MAIN_CHUTE_DESCENT, label: '载人舱主伞展开', labelEn: 'Main Chutes Deploy' },
+        { timeS: NS_COMPANION_MILESTONE_TIMES.TOUCHDOWN, label: '载人舱反推着陆', labelEn: 'Capsule Touchdown', terminalHold: true },
+      )
     }
     return this.presetAlarms(presets)
   }

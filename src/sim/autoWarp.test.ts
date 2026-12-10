@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { AlarmClock, type TimelineAlarm } from './alarmClock'
 import { AutoWarp } from './autoWarp'
@@ -44,18 +45,18 @@ describe('自动加速', () => {
     const ramp300 = [...new Set(advanceRamp(rehearsal300, alarms300, 26, 0))]
     expect(ramp300).toEqual([4, 16, 64, 256])
     expect(rehearsal300.snapshot.phase).toBe('CRUISING')
-    expect(rehearsal300.tick({ timeS: 3980, wallDt: 0.05, alarms: alarms300 })).toBe(256)
-    expect(rehearsal300.tick({ timeS: 3990, wallDt: 0.05, alarms: alarms300 })).toBe(16)
+    expect(rehearsal300.tick({ timeS: 3957, wallDt: 0.05, alarms: alarms300 })).toBe(256)
+    expect(rehearsal300.tick({ timeS: 3960, wallDt: 0.05, alarms: alarms300 })).toBe(16)
     expect(rehearsal300.snapshot.phase).toBe('DECELERATING')
-    expect(rehearsal300.tick({ timeS: 3997.8, wallDt: 0.05, alarms: alarms300 })).toBe(1)
+    expect(rehearsal300.tick({ timeS: 3994.2, wallDt: 0.05, alarms: alarms300 })).toBe(1)
 
     const replay = new AutoWarp(deepSpaceSpeeds, { enabled: true })
     const alarmsReplay = [alarm(6000)]
     const rampReplay = [...new Set(advanceRamp(replay, alarmsReplay, 30, 0))]
     expect(rampReplay).toEqual([4, 16, 64, 256, 512])
     expect(replay.tick({ timeS: 5950, wallDt: 0.05, alarms: alarmsReplay })).toBe(64)
-    expect(replay.tick({ timeS: 5995, wallDt: 0.05, alarms: alarmsReplay })).toBe(8)
-    expect(replay.tick({ timeS: 5997.8, wallDt: 0.05, alarms: alarmsReplay })).toBe(1)
+    expect(replay.tick({ timeS: 5990, wallDt: 0.05, alarms: alarmsReplay })).toBe(8)
+    expect(replay.tick({ timeS: 5995, wallDt: 0.05, alarms: alarmsReplay })).toBe(1)
   })
 
   it('地球任务逐档启动、两步利落刹车（16→4→1）', () => {
@@ -63,13 +64,75 @@ describe('自动加速', () => {
     const alarms = [alarm(300)]
     const ramp = [...new Set(advanceRamp(earth, alarms, 25, 0))]
     expect(ramp).toEqual([2, 4, 8, 16])
-    expect(earth.tick({ timeS: 295, wallDt: 0.05, alarms })).toBe(4)
+    expect(earth.tick({ timeS: 291, wallDt: 0.05, alarms })).toBe(4)
     expect(earth.snapshot.phase).toBe('DECELERATING')
-    expect(earth.tick({ timeS: 297.8, wallDt: 0.05, alarms })).toBe(1)
+    expect(earth.tick({ timeS: 295.3, wallDt: 0.05, alarms })).toBe(4)
+    expect(earth.tick({ timeS: 295.4, wallDt: 0.05, alarms })).toBe(1)
+  })
+
+  it('高倍速按帧逐级刹车并给最后的 1× 留出至少 1.25 s 墙钟时间', () => {
+    const warp = new AutoWarp(deepSpaceSpeeds, { enabled: true })
+    const alarms = [alarm(6000)]
+    const leadTime = 6000 - warp.leadInSeconds
+    advanceRamp(warp, alarms, 30)
+    let timeS = leadTime - 180
+    const rates: number[] = []
+    while (timeS < leadTime) {
+      const rate = warp.tick({ timeS, wallDt: 0.1, alarms })!
+      if (rate !== rates.at(-1)) {
+        rates.push(rate)
+        if (rate === 1) expect(leadTime - timeS).toBeGreaterThanOrEqual(1.25)
+      }
+      timeS += rate * 0.1
+    }
+    expect(rates).toEqual([512, 64, 8, 1])
+  })
+
+  it.each([[25, 2], [37.9, 2], [40, 4], [120, 4]])('地球默认上限 4×，距提前量 %s s 的最高巡航档为 %s×', (remaining, peak) => {
+    const warp = new AutoWarp(earthSpeeds, { enabled: true, maxRate: 4 })
+    expect(warp.leadInSeconds).toBe(3)
+    const rates = advanceRamp(warp, [alarm(remaining + 3)], 12)
+    expect(rates[0]).toBe(2)
+    expect(Math.max(...rates)).toBe(peak)
+    expect(warp.snapshot.phase).toBe('CRUISING')
+  })
+
+  it.each([16, null])('35–40 s 短巡航不会冲到用户上限 %s 或深空最高档', maxRate => {
+    const warp = new AutoWarp(deepSpaceSpeeds.slice(0, -1), { enabled: true, maxRate })
+    for (const remaining of [35, 40]) {
+      warp.reset()
+      const rates = advanceRamp(warp, [alarm(remaining + 3)], 12)
+      expect(Math.max(...rates)).toBeLessThanOrEqual(4)
+      expect(Math.max(...rates)).toBeGreaterThan(1)
+      expect(warp.snapshot.phase).toBe('CRUISING')
+    }
+  })
+
+  it('时间不足 25 s 或预计墙钟节省不到 8 s 时保持观察档', () => {
+    const warp = new AutoWarp(earthSpeeds, { enabled: true, maxRate: 4 })
+    const close = alarm(27.99)
+    expect(new Set(advanceRamp(warp, [close], 12))).toEqual(new Set([1]))
+    expect(warp.snapshot.phase).toBe('HOLD_GAP')
+    warp.updateConfig({ watchRate: 2 })
+    const lowSavings = alarm(33)
+    expect(warp.tick({ timeS: 0, wallDt: 0.1, alarms: [lowSavings] })).toBe(2)
+    expect(warp.snapshot.phase).toBe('HOLD_GAP')
+  })
+
+  it('只有主动跳过且墙钟节省足够时才进入 25 s 内的近邻段', () => {
+    const warp = new AutoWarp(earthSpeeds, { enabled: true, maxRate: 4 })
+    const past = alarm(8, { triggered: true })
+    for (const [remaining, expected] of [[11.9, 1], [13, 1], [20, 2]]) {
+      warp.reset()
+      warp.onAlarmTriggered(past, 5)
+      warp.skipObservation()
+      expect(warp.tick({ timeS: 5, wallDt: 0.1, alarms: [alarm(8 + remaining)] })).toBe(expected)
+      expect(warp.snapshot.phase).toBe(expected === 1 ? 'HOLD_GAP' : 'CRUISING')
+    }
   })
 
   it('短间隔内调整上限也不会逆向加速，使用指定的提前量', () => {
-    const warp = new AutoWarp(speeds, { enabled: true, maxRate: 2 }, { leadInSeconds: 3, brakeStepWallSeconds: 0.8 })
+    const warp = new AutoWarp(speeds, { enabled: true, maxRate: 2 }, { leadInSeconds: 3, minCruiseGapSeconds: 15 })
     const alarms = [alarm(24)]
     expect(warp.tick({ timeS: 0, wallDt: 0.1, alarms })).toBe(2)
     warp.updateConfig({ maxRate: 8 })
@@ -133,7 +196,7 @@ describe('自动加速', () => {
     warp.tick(frame)
     expect(warp.snapshot.phase).toBe('OBSERVING')
     expect(warp.tick({ ...frame, timeS: 79 })).toBe(1)
-    expect(warp.snapshot.phase).toBe('DECELERATING')
+    expect(warp.snapshot.phase).toBe('HOLD_GAP')
     close.enabled = false
     const rate = warp.tick(frame)
     expect(rate).toBeGreaterThan(1)
@@ -181,6 +244,61 @@ describe('自动加速', () => {
     expect(warp.snapshot.phase).toBe('OFF')
     warp.setEnabled(true)
     expect(warp.snapshot).toMatchObject({ phase: 'IDLE', rate: 2, config: { holdSeconds: 30 } })
+  })
+
+  it('切换剖面应用推荐上限，保留兼容的手动档和显式选择的自动最高', () => {
+    const warp = new AutoWarp(earthSpeeds, { maxRate: 4 })
+    warp.reset(deepSpaceSpeeds, null)
+    expect(warp.snapshot.config.maxRate).toBeNull()
+    warp.updateConfig({ maxRate: 8 })
+    warp.reset(earthSpeeds, 4)
+    expect(warp.snapshot.config.maxRate).toBe(8)
+    warp.reset(deepSpaceSpeeds, null)
+    warp.updateConfig({ maxRate: 512 })
+    warp.reset(earthSpeeds, 4)
+    expect(warp.snapshot.config.maxRate).toBe(4)
+    warp.reset(deepSpaceSpeeds, null)
+    expect(warp.snapshot.config.maxRate).toBeNull()
+    warp.updateConfig({ maxRate: null })
+    warp.reset(earthSpeeds, 4)
+    expect(warp.snapshot.config.maxRate).toBeNull()
+  })
+
+  it('起飞保护窗到 T+12 s 结束，也可提前跳过，重跑恢复保护', () => {
+    const warp = new AutoWarp(earthSpeeds, { enabled: true, maxRate: 4 })
+    const frame = { wallDt: 0.1, alarms: [alarm(160)], liftoffGraceSeconds: 12 }
+    expect(warp.tick({ ...frame, timeS: 0 })).toBe(1)
+    expect(warp.snapshot.phase).toBe('OBSERVING')
+    expect(warp.tick({ ...frame, timeS: 11.99 })).toBe(1)
+    expect(warp.tick({ ...frame, timeS: 12 })).toBe(2)
+    warp.reset()
+    expect(warp.tick({ ...frame, timeS: 2 })).toBe(1)
+    warp.skipObservation()
+    expect(warp.tick({ ...frame, timeS: 2 })).toBe(4)
+    expect(warp.tick({ ...frame, timeS: 3 })).toBe(4)
+    warp.reset()
+    expect(warp.tick({ ...frame, timeS: 2 })).toBe(1)
+  })
+
+  it('临时保持使用选定观察档，解除后恢复巡航，终段闹钟继续锁定', () => {
+    const warp = new AutoWarp(earthSpeeds, { enabled: true, watchRate: 0.5, maxRate: 4 })
+    const terminal = alarm(200, { terminalHold: true })
+    const frame = { timeS: 15, wallDt: 0.1, alarms: [terminal] }
+    expect(warp.tick(frame)).toBeGreaterThan(0.5)
+    expect(warp.tick({ ...frame, momentaryHold: true })).toBe(0.5)
+    expect(warp.snapshot.phase).toBe('OBSERVING')
+    expect(warp.onAlarmTriggered(alarm(22), 19)).toBe(0.5)
+    expect(warp.tick({ ...frame, timeS: 45 })).toBe(0.5)
+    for (let i = 0; i < 150; i++) warp.tick({ ...frame, timeS: 45 + i * 0.05 })
+    expect(warp.snapshot.rate).toBeGreaterThan(0.5)
+    expect(warp.tick({ ...frame, timeS: 197, momentaryHold: true })).toBe(0.5)
+    expect(warp.tick({ ...frame, timeS: 200 })).toBe(0.5)
+    expect(warp.snapshot).toMatchObject({ phase: 'HOLD_FINAL', observedAlarm: terminal })
+  })
+
+  it('调速器不引用载人舱或降落伞实现', () => {
+    const source = readFileSync(new URL('./autoWarp.ts', import.meta.url), 'utf8')
+    expect(source).not.toMatch(/parachute|NEW_SHEPARD|CompanionSnapshot/)
   })
 
   it('回退或重新启用后，仍在终段闹钟的提前窗口内时恢复观察倍速', () => {

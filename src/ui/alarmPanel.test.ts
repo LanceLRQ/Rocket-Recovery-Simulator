@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { resetLocaleForTests, setLocale } from '@/i18n'
 import { AutoWarp } from '@/sim/autoWarp'
 import { createAlarmPanel } from './alarmPanel'
+import { createAlarmToast } from './autoWarpControls'
 import { refreshLocalized } from './localizedDom'
 
 it('渲染时间、启用开关与状态，以节点 ID 回传操作', () => {
@@ -55,7 +56,7 @@ it('接受分:秒和秒数，拒绝无效时间且不更改节点列表', () => 
 
 it('自动加速开关和三项设置按剖面显示，并随语言更新', () => {
   expect(createAlarmPanel().element.querySelector('.ui-alarm__autowarp')).toBeNull()
-  const warp = new AutoWarp([0.5, 1, 2, 4, 8])
+  const warp = new AutoWarp([0.5, 1, 2, 4, 8, 16], { maxRate: 4 })
   const callbacks = { onToggle: vi.fn(), onConfigChange: vi.fn(), onSkipObservation: vi.fn() }
   const panel = createAlarmPanel(undefined, callbacks)
   document.body.append(panel.element)
@@ -75,7 +76,8 @@ it('自动加速开关和三项设置按剖面显示，并随语言更新', () =
   expect(settings.hidden).toBe(false)
   const [max, watch, hold] = [...settings.querySelectorAll('select')]
   const options = (select: HTMLSelectElement) => [...select.options].map(option => option.textContent)
-  expect(options(max)).toEqual(['自动最高', '4×', '8×'])
+  expect(options(max)).toEqual(['自动最高', '4×', '8×', '16×'])
+  expect(max.value).toBe('4')
   expect(options(watch)).toEqual(['0.5×', '1×', '2×'])
   expect(options(hold)).toEqual(['5 s', '15 s', '30 s', '60 s'])
   expect(hold.labels?.[0]?.textContent).toBe('停留')
@@ -104,4 +106,39 @@ it('自动加速开关和三项设置按剖面显示，并随语言更新', () =
   expect(options(max).at(-1)).toBe('512×')
   panel.element.remove()
   resetLocaleForTests()
+})
+
+it('近邻阶段显示双语状态并保持安静，观察时仅为可跳过的区间显示按钮', ({ onTestFinished }) => {
+  onTestFinished(resetLocaleForTests)
+  const callbacks = { onToggle: vi.fn(), onConfigChange: vi.fn(), onSkipObservation: vi.fn() }
+  const panel = createAlarmPanel(undefined, callbacks)
+  const toast = createAlarmToast(callbacks.onSkipObservation)
+  const warp = new AutoWarp([1, 2, 4], { enabled: true, maxRate: 4 })
+  const past = { id: 'meco', timeS: 10, label: '关机', labelEn: 'Cutoff', enabled: true, triggered: true }
+  const next = { id: 'sep', timeS: 31, label: '分离', labelEn: 'Separation', enabled: true, triggered: false }
+  const alarms = [past, next]
+  const update = (timeS: number) => {
+    warp.tick({ timeS, wallDt: 0.1, alarms })
+    panel.update(alarms, timeS, warp.snapshot)
+    toast.update('', warp.snapshot)
+  }
+  const skip = () => toast.element.querySelector<HTMLButtonElement>('.ui-alarm-toast__skip')
+  warp.onAlarmTriggered(past, 7)
+  update(8)
+  expect(skip()?.textContent).toContain('立即加速')
+  skip()!.click()
+  expect(callbacks.onSkipObservation).toHaveBeenCalledOnce()
+  update(16.1)
+  expect(toast.element.textContent).toContain('到达节点：关机')
+  expect(skip()).toBeNull()
+
+  warp.updateConfig({ holdSeconds: 0 })
+  warp.onAlarmTriggered(past, 16.1)
+  update(16.1)
+  expect(panel.element.querySelector('.ui-alarm__warp-status')?.textContent).toBe('临近节点')
+  expect(toast.element.textContent).toBe('')
+  setLocale('en')
+  update(17)
+  expect(panel.element.querySelector('.ui-alarm__warp-status')?.textContent).toBe('Near next')
+  expect(toast.element.textContent).toBe('')
 })

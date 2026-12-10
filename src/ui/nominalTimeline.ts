@@ -19,8 +19,8 @@
  */
 
 import { MISSION_PHASES } from '@/app/missionModules'
-import type { FlightEvent, MissionId, Phase, RecoveryMode, VehicleId } from '@/types'
-import { MISSION_MILESTONE_TIMES } from '@/core/missionMilestones'
+import type { CompanionPhase, FlightEvent, MissionId, Phase, RecoveryMode, VehicleId } from '@/types'
+import { MISSION_MILESTONE_TIMES, NS_COMPANION_MILESTONE_TIMES } from '@/core/missionMilestones'
 import { bi, NET_CATCH_LABEL, NET_CATCH_VERDICT_LABELS, NET_RECOVERY_BURN_LABEL, NG_LANDING_BURN_LABEL, type BilingualText } from '@/i18n'
 import { missionOf } from '@/vehicle/missions'
 
@@ -63,8 +63,13 @@ const NG_ASDS_ARC_PHASES = [
   'LIFTOFF', 'MECO', 'COAST', 'ENTRY_BURN', 'AERO_DESCENT', 'LANDING_BURN', 'LEG_DEPLOY', 'TOUCHDOWN',
 ] as const satisfies readonly Phase[]
 const NS_ARC_PHASES = [
-  'LIFTOFF', 'MECO', 'SEPARATION', 'AERO_DESCENT', 'LANDING_BURN', 'LEG_DEPLOY', 'TOUCHDOWN',
+  'LIFTOFF', 'MECO', 'SEPARATION', 'AERO_DESCENT', 'LANDING_BURN', 'TOUCHDOWN',
 ] as const satisfies readonly Phase[]
+const NS_COMPANION_ARC_NODES = [
+  ['LANDING_BURN', 'CAPSULE_DROGUE', 'DROGUE_DESCENT', ['减速伞', 'DROGUE']],
+  ['TOUCHDOWN', 'CAPSULE_MAIN_CHUTE', 'MAIN_CHUTE_DESCENT', ['主伞展开', 'MAIN CHUTE']],
+  ['TOUCHDOWN', 'CAPSULE_TOUCHDOWN', 'TOUCHDOWN', ['载人舱触地', 'CAPSULE TD']],
+] as const satisfies readonly [Phase, string, keyof typeof NS_COMPANION_MILESTONE_TIMES, BilingualText][]
 
 /**
  * 超重塔臂捕获弧上展示的节点（docs/13 §4.3）。热分离是超重的标志性事件，单列；不打
@@ -158,7 +163,9 @@ export const NOMINAL_TOLERANCE_S = 15
 
 /** 弧上一个节点：真实事件覆盖标称值时 `actual` 为真，画实心点；否则画空心点。 */
 export interface ArcNode {
+  id: string
   phase: Phase
+  track?: 'primary' | 'companion'
   label: string
   t: number | null
   actual: boolean
@@ -184,8 +191,13 @@ export function mergeTimeline(
   const phases = arcPhasesFor(recoveryMode, mission === 'NG_ASDS' ? 'NEW_GLENN' : mission === 'NS_SUBORBITAL' ? 'NEW_SHEPARD' : vehicle)
   const nominal: Partial<Record<ArcPhase, number>> = MISSION_MILESTONE_TIMES[mission]
   const actualByPhase = new Map<Phase, number>()
+  const actualByCompanion = new Map<CompanionPhase, number>()
   let netLabel: BilingualText = NET_CATCH_LABEL
   for (const event of events) {
+    if (event.companionPhase !== undefined) {
+      if (!actualByCompanion.has(event.companionPhase)) actualByCompanion.set(event.companionPhase, event.t)
+      continue
+    }
     if (!actualByPhase.has(event.phase)) actualByPhase.set(event.phase, event.t)
     const label = recoveryMode === 'NET_CATCH' ? NET_EVENT_LABELS[event.label] : undefined
     if (label) {
@@ -194,19 +206,34 @@ export function mergeTimeline(
     }
   }
 
-  return phases.map((phase) => {
+  return phases.flatMap((phase) => {
     const actualT = actualByPhase.get(phase)
     let label = bi(ZH_ARC_LABELS[phase], ARC_LABELS[phase])
     if (mission === 'NG_ASDS' && phase === 'LANDING_BURN') label = bi(...NG_LANDING_BURN_LABEL)
+    if (mission === 'NS_SUBORBITAL') {
+      if (phase === 'SEPARATION') label = bi('舱箭分离', 'SEP')
+      if (phase === 'TOUCHDOWN') label = bi('推进触地', 'PM LAND')
+    }
     if (recoveryMode === 'NET_CATCH') {
       if (phase === 'LANDING_BURN') label = bi(...NET_RECOVERY_BURN_LABEL)
       if (phase === 'CATCH') label = bi(...netLabel)
     }
-    return {
+    const nodes: ArcNode[] = [{
+      id: phase,
       phase,
+      track: 'primary',
       label,
       t: actualT ?? nominal[phase] ?? null,
       actual: actualT !== undefined,
+    }]
+    if (mission === 'NS_SUBORBITAL') {
+      for (const [after, id, companionPhase, text] of NS_COMPANION_ARC_NODES) {
+        if (phase !== after) continue
+        const measuredT = actualByCompanion.get(companionPhase)
+        nodes.push({ id, phase, track: 'companion', label: bi(text[0], text[1]),
+          t: measuredT ?? NS_COMPANION_MILESTONE_TIMES[companionPhase], actual: measuredT !== undefined })
+      }
     }
+    return nodes
   })
 }

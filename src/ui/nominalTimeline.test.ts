@@ -35,6 +35,7 @@ describe('mergeTimeline', () => {
     ['F9_ASDS', '起飞 主机关机 自由滑行 再入点火 气动下降 着陆点火 触地', 'LIFTOFF|MECO|COAST|ENTRY|AERO|LANDING|TOUCHDOWN'],
     ['ZQ3_DOWNRANGE', '起飞 主机关机 自由滑行 再入点火 气动下降 着陆点火 触地', 'LIFTOFF|MECO|COAST|ENTRY|AERO|LANDING|TOUCHDOWN'],
     ['NG_ASDS', '起飞 主机关机 自由滑行 再入点火 气动下降 三机着陆点火 展腿 触地', 'LIFTOFF|MECO|COAST|ENTRY|AERO|3-Engine Landing Burn|LEG DEPLOY|TOUCHDOWN'],
+    ['NS_SUBORBITAL', '起飞 主机关机 舱箭分离 气动下降 着陆点火 减速伞 推进触地 主伞展开 载人舱触地', 'LIFTOFF|MECO|SEP|AERO|LANDING|DROGUE|PM LAND|MAIN CHUTE|CAPSULE TD'],
     ['CZ10B_NET_CATCH', '起飞 主机关机 自由滑行 再入点火 气动下降 回收点火 网系捕获', 'LIFTOFF|MECO|COAST|ENTRY|AERO|Recovery Burn|Net Catch'],
     ['SH_CATCH', '起飞 主机关机 热分离 返场点火 自由滑行 气动下降 着陆点火 塔臂捕获', 'LIFTOFF|MECO|STAGING|BOOSTBACK|COAST|AERO|LANDING|CATCH'],
     ['SHIP_CATCH', '高超再入 腹部下落 翻转点火 着陆点火 塔臂捕获', 'ENTRY|BELLY|FLIP|LANDING|CATCH'],
@@ -67,6 +68,36 @@ describe('mergeTimeline', () => {
     expect(nodes.map(n => n.t)).toEqual([0, 847.59, 1051.61, 1056.7, 1086.82])
     const actual = mergeTimeline([{ t: 1100, phase: 'CATCH', label: 'caught', snapshot: snapshot() }], 'TOWER_CATCH', 'STARSHIP')
     expect(actual.at(-1)).toMatchObject({ t: 1100, actual: true })
+  })
+
+  it('新谢泼德按标称时序展示九个节点，各自以独立的实测事件覆盖', () => {
+    const nominal = mergeTimeline([], 'RTLS', 'NEW_SHEPARD')
+    expect(nominal.map(node => [node.id, node.track, node.t])).toEqual([
+      ['LIFTOFF', 'primary', 0],
+      ['MECO', 'primary', 136.605],
+      ['SEPARATION', 'primary', 160.615],
+      ['AERO_DESCENT', 'primary', 364.520],
+      ['LANDING_BURN', 'primary', 476.585],
+      ['CAPSULE_DROGUE', 'companion', 483.170],
+      ['TOUCHDOWN', 'primary', 498.865],
+      ['CAPSULE_MAIN_CHUTE', 'companion', 515.050],
+      ['CAPSULE_TOUCHDOWN', 'companion', 660.070],
+    ])
+    expect(nominal.every(node => !node.actual)).toBe(true)
+    const events: FlightEvent[] = [
+      { t: 484, phase: 'LANDING_BURN', companionPhase: 'DROGUE_DESCENT', label: 'Drogue', snapshot: snapshot() },
+      { t: 499, phase: 'TOUCHDOWN', label: 'Booster Touchdown', snapshot: snapshot() },
+      { t: 517, phase: 'TOUCHDOWN', companionPhase: 'MAIN_CHUTE_DESCENT', label: 'Main', snapshot: snapshot() },
+      { t: 661, phase: 'TOUCHDOWN', companionPhase: 'RETRO_CUSHION', label: 'Retro', snapshot: snapshot() },
+      { t: 661.25, phase: 'TOUCHDOWN', companionPhase: 'TOUCHDOWN', label: 'Capsule Touchdown', snapshot: snapshot() },
+    ]
+    const measured = mergeTimeline(events, 'RTLS', 'NEW_SHEPARD')
+    expect(measured.find(node => node.id === 'LANDING_BURN')).toMatchObject({ actual: false, t: 476.585 })
+    expect(measured.filter(node => node.actual).map(node => [node.id, node.t])).toEqual([
+      ['CAPSULE_DROGUE', 484], ['TOUCHDOWN', 499], ['CAPSULE_MAIN_CHUTE', 517], ['CAPSULE_TOUCHDOWN', 661.25],
+    ])
+    expect(mergeTimeline(events.slice(2), 'RTLS', 'NEW_SHEPARD').find(node => node.id === 'TOUCHDOWN'))
+      .toMatchObject({ actual: false, t: 498.865 })
   })
 
   it('RTLS 剖面给出固定节点集合，全部未发生时都标为标称值', () => {

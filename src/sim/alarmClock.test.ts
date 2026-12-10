@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { MissionId } from '@/types'
 import { TIMING } from '@/core/constants'
+import { MISSION_MILESTONE_TIMES, NS_COMPANION_MILESTONE_TIMES, NS_DRAG_BRAKES_TIME_S } from '@/core/missionMilestones'
 import { missionConfig } from '@/vehicle/missions'
 import { advanceToAlarm, AlarmClock } from './alarmClock'
 import { createSimulation } from './simulation'
@@ -106,6 +107,35 @@ describe('AlarmClock', () => {
     clock.seekTo(3656)
     expect(clock.nextTriggerStopTime(3656, 3700, 64)).toBeNull()
     expect(clock.checkAlarmTrigger(3656, 3660, 64)).toBeNull()
+  })
+
+  it.each(['FH_TRIPLE', 'FH_EXPENDABLE_CORE', 'FH_TRIPLE_ASDS', 'FH_DUAL_ASDS_EXPENDABLE'] as const)(
+    '%s 预设用本剖面的 BECO 时刻标出侧箭关机分离', mission => {
+      const presets = new AlarmClock().presetAlarmsForMission(mission)
+      const { BECO, MECO } = MISSION_MILESTONE_TIMES[mission]
+      expect(presets.slice(0, 2)).toEqual([
+        expect.objectContaining({ timeS: BECO, label: '侧箭关机分离', labelEn: 'Booster Engine Cutoff' }),
+        expect.objectContaining({ timeS: MECO, labelEn: 'Main Engine Cutoff' }),
+      ])
+    },
+  )
+
+  it('新谢泼德八个双语预设按时序排列，减速板缩短观察，载人舱触地锁定终段', () => {
+    const presets = new AlarmClock().presetAlarmsForMission('NS_SUBORBITAL')
+    const booster = MISSION_MILESTONE_TIMES.NS_SUBORBITAL
+    const capsule = NS_COMPANION_MILESTONE_TIMES
+    expect(presets.map(({ timeS, label, labelEn }) => [timeS, label, labelEn])).toEqual([
+      [booster.MECO, '主机关机', 'Main Engine Cutoff'],
+      [booster.SEPARATION, '载人舱分离', 'Capsule Separation'],
+      [NS_DRAG_BRAKES_TIME_S, '减速板展开', 'Drag Brake Deployment'],
+      [booster.LANDING_BURN, '着陆点火', 'Landing Burn'],
+      [capsule.DROGUE_DESCENT, '载人舱减速伞展开', 'Drogue Chutes Deploy'],
+      [booster.TOUCHDOWN, '推进模块触地', 'Booster Touchdown'],
+      [capsule.MAIN_CHUTE_DESCENT, '载人舱主伞展开', 'Main Chutes Deploy'],
+      [capsule.TOUCHDOWN, '载人舱反推着陆', 'Capsule Touchdown'],
+    ])
+    expect(presets[2]?.holdScale).toBe(0.6)
+    expect(presets.filter(node => node.terminalHold)).toEqual([presets.at(-1)])
   })
 
   it('显式跳转覆盖先前触发历史，并包含目标时刻的浮点边界', () => {

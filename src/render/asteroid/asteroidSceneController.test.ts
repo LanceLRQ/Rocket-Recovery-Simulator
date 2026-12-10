@@ -1,8 +1,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { getHo3RehearsalFrames, HO3_PHYSICAL, HO3_SAMPLING_SITE } from '@/core/asteroid'
+import { getHo3RehearsalFrames, HO3_PHYSICAL, HO3_SAMPLING_SITE, sampleRehearsalAt } from '@/core/asteroid'
 import { Q, V } from '@/core/math'
-import { createAsteroidReplay } from '@/sim/asteroidReplay'
 import type { AsteroidActuatorState, ProbeDerivedState, ProbeState } from '@/core/asteroid/types'
 import { ShadowRig } from '../shadowRig'
 import { aciQuatToThree, aciToThreeVec3, threeToAciVec3 } from './coords'
@@ -208,16 +207,17 @@ describe('深空控制器', () => {
     const drawing = { createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} }
     const canvas = () => ({ isConnected: true, getClientRects: () => [1], getContext: () => drawing }) as unknown as HTMLCanvasElement
     const model = canvas(), tumble = canvas()
-    const replay = createAsteroidReplay()
-    replay.updateConfig({ timeScale: 512 })
-    if (wallMs === 16) replay.seekTo(13310)
+    const wallDt = wallMs / 1000
+    let replayTime = wallMs === 16 ? 13310 : 0
     const times = new Map([[256, [] as number[]], [160, [] as number[]]])
     for (let tick = 0; tick < 100; tick++) {
       now += wallMs
-      replay.advance(wallMs / 1000)
-      controller.render(replay.state, replay.derived, replay.actuator, wallMs / 1000)
-      controller.renderModelView(model, { frame: replay.rehearsal.frame, state: replay.state, useReconstructedPose: true })
-      controller.renderTumbleInset(tumble, replay.state.asteroidQ, { azimuth: 0.6, elevation: 0.2 })
+      replayTime += wallDt * 512
+      const { frame, t, probeInertial, velocityInertial, asteroidQ, phaseSpan } = sampleRehearsalAt(replayTime)
+      const probe = { ...state, t, r: probeInertial, v: velocityInertial, asteroidQ, phase: phaseSpan.phase }
+      controller.render(probe, derived, actuator, wallDt)
+      controller.renderModelView(model, { frame, state: probe, useReconstructedPose: true })
+      controller.renderTumbleInset(tumble, asteroidQ, { azimuth: 0.6, elevation: 0.2 })
       if (tick > 0) expect(readback.mock.calls.length).toBeLessThanOrEqual(1)
       for (const [target] of readback.mock.calls) times.get(target.width)!.push(now)
       readback.mockClear()
