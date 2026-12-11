@@ -1,16 +1,19 @@
 import { MOON_BODY } from '@/core/bodies'
 import { G0 } from '@/core/constants'
-import { LUNAR_GRAVITY, LUNAR_LANDER, LUNAR_LIMITS, LUNAR_MAIN_ENGINE, LUNAR_RCS } from '@/core/lunar/lunarConstants'
+import { LUNAR_FULL_DESCENT, LUNAR_GRAVITY, LUNAR_LANDER, LUNAR_LIMITS, LUNAR_MAIN_ENGINE, LUNAR_RCS } from '@/core/lunar/lunarConstants'
+import { moonGravity, moonSphericalAltitudeM } from '@/core/lunar/moonGeometry'
 import type { LunarCommand, LunarState } from '@/core/lunar/types'
 import { Q, V, clamp } from '@/core/math'
 import type { TerrainField } from '@/core/terrain'
+import type { Vec3 } from '@/types'
 import { createLunarLegs, lunarContactForces, lunarNozzleClearance } from './landerContact'
 import { lunarNadirRange } from './sensorSimulation'
 
 const UP = V.create(0, 0, 1)
 
-export function lunarTiltRad(state: Pick<LunarState, 'attitude'>): number {
-  return Math.acos(clamp(Q.rotate(state.attitude, UP).z, -1, 1))
+export function lunarTiltRad(state: Pick<LunarState, 'attitude'>, localUp?: Vec3): number {
+  const thrustAxis = Q.rotate(state.attitude, UP)
+  return Math.acos(clamp(localUp ? V.dot(thrustAxis, localUp) : thrustAxis.z, -1, 1))
 }
 
 export function createInitialLunarState(terrain: TerrainField, propellantKg: number, heightM: number): LunarState {
@@ -24,8 +27,34 @@ export function createInitialLunarState(terrain: TerrainField, propellantKg: num
   }
 }
 
-export function integrateLunarDynamics(state: LunarState, command: LunarCommand, terrain: TerrainField, t: number, dt: number): LunarState {
-  const altitudeM = lunarNadirRange(state.position, terrain)
+export function createInitialFullDescentState(
+  propellantKg: number, entry: Pick<LunarState, 'position' | 'velocity' | 'attitude' | 'thrustN'>,
+): LunarState {
+  const clearance = moonSphericalAltitudeM(entry.position) + LUNAR_LANDER.footpadZ + LUNAR_LANDER.nozzleClearanceM
+  return {
+    ...entry, t: 0, phase: 'MAIN_BRAKING', angularVelocity: V.zero(), propellantKg, rcsTorqueNm: V.zero(),
+    gammaLatched: false, legs: createLunarLegs(), stableForS: 0,
+    nozzleClearanceM: clearance, minNozzleClearanceM: clearance,
+  }
+}
+
+export function fullDescentAltitudeM(position: Vec3, terrain: TerrainField): number {
+  const spherical = moonSphericalAltitudeM(position)
+  const h = clamp((LUNAR_FULL_DESCENT.fineTerrainAltitudeM - spherical) / 500, 0, 1)
+  if (h === 0) return spherical
+  const distance = Math.hypot(position.x, position.y)
+  const d = clamp((LUNAR_FULL_DESCENT.fineTerrainRadiusM - distance) / 500, 0, 1)
+  if (d === 0) return spherical
+  const local = lunarNadirRange(position, terrain)
+  if (h === 1 && d === 1) return local
+  const weight = h * h * (3 - 2 * h) * d * d * (3 - 2 * d)
+  return spherical + weight * (local - spherical)
+}
+
+export function integrateLunarDynamics(
+  state: LunarState, command: LunarCommand, terrain: TerrainField, t: number, dt: number, fullDescent = false,
+): LunarState {
+  const altitudeM = fullDescent ? fullDescentAltitudeM(state.position, terrain) : lunarNadirRange(state.position, terrain)
   const gammaLatched = state.gammaLatched || altitudeM <= LUNAR_LIMITS.gammaCutoffM
   const enabled = state.propellantKg > 0
   const min = LUNAR_MAIN_ENGINE.minN, max = LUNAR_MAIN_ENGINE.maxN
@@ -51,8 +80,9 @@ export function integrateLunarDynamics(state: LunarState, command: LunarCommand,
   const mass = LUNAR_LANDER.dryMassKg + state.propellantKg - fuelUse / 2
   const contact = altitudeM < 7 || state.touchdown ? lunarContactForces(state, terrain) : undefined
   const force = V.add(Q.rotate(state.attitude, V.scale(UP, thrustN)), contact?.force ?? V.zero())
-  const gravity = LUNAR_GRAVITY / (1 + state.position.z / MOON_BODY.equatorialRadius) ** 2
-  const acceleration = V.add(V.scale(force, 1 / mass), V.create(0, 0, -gravity))
+  const gravity = fullDescent ? moonGravity(state.position)
+    : V.create(0, 0, -LUNAR_GRAVITY / (1 + state.position.z / MOON_BODY.equatorialRadius) ** 2)
+  const acceleration = V.add(V.scale(force, 1 / mass), gravity)
   const velocity = V.add(state.velocity, V.scale(acceleration, dt))
   const position = V.add(state.position, V.scale(V.add(state.velocity, velocity), dt / 2))
 
@@ -70,7 +100,8 @@ export function integrateLunarDynamics(state: LunarState, command: LunarCommand,
     t: state.t, verticalSpeed: Math.max(0, -state.velocity.z), horizontalSpeed: Math.hypot(state.velocity.x, state.velocity.y),
   } : undefined)
   const nozzleClearanceM = altitudeM < 7 ? lunarNozzleClearance({ position, attitude }, terrain)
-    : position.z - terrain.heightAt(position.x, position.y) + LUNAR_LANDER.footpadZ + LUNAR_LANDER.nozzleClearanceM
+    : (fullDescent ? fullDescentAltitudeM(position, terrain) : lunarNadirRange(position, terrain))
+      + LUNAR_LANDER.footpadZ + LUNAR_LANDER.nozzleClearanceM
   const stable = touchdown && legs.filter(leg => leg.engaged).length >= 3
     && V.length(velocity) < 0.12 && V.length(angularVelocity) < 0.07
   return {

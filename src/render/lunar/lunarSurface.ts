@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { MOON_BODY } from '@/core/bodies'
 import { LUNAR_TERRAIN_HALF_EXTENT_M } from '@/core/lunar/lunarConstants'
 import type { LunarTerrainField } from '@/core/lunar/lunarTerrain'
 import type { TerrainField } from '@/core/terrain'
@@ -7,11 +8,11 @@ import type { TerrainField } from '@/core/terrain'
 import { sculptBoulders } from './lunarBoulders'
 import { makeRockTile, triangulateRockTile } from './lunarTessellation'
 
-export type LunarWorldTerrain = TerrainField & Partial<Pick<LunarTerrainField, 'obstacles' | 'boulderFootprints'>>
+export type LunarWorldTerrain = TerrainField & Partial<Pick<LunarTerrainField, 'obstacles' | 'boulderFootprints' | 'halfExtentM'>>
 
-const domain = LUNAR_TERRAIN_HALF_EXTENT_M
-const positiveEdges = [8, 16, 24, 32, 40, 52, 64, 88, 112, 136, domain, 1400]
-const bounds = [...positiveEdges.map(value => -value).reverse(), 0, ...positiveEdges]
+export const LUNAR_HORIZON_EDGE_M = 1400
+
+const localEdges = [8, 16, 24, 32, 40, 52, 64, 88, 112, 136, LUNAR_TERRAIN_HALF_EXTENT_M]
 
 /** Smooth world-space albedo variation above the four-metre texture scale. */
 function soilVariation(x: number, y: number, wavelength: number) {
@@ -26,7 +27,7 @@ function soilVariation(x: number, y: number, wavelength: number) {
     THREE.MathUtils.lerp(value(i, j + 1), value(i + 1, j + 1), tx), ty)
 }
 
-function horizonHeight(field: LunarWorldTerrain, x: number, y: number) {
+function horizonHeight(field: LunarWorldTerrain, x: number, y: number, domain: number) {
   const edgeX = THREE.MathUtils.clamp(x, -domain, domain)
   const edgeY = THREE.MathUtils.clamp(y, -domain, domain)
   const distance = Math.hypot(x - edgeX, y - edgeY)
@@ -37,10 +38,16 @@ function horizonHeight(field: LunarWorldTerrain, x: number, y: number) {
   const crest = 980 + 105 * Math.sin(3 * a + 0.6) + 58 * Math.cos(7 * a)
   const ridge = Math.exp(-((r - crest) ** 2) / 25000) * (41 + 21 * Math.sin(4 * a) + 11 * Math.sin(11 * a - 1) + 4 * Math.sin(26 * a))
   const far = Math.exp(-((r - 1270 - 74 * Math.sin(5 * a)) ** 2) / 22500) * (42 + 22 * Math.cos(5 * a - 0.8))
-  return shore * (1 - THREE.MathUtils.smoothstep(distance, 0, 540)) + ridge + far - distance ** 2 / (2 * 1737400)
+  // The expanded basin floor exposes the outer impact field in the orbital view.
+  const basinWallScale = domain > LUNAR_TERRAIN_HALF_EXTENT_M ? 0.26 : 1
+  return shore * (1 - THREE.MathUtils.smoothstep(distance, 0, 540)) + basinWallScale * (ridge + far)
+    - distance ** 2 / (2 * MOON_BODY.equatorialRadius)
 }
 
 export function createLunarSurface(field: LunarWorldTerrain, material: THREE.Material): THREE.Mesh[] {
+  const domain = field.halfExtentM ?? LUNAR_TERRAIN_HALF_EXTENT_M
+  const positiveEdges = [...localEdges, ...(domain > LUNAR_TERRAIN_HALF_EXTENT_M ? [domain] : []), LUNAR_HORIZON_EDGE_M]
+  const bounds = [...positiveEdges.map(value => -value).reverse(), 0, ...positiveEdges]
   const obstacles = (field.obstacles ?? []).filter(o => o.kind !== 'SLOPE_PATCH' && o.radiusM > 0 && o.heightM > 0)
   const { segments, footprints } = sculptBoulders(obstacles.filter(o => o.kind === 'BOULDER'), field.boulderFootprints)
   const tiles = bounds.slice(1).map((top, row) => bounds.slice(1).map((right, col) => {
@@ -65,7 +72,7 @@ export function createLunarSurface(field: LunarWorldTerrain, material: THREE.Mat
         x = Math.fround(x)
         y = Math.fround(y)
         const i = positions.length / 3
-        positions.push(x, far ? horizonHeight(field, x, y) : field.heightAt(x, y), -y)
+        positions.push(x, far ? horizonHeight(field, x, y, domain) : field.heightAt(x, y), -y)
         uvs.push(x / 4, y / 4)
         const dust = soilVariation(x, y, 27), mottling = soilVariation(x + 3, y - 7, 6.1)
         let shade = 0.348 + 0.09 * dust + 0.065 * mottling + 0.032 * soilVariation(x, y, 1.4), floor = 0, exposed = 0
@@ -108,8 +115,8 @@ export function createLunarSurface(field: LunarWorldTerrain, material: THREE.Mat
           const n = field.normalAt(x, y)
           normal.setXYZ(k / 3, n.x, n.z, -n.y)
         } else {
-          const dx = horizonHeight(field, x - 1, y) - horizonHeight(field, x + 1, y)
-          const dy = horizonHeight(field, x, y - 1) - horizonHeight(field, x, y + 1)
+          const dx = horizonHeight(field, x - 1, y, domain) - horizonHeight(field, x + 1, y, domain)
+          const dy = horizonHeight(field, x, y - 1, domain) - horizonHeight(field, x, y + 1, domain)
           const length = Math.hypot(dx, dy, 2)
           normal.setXYZ(k / 3, dx / length, 2 / length, -dy / length)
         }

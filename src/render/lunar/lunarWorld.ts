@@ -4,6 +4,7 @@ import type { TerrainField } from '@/core/terrain'
 import type { WorldEnvironment } from '../worldEnvironment'
 import { createRegolithMaterial } from './lunarRegolith'
 import { createLunarSurface, type LunarWorldTerrain } from './lunarSurface'
+import { createHighlandMaterial, createHorizonGeometry, createImpactAtlas } from './lunarHighlands'
 
 export class LunarWorld implements WorldEnvironment {
   readonly kind = 'LUNAR'
@@ -11,6 +12,8 @@ export class LunarWorld implements WorldEnvironment {
   private readonly surface = new THREE.Group()
   private readonly regolith = createRegolithMaterial()
   private readonly stars: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>
+  private shell?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>
+  private atlas?: THREE.DataTexture
   private terrain?: TerrainField
 
   constructor() {
@@ -43,14 +46,37 @@ export class LunarWorld implements WorldEnvironment {
       for (const tile of this.surface.children) (tile as THREE.Mesh).geometry.dispose()
       this.surface.clear()
       this.terrain = terrain
-      this.surface.add(...createLunarSurface(terrain, this.regolith))
+      const [dem, horizon] = createLunarSurface(terrain, this.regolith)
+      this.surface.add(dem, horizon)
+      if (this.shell) {
+        if (this.shell.visible) horizon.material = this.shell.material
+        this.shell.geometry.dispose()
+        this.shell.geometry = createHorizonGeometry(horizon.geometry)
+      }
     }
     // HDA uses the identical triangles and indices, including each exposed rock face.
     return (this.surface.children[0] as THREE.Mesh).geometry
   }
 
+  setCurvedHorizon(enabled: boolean): void {
+    if (enabled && !this.shell) {
+      this.atlas = createImpactAtlas()
+      const horizon = this.surface.children[1] as THREE.Mesh | undefined
+      this.shell = new THREE.Mesh(createHorizonGeometry(horizon?.geometry), createHighlandMaterial(this.regolith, this.atlas))
+      this.shell.name = 'lunar-horizon-shell'
+      this.object.add(this.shell)
+    }
+    if (this.shell) {
+      this.shell.visible = enabled
+      const horizon = this.surface.children[1] as THREE.Mesh | undefined
+      if (horizon) horizon.material = enabled ? this.shell.material : this.regolith
+    }
+  }
+
   update(camera: THREE.Camera): void {
     camera.getWorldPosition(this.stars.position)
+    // Keep the stars behind the curved horizon when opening the perspective far plane.
+    this.stars.scale.setScalar(this.shell?.visible && camera instanceof THREE.PerspectiveCamera ? camera.far / 3400 : 1)
   }
 
   surfaceHeightAt(x: number, z: number): number {
@@ -66,6 +92,9 @@ export class LunarWorld implements WorldEnvironment {
     this.regolith.dispose()
     this.stars.geometry.dispose()
     this.stars.material.dispose()
+    this.shell?.geometry.dispose()
+    this.shell?.material.dispose()
+    this.atlas?.dispose()
     this.object.clear()
     this.object.removeFromParent()
   }

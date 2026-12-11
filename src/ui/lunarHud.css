@@ -68,7 +68,8 @@
 .lunar-hud__radar { width: min(100%, 16rem); aspect-ratio: 1; justify-self: center; image-rendering: pixelated; }
 .lunar-hud__radar-pending { margin: .4rem 0; color: #acb9ca; }
 .lunar-hud__legend { color: #acb9ca; font-size: .75rem; }
-.lunar-hud__radar-tabs [aria-pressed="true"] { border-color: #e1b16c; color: #ffdc9d; }
+.lunar-hud__radar-tabs [aria-pressed="true"],
+.lunar-hud__auto-warp[aria-pressed="true"] { border-color: #e1b16c; color: #ffdc9d; }
 .lunar-hud__candidates { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .72rem; }
 .lunar-hud__candidates caption { text-align: left; font-weight: 700; }
 .lunar-hud__candidates :is(th, td) { padding: .25rem .1rem; text-align: start; border-bottom: 1px solid #65758a45; }

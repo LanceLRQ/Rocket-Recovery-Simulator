@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { resetLocaleForTests, setLocale } from '@/i18n'
 import { defaultLunarSimConfig } from '@/vehicle/change4'
-import type { LunarSimConfig } from '@/core/lunar/types'
+import type { LunarProfileId, LunarSimConfig } from '@/core/lunar/types'
 import type { ReadyLobbyDomain } from './homeLobbyDomains'
 import { defaultAsteroidSimConfig } from '@/vehicle/tianwen2'
 import type { AsteroidProfileId, AsteroidSimConfig } from '@/core/asteroid/types'
@@ -18,6 +18,7 @@ function mount(mission: MissionId = 'F9_RTLS') {
   const callbacks = {
     onDomainChange: vi.fn<(domain: ReadyLobbyDomain) => void>(),
     onAsteroidProfileChange: vi.fn<(profile: AsteroidProfileId) => void>(),
+    onLunarProfileChange: vi.fn<(profile: LunarProfileId) => void>(),
     onLunarConfigChange: vi.fn<(patch: Partial<LunarSimConfig>) => void>(),
     onAsteroidConfigChange: vi.fn<(patch: Partial<AsteroidSimConfig>) => void>(),
     onMissionChange: vi.fn<(mission: MissionId) => void>(), onConfigChange: vi.fn(),
@@ -655,4 +656,27 @@ it('嫦娥四号可整备并配置算法，嫦娥五号保持规划中，退出�
   await lobby.setLunarConfig(null)
   expect(panel.hidden).toBe(true)
   expect(root.dataset.domain).toBe('EARTH_ROCKET')
+})
+
+it('嫦娥四号机库和整备面板可以切换剖面，并同步推进剂范围和简介', async () => {
+  const { root, lobby, callbacks } = mount()
+  await lobby.setLunarConfig(defaultLunarSimConfig())
+  click(root, '.lobby-profile-seg [data-profile="CE4_FULL_DESCENT"]')
+  expect(callbacks.onLunarProfileChange).toHaveBeenLastCalledWith('CE4_FULL_DESCENT')
+  await lobby.setLunarConfig(defaultLunarSimConfig('CE4_FULL_DESCENT'))
+  click(root, '.lobby-profile-seg [data-profile="CE4_HOVER_HDA"]')
+  expect(callbacks.onLunarProfileChange).toHaveBeenLastCalledWith('CE4_HOVER_HDA')
+  callbacks.onLunarProfileChange.mockClear()
+  click(root, '.lobby-select')
+  const panel = root.querySelector<HTMLElement>('.lunar-lobby')!
+  const propellant = panel.querySelector<HTMLInputElement>('input[name="initialPropellantKg"]')!
+  expect(propellant).toMatchObject({ min: '1280', max: '1500', value: '1370' })
+  expect(panel.querySelector('[data-profile="CE4_FULL_DESCENT"]')?.getAttribute('aria-pressed')).toBe('true')
+  expect(panel.querySelector('.lunar-lobby__profile')?.textContent).toContain('2 km')
+  click(panel, '[data-profile="CE4_HOVER_HDA"]')
+  expect(callbacks.onLunarProfileChange).toHaveBeenCalledOnce()
+  expect(callbacks.onLunarProfileChange).toHaveBeenLastCalledWith('CE4_HOVER_HDA')
+  await lobby.setLunarConfig(defaultLunarSimConfig())
+  expect(propellant).toMatchObject({ min: '35', max: '200', value: '120' })
+  expect(panel.querySelector('[data-profile="CE4_HOVER_HDA"]')?.getAttribute('aria-pressed')).toBe('true')
 })

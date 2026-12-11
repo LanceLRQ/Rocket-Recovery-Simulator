@@ -108,7 +108,7 @@ const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
 
 function writeHash(replace = false): void {
   if (booting) return
-  const hash = viewHash(view, lunar ? 'CE4_HOVER_HDA' : asteroid ? asteroidProfile : missionOf(config))
+  const hash = viewHash(view, lunar && lunarDraft ? lunarDraft.profile : asteroid ? asteroidProfile : missionOf(config))
   if (location.hash === hash) return
   if (replace) history.replaceState(null, '', hash)
   else history.pushState(null, '', hash)
@@ -554,7 +554,10 @@ const ui = createUi(app, config, {
   callbacks: {
     onDomainChange(domain) {
       if (!changingDomain && (domain === 'ASTEROID_SAMPLING' ? asteroid : domain === 'LUNAR_LANDING' ? lunar : renderer)) return
-      void navigateDomain(domain === 'LUNAR_LANDING' ? 'CE4_HOVER_HDA' : domain === 'ASTEROID_SAMPLING' ? asteroidProfile : missionOf(config), 'HOME')
+      void navigateDomain(domain === 'LUNAR_LANDING' ? lunarDraft?.profile ?? 'CE4_HOVER_HDA' : domain === 'ASTEROID_SAMPLING' ? asteroidProfile : missionOf(config), 'HOME')
+    },
+    onLunarProfileChange(profile) {
+      if (profile !== lunarDraft?.profile || changingDomain) void navigateDomain(profile, 'HOME')
     },
     onLunarConfigChange(patch) {
       if (!lunar || !lunarDraft || changingDomain) return
@@ -596,7 +599,7 @@ const ui = createUi(app, config, {
     onRestoreDefaults() {
       if (sceneSwitch || changingDomain) return
       if (lunar) {
-        const defaults = lunar.defaults()
+        const defaults = lunar.defaults(lunarDraft?.profile)
         updateLunarDraft(defaults)
         lunar.prepare(defaults)
         return
@@ -733,7 +736,7 @@ function navigateDomain(mission: RoutedMission, destination: AppView, replace = 
         if (revision !== domainRevision) return
         renderer?.dispose()
         renderer = undefined
-        lunarDraft ??= assembly.defaultLunarSimConfig()
+        lunarDraft ??= assembly.defaultLunarSimConfig(mission)
         const scene = render.createLunarSceneController(ui.viewportElement, {
           modelUrl: `${import.meta.env.BASE_URL}models/change4-lander.glb`,
           initialQuality: ui.preferences.quality, onContextLostChange: ui.setContextLost,
@@ -741,6 +744,12 @@ function navigateDomain(mission: RoutedMission, destination: AppView, replace = 
         try {
           lunar = assembly.createLunarMission(ui.viewportElement, scene, lunarDraft, showLunarHome, showLunarFlight, updateLunarDraft)
         } catch (error) { scene.dispose(); throw error }
+      }
+      const previous = lunarDraft!
+      if (mission !== previous.profile) {
+        const { initialPropellantKg, timeScale } = lunar.defaults(mission)
+        lunarDraft = { ...previous, profile: mission, initialPropellantKg, timeScale }
+        if (destination === 'HOME') lunar.prepare(lunarDraft)
       }
       await ui.setLunarConfig(lunarDraft!)
       if (revision !== domainRevision) return

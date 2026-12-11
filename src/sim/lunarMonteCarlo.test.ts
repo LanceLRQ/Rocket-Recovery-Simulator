@@ -8,6 +8,13 @@ describe('月球成对打靶', () => {
   const baseConfig = defaultLunarSimConfig()
   const seeds = [42, 43, 44, 45, 46]
 
+  it('完整下降打靶覆盖 15 km 到触地的实际飞行时长', () => {
+    const run = runLunarTrial({ index: 0, config: defaultLunarSimConfig('CE4_FULL_DESCENT') })
+    expect(run.outcome).toBe('SAFE_TOUCHDOWN')
+    expect(run.durationS).toBeGreaterThanOrEqual(620)
+    expect(run.durationS).toBeLessThanOrEqual(780)
+  }, 15_000)
+
   it('同一地形的策略共享种子，五套地形均可着陆，批次可精确复现单发', () => {
     const { runs, groups } = runLunarMonteCarlo({
       baseConfig, seeds: [42], presets: LUNAR_TERRAIN_PRESETS, strategies: LUNAR_HDA_STRATEGIES,

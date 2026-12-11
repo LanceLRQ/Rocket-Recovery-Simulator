@@ -1,6 +1,6 @@
 import { heavyMissionForRecovery, heavyRecoveryForMission, type MissionModule } from '@/app/missionModules'
 import type { AsteroidProfileId, AsteroidSimConfig } from '@/core/asteroid/types'
-import type { LunarSimConfig } from '@/core/lunar/types'
+import { LUNAR_PROFILES, type LunarProfileId, type LunarSimConfig } from '@/core/lunar/types'
 import type { createLunarLobby } from './lunarLobby'
 import type { createAsteroidLobby } from './asteroidLobby'
 import { bi, CONFIGURE_MISSION_LABEL, type BilingualText } from '@/i18n'
@@ -8,7 +8,7 @@ import type { RenderQuality, ShowcaseStage } from '@/render'
 import type { MissionDomain, MissionId, SimConfig, VehicleId } from '@/types'
 import { createCountryFlag } from './countryFlag'
 import { createUpcomingStage, lobbySvg, vehicleArtwork } from './homeLobbyArtwork'
-import { ASTEROID_PROFILES, ASTEROID_VEHICLE, LOBBY_DOMAINS, LOBBY_FILTERS, LUNAR_VEHICLE, PLANNED, VISIBLE_LOBBY_DOMAINS,
+import { ASTEROID_PROFILES, ASTEROID_VEHICLE, LOBBY_DOMAINS, LOBBY_FILTERS, LUNAR_PROFILE_DETAILS, LUNAR_VEHICLE, PLANNED, VISIBLE_LOBBY_DOMAINS,
   type HangarVehicle, type LobbyFilter, type ReadyLobbyDomain } from './homeLobbyDomains'
 import { PROJECT_GITHUB_URL } from './disclaimerModal'
 import {
@@ -79,6 +79,7 @@ export interface HomeLobbyOptions {
   callbacks: {
     onDomainChange?(domain: ReadyLobbyDomain): void
     onAsteroidProfileChange?(profile: AsteroidProfileId): void
+    onLunarProfileChange?(profile: LunarProfileId): void
     onAsteroidConfigChange?(patch: Partial<AsteroidSimConfig>): void
     onLunarConfigChange?(patch: Partial<LunarSimConfig>): void
     onMissionChange(mission: MissionId): void
@@ -897,13 +898,16 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
         callbacks.onAsteroidProfileChange?.(next)
       })
     } else if (domain === 'LUNAR_LANDING') {
+      const selected = lunarConfig?.profile ?? 'CE4_HOVER_HDA'
+      const details = LUNAR_PROFILE_DETAILS[selected]
       vehicle = LUNAR_VEHICLE
       site = bi(...LUNAR_VEHICLE.site)
       coordinates = LUNAR_VEHICLE.coordinates
       specsText = bi(...LUNAR_VEHICLE.summary)
-      target = bi(...LUNAR_VEHICLE.target)
-      profile = bi(...LUNAR_VEHICLE.profile)
-      syncProfiles([{ id: 'CE4_HOVER_HDA', label: profile }], 'CE4_HOVER_HDA', () => {})
+      target = bi(...details.description)
+      profile = bi(...details.label)
+      syncProfiles(LUNAR_PROFILES.map(id => ({ id, label: bi(...LUNAR_PROFILE_DETAILS[id].label) })), selected,
+        next => { if (next !== lunarConfig?.profile) callbacks.onLunarProfileChange?.(next) })
     } else {
       const planned = plannedSelection.MARS_EDL
       vehicle = planned

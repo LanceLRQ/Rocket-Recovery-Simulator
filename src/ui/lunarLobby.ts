@@ -1,8 +1,8 @@
-import { LUNAR_HDA_STRATEGIES, LUNAR_TERRAIN_PRESETS, type LunarSimConfig } from '@/core/lunar/types'
+import { LUNAR_HDA_STRATEGIES, LUNAR_PROFILES, LUNAR_TERRAIN_PRESETS, type LunarSimConfig } from '@/core/lunar/types'
 import type { BilingualText } from '@/i18n'
 import type { HomeLobbyOptions } from './homeLobby'
 import { createCountryFlag } from './countryFlag'
-import { LUNAR_VEHICLE } from './homeLobbyDomains'
+import { LUNAR_PROFILE_DETAILS, LUNAR_VEHICLE } from './homeLobbyDomains'
 import { ArrowLeft, Crosshair, Rocket, RotateCcw, createIcon } from './icons'
 import { bindLocale, el } from './localizedDom'
 import { createLunarObstacleEditor } from './lunarObstacleEditor'
@@ -42,9 +42,21 @@ export function createLunarLobby(initial: LunarSimConfig, callbacks: HomeLobbyOp
   const thumbnail = el('img', 'lobby-dossier__thumbnail')
   thumbnail.src = LUNAR_VEHICLE.artwork.src
   thumbnail.alt = ''
-  dossier.append(thumbnail, el('p', undefined, LUNAR_VEHICLE.site), el('p', undefined, LUNAR_VEHICLE.coordinates),
-    el('p', undefined, LUNAR_VEHICLE.target))
+  dossier.append(thumbnail, el('p', undefined, LUNAR_VEHICLE.site), el('p', undefined, LUNAR_VEHICLE.coordinates))
   const controls = el('div', 'lobby-setup__scroll lunar-lobby__controls')
+  const profiles = el('div', 'lobby-profile')
+  profiles.setAttribute('role', 'group')
+  bindLocale(profiles, ['任务剖面', 'Mission profile'], 'aria-label')
+  const profileButtons = LUNAR_PROFILES.map(profile => {
+    const button = action('lobby-profile__choice', LUNAR_PROFILE_DETAILS[profile].label, () => {
+      if (profile !== config.profile) callbacks.onLunarProfileChange?.(profile)
+    })
+    button.dataset.profile = profile
+    profiles.append(button)
+    return button
+  })
+  const description = el('p', 'lunar-lobby__profile')
+  controls.append(profiles, description)
   function field<T extends HTMLElement>(copy: BilingualText, control: T): T {
     const label = el('label', 'lunar-lobby__field')
     label.append(el('span', 'lobby-field__label', copy), control)
@@ -100,9 +112,14 @@ export function createLunarLobby(initial: LunarSimConfig, callbacks: HomeLobbyOp
 
   function update(next: LunarSimConfig) {
     config = next
+    const details = LUNAR_PROFILE_DETAILS[next.profile]
+    for (const button of profileButtons) button.setAttribute('aria-pressed', String(button.dataset.profile === next.profile))
+    bindLocale(description, details.description)
     terrain.value = next.terrainPreset
     strategy.value = next.strategy
     seed.value = String(next.seed)
+    fuel.min = String(details.propellantRangeKg[0])
+    fuel.max = String(details.propellantRangeKg[1])
     fuel.value = String(next.initialPropellantKg)
     noise.value = String(next.lidarNoiseSigmaM)
     bindLocale(obstacleCount, [`${next.customObstacles.length} 个自定义障碍`, `${next.customObstacles.length} custom obstacles`])

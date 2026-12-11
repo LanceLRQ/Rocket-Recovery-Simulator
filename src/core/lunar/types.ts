@@ -1,6 +1,7 @@
 import type { Quat, Vec3 } from '@/types'
 
-export type LunarProfileId = 'CE4_HOVER_HDA' | 'CE4_FULL_DESCENT'
+export const LUNAR_PROFILES = ['CE4_HOVER_HDA', 'CE4_FULL_DESCENT'] as const
+export type LunarProfileId = typeof LUNAR_PROFILES[number]
 export const LUNAR_TERRAIN_PRESETS = [
   'VON_KARMAN_NOMINAL', 'MARE_IMBRIUM_BOULDERS', 'CRATER_LABYRINTH', 'STEEP_SLOPE_TRAP', 'EXTREME_SURVIVAL',
 ] as const
@@ -19,7 +20,7 @@ export interface LunarCustomObstacle {
 }
 
 export interface LunarSimConfig {
-  readonly profile: 'CE4_HOVER_HDA'
+  readonly profile: LunarProfileId
   readonly terrainPreset: LunarTerrainPreset
   readonly seed: number
   readonly strategy: LunarHdaStrategy
@@ -29,7 +30,8 @@ export interface LunarSimConfig {
   readonly timeScale: number
 }
 
-export type LunarPhase = 'APPROACH_DESCENT' | 'HOVER_SCAN' | 'AVOIDANCE_TRANSLATE' | 'SLOW_DESCENT'
+export type LunarPhase = 'MAIN_BRAKING' | 'PITCH_UP' | 'COARSE_AVOIDANCE'
+  | 'APPROACH_DESCENT' | 'HOVER_SCAN' | 'AVOIDANCE_TRANSLATE' | 'SLOW_DESCENT'
   | 'FREE_FALL_TOUCHDOWN' | 'TOUCHDOWN' | 'FAILED'
 export type LunarOutcome = 'SAFE_TOUCHDOWN' | 'HARD_LANDING' | 'NOZZLE_STRIKE' | 'TIP_OVER' | 'PROPELLANT_EXHAUSTED'
 
@@ -64,6 +66,29 @@ export interface LidarScanObservation {
   readonly returns: readonly LidarReturn[]
 }
 
+/** Rectified nadir image in ENU, row-major from the south-west pixel center. */
+export interface OpticalCoarseObservation {
+  readonly t: number
+  readonly position: Vec3
+  readonly altitudeM: number
+  readonly resolution: number
+  readonly originX: number
+  readonly originY: number
+  readonly spacingM: number
+  readonly grayscale: Float32Array
+}
+
+export interface CoarseHazardMap {
+  readonly width: number
+  readonly height: number
+  readonly originX: number
+  readonly originY: number
+  readonly spacingM: number
+  readonly risk: Float32Array
+  readonly safe: Uint8Array
+  readonly marginM: Float64Array
+}
+
 export interface HazardMapGrid {
   readonly width: number
   readonly height: number
@@ -96,7 +121,7 @@ export interface LunarCandidate {
 export interface LunarDecision {
   readonly t: number
   readonly code: 'PHASE' | 'SCAN_100' | 'SCAN_45' | 'TARGET_SELECTED' | 'RETARGET_DIVERT' | 'TARGET_CONFIRMED'
-    | 'NO_TARGET' | 'GAMMA_CUTOFF' | 'FIRST_CONTACT' | 'OUTCOME'
+    | 'NO_TARGET' | 'GAMMA_CUTOFF' | 'FIRST_CONTACT' | 'OUTCOME' | 'COARSE_SCAN' | 'COARSE_TARGET_SELECTED'
   readonly reason: readonly [zh: string, en: string]
   readonly position?: Vec3
   readonly candidates?: readonly LunarCandidate[]
@@ -162,11 +187,17 @@ export interface LunarTelemetrySample {
 }
 
 export interface LunarRenderFrame {
+  readonly profile?: LunarProfileId
   readonly t: number
   readonly phase: LunarPhase
   readonly position: Vec3
   readonly attitude: Quat
   readonly altitudeM: number
+  readonly sphericalAltitudeM?: number
+  readonly opticalScanStartedAt?: number
+  readonly opticalScan?: OpticalCoarseObservation
+  readonly coarseHazardMap?: CoarseHazardMap
+  readonly coarseTarget?: Readonly<Pick<Vec3, 'x' | 'y'>>
   readonly legCompression: readonly number[]
   /** Latched emission state for deterministic dust dispersal after engine cutoff. */
   readonly gammaCutoff?: { readonly t: number; readonly position: Vec3; readonly throttle: number }

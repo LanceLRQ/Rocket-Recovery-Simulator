@@ -16,17 +16,13 @@ describe('首页与仿真路由', () => {
     expect(readViewLocation(hash)).toEqual({ view, mission, explicitMission: true })
   })
 
-  it.each(['TW2_SAMPLING', 'TW2_REHEARSAL_300M', 'TW2_REHEARSAL_REPLAY', 'CE4_HOVER_HDA'] as const)('两个深空视图保留 %s 剖面', mission => {
+  it.each(['TW2_SAMPLING', 'TW2_REHEARSAL_300M', 'TW2_REHEARSAL_REPLAY', 'CE4_HOVER_HDA', 'CE4_FULL_DESCENT'] as const)('两个深空视图保留 %s 剖面', mission => {
     for (const [view, segment] of [['HOME', 'home'], ['SIMULATION', 'mission']] as const) {
       const hash = `#/${segment}/${mission}`
       expect(viewHash(view, mission)).toBe(hash)
       expect(readViewLocation(hash)).toEqual({ view, mission, explicitMission: true })
     }
     expect(readViewLocation(`#/mission/${mission}/extra`).explicitMission).toBe(false)
-  })
-
-  it('15 km 月球剖面保留类型扩展，当前路由只开放 HDA', () => {
-    expect(readViewLocation('#/mission/CE4_FULL_DESCENT').explicitMission).toBe(false)
   })
 
   it('首页地址统一为 #home，仿真地址保留任务', () => {

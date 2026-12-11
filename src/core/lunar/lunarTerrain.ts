@@ -1,7 +1,7 @@
 import { DEG, V } from '@/core/math'
 import type { TerrainField, TerrainProximitySample, TerrainRaycastHit } from '@/core/terrain'
 import type { Vec3 } from '@/types'
-import { LUNAR_TERRAIN_HALF_EXTENT_M } from './lunarConstants'
+import { LUNAR_COARSE_TERRAIN_HALF_EXTENT_M, LUNAR_TERRAIN_HALF_EXTENT_M } from './lunarConstants'
 import type { CustomObstacleKind, LunarCustomObstacle, LunarSimConfig, LunarTerrainPreset } from './types'
 
 const HALF_EXTENT = LUNAR_TERRAIN_HALF_EXTENT_M
@@ -152,6 +152,7 @@ const tileKey = (x: number, y: number) => x + y * 0x1000000
 /** The same ENU height graph is used for the terrain mesh, ranging and contact. */
 export class LunarTerrainField implements TerrainField {
   readonly kind = 'HEIGHTMAP_DEM'
+  readonly halfExtentM: number
   readonly obstacles: readonly LunarCustomObstacle[]
   /** Project the same faceted contact surface in the renderer, including overlapping rocks. */
   readonly boulderFootprints: ReadonlyMap<LunarCustomObstacle, Pick<Feature, 'inverseMinorRadius' | 'sin' | 'cos'>>
@@ -162,7 +163,9 @@ export class LunarTerrainField implements TerrainField {
   private readonly noiseSeed: number
   private readonly preset: typeof PRESETS[LunarTerrainPreset]
 
-  constructor({ terrainPreset, seed, customObstacles }: Pick<LunarSimConfig, 'terrainPreset' | 'seed' | 'customObstacles'>) {
+  constructor({ terrainPreset, seed, customObstacles, profile }: Pick<LunarSimConfig, 'terrainPreset' | 'seed' | 'customObstacles'>
+    & Partial<Pick<LunarSimConfig, 'profile'>>) {
+    this.halfExtentM = profile === 'CE4_FULL_DESCENT' ? LUNAR_COARSE_TERRAIN_HALF_EXTENT_M : HALF_EXTENT
     this.preset = PRESETS[terrainPreset]
     this.noiseSeed = seed | 0
     const random = lunarRandom(seed ^ 0x776a876f)
@@ -173,7 +176,25 @@ export class LunarTerrainField implements TerrainField {
     const [a, b, c] = this.preset.macro
     this.baseGradient = tangent + 3 * Math.SQRT2 * (a / 120 + b / 55 + c / 24 + this.preset.micro / 2.0)
 
-    this.obstacles = [...generateTerrainObstacles(terrainPreset, seed), ...customObstacles.map(obstacle => ({ ...obstacle }))]
+    const obstacles = [...generateTerrainObstacles(terrainPreset, seed), ...customObstacles.map(obstacle => ({ ...obstacle }))]
+    if (profile === 'CE4_FULL_DESCENT') {
+      const coarseRandom = lunarRandom(seed ^ 0x9241e80d)
+      const addCrater = (id: string, x: number, y: number, radiusM: number, heightM: number) => {
+        obstacles.push({ id, kind: 'CRATER', x, y, radiusM, heightM, azimuthRad: 0 })
+      }
+      // Keep the entire rim east of x=62 m while putting (86, 42) on the dark inner wall.
+      addCrater('coarse-approach', 121, 30, 42, 16)
+      const count = 11
+      const startAngle = 2 * Math.PI * coarseRandom()
+      for (let i = 0; i < count; i++) {
+        const angle = startAngle + 2 * Math.PI * (i + 0.5 * coarseRandom()) / count
+        const distance = 190 + 110 * coarseRandom()
+        const radius = 20 + 45 * coarseRandom()
+        const depth = Math.min(20, Math.max(6, radius * (0.23 + 0.10 * coarseRandom())))
+        addCrater(`coarse-${i}`, distance * Math.cos(angle), distance * Math.sin(angle), radius, depth)
+      }
+    }
+    this.obstacles = obstacles
     const footprints = new Map<LunarCustomObstacle, Feature>()
     this.boulderFootprints = footprints
     for (const obstacle of this.obstacles) {
@@ -260,10 +281,10 @@ export class LunarTerrainField implements TerrainField {
     let end = maxDistance
     for (const [from, axis] of [[origin.x, dx], [origin.y, dy]]) {
       if (axis === 0) {
-        if (Math.abs(from) > HALF_EXTENT) return null
+        if (Math.abs(from) > this.halfExtentM) return null
       } else {
-        const near = (-HALF_EXTENT * Math.sign(axis) - from) / axis
-        const far = (HALF_EXTENT * Math.sign(axis) - from) / axis
+        const near = (-this.halfExtentM * Math.sign(axis) - from) / axis
+        const far = (this.halfExtentM * Math.sign(axis) - from) / axis
         start = Math.max(start, near)
         end = Math.min(end, far)
       }
@@ -299,8 +320,9 @@ export class LunarTerrainField implements TerrainField {
   }
 
   signedDistance(point: Vec3): TerrainProximitySample {
-    const x = Math.max(-HALF_EXTENT, Math.min(HALF_EXTENT, point.x))
-    const y = Math.max(-HALF_EXTENT, Math.min(HALF_EXTENT, point.y))
+    const extent = this.halfExtentM
+    const x = Math.max(-extent, Math.min(extent, point.x))
+    const y = Math.max(-extent, Math.min(extent, point.y))
     const z = this.heightAt(x, y)
     const inside = point.z < z
     let closestPoint: Vec3 = { x, y, z }
@@ -328,10 +350,10 @@ export class LunarTerrainField implements TerrainField {
         search(midX, right, midY, top, slope)
       }
     }
-    const minI = Math.floor(Math.max(-HALF_EXTENT, point.x - best) / TILE_M)
-    const maxI = Math.ceil(Math.min(HALF_EXTENT, point.x + best) / TILE_M) - 1
-    const minJ = Math.floor(Math.max(-HALF_EXTENT, point.y - best) / TILE_M)
-    const maxJ = Math.ceil(Math.min(HALF_EXTENT, point.y + best) / TILE_M) - 1
+    const minI = Math.floor(Math.max(-extent, point.x - best) / TILE_M)
+    const maxI = Math.ceil(Math.min(extent, point.x + best) / TILE_M) - 1
+    const minJ = Math.floor(Math.max(-extent, point.y - best) / TILE_M)
+    const maxJ = Math.ceil(Math.min(extent, point.y + best) / TILE_M) - 1
     for (let j = minJ; j <= maxJ; j++) {
       for (let i = minI; i <= maxI; i++) {
         const tile = this.tiles.get(tileKey(i, j))

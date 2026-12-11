@@ -1,10 +1,11 @@
 import * as THREE from 'three'
-import { LUNAR_FOOT_ANGLES, LUNAR_LANDER, LUNAR_LIDAR, LUNAR_LIMITS } from '@/core/lunar/lunarConstants'
+import { LUNAR_COARSE_CAMERA, LUNAR_FOOT_ANGLES, LUNAR_FULL_DESCENT, LUNAR_LANDER, LUNAR_LIDAR, LUNAR_LIMITS } from '@/core/lunar/lunarConstants'
 import type { HazardMapGrid, LidarScanObservation, LunarCandidate, LunarRenderFrame } from '@/core/lunar/types'
 import type { TerrainField } from '@/core/terrain'
 import type { Vec3 } from '@/types'
 
 export const LUNAR_HDA_LAYER = 1
+export const LUNAR_OPTICAL_VOLUME_LAYER = 2
 const scanSegments = 25
 const danger = new THREE.Color(0xf94b46)
 const safe = new THREE.Color(0x38e6aa)
@@ -48,7 +49,7 @@ export class HdaVisualizer {
     uniforms: {
       hazard: { value: null as THREE.DataTexture | null }, origin: { value: new THREE.Vector2() },
       mapSize: { value: new THREE.Vector2() }, spacing: { value: 1 }, lineEvery: { value: 1 },
-      gridColor: { value: new THREE.Color(0xbbecf5) }, opacity: { value: 0.53 },
+      halfSpanM: { value: 1e6 }, gridColor: { value: new THREE.Color(0xbbecf5) }, opacity: { value: 0.53 },
     },
     vertexShader: `
       #include <common>
@@ -67,7 +68,7 @@ export class HdaVisualizer {
       uniform sampler2D hazard;
       uniform vec2 mapSize;
       uniform vec3 gridColor;
-      uniform float lineEvery, opacity;
+      uniform float lineEvery, opacity, halfSpanM, spacing;
       varying vec2 cell;
       void main() {
         vec2 uv = (cell + 0.5) / mapSize;
@@ -76,24 +77,36 @@ export class HdaVisualizer {
         vec2 distancePx = abs(fract(grid + 0.5) - 0.5) / footprint;
         vec2 gridLine = (1.0 - smoothstep(vec2(0.0), vec2(1.15), distancePx))
                       * (1.0 - smoothstep(vec2(0.15), vec2(0.5), footprint));
+        if (any(greaterThan(abs((uv - 0.5) * mapSize * spacing), vec2(halfSpanM)))) discard;
         if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) discard;
         #include <logdepthbuf_fragment>
         #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
           // Explicit fragment depth supersedes the rasterizer's polygon offset.
           gl_FragDepth = max(0.0, gl_FragDepth - 2.0 / 16777216.0);
         #endif
-        vec3 color = texture2D(hazard, uv).rgb;
-        gl_FragColor = vec4(mix(color, gridColor, 0.39 * max(gridLine.x, gridLine.y)), opacity);
+        vec4 sampleColor = texture2D(hazard, uv);
+        gl_FragColor = vec4(mix(sampleColor.rgb, gridColor, 0.39 * max(gridLine.x, gridLine.y)), opacity * sampleColor.a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
     `,
   })
+  private readonly coarseProjection = this.projection.clone()
+  private coarseSheet?: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+  private readonly opticalCone = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({
+    color: 0xffcf78, transparent: true, side: THREE.DoubleSide, forceSinglePass: true,
+    depthWrite: false, blending: THREE.AdditiveBlending,
+  }))
+  private readonly coarseArc = new THREE.Line(new THREE.BufferGeometry(),
+    new THREE.LineBasicMaterial({ color: 0xffdc8e, transparent: true, depthWrite: false }))
   private readonly origin = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xff5047 }))
   private readonly target = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x64ffd5 }))
   private readonly margin = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x87edb3 }))
   private readonly feet = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xf1ffe1 }))
   private readonly oldTarget = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xf0aa53 }))
+  private readonly opticalFootprint = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffcf78 }))
+  private readonly opticalAim = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xff5047 }))
+  private readonly coarseTarget = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x64ffd5 }))
   private readonly path = new THREE.Group()
   private readonly initialPathMaterial = new THREE.LineDashedMaterial({
     color: 0xffb35b, dashSize: 1.1, gapSize: 0.44,
@@ -128,6 +141,9 @@ export class HdaVisualizer {
   private previousPath?: readonly Vec3[]
   private previousBreaks?: readonly number[]
   private previousScan?: LidarScanObservation
+  private previousOptical?: LunarRenderFrame['opticalScan']
+  private previousCoarseMap?: LunarRenderFrame['coarseHazardMap']
+  private previousCoarseTarget?: LunarRenderFrame['coarseTarget']
 
   constructor() {
     this.object.name = 'lunar-hda'
@@ -136,6 +152,16 @@ export class HdaVisualizer {
     this.margin.name = 'lunar-safety-margin'
     this.feet.name = 'lunar-footpad-preview'
     this.oldTarget.name = 'lunar-superseded-target'
+    this.coarseProjection.uniforms.gridColor.value.setHex(0xf1d5a4)
+    this.coarseProjection.uniforms.halfSpanM.value = 300
+    this.opticalCone.geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(15), 3)
+      .setUsage(THREE.DynamicDrawUsage)).setIndex([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1])
+    this.opticalCone.frustumCulled = false
+    this.opticalCone.name = 'lunar-optical-cone'
+    this.coarseArc.name = 'lunar-coarse-divert'
+    this.opticalFootprint.name = 'lunar-optical-footprint'
+    this.opticalAim.name = 'lunar-optical-aim'
+    this.coarseTarget.name = 'lunar-coarse-target'
     this.cone.name = 'lunar-lidar-cone'
     this.sweepBand.name = 'lunar-lidar-sweep-band'
     this.sheet.name = 'lunar-hazard-overlay'
@@ -169,9 +195,17 @@ export class HdaVisualizer {
     this.sheet.renderOrder = 1
     this.gridLines.renderOrder = this.origin.renderOrder = this.target.renderOrder = this.path.renderOrder = 2
     this.sweepBand.renderOrder = this.feet.renderOrder = this.oldTarget.renderOrder = this.margin.renderOrder = 3
+    for (const item of [this.opticalFootprint, this.opticalAim, this.coarseTarget]) {
+      item.material.transparent = true
+      item.material.depthWrite = false
+      item.renderOrder = 2
+      item.position.y = 1.2
+    }
     this.object.add(this.sheet, this.gridLines, this.origin, this.target, this.margin, this.feet, this.oldTarget,
-      this.path, this.fan, this.fanEdge, this.cone, this.sweepBand, this.echoes)
+      this.path, this.fan, this.fanEdge, this.cone, this.sweepBand, this.echoes,
+      this.opticalFootprint, this.opticalAim, this.coarseTarget, this.coarseArc, this.opticalCone)
     for (const item of this.object.children) item.layers.set(LUNAR_HDA_LAYER)
+    this.opticalCone.layers.set(LUNAR_OPTICAL_VOLUME_LAYER)
     this.reset()
   }
 
@@ -189,6 +223,16 @@ export class HdaVisualizer {
       this.projectedSheet.visible = false
       this.object.add(this.projectedSheet)
     }
+    if (this.coarseSheet) this.coarseSheet.geometry = geometry
+    else {
+      this.coarseSheet = new THREE.Mesh(geometry, this.coarseProjection)
+      this.coarseSheet.name = 'lunar-coarse-hazard-grid'
+      this.coarseSheet.layers.set(LUNAR_HDA_LAYER)
+      this.coarseSheet.renderOrder = -2
+      this.coarseSheet.visible = false
+      this.object.add(this.coarseSheet)
+    }
+    this.previousCoarseMap = undefined
     this.sheet.visible = this.gridLines.visible = false
     this.previousMap = undefined
   }
@@ -213,7 +257,8 @@ export class HdaVisualizer {
     }
     this.gridLines.visible = this.sheet.visible = Boolean(hazardMap) && !this.projectedSheet
     if (this.projectedSheet) this.projectedSheet.visible = Boolean(hazardMap)
-    this.origin.visible = frame.phase !== 'APPROACH_DESCENT' || Boolean(hazardMap)
+    this.updateOptical(frame, terrain, changed)
+    this.origin.visible = !(frame.opticalScan && frame.phase === 'COARSE_AVOIDANCE') && (frame.phase !== 'APPROACH_DESCENT' || Boolean(hazardMap))
 
     if (target && (target !== this.previousTarget || changed)) {
       const points = ring(target.x, target.y, 0.85, 36)
@@ -315,11 +360,94 @@ export class HdaVisualizer {
     }
   }
 
-  private setLine(line: THREE.LineSegments, points: readonly (readonly [number, number])[], terrain: TerrainField): void {
+  private updateOptical(frame: LunarRenderFrame, terrain: TerrainField, changed: boolean): void {
+    const optical = frame.opticalScan
+    const coarseTarget = frame.coarseTarget, coarseMap = frame.coarseHazardMap
+    const coarseFade = THREE.MathUtils.smoothstep(frame.altitudeM, 100, 230)
+    const inScan = frame.phase === 'COARSE_AVOIDANCE'
+    if (optical && (optical !== this.previousOptical || changed)) {
+      const { originX, originY, resolution, spacingM } = optical
+      const west = originX - spacingM / 2, south = originY - spacingM / 2
+      const span = resolution * spacingM, east = west + span, north = south + span
+      this.setLine(this.opticalFootprint, [[west, south], [east, south], [east, south], [east, north],
+        [east, north], [west, north], [west, north], [west, south]], terrain, 2.5)
+      const aim = LUNAR_FULL_DESCENT.coarseAim, cross: GroundXY[] = []
+      for (const sign of [-1, 1]) {
+        for (let d = -17; d < 17; d += 7) {
+          cross.push([aim.x + d, aim.y + sign * d], [aim.x + d + 4, aim.y + sign * (d + 4)])
+        }
+      }
+      this.setLine(this.opticalAim, cross, terrain, 2)
+    }
+    if (coarseTarget && (coarseTarget !== this.previousCoarseTarget || changed || coarseMap !== this.previousCoarseMap)) {
+      let radius = 20
+      if (coarseMap) {
+        const col = Math.round((coarseTarget.x - coarseMap.originX) / coarseMap.spacingM)
+        const row = Math.round((coarseTarget.y - coarseMap.originY) / coarseMap.spacingM)
+        radius = THREE.MathUtils.clamp(coarseMap.marginM[row * coarseMap.width + col] ?? radius, 2, 120)
+      }
+      this.setLine(this.coarseTarget, ring(coarseTarget.x, coarseTarget.y, radius, 80), terrain, 2.5)
+      const aim = LUNAR_FULL_DESCENT.coarseAim
+      const arc = Array.from({ length: 41 }, (_, i) => {
+        const t = i / 40
+        const x = THREE.MathUtils.lerp(aim.x, coarseTarget.x, t), y = THREE.MathUtils.lerp(aim.y, coarseTarget.y, t)
+        return new THREE.Vector3(x, terrain.heightAt(x, y) + 1.5 + 24 * Math.sin(Math.PI * t), -y)
+      })
+      this.coarseArc.geometry.dispose()
+      this.coarseArc.geometry = new THREE.BufferGeometry().setFromPoints(arc)
+    }
+    if (this.coarseSheet && coarseMap && optical && (coarseMap !== this.previousCoarseMap || optical !== this.previousOptical)) {
+      const { width, height, spacingM, originX, originY, safe, risk } = coarseMap
+      const pixels = new Uint8Array(width * height * 4)
+      const clear = new THREE.Color(0x4baf9c), shadow = new THREE.Color(0xe85447), slope = new THREE.Color(0xffaf4e)
+      for (let i = 0; i < width * height; i++) {
+        const color = safe[i] ? clear : optical.grayscale[i] < 0.12 ? shadow : slope
+        pixels.set([255 * color.r, 255 * color.g, 255 * color.b, safe[i] ? 70 + 120 * risk[i] : 220], 4 * i)
+      }
+      const uniforms = this.coarseProjection.uniforms
+      uniforms.hazard.value?.dispose()
+      uniforms.hazard.value = new THREE.DataTexture(pixels, width, height)
+      uniforms.hazard.value.needsUpdate = true
+      uniforms.origin.value.set(originX, originY)
+      uniforms.mapSize.value.set(width, height)
+      uniforms.spacing.value = spacingM
+      uniforms.lineEvery.value = Math.max(1, Math.round(30 / spacingM))
+    }
+    this.previousOptical = optical
+    this.previousCoarseTarget = coarseTarget
+    this.previousCoarseMap = coarseMap
+    const started = frame.opticalScanStartedAt ?? optical?.t
+    const age = started === undefined ? -1 : frame.t - started
+    this.opticalCone.visible = inScan && age >= 0 && age < 5
+    if (this.opticalCone.visible) {
+      // Show the exposure before its image is available; then hold that image footprint on the DEM.
+      const { x, y, z } = frame.position
+      const extent = optical ? optical.resolution * optical.spacingM / 2 : frame.altitudeM * Math.tan(LUNAR_COARSE_CAMERA.fovRad / 2)
+      const cx = optical ? optical.originX + extent - optical.spacingM / 2 : x
+      const cy = optical ? optical.originY + extent - optical.spacingM / 2 : y
+      const p = this.opticalCone.geometry.getAttribute('position')
+      p.setXYZ(0, x, z - 0.8, -y)
+      for (let i = 0; i < 4; i++) {
+        const east = cx + (i === 1 || i === 2 ? extent : -extent), north = cy + (i < 2 ? -extent : extent)
+        p.setXYZ(i + 1, east, terrain.heightAt(east, north) + 0.21, -north)
+      }
+      p.needsUpdate = true
+    }
+    this.opticalCone.material.opacity = 0.048 * (1 - THREE.MathUtils.smoothstep(age, 1.3, 5))
+    this.opticalFootprint.visible = this.opticalAim.visible = Boolean(optical && (inScan || coarseFade > 0))
+    this.coarseTarget.visible = this.coarseArc.visible = Boolean(coarseTarget && (inScan || coarseFade > 0))
+    for (const line of [this.opticalFootprint, this.opticalAim, this.coarseTarget, this.coarseArc]) {
+      line.material.opacity = coarseFade
+    }
+    this.coarseProjection.uniforms.opacity.value = 0.70 * coarseFade
+    if (this.coarseSheet) this.coarseSheet.visible = Boolean(optical && coarseMap && coarseFade > 0)
+  }
+
+  private setLine(line: THREE.LineSegments, points: readonly (readonly [number, number])[], terrain: TerrainField, stepM = 0.3): void {
     const vertices: THREE.Vector3[] = []
     for (let i = 0; i < points.length; i += 2) {
       const [x0, y0] = points[i], [x1, y1] = points[i + 1]
-      const segments = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.3))
+      const segments = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / stepM))
       for (let j = 0; j < segments; j++) {
         for (const t of [j / segments, (j + 1) / segments]) {
           const x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t
@@ -390,6 +518,7 @@ export class HdaVisualizer {
 
   reset(): void {
     this.previousMap = this.previousTarget = this.previousPath = this.previousScan = undefined
+    this.previousOptical = this.previousCoarseTarget = this.previousCoarseMap = undefined
     this.previousBreaks = undefined
     this.terrain = undefined
     for (const item of this.object.children) item.visible = false
@@ -398,6 +527,8 @@ export class HdaVisualizer {
   dispose(): void {
     this.projection.uniforms.hazard.value?.dispose()
     this.projection.dispose()
+    this.coarseProjection.uniforms.hazard.value?.dispose()
+    this.coarseProjection.dispose()
     this.sheet.geometry.dispose()
     this.sheet.material.dispose()
     this.gridLines.geometry.dispose()
@@ -406,7 +537,8 @@ export class HdaVisualizer {
     this.origin.material.dispose()
     this.target.geometry.dispose()
     this.target.material.dispose()
-    for (const item of [this.feet, this.margin, this.oldTarget, this.cone, this.sweepBand]) {
+    for (const item of [this.feet, this.margin, this.oldTarget, this.opticalFootprint, this.opticalAim, this.coarseTarget,
+      this.cone, this.sweepBand, this.opticalCone, this.coarseArc]) {
       item.geometry.dispose()
       item.material.dispose()
     }

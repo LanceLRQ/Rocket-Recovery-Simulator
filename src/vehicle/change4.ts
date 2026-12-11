@@ -1,6 +1,6 @@
 import { MOON_BODY } from '@/core/bodies'
-import { LUNAR_LANDER, LUNAR_LIDAR, LUNAR_MAIN_ENGINE, LUNAR_RCS, VON_KARMAN_SITE } from '@/core/lunar/lunarConstants'
-import type { LunarSimConfig } from '@/core/lunar/types'
+import { LUNAR_FULL_DESCENT, LUNAR_LANDER, LUNAR_LIDAR, LUNAR_MAIN_ENGINE, LUNAR_RCS, VON_KARMAN_SITE } from '@/core/lunar/lunarConstants'
+import type { LunarProfileId, LunarSimConfig } from '@/core/lunar/types'
 
 export const CHANGE4 = {
   id: 'CHANGE4',
@@ -15,13 +15,13 @@ export const CHANGE4 = {
   initialAltitudeM: 200,
 } as const
 
-export function defaultLunarSimConfig(): LunarSimConfig {
+export function defaultLunarSimConfig(profile: LunarProfileId = CHANGE4.profile): LunarSimConfig {
   return {
-    profile: CHANGE4.profile,
+    profile,
     terrainPreset: 'VON_KARMAN_NOMINAL',
     seed: 42,
     strategy: 'BASELINE_COST',
-    initialPropellantKg: CHANGE4.initialPropellantKg,
+    initialPropellantKg: profile === 'CE4_FULL_DESCENT' ? LUNAR_FULL_DESCENT.initialPropellantKg : CHANGE4.initialPropellantKg,
     lidarNoiseSigmaM: CHANGE4.lidar.noiseSigmaM,
     customObstacles: [],
     timeScale: 1,

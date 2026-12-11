@@ -4,6 +4,16 @@ import { DEG } from '@/core/math'
 export const VON_KARMAN_SITE = { latitudeDeg: -45.444, longitudeDeg: 177.599 } as const
 export const LUNAR_GRAVITY = MOON_BODY.mu / MOON_BODY.equatorialRadius ** 2
 export const LUNAR_TERRAIN_HALF_EXTENT_M = 160
+export const LUNAR_COARSE_TERRAIN_HALF_EXTENT_M = 400
+export const LUNAR_COARSE_CAMERA = {
+  altitudeM: 2000, resolution: 96, fovRad: 20 * DEG,
+  sunDirection: { x: -0.82, y: 0.50, z: 0.24 },
+} as const
+export const LUNAR_FULL_DESCENT = {
+  initialAltitudeM: 15_000, initialSpeedMps: 1692.5, initialPropellantKg: 1370,
+  brakingEndAltitudeM: 5800, pitchDurationS: 20, coarseAim: { x: 86, y: 42 },
+  handoverAltitudeM: 200, fineTerrainRadiusM: 1500, fineTerrainAltitudeM: 3000,
+} as const
 export const LUNAR_LANDER = {
   dryMassKg: 1340,
   bodySizeM: { x: 2.2, y: 2.2, z: 1.6 },

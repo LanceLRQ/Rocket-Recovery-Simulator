@@ -2,6 +2,7 @@ import change4Thumbnail from '@/assets/vehicles/change4.svg'
 import tianwen2Thumbnail from '@/assets/vehicles/tianwen2.svg'
 import type { LobbyRecovery } from '@/app/missionModules'
 import type { AsteroidProfileId } from '@/core/asteroid/types'
+import type { LunarProfileId } from '@/core/lunar/types'
 import type { BilingualText } from '@/i18n'
 import type { MissionDomain } from '@/types'
 import type { CountryCode } from './countryFlag'
@@ -52,17 +53,31 @@ export const ASTEROID_PROFILES = [
     target: (): BilingualText => ['2026-11-20 · 548 帧实拍反演全程复盘', '2026-11-20 · Replay from 548 reconstructed frames'] },
 ] as const satisfies readonly { id: AsteroidProfileId; label: BilingualText; target(grams: number): BilingualText }[]
 
+export const LUNAR_PROFILE_DETAILS: Record<LunarProfileId, {
+  label: BilingualText; description: BilingualText; propellantRangeKg: readonly [number, number]
+}> = {
+  CE4_HOVER_HDA: {
+    label: ['200 m 悬停避障', '200 m Hover HDA'],
+    description: ['100 m 激光避障 → 4 m 关机 → 四腿触地', '100 m LiDAR avoidance → 4 m engine cutoff → four-leg touchdown'],
+    propellantRangeKg: [35, 200],
+  },
+  CE4_FULL_DESCENT: {
+    label: ['15 km 完整下降', '15 km Full Descent'],
+    description: ['主减速 → 2 km 光学粗避障 → 100 m 激光精避障 → 软着陆',
+      'Main braking → 2 km optical avoidance → 100 m LiDAR avoidance → soft landing'],
+    propellantRangeKg: [1280, 1500],
+  },
+}
+
 export const LUNAR_VEHICLE = {
   id: 'CHANGE4',
   name: ['嫦娥四号着陆器', "Chang'e-4 Lander"],
   manufacturer: CNSA,
   artwork: { src: change4Thumbnail },
-  annotation: ['悬停避障', 'Hover HDA'],
+  annotation: ['2 剖面', '2 profiles'],
   site: ['月球背面 · 冯·卡门撞击坑', 'Lunar far side · Von Kármán Crater'],
   coordinates: '45.444°S · 177.599°E',
   summary: ['7500 N 变推力 · 激光扫描 · 四腿缓冲', '7500 N deep throttle · LiDAR · Four-leg touchdown'],
-  profile: ['200 m 末段软着陆', '200 m terminal descent'],
-  target: ['100 m 自主避障 → 4 m 关机 → 四腿触地', '100 m autonomous divert → 4 m cutoff → four-leg touchdown'],
 } as const
 
 export const LOBBY_FILTERS = [

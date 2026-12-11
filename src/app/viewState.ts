@@ -1,18 +1,18 @@
 import type { AsteroidProfileId } from '@/core/asteroid/types'
-import type { LunarSimConfig } from '@/core/lunar/types'
+import { LUNAR_PROFILES, type LunarProfileId } from '@/core/lunar/types'
 import type { MissionId } from '@/types'
 import { MISSIONS } from '@/vehicle/missions'
 
 export type AppView = 'HOME' | 'SIMULATION'
 
-export type RoutedMission = MissionId | AsteroidProfileId | LunarSimConfig['profile']
+export type RoutedMission = MissionId | AsteroidProfileId | LunarProfileId
 
 export function isAsteroidProfile(id: string | undefined): id is AsteroidProfileId {
   return id === 'TW2_SAMPLING' || id === 'TW2_REHEARSAL_300M' || id === 'TW2_REHEARSAL_REPLAY'
 }
 
-export function isLunarProfile(id: string | undefined): id is LunarSimConfig['profile'] {
-  return id === 'CE4_HOVER_HDA'
+export function isLunarProfile(id: string | undefined): id is LunarProfileId {
+  return LUNAR_PROFILES.some(profile => profile === id)
 }
 
 export type ViewLocation =

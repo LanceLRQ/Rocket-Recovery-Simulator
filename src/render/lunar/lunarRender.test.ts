@@ -7,6 +7,7 @@ import { Q, V } from '@/core/math'
 import { createFlatPadTerrain, type TerrainField } from '@/core/terrain'
 import { ShadowRig } from '../shadowRig'
 import { Change4Model, CHANGE4_GLB_NODES, HdaVisualizer, LunarPlume, LunarSceneController, LunarWorld } from './index'
+import { LunarCameraRig } from './lunarCameras'
 
 const loadModel = vi.hoisted(() => vi.fn())
 vi.mock('three/addons/loaders/GLTFLoader.js', () => ({ GLTFLoader: class { loadAsync = loadModel } }))
@@ -47,6 +48,51 @@ describe('月球域基础场景', () => {
     const hit = new THREE.Raycaster(new THREE.Vector3(obstacle.x, 10, -obstacle.y), new THREE.Vector3(0, -1, 0))
       .intersectObject(world.object, true).find(result => result.object instanceof THREE.Mesh)
     expect(hit?.point.y).toBeCloseTo(field.heightAt(obstacle.x, obstacle.y), 6)
+    world.dispose()
+  })
+
+  it('完整下降的高空追踪画面同时取景米级着陆器与球面月表', () => {
+    const position = { x: -400_000, y: 0, z: -31_265 }
+    const highFrame: LunarRenderFrame = { ...frame, profile: 'CE4_FULL_DESCENT', phase: 'MAIN_BRAKING',
+      position, altitudeM: 15_000, sphericalAltitudeM: 15_000 }
+    const plane = createFlatPadTerrain()
+    const model = new Change4Model()
+    const rig = new LunarCameraRig(model)
+    const world = new LunarWorld()
+    model.update(highFrame)
+    rig.update(highFrame, plane)
+    const { camera } = rig.getActiveCameras()[0]
+    expect(camera.position.distanceTo(model.object.position)).toBeLessThan(25)
+
+    world.setCurvedHorizon(true)
+    world.update(camera)
+    world.object.updateMatrixWorld(true)
+    camera.updateMatrixWorld(true)
+    const ray = new THREE.Raycaster()
+    ray.setFromCamera(new THREE.Vector2(0, -0.65), camera)
+    const hit = ray.intersectObject(world.object, true).find(({ object }) => object.visible && object instanceof THREE.Mesh)
+    expect(hit?.distance).toBeGreaterThan(15_000)
+    expect(hit?.distance).toBeLessThan(camera.far)
+    ray.setFromCamera(new THREE.Vector2(0, 0.9), camera)
+    expect(ray.intersectObject(world.object, true).some(({ object }) => object.visible && object instanceof THREE.Mesh)).toBe(false)
+
+    rig.update(frame, plane)
+    world.setCurvedHorizon(false)
+    world.update(camera)
+    expect(camera.far).toBe(3400)
+    expect(world.object.getObjectByName('lunar-horizon-shell')?.visible).toBe(false)
+    world.dispose()
+    rig.dispose()
+    model.dispose()
+  })
+
+  it('完整剖面的地面网格在外环保留同一个高程场', () => {
+    const plane = { ...createFlatPadTerrain(), halfExtentM: 400, heightAt: (x: number) => x / 20 }
+    const world = new LunarWorld()
+    world.setTerrain(plane)
+    world.object.updateMatrixWorld(true)
+    const ray = new THREE.Raycaster(new THREE.Vector3(300, 50, -10), new THREE.Vector3(0, -1, 0))
+    expect(ray.intersectObject(world.object, true).find(({ object }) => object instanceof THREE.Mesh)?.point.y).toBeCloseTo(15)
     world.dispose()
   })
 
@@ -163,6 +209,31 @@ describe('月球域基础场景', () => {
     hda.dispose()
   })
 
+  it('光学俯瞰投影对齐半像元边缘和粗选靶点，进入精避障后收起', () => {
+    const plane = createFlatPadTerrain(3)
+    const hda = new HdaVisualizer()
+    const coarseFrame: LunarRenderFrame = { ...frame, profile: 'CE4_FULL_DESCENT', phase: 'COARSE_AVOIDANCE',
+      opticalScan: { t: 0, position: { x: 16, y: 26, z: 2000 }, altitudeM: 2000, resolution: 2,
+        originX: 11, originY: 21, spacingM: 10, grayscale: new Float32Array(4) },
+      coarseTarget: { x: 15, y: 25 },
+    }
+    hda.update(coarseFrame, plane)
+    const footprint = hda.object.getObjectByName('lunar-optical-footprint') as THREE.LineSegments
+    const target = hda.object.getObjectByName('lunar-coarse-target')
+    expect(footprint?.visible).toBe(true)
+    expect(target?.visible).toBe(true)
+    const position = footprint.geometry.getAttribute('position')
+    expect(position.getX(0)).toBeCloseTo(6)
+    expect(position.getZ(0)).toBeCloseTo(-16)
+    expect(position.getY(0)).toBeGreaterThan(3)
+    hda.update({ ...coarseFrame, phase: 'APPROACH_DESCENT' }, plane)
+    expect(footprint.visible).toBe(false)
+    expect(target?.visible).toBe(false)
+    hda.update(coarseFrame, plane)
+    expect(footprint.visible).toBe(true)
+    hda.dispose()
+  })
+
   it('以单独色段高亮二次改道，中间没有虚假的连接线', () => {
     const hda = new HdaVisualizer()
     hda.update({ ...frame, plannedPath: [{ x: 0, y: 0, z: 100 }, { x: 7, y: 8, z: 45 },
@@ -200,6 +271,27 @@ describe('月球域基础场景', () => {
     controller.setCameraMode('HEATMAP')
     controller.render(frame)
     expect(pipeline.releaseSlotsFrom).toHaveBeenLastCalledWith(1)
+    controller.setCameraMode('FOLLOW')
+    const high: LunarRenderFrame = { ...frame, t: 2, phase: 'MAIN_BRAKING', profile: 'CE4_FULL_DESCENT',
+      sphericalAltitudeM: 15000, altitudeM: 15000, mainThrottle: 1, position: { x: -410000, y: 5, z: -38000 } }
+    controller.render(high)
+    const trail = scene.getObjectByName('lunar-descent-trail') as THREE.Line
+    const engine = controller.plume.object.getObjectByName('lunar-main-expansion')!
+    const length = engine.scale.y
+    expect(trail.visible).toBe(true)
+    expect(sun.castShadow || controller.plume.dust.visible).toBe(false)
+    controller.render({ ...high, t: 550, phase: 'COARSE_AVOIDANCE', position: { x: 86, y: 42, z: 2000 },
+      altitudeM: 2000, sphericalAltitudeM: 2000 })
+    const vertices = trail.geometry.getAttribute('position'), color = trail.geometry.getAttribute('color')
+    expect(trail.geometry.drawRange.count).toBe(2)
+    expect([vertices.getX(0), vertices.getY(1), vertices.getZ(1)]).toEqual([-410000, 2000, -42])
+    expect(color.getX(0)).toBeGreaterThan(color.getX(1))
+    expect(engine.scale.y).toBeLessThan(length)
+    controller.render(high)
+    expect(trail.geometry.drawRange.count).toBe(1)
+    controller.render(frame)
+    expect(sun.castShadow).toBe(true)
+    expect(trail.visible).toBe(false)
     controller.dispose()
     expect(scene.children).toHaveLength(0)
     expect(context.dispose).toHaveBeenCalledOnce()

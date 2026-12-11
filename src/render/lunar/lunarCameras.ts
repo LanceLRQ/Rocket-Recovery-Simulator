@@ -1,10 +1,11 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { MOON_BODY } from '@/core/bodies'
 import type { LunarRenderFrame } from '@/core/lunar/types'
 import type { TerrainField } from '@/core/terrain'
 import type { Viewport } from '../cameras'
 import type { Change4Model } from './change4Model'
-import { LUNAR_HDA_LAYER } from './hdaVisualizer'
+import { LUNAR_HDA_LAYER, LUNAR_OPTICAL_VOLUME_LAYER } from './hdaVisualizer'
 
 export type LunarCameraMode = 'FOLLOW' | 'LCAM' | 'HEATMAP' | 'SURFACE' | 'ORBIT' | 'SPLIT'
 type SingleMode = Exclude<LunarCameraMode, 'SPLIT'>
@@ -12,7 +13,10 @@ type View = { camera: THREE.PerspectiveCamera | THREE.OrthographicCamera; viewpo
 
 function perspective(fov: number, showHda = true) {
   const camera = new THREE.PerspectiveCamera(fov, 1, 0.04, 3400)
-  if (showHda) camera.layers.enable(LUNAR_HDA_LAYER)
+  if (showHda) {
+    camera.layers.enable(LUNAR_HDA_LAYER)
+    camera.layers.enable(LUNAR_OPTICAL_VOLUME_LAYER)
+  }
   return camera
 }
 
@@ -24,6 +28,8 @@ export class LunarCameraRig {
   private readonly heatmap = new THREE.OrthographicCamera(-32, 32, 32, -32, 0.1, 300)
   private readonly controls?: OrbitControls
   private readonly target = new THREE.Vector3()
+  private readonly radialUp = new THREE.Vector3()
+  private readonly highFollow = new THREE.Vector3()
   private readonly orbitFocus = new THREE.Vector3()
   private readonly orbitOffset = new THREE.Vector3(-5.7, 1.8, -6.2)
   private readonly lcamLook = new THREE.Vector3()
@@ -90,24 +96,68 @@ export class LunarCameraRig {
 
   update(frame: LunarRenderFrame, terrain: Pick<TerrainField, 'heightAt'>): void {
     const { x, y, z } = frame.position
+    const radius = MOON_BODY.equatorialRadius
+    const fullDescent = frame.profile === 'CE4_FULL_DESCENT'
+    const altitude = Math.max(0, fullDescent ? frame.sphericalAltitudeM ?? frame.altitudeM : frame.altitudeM)
+    const high = fullDescent ? THREE.MathUtils.smoothstep(altitude, 200, 1000) : 0
+    const near = 0.04 + 0.46 * high
+    const far = fullDescent ? Math.max(3400, 3 * Math.sqrt(altitude * (2 * radius + altitude))) : 3400
+    for (const { camera } of this.getActiveCameras()) {
+      if (!(camera instanceof THREE.PerspectiveCamera)) continue
+      const fov = camera === this.follow ? 43 + 9 * high : camera === this.lcam ? 56 - 12 * high : camera.fov
+      if (camera.near === near && camera.far === far && camera.fov === fov) continue
+      camera.fov = fov
+      camera.near = near
+      camera.far = far
+      camera.updateProjectionMatrix()
+    }
     this.target.set(x, z + 0.42, -y)
     if (this.mode === 'FOLLOW' || this.mode === 'SPLIT') {
-      const h = Math.max(0, frame.altitudeM)
+      const h = fullDescent ? Math.min(altitude, 200) : altitude
       this.follow.position.set(x - 7.6 - h * 0.014, z + 2.15 + h * 0.012, -y - 6.5 - h * 0.012)
-      this.follow.lookAt(this.target)
+      this.follow.up.set(0, 1, 0)
+      if (high > 0) {
+        this.radialUp.set(x, z + radius, -y).normalize()
+        this.highFollow.set(-7, 0, -14)
+        this.highFollow.addScaledVector(this.radialUp, 3.6 - this.highFollow.dot(this.radialUp)).add(this.target)
+        this.follow.position.lerp(this.highFollow, high)
+        this.follow.up.lerp(this.radialUp, high).normalize()
+      }
+      // Pull away continuously during pitch-up to frame both the exposure and its ground footprint.
+      const wide = fullDescent ? (1 - THREE.MathUtils.smoothstep(altitude, 2400, 5500))
+        * THREE.MathUtils.smoothstep(altitude, 110, 450) : 0
+      this.follow.position.x -= 0.66 * altitude * wide
+      this.follow.position.y += 0.44 * altitude * wide
+      this.follow.position.z -= 1.42 * altitude * wide
+      this.follow.lookAt(x, this.target.y - 0.49 * altitude * wide, -y)
     }
     if (this.mode === 'LCAM' || this.mode === 'SPLIT') {
       const pose = this.model.getLandingCameraPose()
       this.lcam.position.copy(pose.position)
       this.lcam.up.copy(pose.up)
-      this.lcam.lookAt(this.lcamLook.copy(pose.position).add(pose.direction))
+      this.lcamLook.copy(pose.direction)
+      if (fullDescent) {
+        // Rectified nadir framing above the optical gate; recover the body-mounted view on approach.
+        const nadir = THREE.MathUtils.smoothstep(altitude, 250, 2000)
+        this.radialUp.set(-x, -z - radius, y).normalize()
+        this.lcam.position.addScaledVector(this.radialUp, 9 * nadir)
+        this.lcamLook.lerp(this.radialUp, nadir).normalize()
+        this.lcam.up.lerp(this.highFollow.set(0, 0, -1), nadir).normalize()
+      }
+      this.lcam.lookAt(this.lcamLook.add(this.lcam.position))
     }
     if (this.mode === 'HEATMAP') {
-      const grid = frame.hazardMap
-      const spanX = grid ? grid.spacingM * (grid.width - 1) : 58
-      const spanY = grid ? grid.spacingM * (grid.height - 1) : 58
-      const east = grid ? grid.originX + spanX / 2 : 0
-      const north = grid ? grid.originY + spanY / 2 : 0
+      const coarse = frame.phase === 'COARSE_AVOIDANCE'
+      const optical = coarse ? frame.opticalScan : undefined
+      const grid = coarse ? frame.coarseHazardMap : frame.hazardMap
+      const source = grid ?? optical
+      const spacing = source?.spacingM ?? 1
+      const width = grid?.width ?? optical?.resolution ?? 59
+      const height = grid?.height ?? optical?.resolution ?? 59
+      const east = source ? source.originX + (width - 1) * spacing / 2 : 0
+      const north = source ? source.originY + (height - 1) * spacing / 2 : 0
+      const spanX = (width - (source && coarse ? 0 : 1)) * spacing
+      const spanY = (height - (source && coarse ? 0 : 1)) * spacing
       const ground = terrain.heightAt(east, north)
       const aspect = this.full.width / this.full.height
       const halfH = Math.max(spanX / aspect, spanY) * 0.59

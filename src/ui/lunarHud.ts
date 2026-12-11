@@ -2,6 +2,7 @@ import type { LunarRenderFrame } from '@/core/lunar/types'
 import { bi, onLocaleChange, type BilingualText } from '@/i18n'
 import type { LunarCameraMode } from '@/render/lunar'
 import { LUNAR_OUTCOME_LABELS, LUNAR_PHASE_LABELS, type LunarSimulation } from '@/sim/lunarSimulation'
+import { LUNAR_FULL_DESCENT_RATES, LUNAR_RATES } from '@/sim/lunarWarp'
 import { bindLocale, createLanguageToggle, el, refreshLocalized, setText } from './localizedDom'
 import './lunarHud.css'
 
@@ -15,12 +16,15 @@ const RADAR = {
   roughnessM: { label: ['粗糙度', 'Roughness'], unit: 'm', scale: 1 },
   cost: { label: ['综合代价', 'Cost'], unit: '', scale: 1 },
 } as const
+type RadarLayer = keyof typeof RADAR | 'optical'
+const OPTICAL_LAYER: BilingualText = ['光学粗避障', 'Optical avoidance']
 
 interface LunarHudActions {
   home(): void
   togglePause(): void
   step(): void
   speed(rate: number): void
+  toggleAutoWarp(): void
   rewind(t: number): void
   restart(): void
   camera(mode: LunarCameraMode): void
@@ -60,14 +64,20 @@ export function createLunarHud(actions: LunarHudActions) {
   const step = button(['单步', 'Step'], actions.step)
   const speed = el('select')
   bindLocale(speed, ['播放倍速', 'Playback rate'], 'aria-label')
-  for (const rate of [0.25, 0.5, 1, 2, 4, 8, 16]) {
+  for (const rate of LUNAR_RATES) {
     const option = el('option', undefined, rate + '×')
     option.value = String(rate)
     speed.append(option)
   }
+  const maxRate = LUNAR_FULL_DESCENT_RATES.at(-1)!
+  const fastest = el('option', undefined, maxRate + '×')
+  fastest.value = String(maxRate)
   speed.addEventListener('change', () => actions.speed(Number(speed.value)))
+  const autoWarp = button(['自动倍速', 'Auto-Warp'], actions.toggleAutoWarp)
+  autoWarp.classList.add('lunar-hud__auto-warp')
+  autoWarp.hidden = true
   const reset = button(['重置', 'Reset'], actions.restart)
-  playback.append(pause, step, speed, reset, camera)
+  playback.append(pause, step, speed, autoWarp, reset, camera)
   const timeline = el('input')
   Object.assign(timeline, { type: 'range', min: '0', max: '0', value: '0', step: '0.005' })
   bindLocale(timeline, ['回退至仿真时间', 'Rewind to simulation time'], 'aria-label')
@@ -94,31 +104,31 @@ export function createLunarHud(actions: LunarHudActions) {
   bindLocale(meter, ['主发动机推力', 'Main engine thrust'], 'aria-label')
   const radarTabs = el('div', 'lunar-hud__radar-tabs')
   radarTabs.setAttribute('role', 'group')
-  bindLocale(radarTabs, ['激光避障雷达图层', 'LiDAR hazard layers'], 'aria-label')
+  bindLocale(radarTabs, ['避障图层', 'Hazard layers'], 'aria-label')
   const radar = el('canvas', 'lunar-hud__radar')
   radar.width = radar.height = 264
   bindLocale(radar, ['激光避障热力雷达', 'LiDAR hazard heatmap'], 'aria-label')
   const radarLegend = el('output', 'lunar-hud__legend')
   const radarPending = el('p', 'lunar-hud__radar-pending', ['等待激光扫描', 'Awaiting LiDAR scan'])
-  let radarLayer: keyof typeof RADAR = 'elevation'
+  let radarLayer: RadarLayer = 'elevation'
   let flight: LunarSimulation | undefined
   let shownFrame: LunarRenderFrame | undefined
   let lastSelection: LunarSimulation['selection']
-  let lastMap: LunarRenderFrame['hazardMap']
   let lastEvents = 0
   let previousTime = -1
   let updatingTimeline = false
   let fps = 0
+  let autoWarpEnabled = false
   timeline.addEventListener('input', () => { updatingTimeline = true })
 
-  const radarButtons = (Object.keys(RADAR) as (keyof typeof RADAR)[]).map(key => {
-    const node = button(RADAR[key].label, () => {
-      radarLayer = key
-      for (const tab of radarButtons) tab.setAttribute('aria-pressed', String(tab.dataset.layer === key))
+  const layers: RadarLayer[] = ['optical', 'elevation', 'slopeRad', 'roughnessM', 'cost']
+  const radarButtons = layers.map(key => {
+    const node = button(key === 'optical' ? OPTICAL_LAYER : RADAR[key].label, () => {
+      selectRadarLayer(key)
       paintRadar()
     })
     node.dataset.layer = key
-    node.setAttribute('aria-pressed', String(key === radarLayer))
+    node.hidden = key === 'optical'
     radarTabs.append(node)
     return node
   })
@@ -145,11 +155,33 @@ export function createLunarHud(actions: LunarHudActions) {
   drawer.append(content)
   element.append(header, footer, drawer)
 
+  function selectRadarLayer(layer: RadarLayer) {
+    radarLayer = layer
+    for (const tab of radarButtons) tab.setAttribute('aria-pressed', String(tab.dataset.layer === layer))
+    bindLocale(radar, layer === 'optical' ? ['光学粗避障影像和危险轮廓', 'Optical image and hazard contours']
+      : ['激光避障热力雷达', 'LiDAR hazard heatmap'], 'aria-label')
+    bindLocale(radarPending, layer === 'optical' ? ['等待 2 km 光学成像', 'Awaiting 2 km optical imagery']
+      : ['等待激光扫描', 'Awaiting LiDAR scan'])
+    table.hidden = layer === 'optical'
+  }
+
   function paintRadar() {
+    const ctx = typeof CanvasRenderingContext2D === 'undefined' ? null : radar.getContext('2d')
+    if (radarLayer === 'optical') {
+      const image = shownFrame?.opticalScan
+      radar.hidden = radarLegend.hidden = !image
+      radarPending.hidden = !!image
+      if (image) {
+        const target = shownFrame?.coarseTarget
+        if (ctx) paintOpticalRadar(ctx, image, shownFrame?.coarseHazardMap, target)
+        radarLegend.value = bi('危险轮廓 · × 原进近点', 'Hazard contours · × Original aim') +
+          (target ? bi(' · ◎ 粗选落区', ' · ◎ Coarse target') : '')
+      }
+      return
+    }
     const map = shownFrame?.hazardMap
     radar.hidden = radarLegend.hidden = !map
     radarPending.hidden = !!map
-    const ctx = typeof CanvasRenderingContext2D === 'undefined' ? null : radar.getContext('2d')
     if (!map || !ctx || !flight) return
     const { width, height, originX, originY, spacingM } = map
     const selection = flight.selection
@@ -206,8 +238,11 @@ export function createLunarHud(actions: LunarHudActions) {
     }
   }
 
-  function update(next: LunarSimulation, frame: LunarRenderFrame, currentFps: number) {
-    if (next !== flight || frame.t < previousTime) {
+  function update(next: LunarSimulation, frame: LunarRenderFrame, currentFps: number, automatic: boolean) {
+    const previousFrame = shownFrame
+    const resetTimeline = next !== flight || frame.t < previousTime
+    const profileChanged = next.config.profile !== flight?.config.profile
+    if (resetTimeline) {
       axis.replaceChildren()
       log.replaceChildren()
       lastEvents = 0
@@ -216,11 +251,22 @@ export function createLunarHud(actions: LunarHudActions) {
     flight = next
     shownFrame = frame
     fps = currentFps
+    autoWarpEnabled = automatic
+    const fullDescent = next.config.profile === 'CE4_FULL_DESCENT'
+    if (fullDescent && !fastest.parentNode) speed.append(fastest)
+    else if (!fullDescent) fastest.remove()
+    autoWarp.hidden = radarButtons[0].hidden = !fullDescent
+    autoWarp.disabled = !!next.outcome
+    autoWarp.setAttribute('aria-pressed', String(automatic))
+    const lidarStarted = frame.scanStartedAt !== undefined
+    const handoff = fullDescent && lidarStarted && previousFrame?.scanStartedAt === undefined
+    if (profileChanged || fullDescent && (resetTimeline || handoff)) selectRadarLayer(fullDescent && !lidarStarted ? 'optical' : 'elevation')
     const { state, outcome } = next
     const status = outcome ? LUNAR_OUTCOME_LABELS[outcome] : LUNAR_PHASE_LABELS[state.phase]
     phase.dataset.outcome = outcome ?? ''
     setText(phase, bi(...status))
-    setText(stats, `T+ ${state.t.toFixed(1)} s · ${frame.altitudeM.toFixed(1)} m · ${state.velocity.z.toFixed(2)} m/s · ${fps} fps`)
+    const verticalSpeed = fullDescent ? next.telemetry.at(-1)!.verticalSpeed : state.velocity.z
+    setText(stats, `T+ ${state.t.toFixed(1)} s · ${frame.altitudeM.toFixed(1)} m · ${verticalSpeed.toFixed(2)} m/s · ${fps} fps`)
     setText(fuel, state.propellantKg.toFixed(1) + ' kg')
     setText(thrust, Math.round(state.thrustN) + ' N · ' + (100 * frame.mainThrottle).toFixed(1) + '%')
     setText(rcs, [state.rcsTorqueNm.x, state.rcsTorqueNm.y, state.rcsTorqueNm.z].map(value => Math.round(value)).join(' / ') + ' N·m')
@@ -232,12 +278,13 @@ export function createLunarHud(actions: LunarHudActions) {
       timeline.max = timeline.value = String(state.t)
     }
     previousTime = state.t
-    if (next.selection !== lastSelection || frame.hazardMap !== lastMap) {
+    const selectionChanged = next.selection !== lastSelection
+    if (resetTimeline || selectionChanged || frame.hazardMap !== previousFrame?.hazardMap) {
       lastSelection = next.selection
-      lastMap = frame.hazardMap
-      paintRadar()
       paintCandidates(next.selection)
     }
+    if (resetTimeline || handoff || selectionChanged || frame.hazardMap !== previousFrame?.hazardMap || frame.opticalScan !== previousFrame?.opticalScan ||
+      frame.coarseHazardMap !== previousFrame?.coarseHazardMap || frame.coarseTarget !== previousFrame?.coarseTarget) paintRadar()
     for (const event of next.events.slice(lastEvents)) {
       const entry = el('li')
       const logged = el('li')
@@ -258,9 +305,61 @@ export function createLunarHud(actions: LunarHudActions) {
   })
   const unsubscribe = onLocaleChange(() => {
     refreshLocalized(element)
-    if (flight && shownFrame) update(flight, shownFrame, fps)
+    if (flight && shownFrame) update(flight, shownFrame, fps, autoWarpEnabled)
     paintRadar()
   })
+  selectRadarLayer('elevation')
   paintRadar()
   return { element, update, dispose: unsubscribe }
+}
+
+function paintOpticalRadar(ctx: CanvasRenderingContext2D, image: NonNullable<LunarRenderFrame['opticalScan']>,
+  map: LunarRenderFrame['coarseHazardMap'], target: LunarRenderFrame['coarseTarget']) {
+  const { resolution, originX, originY, spacingM, grayscale, position } = image
+  const sx = ctx.canvas.width / resolution, sy = ctx.canvas.height / resolution
+  for (let row = 0; row < resolution; row++) for (let col = 0; col < resolution; col++) {
+    const gray = Math.round(255 * grayscale[row * resolution + col])
+    ctx.fillStyle = `rgb(${gray}, ${gray}, ${gray})`
+    ctx.fillRect(Math.floor(col * sx), Math.floor((resolution - row - 1) * sy), Math.ceil(sx), Math.ceil(sy))
+  }
+
+  ctx.save()
+  if (map) {
+    const { width, height, safe } = map
+    ctx.strokeStyle = '#ffba62'
+    ctx.lineWidth = 0.8
+    ctx.beginPath()
+    for (let row = 0; row < height; row++) for (let col = 0; col < width; col++) {
+      const i = row * width + col
+      const x = col * sx, y = (height - row - 1) * sy
+      if (col + 1 < width && safe[i] !== safe[i + 1]) {
+        ctx.moveTo(x + sx, y)
+        ctx.lineTo(x + sx, y + sy)
+      }
+      if (row + 1 < height && safe[i] !== safe[i + width]) {
+        ctx.moveTo(x, y)
+        ctx.lineTo(x + sx, y)
+      }
+    }
+    ctx.stroke()
+  }
+
+  function px(x: number) { return ((x - originX) / spacingM + 0.5) * sx }
+  function py(y: number) { return (resolution - (y - originY) / spacingM - 0.5) * sy }
+  const x = px(position.x), y = py(position.y), radius = 5
+  ctx.strokeStyle = '#ff655a'
+  ctx.lineWidth = 2
+  ctx.beginPath()
+  ctx.moveTo(x - radius, y - radius)
+  ctx.lineTo(x + radius, y + radius)
+  ctx.moveTo(x + radius, y - radius)
+  ctx.lineTo(x - radius, y + radius)
+  ctx.stroke()
+  if (target) {
+    ctx.strokeStyle = '#5df0f4'
+    ctx.beginPath()
+    ctx.arc(px(target.x), py(target.y), 7, 0, 2 * Math.PI)
+    ctx.stroke()
+  }
+  ctx.restore()
 }

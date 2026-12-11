@@ -1,7 +1,7 @@
 import { Q, V } from '@/core/math'
-import { LUNAR_LIDAR, LUNAR_LIMITS } from '@/core/lunar/lunarConstants'
+import { LUNAR_COARSE_CAMERA, LUNAR_LIDAR, LUNAR_LIMITS } from '@/core/lunar/lunarConstants'
 import { LunarTerrainField, lunarRandom } from '@/core/lunar/lunarTerrain'
-import type { LidarReturn, LidarScanObservation, LunarNavigation, LunarState } from '@/core/lunar/types'
+import type { LidarReturn, LidarScanObservation, LunarNavigation, LunarState, OpticalCoarseObservation } from '@/core/lunar/types'
 import type { TerrainField } from '@/core/terrain'
 import type { Vec3 } from '@/types'
 
@@ -106,4 +106,41 @@ export function simulateLidarScan(
     t: nav.t, position: nav.position, attitude: nav.attitude, altitudeM: nav.altitudeM,
     durationS: LUNAR_LIDAR.durationS, resolution, spacingM, returns,
   }
+}
+
+/** Sample a rectified nadir footprint with lunar regolith reflectance and cast shadows. */
+export function simulateOpticalCoarseCamera(
+  terrain: LunarTerrainField, nav: LunarNavigation, { seed }: { readonly seed: number },
+): OpticalCoarseObservation {
+  const { resolution, fovRad, sunDirection } = LUNAR_COARSE_CAMERA
+  const { t, position, altitudeM } = nav
+  const spacingM = 2 * altitudeM * Math.tan(fovRad / 2) / resolution
+  const originX = position.x - (resolution - 1) / 2 * spacingM
+  const originY = position.y - (resolution - 1) / 2 * spacingM
+  const sun = V.normalize(sunDirection)
+  const random = lunarRandom(seed)
+  const grayscale = new Float32Array(resolution ** 2)
+  const halfPixel = spacingM / 2
+
+  for (let row = 0; row < resolution; row++) {
+    const y = originY + row * spacingM
+    for (let col = 0; col < resolution; col++) {
+      const x = originX + col * spacingM
+      const surface = { x, y, z: terrain.heightAt(x, y) }
+      // A pixel-scale normal keeps centimeter relief from aliasing into a multi-meter slope.
+      const normal = V.normalize({
+        x: terrain.heightAt(x - halfPixel, y) - terrain.heightAt(x + halfPixel, y),
+        y: terrain.heightAt(x, y - halfPixel) - terrain.heightAt(x, y + halfPixel),
+        z: spacingM,
+      })
+      const incidence = V.dot(normal, sun)
+      let gray = 0
+      if (incidence > 0 && !terrain.raycast({ ...surface, z: surface.z + LOS_EPSILON_M }, sun)) {
+        const emission = Math.max(0, V.dot(normal, V.normalize(V.sub(position, surface))))
+        gray = 2.2 * incidence / (incidence + emission)
+      }
+      grayscale[row * resolution + col] = Math.min(1, Math.max(0, gray + (random() - 0.5) * 0.016))
+    }
+  }
+  return { t, position, altitudeM, resolution, originX, originY, spacingM, grayscale }
 }

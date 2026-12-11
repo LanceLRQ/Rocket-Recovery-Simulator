@@ -131,12 +131,14 @@ export class LunarPlume {
         }
       }
       const proximity = THREE.MathUtils.clamp(1 - frame.altitudeM / 40, 0, 1)
-      const spread = (0.68 + Math.sqrt(throttle) * 0.54) * (1 + proximity * 0.24)
-      const length = (0.70 + throttle * 0.74) * (1 - proximity * 0.21)
+      const braking = frame.profile === 'CE4_FULL_DESCENT'
+        ? THREE.MathUtils.smoothstep(frame.sphericalAltitudeM ?? frame.altitudeM, 2400, 6500) * throttle : 0
+      const spread = (1 + 0.45 * braking) * (0.68 + Math.sqrt(throttle) * 0.54) * (1 + proximity * 0.24)
+      const length = (1 + 0.80 * braking) * (0.70 + throttle * 0.74) * (1 - proximity * 0.21)
       this.outer.scale.set(spread, length, spread)
       this.core.scale.set(spread, length * (0.975 + 0.025 * Math.sin(frame.t * 37)), spread)
-      this.outer.material.opacity = 0.31 * Math.sqrt(throttle)
-      this.core.material.opacity = 0.64 * Math.sqrt(throttle)
+      this.outer.material.opacity = (0.31 + 0.16 * braking) * Math.sqrt(throttle)
+      this.core.material.opacity = (0.64 + 0.15 * braking) * Math.sqrt(throttle)
     }
     for (const mount of this.rcs) {
       const { axis, polarity, ratedN, name, jet } = mount

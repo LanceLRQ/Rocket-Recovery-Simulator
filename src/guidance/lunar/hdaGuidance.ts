@@ -41,6 +41,7 @@ export interface LunarGuidanceInput {
   readonly phaseSince: number
   readonly strategy: LunarHdaStrategy
   readonly scan?: LidarScanObservation
+  readonly approachTarget?: Readonly<Pick<Vec3, 'x' | 'y'>>
 }
 
 const UP = V.create(0, 0, 1)
@@ -161,7 +162,7 @@ export function updateLunarGuidance(previous: LunarGuidanceState, input: LunarGu
     }
   }
 
-  let refPosition = V.create(0, 0, nav.position.z)
+  let refPosition = V.create(input.approachTarget?.x ?? 0, input.approachTarget?.y ?? 0, nav.position.z)
   let refVelocity = V.zero(), refAcceleration = V.zero()
   let vertical = altitudeReference(nav.altitudeM, SCAN_ALTITUDE, 14.5, nav.velocity.z)
   if (enteredTranslation && memory.translation) {
