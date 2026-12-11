@@ -1,13 +1,18 @@
 import type { AsteroidProfileId } from '@/core/asteroid/types'
+import type { LunarSimConfig } from '@/core/lunar/types'
 import type { MissionId } from '@/types'
 import { MISSIONS } from '@/vehicle/missions'
 
 export type AppView = 'HOME' | 'SIMULATION'
 
-export type RoutedMission = MissionId | AsteroidProfileId
+export type RoutedMission = MissionId | AsteroidProfileId | LunarSimConfig['profile']
 
 export function isAsteroidProfile(id: string | undefined): id is AsteroidProfileId {
   return id === 'TW2_SAMPLING' || id === 'TW2_REHEARSAL_300M' || id === 'TW2_REHEARSAL_REPLAY'
+}
+
+export function isLunarProfile(id: string | undefined): id is LunarSimConfig['profile'] {
+  return id === 'CE4_HOVER_HDA'
 }
 
 export type ViewLocation =
@@ -39,7 +44,7 @@ export function pickRandomHomeMission(storage?: HomeStorage | null, rng = Math.r
 
 export function readViewLocation(hash: string): ViewLocation {
   const [, domainView, profile, extraSegment] = hash.split('/')
-  if (hash.startsWith('#/') && extraSegment === undefined && isAsteroidProfile(profile) &&
+  if (hash.startsWith('#/') && extraSegment === undefined && (isAsteroidProfile(profile) || isLunarProfile(profile)) &&
       (domainView === 'home' || domainView === 'mission')) {
     return { view: domainView === 'home' ? 'HOME' : 'SIMULATION', mission: profile, explicitMission: true }
   }
@@ -51,6 +56,6 @@ export function readViewLocation(hash: string): ViewLocation {
 }
 
 export function viewHash(view: AppView, mission: RoutedMission = 'CZ10B_NET_CATCH'): string {
-  if (isAsteroidProfile(mission)) return `#/${view === 'HOME' ? 'home' : 'mission'}/${mission}`
+  if (isAsteroidProfile(mission) || isLunarProfile(mission)) return `#/${view === 'HOME' ? 'home' : 'mission'}/${mission}`
   return view === 'HOME' ? '#home' : `#sim/${mission}`
 }

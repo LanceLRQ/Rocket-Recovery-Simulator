@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 165">
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2=".85" y2="1">
+      <stop stop-color="#fff0ac"/><stop offset=".19" stop-color="#b9873b"/><stop offset=".43" stop-color="#f5cd6d"/>
+      <stop offset=".71" stop-color="#a16d30"/><stop offset="1" stop-color="#eabd62"/>
+    </linearGradient>
+    <linearGradient id="tank">
+      <stop stop-color="#64472e"/><stop offset=".25" stop-color="#d3a24c"/><stop offset=".46" stop-color="#ffeaa1"/>
+      <stop offset=".62" stop-color="#b98843"/><stop offset="1" stop-color="#6c492a"/>
+    </linearGradient>
+    <linearGradient id="silver" x2=".75" y2="1">
+      <stop stop-color="#69747a"/><stop offset=".37" stop-color="#f4f0dd"/><stop offset=".6" stop-color="#aeb4b2"/><stop offset="1" stop-color="#647074"/>
+    </linearGradient>
+    <linearGradient id="ceramic" x1=".8" y1=".9" x2=".1" y2="0">
+      <stop stop-color="#909a9c"/><stop offset=".4" stop-color="#dedfd2"/><stop offset="1" stop-color="#fffbed"/>
+    </linearGradient>
+    <pattern id="cells" patternUnits="userSpaceOnUse" width="8" height="6">
+      <rect width="8" height="6" fill="#92928a"/><path fill="#1e2b40" d="M1 0h6l.7.8v4L7 5.6H1l-.7-.8v-4Z"/>
+      <path stroke="#475064" stroke-width=".24" d="M1.8 0v5.6m1.5-5.6v5.6m1.5-5.6v5.6m1.5-5.6v5.6"/>
+    </pattern>
+    <pattern id="folds" width="26" height="21" patternUnits="userSpaceOnUse">
+      <path fill="#fff2ae" opacity=".48" d="m0 2 9 4 5 8-5-5Zm12-2 5 5 9-5-8 7Zm-2 19 8-8-2 6 10 3-12-2Z"/>
+      <path fill="#624527" opacity=".53" d="m0 5 6 1 4 6-5-4Zm14 9 3-9 2 3-3 5Zm-14 7 8-5-3 4Zm18-3 8-6-2 4Z"/>
+      <path fill="none" stroke="#fff3b4" stroke-width=".55" d="m0 3 6 2 6 7m3 3 2-7 9-5M2 21l7-5 6 1"/>
+    </pattern>
+    <path id="star" d="M0-1 .225-.31 .951-.31 .364.118 .588.809 0 .382-.588.809-.364.118-.951-.31-.225-.31Z"/>
+    <g id="foot">
+      <path fill="#6e6758" d="M-11 0Q-9 6 0 6T11 0Z"/>
+      <ellipse rx="11" ry="3.8" fill="url(#silver)" stroke="#d5d5c2" stroke-width=".8"/>
+      <ellipse cy="-.2" rx="7.6" ry="2.2" fill="#8b7952"/><ellipse cy="-.9" rx="3.1" ry="1.4" fill="#dac18c"/>
+    </g>
+    <g id="jet">
+      <path d="M-2.2 0h4.4l2 6.4h-8.4Z" fill="url(#silver)" stroke="#5a5c5a" stroke-width=".5"/>
+      <ellipse cy="6.4" rx="4.2" ry="1.2" fill="#25292b" stroke="#bcbdb2" stroke-width=".55"/>
+    </g>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <!-- Far gear and the heat-darkened engine bell behind the near legs. -->
+    <path d="m140 89-18 28m63-30 22 33" stroke="#747b78" stroke-width="4" fill="none"/>
+    <use href="#foot" transform="translate(122 118) scale(.68)"/><use href="#foot" transform="translate(207 121) scale(.74)"/>
+    <path d="m146 100-3 8-5 7q13 5 26 0l-5-7-2-7Z" fill="#5b5750" stroke="#9c9786"/>
+    <ellipse cx="151" cy="115" rx="13" ry="2.4" fill="#242728" stroke="#a7a08f"/>
+    <!-- Port array, almost edge-on; starboard array shows the cell strings. -->
+    <path d="m24 73 88-10 19 3-90 12Z" fill="#455266" stroke="#b4bdba"/>
+    <path d="m38 73 78-9m-60 7 12 2m12-6 12 2" fill="none" stroke="#8a9195" stroke-width=".7"/>
+    <path d="m95 74 33-5m71 1 36 6" stroke="#c7bea0" stroke-width="2.7"/>
+    <!-- Chamfered bus and its two wrapped aft pressure vessels. -->
+    <path d="m108 61 24-14 64 6 16 11-24 15Z" fill="url(#silver)" stroke="#ddd6bb"/>
+    <path d="m108 61 70 10 3 37-68-9-5-8Z" fill="url(#gold)" stroke="#d9bc73"/>
+    <path d="m108 61 70 10 3 37-68-9-5-8Z" fill="url(#folds)"/>
+    <path d="m178 71 34-7-1 34-30 10Z" fill="url(#tank)" stroke="#b29b69"/>
+    <path d="m178 71 34-7-1 34-30 10Z" fill="url(#folds)"/>
+    <path d="M198 63q6-5 13 0v29q-7 6-13 3Z" fill="url(#tank)" stroke="#ba9957"/>
+    <path d="m198 69 13-2m-13 22 13-3" fill="none" stroke="#e8c878" stroke-width="1.2"/>
+    <path d="m109 77 68 10m-65 9 69 10" fill="none" stroke="#866c43" stroke-width="1"/>
+    <g transform="matrix(1 .139 0 1 110 62)">
+      <rect width="42" height="23" fill="#bdbaa6" stroke="#625f59" stroke-width=".8"/>
+      <rect x="1" y="1" width="40" height="21" fill="url(#cells)"/>
+      <g transform="translate(1.6 1.6) scale(.61)">
+        <rect width="30" height="20" fill="#dc351e"/>
+        <g fill="#ffde56">
+          <use href="#star" transform="translate(5 5) scale(3)"/><use href="#star" transform="translate(10 2) rotate(239)"/>
+          <use href="#star" transform="translate(12 4) rotate(262)"/><use href="#star" transform="translate(12 7) rotate(286)"/>
+          <use href="#star" transform="translate(10 9) rotate(309)"/>
+        </g>
+      </g>
+    </g>
+    <path d="m155 73 17 2 1 16-17-2Z" fill="url(#ceramic)" stroke="#a69f89"/>
+    <use href="#jet" transform="translate(158 81) rotate(71) scale(.65)"/><use href="#jet" transform="translate(170 84) rotate(-70) scale(.65)"/>
+    <use href="#jet" transform="translate(157 98) scale(.7)"/><use href="#jet" transform="translate(164 99) scale(.7)"/>
+    <g transform="matrix(.91 .23 -.67 .58 213 63)">
+      <path d="M0 0h92v34H0Z" fill="#999d96" stroke="#d9dacb" stroke-width="1"/>
+      <path d="M1 1h90v31H1Z" fill="url(#cells)"/><path d="M46 1v31" stroke="#c5bfa6" stroke-width="1.3"/>
+    </g>
+    <!-- Actuator jackets, exposed pistons and paired lateral braces. -->
+    <path d="m118 100-18 28 35-26m49 2 40 29-18-32" fill="none" stroke="#686b65" stroke-width="3.4"/>
+    <path d="m118 100-18 28 35-26m49 2 40 29-18-32" fill="none" stroke="url(#silver)" stroke-width="2"/>
+    <use href="#foot" transform="translate(93 142)"/><use href="#foot" transform="translate(231 144)"/>
+    <path d="m116 90-23 52m110-51 28 53" fill="none" stroke="#645745" stroke-width="5.6"/>
+    <path d="m116 90-23 52m110-51 28 53" fill="none" stroke="url(#silver)" stroke-width="3.6"/>
+    <path d="m116 90-15 33m102-32 17 33" fill="none" stroke="#c99b5b" stroke-width="5"/>
+    <path d="m117 90-15 32m102-32 17 33" fill="none" stroke="#ffe3a3" stroke-width="1.25"/>
+    <g fill="#cec8b3" stroke="#79786e"><circle cx="116" cy="90" r="2.7"/><circle cx="203" cy="91" r="2.7"/></g>
+    <!-- Instrument deck, dish feed, gimballed terrain camera and the three whips. -->
+    <path d="M131 56l3-12 5-2 4 16Z" fill="url(#tank)" stroke="#c6ab6b"/>
+    <path d="M136 44 135 7" stroke="#d3d7d1" stroke-width="1.25"/>
+    <path d="m128 57-113 9m180-9 112-17" stroke="#cdc9b5" stroke-width=".95"/>
+    <path d="m148 58 5-15m5 16-3-13" fill="none" stroke="#aaaa9b" stroke-width="3"/>
+    <g transform="translate(154 41) rotate(22)">
+      <path d="M-16 0q12 16 27 6l5-6Z" fill="#a6aaa2" stroke="#c4c5b9"/>
+      <ellipse rx="17" ry="7.8" fill="url(#ceramic)" stroke="#f2f1dc"/>
+      <path d="m-13-2 13-7 13 10M0-9v7" fill="none" stroke="#c1bca7" stroke-width=".8"/>
+    </g>
+    <path d="m178 58 1-21m-4 16 7 1" fill="none" stroke="url(#silver)" stroke-width="2.6"/>
+    <path d="m171 33 4-4 14 2 1 8-7 2-12-2Z" fill="url(#silver)" stroke="#949da1"/>
+    <circle cx="175.5" cy="35.5" r="2.2" fill="#182632" stroke="#efe8cd" stroke-width=".8"/>
+  </g>
+</svg>

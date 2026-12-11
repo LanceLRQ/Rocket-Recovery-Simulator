@@ -66,6 +66,13 @@ vi.mock('@/render/asteroid', async importOriginal => {
   createAsteroidScene.mockImplementation(() => ({ ...deepScene, getNavCameraHudTelemetry }))
   return { createAsteroidSceneController: createAsteroidScene }
 })
+const lunarScene = vi.hoisted(() => ({
+  render: vi.fn(), dispose: vi.fn(), resize: vi.fn(), reset: vi.fn(),
+  setCameraMode: vi.fn(), setQuality: vi.fn(), setTerrain: vi.fn(),
+}))
+const createLunarScene = vi.hoisted(() => vi.fn())
+vi.mock('@/render/lunar', () => ({ createLunarSceneController: createLunarScene }))
+
 vi.mock('@/audio', () => ({ createRocketAudio: () => audio }))
 vi.mock('@/render/vehicleLoader', () => ({ prefetchVehicleModels: vi.fn() }))
 vi.mock('@/sim/workerClient', () => ({ WorkerClient: class {
@@ -82,6 +89,7 @@ beforeEach(() => {
   vi.resetModules()
   vi.clearAllMocks()
   createRendererAsync.mockReset().mockResolvedValue(preview)
+  createLunarScene.mockReset().mockReturnValue(lunarScene)
   preview.applyConfigAsync.mockReset().mockResolvedValue({ applied: true })
   preview.getAudioListenerPose.mockReset().mockReturnValue(null)
   sessionStorage.clear()
@@ -1461,10 +1469,10 @@ it('一次性芯级任务仅为两枚侧箭播放下降音爆', async () => {
 })
 
 
-it('未上线天体已隐藏，在地球与小行星之间切换时触发淡出淡入转场', async () => {
+it('仅开放已上线天体，地球与小行星之间切换时触发淡出淡入转场', async () => {
   history.replaceState(null, '', '#home/F9_RTLS')
   await start()
-  expect(document.querySelector('.lobby-domain[data-domain="LUNAR_LANDING"]')).toBeNull()
+  expect(get('.lobby-domain[data-domain="LUNAR_LANDING"]').dataset.status).toBe('ready')
   expect(document.querySelector('.lobby-domain[data-domain="MARS_EDL"]')).toBeNull()
   const select = (domain: string) => get<HTMLButtonElement>(`.lobby-domain[data-domain="${domain}"]`).click()
   select('ASTEROID_SAMPLING')
@@ -1479,6 +1487,44 @@ it('未上线天体已隐藏，在地球与小行星之间切换时触发淡出�
   await vi.waitFor(() => expect(get('.home-lobby').dataset.domain).toBe('EARTH_ROCKET'), { timeout: 3_000 })
   await vi.waitFor(() => expect(get('.ui-scene-fade').dataset.fading).toBe('false'))
   expect(deepScene.dispose).toHaveBeenCalledOnce()
+})
+
+it('月球域懒加载场景，大厅确认布障后直接运行，退出时交还场景所有权', async () => {
+  history.replaceState(null, '', '#home/F9_RTLS')
+  await start()
+  expect(createLunarScene).not.toHaveBeenCalled()
+  get<HTMLButtonElement>('[role="tab"][data-domain="LUNAR_LANDING"]').click()
+  await vi.waitFor(() => expect(location.hash).toBe('#/home/CE4_HOVER_HDA'), { timeout: 3_000 })
+  await vi.waitFor(() => expect(get('.ui-scene-fade').dataset.fading).toBe('false'))
+  expect(preview.dispose.mock.invocationCallOrder[0]).toBeLessThan(createLunarScene.mock.invocationCallOrder[0])
+  prepare()
+  get<HTMLButtonElement>('.lunar-lobby [aria-haspopup="dialog"][aria-controls]').click()
+  const editor = get<HTMLDialogElement>('.lunar-lobby .lunar-obstacle-editor')
+  editor.querySelector('canvas')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  ;[...editor.querySelectorAll('button')].find(button => button.textContent === '确认')!.click()
+  expect(location.hash).toBe('#/mission/CE4_HOVER_HDA')
+  expect(get('.ui-root').dataset.view).toBe('LUNAR')
+  expect(lunarScene.setTerrain.mock.lastCall![0].obstacles).toContainEqual(expect.objectContaining({ id: 'custom-1' }))
+  ;[...document.querySelectorAll<HTMLButtonElement>('.lunar-hud__header button')].find(button => button.textContent === '机库')!.click()
+  expect(location.hash).toBe('#/home/CE4_HOVER_HDA')
+  get<HTMLButtonElement>('[role="tab"][data-domain="ASTEROID_SAMPLING"]').click()
+  await vi.waitFor(() => expect(location.hash).toBe('#/home/TW2_SAMPLING'), { timeout: 3_000 })
+  expect(lunarScene.dispose).toHaveBeenCalledOnce()
+  expect(document.querySelector('.lunar-hud')).toBeNull()
+})
+
+it('月球场景装配失败后恢复地球机库，可直接重试月球域', async () => {
+  history.replaceState(null, '', '#home/F9_RTLS')
+  await start()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  createLunarScene.mockImplementationOnce(() => { throw new Error('fixture: WebGL unavailable') })
+  const moon = get<HTMLButtonElement>('[role="tab"][data-domain="LUNAR_LANDING"]')
+  moon.click()
+  await vi.waitFor(() => expect(get('.home-lobby').dataset.domain).toBe('EARTH_ROCKET'), { timeout: 3_000 })
+  await vi.waitFor(() => expect(get('.ui-scene-fade').dataset.fading).toBe('false'))
+  moon.click()
+  await vi.waitFor(() => expect(location.hash).toBe('#/home/CE4_HOVER_HDA'), { timeout: 3_000 })
+  expect(createLunarScene).toHaveBeenCalledTimes(2)
 })
 
 it('深空整备内换剖面后保留整备态，同一场景可返回机库再启动', async () => {

@@ -1,0 +1,208 @@
+import * as THREE from 'three'
+import { describe, expect, it, vi } from 'vitest'
+import { LUNAR_FOOT_ANGLES, LUNAR_LANDER } from '@/core/lunar/lunarConstants'
+import { LunarTerrainField } from '@/core/lunar/lunarTerrain'
+import type { LunarRenderFrame } from '@/core/lunar/types'
+import { Q, V } from '@/core/math'
+import { createFlatPadTerrain, type TerrainField } from '@/core/terrain'
+import { ShadowRig } from '../shadowRig'
+import { Change4Model, CHANGE4_GLB_NODES, HdaVisualizer, LunarPlume, LunarSceneController, LunarWorld } from './index'
+
+const loadModel = vi.hoisted(() => vi.fn())
+vi.mock('three/addons/loaders/GLTFLoader.js', () => ({ GLTFLoader: class { loadAsync = loadModel } }))
+
+const frame: LunarRenderFrame = {
+  t: 0,
+  phase: 'APPROACH_DESCENT',
+  position: { x: 1, y: 2, z: 20 },
+  attitude: Q.identity(),
+  altitudeM: 20,
+  legCompression: [0, 0, 0, 0],
+  mainThrottle: 0,
+  rcsThrottle: V.zero(),
+  plannedPath: [],
+}
+
+describe('月球域基础场景', () => {
+  it('从同一个 ENU 地形场取高程，保留朝上的可见表面', () => {
+    const terrain: TerrainField = {
+      ...createFlatPadTerrain(), heightAt: (x, y) => 0.12 * x - 0.06 * y + 1,
+    }
+    const world = new LunarWorld()
+    world.setTerrain(terrain)
+    world.object.updateMatrixWorld(true)
+    const hit = new THREE.Raycaster(new THREE.Vector3(2, 10, -4), new THREE.Vector3(0, -1, 0))
+      .intersectObject(world.object, true).find(hit => hit.object instanceof THREE.Mesh)
+    expect(hit?.point.y).toBeCloseTo(terrain.heightAt(2, 4), 6)
+    expect(world.surfaceHeightAt(2, -4)).toBeCloseTo(terrain.heightAt(2, 4), 12)
+    world.dispose()
+    expect(world.object.children).toHaveLength(0)
+  })
+
+  it('细分网格能在格点之间保留窄巨石的真实顶部', () => {
+    const obstacle = { id: 'small', kind: 'BOULDER' as const, x: 10.125, y: 3.125, radiusM: 0.11, heightM: 0.32, azimuthRad: 0 }
+    const field = new LunarTerrainField({ terrainPreset: 'VON_KARMAN_NOMINAL', seed: 123, customObstacles: [obstacle] })
+    const world = new LunarWorld()
+    world.setTerrain(field)
+    const hit = new THREE.Raycaster(new THREE.Vector3(obstacle.x, 10, -obstacle.y), new THREE.Vector3(0, -1, 0))
+      .intersectObject(world.object, true).find(result => result.object instanceof THREE.Mesh)
+    expect(hit?.point.y).toBeCloseTo(field.heightAt(obstacle.x, obstacle.y), 6)
+    world.dispose()
+  })
+
+  it('四足 ENU 足印随四元数转动，压缩时只有对应足垫沿载具体 +z 位移', async () => {
+    const model = new Change4Model()
+    const attitude = Q.fromEuler(Math.PI / 2, 0, 0)
+    model.update({ ...frame, attitude, legCompression: [0.14, 0, 0.09, 0] })
+    expect(model.object.position.toArray()).toEqual([1, 20, -2])
+    for (const [index, angle] of LUNAR_FOOT_ANGLES.entries()) {
+      const node = model.object.getObjectByName(CHANGE4_GLB_NODES.footpads[index])!
+      const azimuth = angle + Math.PI / 2
+      const compression = [0.14, 0, 0.09, 0][index]
+      const world = node.getWorldPosition(new THREE.Vector3())
+      expect(world.x).toBeCloseTo(frame.position.x + LUNAR_LANDER.footpadRadiusM * Math.cos(azimuth), 10)
+      expect(world.y).toBeCloseTo(frame.position.z + LUNAR_LANDER.footpadZ + compression, 10)
+      expect(world.z).toBeCloseTo(-frame.position.y - LUNAR_LANDER.footpadRadiusM * Math.sin(azimuth), 10)
+    }
+    expect(await model.loadGlb('/models/change4.glb')).toBe(false)
+    expect(model.object.getObjectByName(CHANGE4_GLB_NODES.footpads[0])).toBeTruthy()
+    model.dispose()
+  })
+
+  it('GLB 的嵌套足垫仍沿载具体轴压缩，LCAM 随模型姿态和挂点旋转', async () => {
+    const scene = new THREE.Group()
+    const exportedRoot = new THREE.Group()
+    exportedRoot.rotation.z = Math.PI / 5
+    scene.add(exportedRoot)
+    const feet = CHANGE4_GLB_NODES.footpads.map(name => {
+      const foot = new THREE.Object3D()
+      foot.name = name
+      foot.position.set(1.5, -1.1, 1.5)
+      exportedRoot.add(foot)
+      return foot
+    })
+    const lcam = new THREE.Object3D()
+    lcam.name = CHANGE4_GLB_NODES.landingCamera
+    lcam.position.set(0.65, -0.7, -0.6)
+    lcam.rotation.x = 0.12
+    exportedRoot.add(lcam)
+    const nozzle = new THREE.Object3D()
+    nozzle.name = 'CE4_RCS_X_A_POS_150'
+    nozzle.position.set(-0.2, 0.1, 1.25)
+    nozzle.rotation.y = 0.4
+    exportedRoot.add(nozzle)
+    const localNozzle = nozzle.getWorldPosition(new THREE.Vector3())
+    loadModel.mockResolvedValueOnce({ scene })
+    vi.stubGlobal('document', {})
+    const model = new Change4Model()
+    try {
+      expect(await model.loadGlb('/models/change4.glb')).toBe(true)
+      model.update(frame)
+      const rested = feet[2].getWorldPosition(new THREE.Vector3())
+      model.update({ ...frame, legCompression: [0, 0, 0.18, 0] })
+      const displacement = feet[2].getWorldPosition(new THREE.Vector3()).sub(rested)
+      expect(displacement.toArray()).toEqual([expect.closeTo(0), expect.closeTo(0.18), expect.closeTo(0)])
+      expect(model.getLandingCameraPose().position.toArray()).toEqual(lcam.getWorldPosition(new THREE.Vector3()).toArray())
+      expect(model.getLandingCameraPose().direction.y).toBeGreaterThan(-0.95)
+      const plume = new LunarPlume(model)
+      plume.update({ ...frame, rcsThrottle: { x: 0.7, y: 0, z: 0 } }, createFlatPadTerrain())
+      const rcsExhaust = plume.object.getObjectByName('CE4_RCS_X_A_POS_150-exhaust')!
+      expect(rcsExhaust.visible).toBe(true)
+      expect(rcsExhaust.position.toArray()).toEqual(localNozzle.toArray())
+      expect(plume.object.getObjectByName('CE4_RCS_X_A_POS_10-exhaust')?.visible).toBe(true)
+      expect(plume.object.getObjectByName('CE4_RCS_X_A_NEG_150-exhaust')?.visible).toBe(false)
+      plume.dispose()
+    } finally {
+      model.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('激光扫掠和靶心随重置及回放收起，月尘采样由仿真帧决定', () => {
+    const plane = createFlatPadTerrain(2)
+    const hda = new HdaVisualizer()
+    hda.update({ ...frame, t: 4.1, scanStartedAt: 4 }, plane)
+    expect(hda.object.getObjectByName('lunar-lidar-fan')?.visible).toBe(true)
+    const target = { x: 5, y: 6, z: 2, yawRad: Math.PI / 3, cost: 0.2, fuelKg: 1, marginM: 1.8, safe: true, slopeRad: 0, roughnessM: 0 }
+    hda.update({ ...frame, t: 4.3, scanStartedAt: 4, target }, plane)
+    expect(hda.object.getObjectByName('lunar-lidar-fan')?.visible).toBe(false)
+    expect(hda.object.getObjectByName('lunar-target')?.visible).toBe(true)
+    hda.update(frame, plane)
+    expect(hda.object.getObjectByName('lunar-target')?.visible).toBe(false)
+    hda.dispose()
+
+    const plume = new LunarPlume()
+    const hover = { ...frame, t: 20, altitudeM: 4.5, mainThrottle: 0.32 }
+    plume.update(hover, plane)
+    const dust = plume.dust.geometry.getAttribute('position')
+    const snapshot = Array.from(dust.array)
+    plume.update({ ...hover, t: 19 }, plane)
+    expect(Array.from(dust.array)).not.toEqual(snapshot)
+    plume.update(hover, plane)
+    expect(Array.from(dust.array)).toEqual(snapshot)
+    expect(plume.dust.visible).toBe(true)
+    plume.update(frame, plane)
+    expect(plume.dust.visible).toBe(false)
+    plume.dispose()
+  })
+
+  it('三维热力覆盖和网格线共享当前月面高程，LCAM 隐去这些导引层', () => {
+    const hda = new HdaVisualizer()
+    const plane = createFlatPadTerrain(3)
+    hda.update({ ...frame, hazardMap: {
+      width: 2, height: 2, originX: 1, originY: 2, spacingM: 1,
+      elevation: Float64Array.of(2, 2, 2, 2), slopeRad: new Float64Array(4), roughnessM: new Float64Array(4),
+      marginM: Float64Array.of(0.8, 1, 1.1, 0), occlusion: Float64Array.of(0, 0, 0, 0.7), safe: Uint8Array.of(1, 1, 1, 0),
+    } }, plane)
+    const mesh = hda.object.getObjectByName('lunar-hazard-overlay') as THREE.Mesh
+    const grid = hda.object.getObjectByName('lunar-hazard-grid') as THREE.LineSegments
+    expect(mesh.geometry.getAttribute('position').getY(0)).toBeCloseTo(3.11, 6)
+    expect(grid.visible).toBe(true)
+    expect(grid.geometry.getIndex()?.count).toBeGreaterThan(0)
+    expect(grid.layers.mask).not.toBe(1)
+    hda.dispose()
+  })
+
+  it('以单独色段高亮二次改道，中间没有虚假的连接线', () => {
+    const hda = new HdaVisualizer()
+    hda.update({ ...frame, plannedPath: [{ x: 0, y: 0, z: 100 }, { x: 7, y: 8, z: 45 },
+      { x: 6, y: 7, z: 44 }, { x: 1, y: 9, z: 30 }], plannedPathBreaks: [2] }, createFlatPadTerrain())
+    const first = hda.object.getObjectByName('lunar-divert-0') as THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>
+    const second = hda.object.getObjectByName('lunar-divert-1') as THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>
+    expect(first.geometry.getAttribute('position').count).toBe(2)
+    expect(second.geometry.getAttribute('position').count).toBe(2)
+    expect(second.geometry.getAttribute('position').getX(0)).toBe(6)
+    expect(first.material.color.getHex()).not.toBe(second.material.color.getHex())
+    hda.dispose()
+  })
+
+  it('通过深空后处理管线同步渲染追踪和 LCAM 两路，切回单路释放分屏资源', () => {
+    const scene = new THREE.Scene(), sun = new THREE.DirectionalLight()
+    const context = {
+      scene, sun, shadowRig: new ShadowRig(sun, new THREE.Vector3(1, 1, 0)),
+      renderer: { shadowMap: {} } as THREE.WebGLRenderer,
+      setNightMode: vi.fn(), setLightingProfile: vi.fn(), setQuality: vi.fn(),
+      steelEnvironment: vi.fn(), resize: vi.fn(), dispose: vi.fn(),
+    }
+    const pipeline = { renderViewport: vi.fn(), releaseSlotsFrom: vi.fn(), setQuality: vi.fn(), dispose: vi.fn() }
+    const controller = new LunarSceneController(context, pipeline)
+    controller.resize(800, 400)
+    controller.setCameraMode('SPLIT')
+    controller.render(frame)
+    expect(context.setLightingProfile.mock.calls[0][0]).toBe('DEEP_SPACE')
+    expect(pipeline.renderViewport.mock.calls.map(([, , viewport]) => viewport)).toEqual([
+      { x: 0, y: 0, width: 400, height: 400 },
+      { x: 400, y: 0, width: 400, height: 400 },
+    ])
+    const lcam = pipeline.renderViewport.mock.calls[1][1] as THREE.Camera
+    expect(lcam.getWorldDirection(new THREE.Vector3()).y).toBeCloseTo(-1, 10)
+    expect(pipeline.releaseSlotsFrom).toHaveBeenLastCalledWith(2)
+    controller.setCameraMode('HEATMAP')
+    controller.render(frame)
+    expect(pipeline.releaseSlotsFrom).toHaveBeenLastCalledWith(1)
+    controller.dispose()
+    expect(scene.children).toHaveLength(0)
+    expect(context.dispose).toHaveBeenCalledOnce()
+    expect(pipeline.dispose).toHaveBeenCalledOnce()
+  })
+})

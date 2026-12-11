@@ -1,3 +1,4 @@
+import change4Thumbnail from '@/assets/vehicles/change4.svg'
 import tianwen2Thumbnail from '@/assets/vehicles/tianwen2.svg'
 import type { LobbyRecovery } from '@/app/missionModules'
 import type { AsteroidProfileId } from '@/core/asteroid/types'
@@ -5,7 +6,7 @@ import type { BilingualText } from '@/i18n'
 import type { MissionDomain } from '@/types'
 import type { CountryCode } from './countryFlag'
 
-export type ReadyLobbyDomain = Extract<MissionDomain, 'EARTH_ROCKET' | 'ASTEROID_SAMPLING'>
+export type ReadyLobbyDomain = Extract<MissionDomain, 'EARTH_ROCKET' | 'ASTEROID_SAMPLING' | 'LUNAR_LANDING'>
 export type UpcomingLobbyDomain = Exclude<MissionDomain, ReadyLobbyDomain>
 export type LobbyFilter = 'all' | LobbyRecovery
 
@@ -51,6 +52,19 @@ export const ASTEROID_PROFILES = [
     target: (): BilingualText => ['2026-11-20 · 548 帧实拍反演全程复盘', '2026-11-20 · Replay from 548 reconstructed frames'] },
 ] as const satisfies readonly { id: AsteroidProfileId; label: BilingualText; target(grams: number): BilingualText }[]
 
+export const LUNAR_VEHICLE = {
+  id: 'CHANGE4',
+  name: ['嫦娥四号着陆器', "Chang'e-4 Lander"],
+  manufacturer: CNSA,
+  artwork: { src: change4Thumbnail },
+  annotation: ['悬停避障', 'Hover HDA'],
+  site: ['月球背面 · 冯·卡门撞击坑', 'Lunar far side · Von Kármán Crater'],
+  coordinates: '45.444°S · 177.599°E',
+  summary: ['7500 N 变推力 · 激光扫描 · 四腿缓冲', '7500 N deep throttle · LiDAR · Four-leg touchdown'],
+  profile: ['200 m 末段软着陆', '200 m terminal descent'],
+  target: ['100 m 自主避障 → 4 m 关机 → 四腿触地', '100 m autonomous divert → 4 m cutoff → four-leg touchdown'],
+} as const
+
 export const LOBBY_FILTERS = [
   ['all', ['全部', 'All']],
   ['land', ['陆地', 'Land']],
@@ -80,7 +94,7 @@ export const LOBBY_DOMAINS = {
     ],
   },
   LUNAR_LANDING: {
-    status: 'upcoming', accent: '#c8d6e8',
+    status: 'ready', accent: '#c8d6e8',
     label: ['月球', 'Moon'], heading: ['月球 · 动力软着陆', 'Moon · Powered Descent'],
     icon: '<path d="M20.5 14.5a8.5 8.5 0 1 1-11-11 6.8 6.8 0 0 0 11 11Z"/>',
     roadmap: [
@@ -89,21 +103,7 @@ export const LOBBY_DOMAINS = {
       ['4 m 关机自由落体缓冲', '4 m engine cutoff and cushioned touchdown'],
     ],
     vehicles: [
-      {
-        id: 'CHANGE4', name: ['嫦娥四号着陆器', "Chang'e-4 Lander"], manufacturer: CNSA, annotation: PLANNED,
-        site: ['月球背面 · 冯·卡门撞击坑', 'Lunar Far Side · Von Kármán Crater'], coordinates: '45.444°S 177.599°E · 1.62 m/s²',
-        summary: ['3.7 t · 7500 N 变推力 · 月背软着陆', '3.7 t · 7500 N throttle · Far-side landing'],
-        profile: ['15 km 动力下降', '15 km powered descent'],
-        target: ['15 km 动力下降 → 100 m 避障 → 4 m 关机', '15 km powered descent → 100 m HDA → 4 m cutoff'],
-        artwork: { silhouette: `${lunarLandingGear}
-          <path d="M51 79h18l4 14H47z" fill="#486075" stroke="#9aadc1"/>
-          <rect x="33" y="46" width="54" height="35" rx="3" fill="#bf9544" stroke="#f6e0a0"/>
-          <path d="M34 48h52v5H34z" fill="#e9c771"/>
-          ${lunarSolarPanels}
-          <rect x="44" y="29" width="32" height="17" rx="2" fill="#dce4ee" stroke="#9aa8b8"/>
-          <ellipse cx="62" cy="26" rx="10" ry="3" fill="#8597ac" transform="rotate(-24 62 26)"/>
-          <circle cx="60" cy="37" r="4.5" fill="#314862"/>` },
-      },
+      LUNAR_VEHICLE,
       {
         id: 'CHANGE5', name: ['嫦娥五号着上组合体', "Chang'e-5 Stack"], manufacturer: CNSA, annotation: PLANNED,
         site: ['月球正面 · 风暴洋吕姆克山北', 'Oceanus Procellarum · North of Mons Rümker'], coordinates: '43.058°N 51.916°W · 1.62 m/s²',
@@ -119,7 +119,7 @@ export const LOBBY_DOMAINS = {
           <path d="m64 27 5 23h9l-6-24z" fill="#9aafc0"/>
           <rect x="52" y="16" width="16" height="10" rx="2" fill="#f0c86d" stroke="#fff0b8"/>` },
       },
-    ] satisfies readonly PlannedVehicle[],
+    ] as const,
   },
   MARS_EDL: {
     status: 'upcoming', accent: '#e47244',
@@ -156,7 +156,7 @@ export const LOBBY_DOMAINS = {
   icon: string
   brief?: readonly BilingualText[]
   roadmap?: readonly BilingualText[]
-  vehicles?: readonly PlannedVehicle[]
+  vehicles?: readonly (PlannedVehicle | typeof LUNAR_VEHICLE)[]
 }>
 
 export const VISIBLE_LOBBY_DOMAINS: readonly MissionDomain[] = (Object.keys(LOBBY_DOMAINS) as MissionDomain[])

@@ -1,0 +1,26 @@
+.lunar-obstacle-editor { width: min(94vw, 36rem); }
+.lunar-obstacle-editor__map {
+  display: block;
+  width: min(100%, 22rem);
+  height: auto;
+  margin: .8rem auto .35rem;
+  border: 1px solid #586371;
+  border-radius: .35rem;
+  cursor: crosshair;
+  touch-action: none;
+}
+.lunar-obstacle-editor__map:focus-visible { outline: 2px solid #e5b973; outline-offset: 3px; }
+.lunar-obstacle-editor__controls, .lunar-obstacle-editor__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  justify-content: center;
+}
+.lunar-obstacle-editor__controls label { display: grid; gap: .25rem; }
+.lunar-obstacle-editor__controls select { color-scheme: dark; }
+.lunar-obstacle-editor__position, .lunar-obstacle-editor__status {
+  display: block;
+  margin: .45rem 0;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}

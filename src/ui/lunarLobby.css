@@ -1,0 +1,15 @@
+.lunar-lobby__controls { display: grid; align-content: start; gap: .75rem; }
+.lunar-lobby__field { display: grid; gap: .3rem; }
+.lunar-lobby__field :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  padding: .42rem .55rem;
+  border: 1px solid #4d5969;
+  border-radius: .3rem;
+  color: inherit;
+  background: #121820;
+  color-scheme: dark;
+  font: inherit;
+}
+.lunar-lobby__obstacles { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.lunar-lobby__obstacles output { color: #acb9ca; font-size: .85em; }

@@ -2,6 +2,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { MISSION_MODULES, missionLobbyModel } from '@/app/missionModules'
 import { resetLocaleForTests, setLocale } from '@/i18n'
+import { defaultLunarSimConfig } from '@/vehicle/change4'
+import type { LunarSimConfig } from '@/core/lunar/types'
+import type { ReadyLobbyDomain } from './homeLobbyDomains'
 import { defaultAsteroidSimConfig } from '@/vehicle/tianwen2'
 import type { AsteroidProfileId, AsteroidSimConfig } from '@/core/asteroid/types'
 import { missionConfig } from '@/vehicle/missions'
@@ -13,8 +16,9 @@ afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup() })
 
 function mount(mission: MissionId = 'F9_RTLS') {
   const callbacks = {
-    onDomainChange: vi.fn<(domain: 'EARTH_ROCKET' | 'ASTEROID_SAMPLING') => void>(),
+    onDomainChange: vi.fn<(domain: ReadyLobbyDomain) => void>(),
     onAsteroidProfileChange: vi.fn<(profile: AsteroidProfileId) => void>(),
+    onLunarConfigChange: vi.fn<(patch: Partial<LunarSimConfig>) => void>(),
     onAsteroidConfigChange: vi.fn<(patch: Partial<AsteroidSimConfig>) => void>(),
     onMissionChange: vi.fn<(mission: MissionId) => void>(), onConfigChange: vi.fn(),
     onRestoreDefaults: vi.fn(), onLaunch: vi.fn(), onMonteCarlo: vi.fn(), onSolve: vi.fn(),
@@ -498,17 +502,17 @@ it('重型猎鹰整备页禁用蒙特卡洛打靶，切回单箭后恢复可用'
 })
 
 
-it('已上线天体支持漫游焦点、手动激活与双语文本，未上线月球火星已隐藏', () => {
+it('已上线天体支持漫游焦点、手动激活与双语文本，月球可用且未上线火星仍隐藏', () => {
   const { root, lobby, callbacks } = mount('F9_ASDS')
   const tabs = [...root.querySelectorAll<HTMLButtonElement>('.lobby-domains [role="tab"]')]
-  expect(tabs.map(tab => tab.textContent)).toEqual(['地球8', '小行星1'])
-  expect(tabs.map(tab => tab.tabIndex)).toEqual([0, -1])
-  expect(root.querySelector('.lobby-domain[data-domain="LUNAR_LANDING"]')).toBeNull()
+  expect(tabs.map(tab => tab.textContent)).toEqual(['地球8', '小行星1', '月球1'])
+  expect(tabs.map(tab => tab.tabIndex)).toEqual([0, -1, -1])
+  expect(root.querySelector('.lobby-domain[data-domain="LUNAR_LANDING"]')?.getAttribute('data-status')).toBe('ready')
   expect(root.querySelector('.lobby-domain[data-domain="MARS_EDL"]')).toBeNull()
   expect(root.querySelector('.lobby-upcoming-stage')).toBeNull()
   expect(root.querySelector('.lobby-title__sr')?.textContent).toBe('TouchdownLab')
   tabs[0]!.focus()
-  for (const [key, index] of [['ArrowLeft', 1], ['Home', 0], ['End', 1], ['ArrowRight', 0], ['ArrowRight', 1]] as const) {
+  for (const [key, index] of [['ArrowLeft', 2], ['Home', 0], ['End', 2], ['ArrowRight', 0], ['ArrowRight', 1]] as const) {
     press(key, document.activeElement!)
     expect(document.activeElement).toBe(tabs[index])
     expect(tabs.map(tab => tab.tabIndex)).toEqual(tabs.map((_, i) => i === index ? 0 : -1))
@@ -523,7 +527,7 @@ it('已上线天体支持漫游焦点、手动激活与双语文本，未上线�
   cleanups.push(resetLocaleForTests)
   setLocale('en')
   lobby.refreshLocale()
-  expect(tabs.map(tab => tab.textContent)).toEqual(['Earth8', 'Asteroid1'])
+  expect(tabs.map(tab => tab.textContent)).toEqual(['Earth8', 'Asteroid1', 'Moon1'])
   expect(root.outerHTML).not.toMatch(/\p{Script=Han}/u)
   tabs[0]!.click()
   expect(root.querySelector('.lobby-profile-seg [aria-pressed="true"]')?.getAttribute('data-profile')).toBe('F9_ASDS')
@@ -628,4 +632,27 @@ it('移动端首次挂载默认收起机库抽屉，不遮挡底部直飞栏', (
   expect(root.dataset.sheet).toBe('closed')
   expect(root.querySelector('.lobby-rail')?.hasAttribute('inert')).toBe(true)
   expect(root.querySelector('.lobby-mobile-dock')?.hasAttribute('inert')).toBe(false)
+})
+
+it('嫦娥四号可整备并配置算法，嫦娥五号保持规划中，退出后保留独立路由', async () => {
+  const { root, lobby, callbacks } = mount()
+  click(root, '.lobby-domain[data-domain="LUNAR_LANDING"]')
+  expect(callbacks.onDomainChange).toHaveBeenCalledWith('LUNAR_LANDING')
+  await lobby.setLunarConfig(defaultLunarSimConfig())
+  expect(currentVehicle(root)?.dataset.vehicle).toBe('CHANGE4')
+  expect(root.querySelector<HTMLButtonElement>('[data-vehicle="CHANGE5"]')?.disabled).toBe(true)
+  expect(visibleVehicles(root)).toEqual(['CHANGE4', 'CHANGE5'])
+  click(root, '.lobby-select')
+  expect(lobby.stage).toBe('prepare')
+  const panel = root.querySelector<HTMLElement>('.lunar-lobby')!
+  expect(panel.hidden).toBe(false)
+  const strategy = panel.querySelector<HTMLSelectElement>('select[name="strategy"]')!
+  strategy.value = 'DUAL_SCAN_DIVERT'
+  strategy.dispatchEvent(new Event('change'))
+  expect(callbacks.onLunarConfigChange).toHaveBeenCalledWith({ strategy: 'DUAL_SCAN_DIVERT' })
+  click(panel, '.lobby-launch')
+  expect(callbacks.onLaunch).toHaveBeenCalledOnce()
+  await lobby.setLunarConfig(null)
+  expect(panel.hidden).toBe(true)
+  expect(root.dataset.domain).toBe('EARTH_ROCKET')
 })

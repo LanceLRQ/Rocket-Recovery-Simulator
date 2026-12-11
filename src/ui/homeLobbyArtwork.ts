@@ -34,7 +34,7 @@ const terrain = {
     <path fill="#66392e" d="M0 760c179-61 286-62 507-11s391-20 546-47c-118 28-285 103-477 92S238 712 0 817z" opacity=".72"/>
     <path fill="#2e1a1a" d="M0 850c226-89 379-26 590-21s286-48 420-48 269 16 430 71v48H0Z"/>
     <path fill="#482a24" d="M273 845c162-32 313 25 544-12-153 61-392 16-544 12Zm643 31c106-46 218-49 361-8-144-22-223-17-361 8Z"/>`,
-} satisfies Record<UpcomingLobbyDomain, string>
+} satisfies Record<UpcomingLobbyDomain | 'LUNAR_LANDING', string>
 
 export function createUpcomingStage(domain: UpcomingLobbyDomain) {
   const element = el('div', 'lobby-upcoming-stage')

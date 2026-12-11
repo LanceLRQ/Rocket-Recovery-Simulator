@@ -223,7 +223,7 @@ body {
 
 .ui-context-recovery .ui-button[hidden] { display: none; }
 
-.ui-root:is([data-view='HOME'], [data-view='ASTEROID']) .ui-simulation-layer {
+.ui-root:is([data-view='HOME'], [data-view='ASTEROID'], [data-view='LUNAR']) .ui-simulation-layer {
   visibility: hidden;
   opacity: 0;
   pointer-events: none;
@@ -234,7 +234,7 @@ body {
   display: none;
 }
 
-.ui-root[data-view='ASTEROID'] :is(.ui-backdrop, .ui-launch-prompt, .ui-broadcast-footer) { display: none; }
+.ui-root:is([data-view='ASTEROID'], [data-view='LUNAR']) :is(.ui-backdrop, .ui-launch-prompt, .ui-broadcast-footer) { display: none; }
 
 .ui-viewport:focus-visible { outline: none; }
 

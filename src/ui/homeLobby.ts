@@ -1,12 +1,14 @@
 import { heavyMissionForRecovery, heavyRecoveryForMission, type MissionModule } from '@/app/missionModules'
 import type { AsteroidProfileId, AsteroidSimConfig } from '@/core/asteroid/types'
+import type { LunarSimConfig } from '@/core/lunar/types'
+import type { createLunarLobby } from './lunarLobby'
 import type { createAsteroidLobby } from './asteroidLobby'
 import { bi, CONFIGURE_MISSION_LABEL, type BilingualText } from '@/i18n'
 import type { RenderQuality, ShowcaseStage } from '@/render'
 import type { MissionDomain, MissionId, SimConfig, VehicleId } from '@/types'
 import { createCountryFlag } from './countryFlag'
 import { createUpcomingStage, lobbySvg, vehicleArtwork } from './homeLobbyArtwork'
-import { ASTEROID_PROFILES, ASTEROID_VEHICLE, LOBBY_DOMAINS, LOBBY_FILTERS, PLANNED, VISIBLE_LOBBY_DOMAINS,
+import { ASTEROID_PROFILES, ASTEROID_VEHICLE, LOBBY_DOMAINS, LOBBY_FILTERS, LUNAR_VEHICLE, PLANNED, VISIBLE_LOBBY_DOMAINS,
   type HangarVehicle, type LobbyFilter, type ReadyLobbyDomain } from './homeLobbyDomains'
 import { PROJECT_GITHUB_URL } from './disclaimerModal'
 import {
@@ -78,6 +80,7 @@ export interface HomeLobbyOptions {
     onDomainChange?(domain: ReadyLobbyDomain): void
     onAsteroidProfileChange?(profile: AsteroidProfileId): void
     onAsteroidConfigChange?(patch: Partial<AsteroidSimConfig>): void
+    onLunarConfigChange?(patch: Partial<LunarSimConfig>): void
     onMissionChange(mission: MissionId): void
     onShowcaseStageChange?(stage: ShowcaseStage): void
     onConfigChange(patch: Partial<SimConfig>): void
@@ -233,10 +236,8 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   const horizonCoordinates = el('p', 'lobby-horizon__coords')
   horizon.append(horizonSite, horizonCoordinates)
 
-  const lunarStage = createUpcomingStage('LUNAR_LANDING')
   const marsStage = createUpcomingStage('MARS_EDL')
   const plannedSelection = {
-    LUNAR_LANDING: LOBBY_DOMAINS.LUNAR_LANDING.vehicles[0]!,
     MARS_EDL: LOBBY_DOMAINS.MARS_EDL.vehicles[0]!,
   }
 
@@ -360,8 +361,11 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     }, () => chooseRocket(module)),
   }))
   const asteroidRow = createVehicleRow(ASTEROID_VEHICLE, () => {})
-  const lunarRows = LOBBY_DOMAINS.LUNAR_LANDING.vehicles.map(vehicle =>
-    createVehicleRow(vehicle, () => { plannedSelection.LUNAR_LANDING = vehicle; renderSelection() }))
+  const lunarRows = LOBBY_DOMAINS.LUNAR_LANDING.vehicles.map(vehicle => {
+    const entry = createVehicleRow(vehicle, () => {})
+    entry.row.disabled = vehicle.id !== LUNAR_VEHICLE.id
+    return entry
+  })
   const marsRows = LOBBY_DOMAINS.MARS_EDL.vehicles.map(vehicle =>
     createVehicleRow(vehicle, () => { plannedSelection.MARS_EDL = vehicle; renderSelection() }))
   const rosters = { EARTH_ROCKET: earthRows, ASTEROID_SAMPLING: [asteroidRow], LUNAR_LANDING: lunarRows, MARS_EDL: marsRows }
@@ -467,7 +471,6 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     return [domainId, panel] as const
   }))
   const upcomingStages = [
-    ...(domainIds.includes('LUNAR_LANDING') ? [lunarStage.element] : []),
     ...(domainIds.includes('MARS_EDL') ? [marsStage.element] : []),
   ]
   element.append(...upcomingStages, el('div', 'lobby-scrim'), horizon, masthead,
@@ -487,6 +490,8 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   let asteroidConfig: AsteroidSimConfig | null = null
   let asteroidProfile: AsteroidProfileId = 'TW2_SAMPLING'
   let asteroidLobby: ReturnType<typeof createAsteroidLobby> | undefined
+  let lunarConfig: LunarSimConfig | null = null
+  let lunarLobby: ReturnType<typeof createLunarLobby> | undefined
   let loading = false
   let prepareOrigin: HTMLButtonElement | undefined
   let solveStatus: SolveStatus | null = null
@@ -632,6 +637,12 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
       asteroidLobby.element.hidden = !asteroidSetup
       asteroidLobby.element.toggleAttribute('inert', !asteroidSetup)
     }
+    if (lunarLobby) {
+      const lunarSetup = preparing && domain === 'LUNAR_LANDING'
+      lunarLobby.element.hidden = !lunarSetup
+      lunarLobby.element.toggleAttribute('inert', !lunarSetup)
+      if (!lunarSetup) lunarLobby.dismiss()
+    }
     const compact = isSheetViewport()
     rail.toggleAttribute('inert', preparing || (compact && !sheetOpen))
     mobile.toggleAttribute('inert', preparing || sheetOpen || !compact)
@@ -641,7 +652,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     switchVehicle.setAttribute('aria-expanded', String(sheetOpen))
     for (const { prepare } of actionButtons) {
       prepare.setAttribute('aria-expanded', String(preparing))
-      prepare.setAttribute('aria-controls', domain === 'ASTEROID_SAMPLING' ? `${id}-asteroid-setup` : setup.id)
+      prepare.setAttribute('aria-controls', domain === 'ASTEROID_SAMPLING' ? `${id}-asteroid-setup` : domain === 'LUNAR_LANDING' ? `${id}-lunar-setup` : setup.id)
     }
   }
 
@@ -687,7 +698,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     if (changed) callbacks.onShowcaseStageChange?.(next)
     if (!focus) return
     if (next === 'prepare') {
-      const trigger = domain === 'ASTEROID_SAMPLING' ? asteroidLobby?.back : back
+      const trigger = domain === 'ASTEROID_SAMPLING' ? asteroidLobby?.back : domain === 'LUNAR_LANDING' ? lunarLobby?.back : back
       trigger?.focus({ preventScroll: true })
       if (wasSheetOpen) prepareOrigin = undefined
     } else if (prepareOrigin && !prepareOrigin.disabled && !prepareOrigin.hidden && !prepareOrigin.closest('[inert]')) {
@@ -698,7 +709,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
   function selectDomain(next: MissionDomain): void {
     if (next === domain && stage === 'select') return
     showDomain(next)
-    if ((next === 'EARTH_ROCKET' || next === 'ASTEROID_SAMPLING') && next !== requestedSceneDomain) {
+    if (next !== 'MARS_EDL' && next !== requestedSceneDomain) {
       requestedSceneDomain = next
       callbacks.onDomainChange?.(next)
     }
@@ -716,7 +727,6 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
       tab.tabIndex = selected ? 0 : -1
       panels.get(domainIds[i]!)!.hidden = !selected
     }
-    lunarStage.element.dataset.active = String(next === 'LUNAR_LANDING')
     marsStage.element.dataset.active = String(next === 'MARS_EDL')
     light.hidden = shake.hidden = next !== 'EARTH_ROCKET'
     if (mastheadSpecsButton) mastheadSpecsButton.hidden = next !== 'EARTH_ROCKET'
@@ -744,6 +754,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
 
   async function setAsteroidConfig(config: AsteroidSimConfig | null) {
     asteroidConfig = config
+    if (!config && lunarConfig) return
     sceneDomain = requestedSceneDomain = config ? 'ASTEROID_SAMPLING' : 'EARTH_ROCKET'
     if (config) asteroidProfile = config.profile
     if (LOBBY_DOMAINS[domain].status === 'ready' && domain !== sceneDomain) showDomain(sceneDomain)
@@ -760,6 +771,27 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     if (!asteroidConfig) return
     asteroidLobby.update(asteroidConfig)
     asteroidLobby.setLoading(loading)
+    syncStage()
+  }
+
+  async function setLunarConfig(config: LunarSimConfig | null) {
+    lunarConfig = config
+    if (!config && asteroidConfig) return
+    sceneDomain = requestedSceneDomain = config ? 'LUNAR_LANDING' : 'EARTH_ROCKET'
+    if (LOBBY_DOMAINS[domain].status === 'ready' && domain !== sceneDomain) showDomain(sceneDomain)
+    else renderSelection()
+    if (!config) return
+    if (!lunarLobby) {
+      const { createLunarLobby } = await import('./lunarLobby')
+      if (!lunarConfig) return
+      if (!lunarLobby) {
+        lunarLobby = createLunarLobby(lunarConfig, callbacks, id, () => setStage('select'))
+        element.insertBefore(lunarLobby.element, popup)
+      }
+    }
+    if (!lunarConfig) return
+    lunarLobby.update(lunarConfig)
+    lunarLobby.setLoading(loading)
     syncStage()
   }
 
@@ -792,15 +824,11 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
 
   function cycle(direction: number): HTMLButtonElement | undefined {
     if (stage !== 'select') return
-    const visible = Array.from(rows.querySelectorAll<HTMLButtonElement>('[data-vehicle]:not([hidden])'))
+    const visible = Array.from(rows.querySelectorAll<HTMLButtonElement>('[data-vehicle]:not([hidden]):not(:disabled)'))
     if (visible.length < 2) return
     const index = visible.findIndex(row => row.getAttribute('aria-current') === 'true')
     const next = visible[(index + direction + visible.length) % visible.length]!
     if (domain === 'EARTH_ROCKET') chooseRocket(earthRows.find(entry => entry.row === next)!.module)
-    else if (domain === 'LUNAR_LANDING') {
-      plannedSelection.LUNAR_LANDING = LOBBY_DOMAINS[domain].vehicles.find(vehicle => vehicle.id === next.dataset.vehicle)!
-      renderSelection()
-    }
     return next
   }
 
@@ -868,8 +896,16 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
         renderSelection()
         callbacks.onAsteroidProfileChange?.(next)
       })
+    } else if (domain === 'LUNAR_LANDING') {
+      vehicle = LUNAR_VEHICLE
+      site = bi(...LUNAR_VEHICLE.site)
+      coordinates = LUNAR_VEHICLE.coordinates
+      specsText = bi(...LUNAR_VEHICLE.summary)
+      target = bi(...LUNAR_VEHICLE.target)
+      profile = bi(...LUNAR_VEHICLE.profile)
+      syncProfiles([{ id: 'CE4_HOVER_HDA', label: profile }], 'CE4_HOVER_HDA', () => {})
     } else {
-      const planned = plannedSelection[domain]
+      const planned = plannedSelection.MARS_EDL
       vehicle = planned
       site = bi(...planned.site)
       coordinates = planned.coordinates
@@ -878,7 +914,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
       profile = bi(...planned.profile)
       profileSeg.hidden = true
       profileSeg.replaceChildren()
-      const preview = domain === 'LUNAR_LANDING' ? lunarStage.vehicle : marsStage.vehicle
+      const preview = marsStage.vehicle
       if (preview.dataset.previewVehicle !== planned.id) {
         preview.dataset.previewVehicle = planned.id
         preview.replaceChildren(vehicleArtwork(planned.artwork))
@@ -895,8 +931,9 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
       entry.busy.hidden = !selected || !busy
     }
     const count = entries.length
+    const readyCount = domain === 'LUNAR_LANDING' ? 1 : count
     setText(railTitle, bi(info.heading[0], info.heading[1]))
-    setText(railStatus, upcoming ? bi(...PLANNED) : bi(`${count} 款已就绪`, domain === 'EARTH_ROCKET' ? `${count} vehicles` : '1 spacecraft'))
+    setText(railStatus, upcoming ? bi(...PLANNED) : bi(`${readyCount} 款已就绪`, domain === 'EARTH_ROCKET' ? `${count} vehicles` : '1 spacecraft'))
     setText(summarySpecs, specsText)
     setText(summaryTarget, target)
     const name = bi(...vehicle.name)
@@ -943,6 +980,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     reset.disabled = busy
     scroll.toggleAttribute('inert', busy)
     asteroidLobby?.setLoading(busy)
+    lunarLobby?.setLoading(busy)
     notice.hidden = !error
     bindLocale(notice, error ?? ['', ''])
   }
@@ -1205,7 +1243,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     cycle,
     confirm: launchSelected,
     backToSelection() { if (stage === 'prepare') setStage('select') },
-    setAsteroidConfig,
+    setAsteroidConfig, setLunarConfig,
     update,
     refreshLocale() {
       refreshLocalized(element)
@@ -1224,7 +1262,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     focus() {
       const focused = document.activeElement
       if (focused?.closest('.home-lobby') === element && !focused.closest('[hidden], [inert]')) return
-      if (stage === 'prepare') (domain === 'ASTEROID_SAMPLING' ? asteroidLobby?.back : back)?.focus({ preventScroll: true })
+      if (stage === 'prepare') (domain === 'ASTEROID_SAMPLING' ? asteroidLobby?.back : domain === 'LUNAR_LANDING' ? lunarLobby?.back : back)?.focus({ preventScroll: true })
       else focusSelection()
     },
     setLoading,
@@ -1237,6 +1275,8 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
     setSolveStatus(status: SolveStatus | null) { solveStatus = status; updateSolveRow?.() },
     dispose() {
       asteroidConfig = null
+      lunarConfig = null
+      lunarLobby?.dispose()
       document.removeEventListener('click', onOutsideClick)
       document.removeEventListener('pointerdown', onOutsideSettings)
       window.removeEventListener('keydown', onKeyDown)
