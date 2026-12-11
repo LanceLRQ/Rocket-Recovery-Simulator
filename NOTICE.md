@@ -128,6 +128,9 @@ The 3D models and livery textures for the vehicles, sites, and recovery platform
   - [微博 @卡尔达瓦里希 · 长征十号系列资料与实拍 / Weibo @卡尔达瓦里希 · Long March 10 Family References and Footage](https://weibo.com/u/5658451754)
   - [B站 @云上天镜SpaceLens · 长征十号乙构型参数与科普 / Bilibili @云上天镜SpaceLens · Long March 10B Configuration and Explainers](https://www.bilibili.com/video/BV1F5Nc6nEgY/)
   - [央视新闻《中国造物记》、人民画报等公开新闻与影像 / CCTV News (China’s Creations), China Pictorial, and Other Public Coverage and Imagery](https://news.cctv.com/)
+- **嫦娥四号着陆器与冯·卡门撞击坑 / Chang’e-4 lander and Von Kármán crater**
+  - 着陆器外形、隔热箔、太阳翼及月壤明暗参考中国探月工程公开影像。[国家航天局 · 嫦娥四号两器互拍](https://www.cnsa.gov.cn/n6758823/n6758838/c6808659/content.html) · [嫦娥二号 7 米分辨率全月球影像图](https://www.cnsa.gov.cn/n6758824/n6759009/n6759040/n6759287/c6794531/content.html)
+  - 仓库分发的 `public/models/change4-lander.glb`、机库矢量图及程序化月壤贴图均为项目原创，随项目采用 GPL-3.0-only。官方实拍原图版权归原权利人所有。
 - **天问二号与小行星 2016 HO3 / Tianwen-2 & Asteroid 2016 HO3 (469219 Kamoʻoalewa)**
   - 中国国家航天局（CNSA）2026-07-02 抵近探测通稿 / CNSA rendezvous release (2026-07-02)
   - [国家航天局 · 天问二号首次小行星采样通报（2026-12-05） / CNSA · First asteroid sampling by Tianwen-2 (2026-12-05)](https://www.cnsa.gov.cn/n6758823/n6758838/c10820602/content.html)
