@@ -66,7 +66,7 @@ export function createLunarMonteCarloPanel(onReplay: (config: LunarSimConfig) =>
   }
   table.createTHead().append(columns)
   const rows = table.createTBody()
-  const selection = el('select')
+  const selection = el('select', 'ui-field__select')
   bindLocale(selection, ['单发结果', 'Individual run'], 'aria-label')
   const replay = el('button', 'ui-button', ['复现单发', 'Replay run'])
   replay.type = 'button'

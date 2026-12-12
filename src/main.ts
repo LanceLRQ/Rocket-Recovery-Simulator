@@ -6,7 +6,7 @@ import type { AsteroidProfileId, AsteroidSimConfig } from '@/core/asteroid/types
 import type { LunarSimConfig } from '@/core/lunar/types'
 import type { createLunarMission } from './lunarMission'
 import type { createAsteroidMission } from './asteroidMission'
-import { isAsteroidProfile, isLunarProfile, type RoutedMission, pickRandomHomeMission, readViewLocation, rememberHomeMission, viewHash, type AppView } from '@/app/viewState'
+import { DEFAULT_LUNAR_MISSION, isAsteroidProfile, isLunarProfile, type RoutedMission, pickRandomHomeMission, readViewLocation, rememberHomeMission, viewHash, type AppView } from '@/app/viewState'
 import { createRocketAudio, type RocketAudioFrame } from '@/audio'
 import { BoosterSonicBoomTracker } from '@/audio/acoustics'
 import type { BilingualText } from '@/i18n'
@@ -554,7 +554,7 @@ const ui = createUi(app, config, {
   callbacks: {
     onDomainChange(domain) {
       if (!changingDomain && (domain === 'ASTEROID_SAMPLING' ? asteroid : domain === 'LUNAR_LANDING' ? lunar : renderer)) return
-      void navigateDomain(domain === 'LUNAR_LANDING' ? lunarDraft?.profile ?? 'CE4_HOVER_HDA' : domain === 'ASTEROID_SAMPLING' ? asteroidProfile : missionOf(config), 'HOME')
+      void navigateDomain(domain === 'LUNAR_LANDING' ? lunarDraft?.profile ?? DEFAULT_LUNAR_MISSION : domain === 'ASTEROID_SAMPLING' ? asteroidProfile : missionOf(config), 'HOME')
     },
     onLunarProfileChange(profile) {
       if (profile !== lunarDraft?.profile || changingDomain) void navigateDomain(profile, 'HOME')
@@ -742,7 +742,8 @@ function navigateDomain(mission: RoutedMission, destination: AppView, replace = 
           initialQuality: ui.preferences.quality, onContextLostChange: ui.setContextLost,
         })
         try {
-          lunar = assembly.createLunarMission(ui.viewportElement, scene, lunarDraft, showLunarHome, showLunarFlight, updateLunarDraft)
+          lunar = assembly.createLunarMission(ui.viewportElement, scene, lunarDraft,
+            showLunarHome, showLunarFlight, updateLunarDraft, ui.toggleQuality, ui.openDisclaimer, bindings)
         } catch (error) { scene.dispose(); throw error }
       }
       const previous = lunarDraft!

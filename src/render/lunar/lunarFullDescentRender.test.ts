@@ -7,7 +7,7 @@ import { Q, V } from '@/core/math'
 import { createFlatPadTerrain } from '@/core/terrain'
 import { HdaVisualizer } from './hdaVisualizer'
 import { LunarCameraRig } from './lunarCameras'
-import { createImpactAtlas } from './lunarHighlands'
+import { createHighlandMaterial, createImpactAtlas } from './lunarHighlands'
 import { LunarWorld } from './lunarWorld'
 
 const plane = createFlatPadTerrain()
@@ -28,6 +28,28 @@ describe('完整下降远景与光学成像', () => {
     }
     expect(a.generateMipmaps).toBe(true)
     a.dispose(); b.dispose()
+  })
+
+  it('三平面采样使用月心径向和三轴梯度，局部 DEM 过渡不会在对跖点重复', () => {
+    const atlas = new THREE.DataTexture()
+    const base = new THREE.MeshStandardMaterial()
+    const material = createHighlandMaterial(base, atlas)
+    const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as THREE.WebGLProgramParametersWithUniforms
+    material.onBeforeCompile(shader, {} as THREE.WebGLRenderer)
+    expect(shader.uniforms.impactAtlas.value).toBe(atlas)
+    const near = shader.uniforms.nearSide.value as THREE.Vector3
+    expect(near.length()).toBeCloseTo(1, 8)
+    expect(near.y).toBeLessThan(-0.65)
+    expect(shader.vertexShader).toContain('lunarVertex = vec4(position, 1.) / clipScale')
+    expect(shader.fragmentShader).toContain('vFragDepth / lunarVertex.w')
+    expect(shader.fragmentShader).toContain('lunarVertex.xyz / lunarVertex.w')
+    for (const projection of ['yz', 'xz', 'xy']) expect(shader.fragmentShader).toContain('impactAtlas, p.' + projection)
+    expect(shader.fragmentShader).toContain('normalize(lunarPosition - vec3(0., -lunarRadius, 0.))')
+    expect(shader.fragmentShader).toContain('length(lunarPosition)')
+    expect(shader.fragmentShader).toContain('smoothstep(1400., 10000., distanceM)')
+    expect(shader.fragmentShader).toContain('mat3(viewMatrix) * reliefNormal')
+    expect(shader.fragmentShader).toContain('dot(radial, nearSide)')
+    base.dispose(); material.dispose(); atlas.dispose()
   })
 
   it('球壳在核心网格外围逐点闭合，在上游 650 km 保持月球曲率', () => {

@@ -1,7 +1,10 @@
 import type { Quat, Vec3 } from '@/types'
 
-export const LUNAR_PROFILES = ['CE4_HOVER_HDA', 'CE4_FULL_DESCENT'] as const
+export const LUNAR_PROFILES = ['CE4_ORBITAL_DESCENT', 'CE4_ELLIPTICAL_APPROACH', 'CE4_FULL_DESCENT', 'CE4_HOVER_HDA'] as const
 export type LunarProfileId = typeof LUNAR_PROFILES[number]
+export function isOrbitalLunarProfile(profile?: LunarProfileId): boolean {
+  return profile !== undefined && profile !== 'CE4_HOVER_HDA'
+}
 export const LUNAR_TERRAIN_PRESETS = [
   'VON_KARMAN_NOMINAL', 'MARE_IMBRIUM_BOULDERS', 'CRATER_LABYRINTH', 'STEEP_SLOPE_TRAP', 'EXTREME_SURVIVAL',
 ] as const
@@ -30,7 +33,8 @@ export interface LunarSimConfig {
   readonly timeScale: number
 }
 
-export type LunarPhase = 'MAIN_BRAKING' | 'PITCH_UP' | 'COARSE_AVOIDANCE'
+export type LunarPhase = 'ORBIT_COAST' | 'DEORBIT_BURN' | 'TRANSFER_COAST'
+  | 'MAIN_BRAKING' | 'PITCH_UP' | 'COARSE_AVOIDANCE'
   | 'APPROACH_DESCENT' | 'HOVER_SCAN' | 'AVOIDANCE_TRANSLATE' | 'SLOW_DESCENT'
   | 'FREE_FALL_TOUCHDOWN' | 'TOUCHDOWN' | 'FAILED'
 export type LunarOutcome = 'SAFE_TOUCHDOWN' | 'HARD_LANDING' | 'NOZZLE_STRIKE' | 'TIP_OVER' | 'PROPELLANT_EXHAUSTED'
@@ -120,7 +124,8 @@ export interface LunarCandidate {
 
 export interface LunarDecision {
   readonly t: number
-  readonly code: 'PHASE' | 'SCAN_100' | 'SCAN_45' | 'TARGET_SELECTED' | 'RETARGET_DIVERT' | 'TARGET_CONFIRMED'
+  readonly code: 'DEORBIT_IGNITION' | 'DEORBIT_CUTOFF' | 'PDI_IGNITION'
+    | 'PHASE' | 'SCAN_100' | 'SCAN_45' | 'TARGET_SELECTED' | 'RETARGET_DIVERT' | 'TARGET_CONFIRMED'
     | 'NO_TARGET' | 'GAMMA_CUTOFF' | 'FIRST_CONTACT' | 'OUTCOME' | 'COARSE_SCAN' | 'COARSE_TARGET_SELECTED'
   readonly reason: readonly [zh: string, en: string]
   readonly position?: Vec3
@@ -186,7 +191,13 @@ export interface LunarTelemetrySample {
   readonly legCompression: readonly number[]
 }
 
+export interface LunarReferenceOrbits {
+  readonly circular: readonly Vec3[]
+  readonly transfer: readonly Vec3[]
+}
+
 export interface LunarRenderFrame {
+  readonly referenceOrbits?: LunarReferenceOrbits
   readonly profile?: LunarProfileId
   readonly t: number
   readonly phase: LunarPhase

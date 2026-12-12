@@ -51,6 +51,21 @@ export function fullDescentAltitudeM(position: Vec3, terrain: TerrainField): num
   return spherical + weight * (local - spherical)
 }
 
+/** Fourth-order central gravity step. Attitude, RCS torque and fuel still use the rigid-body loop. */
+function coast(position: Vec3, velocity: Vec3, dt: number) {
+  const a1 = moonGravity(position)
+  const v2 = V.add(velocity, V.scale(a1, dt / 2))
+  const a2 = moonGravity(V.add(position, V.scale(velocity, dt / 2)))
+  const v3 = V.add(velocity, V.scale(a2, dt / 2))
+  const a3 = moonGravity(V.add(position, V.scale(v2, dt / 2)))
+  const v4 = V.add(velocity, V.scale(a3, dt))
+  const a4 = moonGravity(V.add(position, V.scale(v3, dt)))
+  return {
+    position: V.add(position, V.scale(V.add(V.add(velocity, v4), V.scale(V.add(v2, v3), 2)), dt / 6)),
+    velocity: V.add(velocity, V.scale(V.add(V.add(a1, a4), V.scale(V.add(a2, a3), 2)), dt / 6)),
+  }
+}
+
 export function integrateLunarDynamics(
   state: LunarState, command: LunarCommand, terrain: TerrainField, t: number, dt: number, fullDescent = false,
 ): LunarState {
@@ -79,12 +94,17 @@ export function integrateLunarDynamics(
   const propellantKg = state.propellantKg - fuelUse
   const mass = LUNAR_LANDER.dryMassKg + state.propellantKg - fuelUse / 2
   const contact = altitudeM < 7 || state.touchdown ? lunarContactForces(state, terrain) : undefined
-  const force = V.add(Q.rotate(state.attitude, V.scale(UP, thrustN)), contact?.force ?? V.zero())
-  const gravity = fullDescent ? moonGravity(state.position)
-    : V.create(0, 0, -LUNAR_GRAVITY / (1 + state.position.z / MOON_BODY.equatorialRadius) ** 2)
-  const acceleration = V.add(V.scale(force, 1 / mass), gravity)
-  const velocity = V.add(state.velocity, V.scale(acceleration, dt))
-  const position = V.add(state.position, V.scale(V.add(state.velocity, velocity), dt / 2))
+  let position: Vec3, velocity: Vec3
+  if (fullDescent && !contact && thrustN === 0 && (state.phase === 'ORBIT_COAST' || state.phase === 'TRANSFER_COAST')) {
+    ;({ position, velocity } = coast(state.position, state.velocity, dt))
+  } else {
+    const force = V.add(Q.rotate(state.attitude, V.scale(UP, thrustN)), contact?.force ?? V.zero())
+    const gravity = fullDescent ? moonGravity(state.position)
+      : V.create(0, 0, -LUNAR_GRAVITY / (1 + state.position.z / MOON_BODY.equatorialRadius) ** 2)
+    const acceleration = V.add(V.scale(force, 1 / mass), gravity)
+    velocity = V.add(state.velocity, V.scale(acceleration, dt))
+    position = V.add(state.position, V.scale(V.add(state.velocity, velocity), dt / 2))
+  }
 
   const inertia = V.scale(LUNAR_LANDER.inertiaDry, mass / LUNAR_LANDER.dryMassKg)
   const angularMomentum = V.mulComponents(inertia, state.angularVelocity)

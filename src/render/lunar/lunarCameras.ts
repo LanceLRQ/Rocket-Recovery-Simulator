@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { MOON_BODY } from '@/core/bodies'
-import type { LunarRenderFrame } from '@/core/lunar/types'
+import { isOrbitalLunarProfile, type LunarRenderFrame } from '@/core/lunar/types'
 import type { TerrainField } from '@/core/terrain'
 import type { Viewport } from '../cameras'
 import type { Change4Model } from './change4Model'
@@ -31,6 +31,7 @@ export class LunarCameraRig {
   private readonly radialUp = new THREE.Vector3()
   private readonly highFollow = new THREE.Vector3()
   private readonly orbitFocus = new THREE.Vector3()
+  private overview = false
   private readonly orbitOffset = new THREE.Vector3(-5.7, 1.8, -6.2)
   private readonly lcamLook = new THREE.Vector3()
   private readonly cameras = {
@@ -94,31 +95,44 @@ export class LunarCameraRig {
     return this.mode === 'SPLIT' && this.left.width > 0 && this.right.height > 0 ? this.split : this.single
   }
 
-  update(frame: LunarRenderFrame, terrain: Pick<TerrainField, 'heightAt'>): void {
+  update(frame: LunarRenderFrame, terrain: Pick<TerrainField, 'heightAt'>, anchor = new THREE.Vector3()): void {
     const { x, y, z } = frame.position
     const radius = MOON_BODY.equatorialRadius
-    const fullDescent = frame.profile === 'CE4_FULL_DESCENT'
+    const fullDescent = isOrbitalLunarProfile(frame.profile)
     const altitude = Math.max(0, fullDescent ? frame.sphericalAltitudeM ?? frame.altitudeM : frame.altitudeM)
     const high = fullDescent ? THREE.MathUtils.smoothstep(altitude, 200, 1000) : 0
-    const near = 0.04 + 0.46 * high
-    const far = fullDescent ? Math.max(3400, 3 * Math.sqrt(altitude * (2 * radius + altitude))) : 3400
+    const orbital = THREE.MathUtils.smoothstep(altitude, 6000, 15000)
+    const near = 0.04 + 0.46 * high + 0.7 * orbital
+    const far = fullDescent ? Math.max(3400, 3 * Math.sqrt(altitude * (2 * radius + altitude)), 6_000_000 * orbital) : 3400
+    const overview = fullDescent && altitude > 6000
+    if (this.mode === 'ORBIT' && overview !== this.overview) {
+      this.overview = overview
+      this.orbitFocus.set(0, 0, 0)
+      this.orbit.position.copy(this.orbitOffset)
+      // A long lens normal to the orbit keeps the 15 km perilune outside the apparent lunar limb.
+      if (overview) this.orbit.position.set(0, 0, -20_000_000)
+    }
     for (const { camera } of this.getActiveCameras()) {
       if (!(camera instanceof THREE.PerspectiveCamera)) continue
-      const fov = camera === this.follow ? 43 + 9 * high : camera === this.lcam ? 56 - 12 * high : camera.fov
-      if (camera.near === near && camera.far === far && camera.fov === fov) continue
+      const globe = camera === this.orbit && overview
+      const fov = globe ? THREE.MathUtils.radToDeg(2 * Math.atan(.11 / Math.min(1, camera.aspect)))
+        : camera === this.follow ? 43 + 9 * high : camera === this.lcam ? 56 - 12 * high : camera === this.orbit ? 43 : camera.fov
+      const clipNear = globe ? 1000 : near
+      const clipFar = globe ? this.orbit.position.distanceTo(this.orbitFocus) + 2_100_000 : far
+      if (camera.near === clipNear && camera.far === clipFar && camera.fov === fov) continue
       camera.fov = fov
-      camera.near = near
-      camera.far = far
+      camera.near = clipNear
+      camera.far = clipFar
       camera.updateProjectionMatrix()
     }
-    this.target.set(x, z + 0.42, -y)
+    this.target.set(x, z + 0.42, -y).sub(anchor)
     if (this.mode === 'FOLLOW' || this.mode === 'SPLIT') {
       const h = fullDescent ? Math.min(altitude, 200) : altitude
-      this.follow.position.set(x - 7.6 - h * 0.014, z + 2.15 + h * 0.012, -y - 6.5 - h * 0.012)
+      this.follow.position.set(x - 7.6 - h * 0.014, z + 2.15 + h * 0.012, -y - 6.5 - h * 0.012).sub(anchor)
       this.follow.up.set(0, 1, 0)
       if (high > 0) {
         this.radialUp.set(x, z + radius, -y).normalize()
-        this.highFollow.set(-7, 0, -14)
+        this.highFollow.set(-7 * this.radialUp.y, 7 * this.radialUp.x, -14)
         this.highFollow.addScaledVector(this.radialUp, 3.6 - this.highFollow.dot(this.radialUp)).add(this.target)
         this.follow.position.lerp(this.highFollow, high)
         this.follow.up.lerp(this.radialUp, high).normalize()
@@ -129,7 +143,7 @@ export class LunarCameraRig {
       this.follow.position.x -= 0.66 * altitude * wide
       this.follow.position.y += 0.44 * altitude * wide
       this.follow.position.z -= 1.42 * altitude * wide
-      this.follow.lookAt(x, this.target.y - 0.49 * altitude * wide, -y)
+      this.follow.lookAt(this.target.x, this.target.y - 0.49 * altitude * wide, this.target.z)
     }
     if (this.mode === 'LCAM' || this.mode === 'SPLIT') {
       const pose = this.model.getLandingCameraPose()
@@ -163,20 +177,24 @@ export class LunarCameraRig {
       const halfH = Math.max(spanX / aspect, spanY) * 0.59
       this.heatmap.left = -(this.heatmap.right = aspect * halfH)
       this.heatmap.bottom = -(this.heatmap.top = halfH)
-      this.heatmap.position.set(east, ground + 150, -north)
-      this.heatmap.lookAt(east, ground, -north)
+      this.heatmap.position.set(east, ground + 150, -north).sub(anchor)
+      this.heatmap.lookAt(east - anchor.x, ground - anchor.y, -north - anchor.z)
       this.heatmap.updateProjectionMatrix()
     }
     if (this.mode === 'SURFACE') {
       const east = (frame.target?.x ?? 0) - 6.1
       const north = (frame.target?.y ?? 0) + 7.1
-      this.surface.position.set(east, terrain.heightAt(east, north) + 1.65, -north)
+      this.surface.position.set(east, terrain.heightAt(east, north) + 1.65, -north).sub(anchor)
       this.surface.lookAt(this.target)
     }
     if (this.mode === 'ORBIT') {
+      if (overview) this.target.set(0, -radius, 0).sub(anchor)
       this.orbit.position.sub(this.orbitFocus).add(this.target)
       this.orbitFocus.copy(this.target)
       if (this.controls) {
+        this.controls.minDistance = overview ? radius + 150_000 : 3.8
+        this.controls.maxDistance = overview ? 45_000_000 : 120
+        this.controls.maxPolarAngle = overview ? Math.PI : Math.PI * 0.48
         this.controls.target.copy(this.target)
         this.controls.update()
       } else this.orbit.lookAt(this.target)
@@ -184,6 +202,7 @@ export class LunarCameraRig {
   }
 
   reset(): void {
+    this.overview = false
     this.orbitFocus.set(0, 0, 0)
     this.orbit.position.copy(this.orbitOffset)
     this.controls?.target.set(0, 0, 0)

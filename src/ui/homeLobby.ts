@@ -898,7 +898,7 @@ export function createHomeLobby({ model, vehicles, guideButton, disclaimerButton
         callbacks.onAsteroidProfileChange?.(next)
       })
     } else if (domain === 'LUNAR_LANDING') {
-      const selected = lunarConfig?.profile ?? 'CE4_HOVER_HDA'
+      const selected = lunarConfig?.profile ?? LUNAR_PROFILES[0]
       const details = LUNAR_PROFILE_DETAILS[selected]
       vehicle = LUNAR_VEHICLE
       site = bi(...LUNAR_VEHICLE.site)

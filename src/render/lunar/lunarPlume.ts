@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { LunarRenderFrame } from '@/core/lunar/types'
+import { isOrbitalLunarProfile, type LunarRenderFrame } from '@/core/lunar/types'
 import type { TerrainField } from '@/core/terrain'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { CHANGE4_GLB_NODES, CHANGE4_MAIN_NOZZLE_Y, CHANGE4_RCS_PAIR_OFFSET_M, CHANGE4_RCS_NOZZLES, type Change4Model } from './change4Model'
@@ -131,7 +131,7 @@ export class LunarPlume {
         }
       }
       const proximity = THREE.MathUtils.clamp(1 - frame.altitudeM / 40, 0, 1)
-      const braking = frame.profile === 'CE4_FULL_DESCENT'
+      const braking = isOrbitalLunarProfile(frame.profile)
         ? THREE.MathUtils.smoothstep(frame.sphericalAltitudeM ?? frame.altitudeM, 2400, 6500) * throttle : 0
       const spread = (1 + 0.45 * braking) * (0.68 + Math.sqrt(throttle) * 0.54) * (1 + proximity * 0.24)
       const length = (1 + 0.80 * braking) * (0.70 + throttle * 0.74) * (1 - proximity * 0.21)

@@ -4,7 +4,7 @@ import { defaultLunarSimConfig } from '@/vehicle/change4'
 
 describe('CE4_HOVER_HDA', () => {
   it('lands inside the nominal touchdown envelope after diverting and cutting off', () => {
-    const flight = createLunarSimulation(defaultLunarSimConfig())
+    const flight = createLunarSimulation(defaultLunarSimConfig('CE4_HOVER_HDA'))
     flight.stepBy(160)
     expect(flight.outcome).toBe('SAFE_TOUCHDOWN')
     expect(flight.state.legs.every(leg => leg.engaged)).toBe(true)
@@ -27,7 +27,7 @@ describe('CE4_HOVER_HDA', () => {
   })
 
   it('actually observes placed obstacles at the origin and diverts from the previously selected site', () => {
-    const config = defaultLunarSimConfig()
+    const config = defaultLunarSimConfig('CE4_HOVER_HDA')
     const nominal = createLunarSimulation(config)
     nominal.stepBy(20)
     const oldTarget = nominal.frame.target!
@@ -48,7 +48,7 @@ describe('CE4_HOVER_HDA', () => {
   })
 
   it('replays from keyframes with bit-for-bit results', () => {
-    const config = defaultLunarSimConfig()
+    const config = defaultLunarSimConfig('CE4_HOVER_HDA')
     const flight = createLunarSimulation(config)
     expect(flight.paused).toBe(true)
     flight.advance(1)

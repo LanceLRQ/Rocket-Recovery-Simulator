@@ -5,7 +5,7 @@ import { lunarBatchTrials, runLunarMonteCarlo, runLunarTrial, startLunarMonteCar
 import { createLunarSimulation } from './lunarSimulation'
 
 describe('月球成对打靶', () => {
-  const baseConfig = defaultLunarSimConfig()
+  const baseConfig = defaultLunarSimConfig('CE4_HOVER_HDA')
   const seeds = [42, 43, 44, 45, 46]
 
   it('完整下降打靶覆盖 15 km 到触地的实际飞行时长', () => {

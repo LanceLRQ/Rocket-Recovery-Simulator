@@ -2,6 +2,7 @@ import type { AsteroidFlightEvent, AsteroidPhase, AsteroidSimConfig, AsteroidTel
 import { RAD, V } from '@/core/math'
 import { bi, type BilingualText } from '@/i18n'
 import { ASTEROID_PHASES, asteroidButton } from './asteroidUi'
+import { canvasSurface as asteroidCanvas } from './broadcastUi'
 import { bindLocale, el, setText } from './localizedDom'
 
 type Point = readonly [x: number, y: number]
@@ -57,19 +58,7 @@ export function asteroidChartSeries(samples: readonly AsteroidTelemetrySample[],
   return { distance, envelope, attitude, mechanics, contact, replay }
 }
 
-export function asteroidCanvas(canvas: HTMLCanvasElement, fallbackHeight: number) {
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return
-  const width = canvas.clientWidth || 300
-  const height = canvas.clientHeight || fallbackHeight
-  const ratio = window.devicePixelRatio || 1
-  const w = Math.round(width * ratio), h = Math.round(height * ratio)
-  if (canvas.width !== w) canvas.width = w
-  if (canvas.height !== h) canvas.height = h
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
-  ctx.clearRect(0, 0, width, height)
-  return { ctx, width, height }
-}
+export { asteroidCanvas }
 
 function drawChart(canvas: HTMLCanvasElement, series: readonly Point[][], traces: readonly Trace[],
   markers: readonly PhaseMarker[], limits: readonly Limit[], xGate?: Limit, logarithmic = false) {

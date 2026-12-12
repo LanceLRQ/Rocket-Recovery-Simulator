@@ -1,13 +1,14 @@
 import type { AsteroidPhase, AsteroidProfileId, AsteroidSimConfig } from '@/core/asteroid/types'
 import { HO3_REHEARSAL_PHASES } from '@/core/asteroid/ho3RehearsalData'
-import { formatClock } from '@/core/missionClock'
 import type { AsteroidCameraMode, AsteroidGuideVisibility, AsteroidTrajectoryFrame, getNavCameraHudTelemetry } from '@/render/asteroid'
 import type { AsteroidFlightSession } from '@/sim/asteroidSimulation'
 import type { BilingualText } from '@/i18n'
 import type { AlarmCallbacks } from './alarmPanel'
 import type { AutoWarpCallbacks } from './autoWarpControls'
-import { createIcon } from './icons'
-import { bindLocale, el } from './localizedDom'
+export {
+  broadcastButton as asteroidButton, clockText as asteroidClock, numberText,
+  reading as asteroidReading, svg as asteroidSvg,
+} from './broadcastUi'
 
 export type AsteroidFlight = Pick<AsteroidFlightSession,
   'state' | 'derived' | 'command' | 'actuator' | 'config' | 'outcome' | 'telemetry' | 'paused'>
@@ -55,48 +56,3 @@ export const ASTEROID_CAMERAS = [
   ['NAV_CAMERA', ['导航', 'Nav']], ['SAMPLER_CAM', ['采样', 'Sampler']],
   ['SELFIE_CAM', ['自拍', 'Selfie']], ['ASTEROID_SPLIT', ['分屏', 'Split']],
 ] as const satisfies ReadonlyArray<readonly [AsteroidCameraMode, BilingualText]>
-
-export function asteroidClock(t: number) {
-  const clock = formatClock(t)
-  return 'T+' + (t < 3600 ? clock.slice(3) : clock)
-}
-
-export function numberText(value: number, digits: number) {
-  if (!Number.isFinite(value)) return '—'
-  const normalized = Math.abs(value) < 0.5 * 10 ** -digits ? 0 : value
-  return normalized.toFixed(digits)
-}
-
-export function asteroidButton(label: BilingualText, action: () => void,
-  icon?: Parameters<typeof createIcon>[0], iconOnly = false) {
-  const button = el('button', 'ui-button')
-  button.type = 'button'
-  if (icon) {
-    button.classList.add(iconOnly ? 'ui-button--icon-only' : 'ui-button--with-icon')
-    button.append(createIcon(icon, { size: 16 }))
-  }
-  if (iconOnly) {
-    bindLocale(button, label, 'aria-label')
-    bindLocale(button, label, 'title')
-  } else button.append(el('span', undefined, label))
-  button.addEventListener('click', action)
-  return button
-}
-
-export function asteroidReading(parent: HTMLElement, label: BilingualText, unit: string, code?: string) {
-  const cell = el('div', 'tw2-reading')
-  if (code) cell.dataset.reading = code
-  const caption = el('div', 'tw2-caption')
-  if (code) caption.append(el('span', 'tw2-code', code))
-  caption.append(el('span', undefined, label))
-  const value = el('div', 'tw2-value', '—')
-  cell.append(caption, value, el('div', 'tw2-unit', unit))
-  parent.append(cell)
-  return { cell, value }
-}
-
-export function asteroidSvg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}) {
-  const node = document.createElementNS('http://www.w3.org/2000/svg', tag)
-  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value))
-  return node
-}

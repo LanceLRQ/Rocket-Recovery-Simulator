@@ -1,7 +1,16 @@
-import { LUNAR_FULL_DESCENT, LUNAR_LANDER, LUNAR_LIMITS } from '@/core/lunar/lunarConstants'
+import { LUNAR_FULL_DESCENT, LUNAR_LANDER, LUNAR_LIMITS, LUNAR_ORBIT } from '@/core/lunar/lunarConstants'
 import type { LunarNavigation, LunarOutcome, LunarPhase, LunarState } from '@/core/lunar/types'
 import { DEG } from '@/core/math'
 import { lunarTiltRad } from '@/physics/lunar/lunarDynamics'
+
+export function nextOrbitalPhase(state: LunarState, periluneM: number, radialSpeed: number, pdiAtS: number): LunarPhase {
+  switch (state.phase) {
+    case 'ORBIT_COAST': return state.t >= LUNAR_ORBIT.deorbitAtS ? 'DEORBIT_BURN' : state.phase
+    case 'DEORBIT_BURN': return periluneM <= LUNAR_FULL_DESCENT.initialAltitudeM ? 'TRANSFER_COAST' : state.phase
+    case 'TRANSFER_COAST': return state.t > pdiAtS - 1 && radialSpeed >= -1e-8 ? 'MAIN_BRAKING' : state.phase
+    default: return state.phase
+  }
+}
 
 export function nextLunarPhase(
   phase: LunarPhase, nav: LunarNavigation, readyToTranslate: boolean, readyToDescend: boolean,

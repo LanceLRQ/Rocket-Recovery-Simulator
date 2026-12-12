@@ -9,6 +9,11 @@ export const LUNAR_COARSE_CAMERA = {
   altitudeM: 2000, resolution: 96, fovRad: 20 * DEG,
   sunDirection: { x: -0.82, y: 0.50, z: 0.24 },
 } as const
+export const LUNAR_ORBIT = {
+  altitudeM: 100_000, deorbitAtS: 45, approachDurationS: 240, alignBeforeS: 45,
+  initialPropellantKg: 1390, approachPropellantKg: 1372,
+} as const
+export const LUNAR_HOVER = { initialAltitudeM: 200, initialPropellantKg: 120 } as const
 export const LUNAR_FULL_DESCENT = {
   initialAltitudeM: 15_000, initialSpeedMps: 1692.5, initialPropellantKg: 1370,
   brakingEndAltitudeM: 5800, pitchDurationS: 20, coarseAim: { x: 86, y: 42 },

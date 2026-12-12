@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
+import { MOON_BODY } from '@/core/bodies'
 import { LUNAR_FOOT_ANGLES, LUNAR_LANDER } from '@/core/lunar/lunarConstants'
 import { LunarTerrainField } from '@/core/lunar/lunarTerrain'
 import type { LunarRenderFrame } from '@/core/lunar/types'
@@ -245,6 +246,74 @@ describe('月球域基础场景', () => {
     expect(second.geometry.getAttribute('position').getX(0)).toBe(6)
     expect(first.material.color.getHex()).not.toBe(second.material.color.getHex())
     hda.dispose()
+  })
+
+  it('对跖侧使用相对坐标，参考轨道和实飞线与机位同步，复位不丢失轨迹', () => {
+    const scene = new THREE.Scene(), sun = new THREE.DirectionalLight()
+    const controller = new LunarSceneController({
+      scene, sun, shadowRig: new ShadowRig(sun, new THREE.Vector3(1, 1, 0)),
+      renderer: { shadowMap: {} } as THREE.WebGLRenderer,
+      setNightMode: vi.fn(), setLightingProfile: vi.fn(), setQuality: vi.fn(),
+      steelEnvironment: vi.fn(), resize: vi.fn(), dispose: vi.fn(),
+    }, { renderViewport: vi.fn(), releaseSlotsFrom: vi.fn(), setQuality: vi.fn(), dispose: vi.fn() })
+    controller.resize(1280, 720)
+    const radius = MOON_BODY.equatorialRadius
+    const position = { x: 0, y: 0, z: -2 * radius - 100000.03125 }
+    const previous = { ...position, x: -4, z: position.z + .0625 }
+    const high: LunarRenderFrame = { ...frame, position, t: 10, altitudeM: 100000, profile: 'CE4_ORBITAL_DESCENT',
+      phase: 'ORBIT_COAST', referenceOrbits: { circular: [previous, position], transfer: [position, V.create(0, 0, 15000)] } }
+    const samples = [{ position: previous, t: 8, phase: high.phase }]
+    controller.setCameraMode('SPLIT')
+    controller.render(high, samples)
+    const [follow, lcam] = controller.cameras.getActiveCameras().map(view => view.camera)
+    expect(controller.model.object.position.length()).toBe(0)
+    expect(controller.plume.object.parent).toBe(controller.model.object)
+    for (const object of [controller.world.object, controller.plume.dust, controller.hda.object]) {
+      expect(object.position.y).toBe(-position.z)
+    }
+    expect(follow.position.length()).toBeLessThan(25)
+    expect(follow.up.y).toBeCloseTo(-1, 8)
+    expect(lcam.position.length()).toBeLessThan(12)
+    expect(lcam.getWorldDirection(new THREE.Vector3()).y).toBeCloseTo(1, 7)
+    expect(follow.far).toBeGreaterThanOrEqual(6000000)
+    expect(follow.near).toBeCloseTo(1.2)
+    const lines = ['lunar-circular-orbit', 'lunar-transfer-orbit', 'lunar-descent-trail']
+      .map(name => scene.getObjectByName(name) as THREE.Line)
+    for (const line of [lines[0], lines[2]]) {
+      const vertices = line.geometry.getAttribute('position')
+      expect(vertices.getY(0)).toBe(.0625)
+      expect(vertices.getY(1)).toBe(0)
+    }
+    controller.setCameraMode('ORBIT')
+    controller.render(high, samples)
+    const camera = controller.cameras.getActiveCameras()[0].camera
+    const centre = new THREE.Vector3(0, -radius - position.z, 0)
+    const distance = camera.position.distanceTo(centre)
+    // Even the lowest part of the ellipse projects beyond the lunar silhouette.
+    const limb = radius / Math.sqrt(1 - (radius / distance) ** 2)
+    expect(limb).toBeLessThan(radius + 15000)
+    expect(camera.far).toBeGreaterThan(distance + radius)
+    expect(lines.every(line => line.visible)).toBe(true)
+    const original = camera.position.clone()
+    camera.position.x += 1000
+    controller.resetView()
+    controller.setTrajectoryVisible(false)
+    controller.setHdaOverlayVisible(false)
+    controller.render(high, samples)
+    expect(camera.position.distanceTo(original)).toBeLessThan(1e-7)
+    expect(lines.every(line => !line.visible)).toBe(true)
+    expect(controller.hda.object.visible).toBe(false)
+    controller.setTrajectoryVisible(true)
+    controller.setHdaOverlayVisible(true)
+    controller.render(high, samples)
+    expect(lines.every(line => line.visible)).toBe(true)
+    expect(lines[2].geometry.drawRange.count).toBe(2)
+    controller.render(frame)
+    expect(lines.every(line => !line.visible)).toBe(true)
+    expect(controller.world.object.position.length()).toBe(0)
+    expect(controller.hda.object.visible).toBe(true)
+    controller.dispose()
+    expect(scene.children).toHaveLength(0)
   })
 
   it('通过深空后处理管线同步渲染追踪和 LCAM 两路，切回单路释放分屏资源', () => {

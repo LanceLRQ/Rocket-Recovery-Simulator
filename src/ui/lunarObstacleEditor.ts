@@ -6,9 +6,9 @@ import { bindLocale, el } from './localizedDom'
 import './lunarObstacleEditor.css'
 
 const SHAPES: Record<CustomObstacleKind, { label: BilingualText; color: string; dimensions: readonly [number, number][] }> = {
-  BOULDER: { label: ['巨石', 'Boulder'], color: '#ffc077', dimensions: [[0.5, 0.28], [1.3, 0.9], [2.4, 1.8]] },
-  CRATER: { label: ['撞击坑', 'Crater'], color: '#a4d9ff', dimensions: [[2.8, 0.7], [5, 1.6], [9, 3.2]] },
-  SLOPE_PATCH: { label: ['陡坡丘', 'Slope patch'], color: '#c9abea', dimensions: [[3, 0.75], [5, 1.6], [8, 3.6]] },
+  BOULDER: { label: ['巨石', 'Boulder'], color: '--warn', dimensions: [[0.5, 0.28], [1.3, 0.9], [2.4, 1.8]] },
+  CRATER: { label: ['撞击坑', 'Crater'], color: '--brand', dimensions: [[2.8, 0.7], [5, 1.6], [9, 3.2]] },
+  SLOPE_PATCH: { label: ['陡坡丘', 'Slope patch'], color: '--ok', dimensions: [[3, 0.75], [5, 1.6], [8, 3.6]] },
 }
 const MAP_SIZE = 320
 const SCALE = MAP_SIZE / 100
@@ -24,7 +24,7 @@ export function createLunarObstacleEditor(onApply: (obstacles: readonly LunarCus
 
   function select(labels: BilingualText, options: readonly { value: string; label: BilingualText }[]) {
     const label = el('label')
-    const input = el('select')
+    const input = el('select', 'ui-field__select')
     for (const { value, label: copy } of options) {
       const option = el('option', undefined, copy)
       option.value = value
@@ -82,22 +82,23 @@ export function createLunarObstacleEditor(onApply: (obstacles: readonly LunarCus
     }
     ctx.putImageData(background, 0, 0)
     ctx.lineWidth = 1
-    ctx.strokeStyle = '#cfdae6'
+    const style = getComputedStyle(canvas)
+    ctx.strokeStyle = style.getPropertyValue('--ink-2')
     ctx.setLineDash([5, 5])
     ctx.strokeRect((50 - 26.8) * SCALE, (50 - 26.8) * SCALE, 53.6 * SCALE, 53.6 * SCALE)
     ctx.setLineDash([])
     for (const obstacle of terrain.obstacles) {
       if (Math.abs(obstacle.x) > 50 + obstacle.radiusM || Math.abs(obstacle.y) > 50 + obstacle.radiusM) continue
       ctx.globalAlpha = draft.some(entry => entry.id === obstacle.id) ? 1 : 0.38
-      ctx.strokeStyle = SHAPES[obstacle.kind].color
+      ctx.strokeStyle = style.getPropertyValue(SHAPES[obstacle.kind].color)
       ctx.beginPath()
       ctx.arc((obstacle.x + 50) * SCALE, (50 - obstacle.y) * SCALE, Math.max(1, obstacle.radiusM * SCALE), 0, Math.PI * 2)
       ctx.stroke()
     }
     ctx.globalAlpha = 1
-    for (const [point, color] of [[{ x: 0, y: 0 }, '#ff7759'], [cursor, '#fff']] as const) {
+    for (const [point, color] of [[{ x: 0, y: 0 }, '--alert'], [cursor, '--ink']] as const) {
       const x = (point.x + 50) * SCALE, y = (50 - point.y) * SCALE
-      ctx.strokeStyle = color
+      ctx.strokeStyle = style.getPropertyValue(color)
       ctx.beginPath()
       ctx.moveTo(x - 5, y); ctx.lineTo(x + 5, y)
       ctx.moveTo(x, y - 5); ctx.lineTo(x, y + 5)

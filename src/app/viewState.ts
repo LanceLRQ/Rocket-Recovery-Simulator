@@ -5,6 +5,7 @@ import { MISSIONS } from '@/vehicle/missions'
 
 export type AppView = 'HOME' | 'SIMULATION'
 
+export const DEFAULT_LUNAR_MISSION = LUNAR_PROFILES[0]
 export type RoutedMission = MissionId | AsteroidProfileId | LunarProfileId
 
 export function isAsteroidProfile(id: string | undefined): id is AsteroidProfileId {

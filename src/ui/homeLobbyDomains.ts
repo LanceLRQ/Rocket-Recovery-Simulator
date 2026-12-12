@@ -56,13 +56,25 @@ export const ASTEROID_PROFILES = [
 export const LUNAR_PROFILE_DETAILS: Record<LunarProfileId, {
   label: BilingualText; description: BilingualText; propellantRangeKg: readonly [number, number]
 }> = {
+  CE4_ORBITAL_DESCENT: {
+    label: ['100 km 环月降轨', '100 km Orbital Descent'],
+    description: ['100 km 圆轨 → 远月点降轨 → 椭圆轨滑行 → 15 km 主减速 → 软着陆',
+      '100 km orbit → deorbit burn → transfer coast → braking at 15 km → soft landing'],
+    propellantRangeKg: [1300, 1520],
+  },
+  CE4_ELLIPTICAL_APPROACH: {
+    label: ['椭圆轨末段进近', 'Elliptical Approach'],
+    description: ['近月点前 240 s → 调姿 → 15 km 主减速 → 避障软着陆',
+      '240 s to perilune → reorientation → braking at 15 km → hazard avoidance and landing'],
+    propellantRangeKg: [1280, 1500],
+  },
   CE4_HOVER_HDA: {
     label: ['200 m 悬停避障', '200 m Hover HDA'],
     description: ['100 m 激光避障 → 4 m 关机 → 四腿触地', '100 m LiDAR avoidance → 4 m engine cutoff → four-leg touchdown'],
     propellantRangeKg: [35, 200],
   },
   CE4_FULL_DESCENT: {
-    label: ['15 km 完整下降', '15 km Full Descent'],
+    label: ['15 km 动力下降', '15 km Powered Descent'],
     description: ['主减速 → 2 km 光学粗避障 → 100 m 激光精避障 → 软着陆',
       'Main braking → 2 km optical avoidance → 100 m LiDAR avoidance → soft landing'],
     propellantRangeKg: [1280, 1500],
@@ -74,9 +86,15 @@ export const LUNAR_VEHICLE = {
   name: ['嫦娥四号着陆器', "Chang'e-4 Lander"],
   manufacturer: CNSA,
   artwork: { src: change4Thumbnail },
-  annotation: ['2 剖面', '2 profiles'],
+  annotation: ['4 剖面', '4 profiles'],
   site: ['月球背面 · 冯·卡门撞击坑', 'Lunar far side · Von Kármán Crater'],
   coordinates: '45.444°S · 177.599°E',
+  specs: [
+    [['月面干重', 'Dry mass'], '1,340 kg'],
+    [['变推力主发', 'Throttleable engine'], '1,500–7,500 N'],
+    [['激光 / 光学视场', 'LiDAR / optical FOV'], '30° / 20°'],
+    [['四腿缓冲行程', 'Leg stroke'], '25 cm'],
+  ],
   summary: ['7500 N 变推力 · 激光扫描 · 四腿缓冲', '7500 N deep throttle · LiDAR · Four-leg touchdown'],
 } as const
 
@@ -176,4 +194,3 @@ export const LOBBY_DOMAINS = {
 
 export const VISIBLE_LOBBY_DOMAINS: readonly MissionDomain[] = (Object.keys(LOBBY_DOMAINS) as MissionDomain[])
   .filter(domain => LOBBY_DOMAINS[domain].status === 'ready')
-

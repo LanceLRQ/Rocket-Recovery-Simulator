@@ -669,6 +669,12 @@ it('嫦娥四号机库和整备面板可以切换剖面，并同步推进剂范�
   callbacks.onLunarProfileChange.mockClear()
   click(root, '.lobby-select')
   const panel = root.querySelector<HTMLElement>('.lunar-lobby')!
+  expect([...panel.querySelectorAll('.lobby-dossier dl.lobby-specs dd')].map(n => n.textContent))
+    .toEqual(['1,340 kg', '1,500–7,500 N', '30° / 20°', '25 cm'])
+  expect(panel.querySelector('.lobby-dossier')!.textContent).toContain('45.444°S · 177.599°E')
+  expect(panel.querySelectorAll('details.lobby-group .ui-field')).toHaveLength(5)
+  expect(panel.querySelectorAll('.lobby-profile__choice')).toHaveLength(4)
+  expect(panel.querySelector('.lunar-lobby__obstacles output')!.textContent).toContain('0 个')
   const propellant = panel.querySelector<HTMLInputElement>('input[name="initialPropellantKg"]')!
   expect(propellant).toMatchObject({ min: '1280', max: '1500', value: '1370' })
   expect(panel.querySelector('[data-profile="CE4_FULL_DESCENT"]')?.getAttribute('aria-pressed')).toBe('true')
@@ -676,7 +682,15 @@ it('嫦娥四号机库和整备面板可以切换剖面，并同步推进剂范�
   click(panel, '[data-profile="CE4_HOVER_HDA"]')
   expect(callbacks.onLunarProfileChange).toHaveBeenCalledOnce()
   expect(callbacks.onLunarProfileChange).toHaveBeenLastCalledWith('CE4_HOVER_HDA')
-  await lobby.setLunarConfig(defaultLunarSimConfig())
+  for (const [profile, min, max, value] of [
+    ['CE4_ORBITAL_DESCENT', '1300', '1520', '1390'], ['CE4_ELLIPTICAL_APPROACH', '1280', '1500', '1372'],
+  ] as const) {
+    click(panel, '[data-profile="' + profile + '"]')
+    expect(callbacks.onLunarProfileChange).toHaveBeenLastCalledWith(profile)
+    await lobby.setLunarConfig(defaultLunarSimConfig(profile))
+    expect(propellant).toMatchObject({ min, max, value })
+  }
+  await lobby.setLunarConfig(defaultLunarSimConfig('CE4_HOVER_HDA'))
   expect(propellant).toMatchObject({ min: '35', max: '200', value: '120' })
   expect(panel.querySelector('[data-profile="CE4_HOVER_HDA"]')?.getAttribute('aria-pressed')).toBe('true')
 })

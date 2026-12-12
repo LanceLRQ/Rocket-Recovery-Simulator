@@ -2,6 +2,7 @@ import { DEG, V } from '@/core/math'
 import type { TerrainField, TerrainProximitySample, TerrainRaycastHit } from '@/core/terrain'
 import type { Vec3 } from '@/types'
 import { LUNAR_COARSE_TERRAIN_HALF_EXTENT_M, LUNAR_TERRAIN_HALF_EXTENT_M } from './lunarConstants'
+import { isOrbitalLunarProfile } from './types'
 import type { CustomObstacleKind, LunarCustomObstacle, LunarSimConfig, LunarTerrainPreset } from './types'
 
 const HALF_EXTENT = LUNAR_TERRAIN_HALF_EXTENT_M
@@ -165,7 +166,7 @@ export class LunarTerrainField implements TerrainField {
 
   constructor({ terrainPreset, seed, customObstacles, profile }: Pick<LunarSimConfig, 'terrainPreset' | 'seed' | 'customObstacles'>
     & Partial<Pick<LunarSimConfig, 'profile'>>) {
-    this.halfExtentM = profile === 'CE4_FULL_DESCENT' ? LUNAR_COARSE_TERRAIN_HALF_EXTENT_M : HALF_EXTENT
+    this.halfExtentM = isOrbitalLunarProfile(profile) ? LUNAR_COARSE_TERRAIN_HALF_EXTENT_M : HALF_EXTENT
     this.preset = PRESETS[terrainPreset]
     this.noiseSeed = seed | 0
     const random = lunarRandom(seed ^ 0x776a876f)
@@ -177,7 +178,7 @@ export class LunarTerrainField implements TerrainField {
     this.baseGradient = tangent + 3 * Math.SQRT2 * (a / 120 + b / 55 + c / 24 + this.preset.micro / 2.0)
 
     const obstacles = [...generateTerrainObstacles(terrainPreset, seed), ...customObstacles.map(obstacle => ({ ...obstacle }))]
-    if (profile === 'CE4_FULL_DESCENT') {
+    if (isOrbitalLunarProfile(profile)) {
       const coarseRandom = lunarRandom(seed ^ 0x9241e80d)
       const addCrater = (id: string, x: number, y: number, radiusM: number, heightM: number) => {
         obstacles.push({ id, kind: 'CRATER', x, y, radiusM, heightM, azimuthRad: 0 })

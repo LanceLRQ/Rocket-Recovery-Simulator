@@ -16,7 +16,7 @@ describe('首页与仿真路由', () => {
     expect(readViewLocation(hash)).toEqual({ view, mission, explicitMission: true })
   })
 
-  it.each(['TW2_SAMPLING', 'TW2_REHEARSAL_300M', 'TW2_REHEARSAL_REPLAY', 'CE4_HOVER_HDA', 'CE4_FULL_DESCENT'] as const)('两个深空视图保留 %s 剖面', mission => {
+  it.each(['TW2_SAMPLING', 'TW2_REHEARSAL_300M', 'TW2_REHEARSAL_REPLAY', 'CE4_ORBITAL_DESCENT', 'CE4_ELLIPTICAL_APPROACH', 'CE4_FULL_DESCENT', 'CE4_HOVER_HDA'] as const)('两个深空视图保留 %s 剖面', mission => {
     for (const [view, segment] of [['HOME', 'home'], ['SIMULATION', 'mission']] as const) {
       const hash = `#/${segment}/${mission}`
       expect(viewHash(view, mission)).toBe(hash)

@@ -74,7 +74,7 @@ export class LunarWorld implements WorldEnvironment {
   }
 
   update(camera: THREE.Camera): void {
-    camera.getWorldPosition(this.stars.position)
+    camera.getWorldPosition(this.stars.position).sub(this.object.position)
     // Keep the stars behind the curved horizon when opening the perspective far plane.
     this.stars.scale.setScalar(this.shell?.visible && camera instanceof THREE.PerspectiveCamera ? camera.far / 3400 : 1)
   }

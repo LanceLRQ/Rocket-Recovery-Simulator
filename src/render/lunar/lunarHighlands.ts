@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { MOON_BODY } from '@/core/bodies'
+import { VON_KARMAN_SITE } from '@/core/lunar/lunarConstants'
 import { lunarRandom } from '@/core/lunar/lunarTerrain'
 import { LUNAR_HORIZON_EDGE_M } from './lunarSurface'
 
@@ -75,32 +76,74 @@ export function createHighlandMaterial(regolith: THREE.MeshStandardMaterial, atl
   material.onBeforeCompile = (shader, renderer) => {
     regolith.onBeforeCompile(shader, renderer)
     shader.uniforms.impactAtlas = { value: atlas }
-    shader.vertexShader = 'varying vec2 lunarXY;\n' + shader.vertexShader.replace('#include <begin_vertex>',
-      '#include <begin_vertex>\nlunarXY = vec2(position.x, -position.z);')
-    shader.fragmentShader = 'varying vec2 lunarXY; uniform sampler2D impactAtlas;\n' + shader.fragmentShader
-    shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
-      #include <color_fragment>
-      float blend = smoothstep(1400., 10000., length(lunarXY));
-      mat2 turn = mat2(0.8, 0.6, -0.6, 0.8);
-      vec3 old = texture2D(impactAtlas, lunarXY / 183000. + vec2(.32,.57)).rgb;
-      vec3 mid = texture2D(impactAtlas, turn * lunarXY / 37100. + vec2(.18,.81)).rgb;
-      vec3 young = texture2D(impactAtlas, lunarXY / 4300. + vec2(.73,.21)).rgb;
-      vec3 fines = texture2D(impactAtlas, turn * lunarXY / 670. + vec2(.49,.31)).rgb;
-      float basin = smoothstep(59000., 93000., length(lunarXY - vec2(16000., -9000.))
-                         + 6500. * sin(lunarXY.x / 21000.) + 4800. * cos(lunarXY.y / 28000.));
-      float mottling = .04 * sin(lunarXY.x / 72000. + 1.4 * sin(lunarXY.y / 49000.));
-      vec3 rock = vec3(1.03, 1., .96) * (0.31 + .18 * basin + mottling)
-                       * (.54 * old.b + .44 * mid.b + .20 * young.b);
-      float apron = smoothstep(600., 3100., length(lunarXY));
-      diffuseColor.rgb = mix(diffuseColor.rgb * (1. + apron * (fines.b - .53)), rock, blend);
+    const lat = THREE.MathUtils.degToRad(VON_KARMAN_SITE.latitudeDeg)
+    const lon = THREE.MathUtils.degToRad(VON_KARMAN_SITE.longitudeDeg)
+    // Earth-facing direction in the landing site's east, up, south frame.
+    shader.uniforms.nearSide = { value: new THREE.Vector3(-Math.sin(lon), Math.cos(lat) * Math.cos(lon), Math.sin(lat) * Math.cos(lon)) }
+    // Large clip coordinates can lose edge triangles on software GL. Homogeneous
+    // rescaling leaves the projection intact. Undo it for the surface and log depth.
+    shader.vertexShader = 'varying vec4 lunarVertex;\n' + shader.vertexShader.replace('#include <logdepthbuf_vertex>', `
+      #include <logdepthbuf_vertex>
+      float clipScale = max(1., abs(gl_Position.w) / 4096.);
+      gl_Position /= clipScale;
+      lunarVertex = vec4(position, 1.) / clipScale;
+      #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+        vFragDepth /= clipScale;
+      #endif
     `)
-    shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
-      vec2 slope = (old.rg - 128./255.) * 1.65 + ((mid.rg - 128./255.) * turn) * 1.45
-                 + (young.rg - 128./255.) * 0.85 + ((fines.rg - 128./255.) * turn) * .35;
-      #include <roughnessmap_fragment>
+    shader.fragmentShader = `
+      varying vec4 lunarVertex;
+      uniform sampler2D impactAtlas;
+      uniform vec3 nearSide;
+      // Transform each signed slope back to the common lunar frame before blending.
+      vec4 triplanarImpact(vec3 p, vec3 w) {
+        vec3 x = texture2D(impactAtlas, p.yz).rgb;
+        vec3 y = texture2D(impactAtlas, p.xz).rgb;
+        vec3 z = texture2D(impactAtlas, p.xy).rgb;
+        x.rg -= 128./255.;
+        y.rg -= 128./255.;
+        z.rg -= 128./255.;
+        vec3 slope = w.x * vec3(0., x.rg) + w.y * vec3(y.r, 0., y.g) + w.z * vec3(z.rg, 0.);
+        return vec4(slope, dot(w, vec3(x.b, y.b, z.b)));
+      }
+    ` + shader.fragmentShader
+    shader.fragmentShader = shader.fragmentShader.replace('#include <logdepthbuf_fragment>', `
+      #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+        gl_FragDepth = vIsPerspective == 0. ? gl_FragCoord.z : log2(vFragDepth / lunarVertex.w) * logDepthBufFC * .5;
+      #endif
+    `).replace('#include <color_fragment>', `
+      #include <color_fragment>
+      vec3 lunarPosition = lunarVertex.xyz / lunarVertex.w;
+      const float lunarRadius = ${MOON_BODY.equatorialRadius.toFixed(1)};
+      vec3 radial = normalize(lunarPosition - vec3(0., -lunarRadius, 0.));
+      vec3 w = radial * radial;
+      w *= w;
+      w /= dot(w, vec3(1.));
+      vec3 p = radial * lunarRadius;
+      vec4 basins = triplanarImpact(p / 2480000. + vec3(.25,.54,.84), w);
+      vec4 old = triplanarImpact(p / 621000. + vec3(.32,.57,.14), w);
+      vec4 mid = triplanarImpact(p / 127000. + vec3(.18,.81,.33), w);
+      vec4 young = triplanarImpact(p / 17700. + vec3(.73,.21,.49), w);
+      float maria = smoothstep(-.24, .75, dot(radial, nearSide))
+                  * (1. - smoothstep(.455, .56, basins.a * .75 + old.a * .25));
+      float albedo = mix(.49, .19, maria) * dot(vec4(basins.a, old.a, mid.a, young.a), vec4(.5,.39,.24,.13));
+      vec3 rock = vec3(1.03, 1., .96) * albedo;
+      // Chord length, unlike the tangent projection, never goes back to zero at the antipode.
+      float distanceM = length(lunarPosition);
+      float blend = smoothstep(1400., 10000., distanceM);
+      vec2 lunarXY = vec2(lunarPosition.x, -lunarPosition.z);
+      vec3 fines = texture2D(impactAtlas, lunarXY / 670. + vec2(.49,.31)).rgb;
+      float apron = smoothstep(600., 3100., distanceM);
+      diffuseColor.rgb = mix(diffuseColor.rgb * (1. + apron * (fines.b - .53)), rock, blend);
     `).replace('#include <lights_physical_fragment>', `
-      vec2 apronSlope = ((fines.rg - 128./255.) * turn) * .65 + (young.rg - 128./255.) * .55;
-      normal = normalize(mix(normal, normalize(tbn * vec3(mix(apronSlope, slope, blend), 1.)), apron));
+      vec3 slope = (.92 * basins.xyz + 1.45 * old.xyz + 1.2 * mid.xyz + .9 * young.xyz) * (1. - .6 * maria);
+      vec3 reliefNormal = normalize(radial + slope - radial * dot(radial, slope));
+      vec3 localNormal = mix(normal, normalize(tbn * vec3((fines.rg - 128./255.) * .65, 1.)), apron);
+      vec3 globalNormal = mat3(viewMatrix) * reliefNormal;
+      normal = blend == 1. ? globalNormal : normalize(mix(localNormal, globalNormal, blend));
+      // Soft Earthshine reveals relief on the Earth-facing night side of the transfer.
+      float earthshine = max(0., dot(reliefNormal, nearSide)) * smoothstep(0., .4, dot(radial, nearSide));
+      totalEmissiveRadiance += blend * rock * vec3(.12, .15, .20) * earthshine;
       #include <lights_physical_fragment>
     `)
   }

@@ -25,6 +25,7 @@
 | [17-new-shepard-recovery.md](./17-new-shepard-recovery.md) | 新谢泼德（New Shepard）亚轨道双体回收与通用降落伞方案（**已实施**） | 单台 BE-3PM 氢氧动力、无翻转亚轨道 VTVL、环形翼与 8 片气动减速板、可复用行星无关降落伞引擎、载人舱双体伴飞与导播视角 |
 | [18-change4-lunar-hda.md](./18-change4-lunar-hda.md) | 嫦娥四号月球软着陆与悬停自主避障（HDA）方案（**已实施**） | 7500 N 深度变推力悬停、确定性四层月面地形与交互式手动/自动随机放障、虚拟激光三维扫描与 4 种自主避障算法对比、四腿弹塑性触地缓冲与热力雷达可视化 |
 | [19-change4-full-descent.md](./19-change4-full-descent.md) | 嫦娥四号 15 km 六阶段动力下降与粗—精接力避障方案（**已实施**） | 15 km 月心球面动力下降、主减速与快速调整段、2 km 虚拟光学阴影粗避障与 100 m 激光精避障接力、Auto-Warp 自动加速与 15 km 球面月表远景 |
+| [20-change4-orbital-descent-and-ui.md](./20-change4-orbital-descent-and-ui.md) | 嫦娥四号 100 km 环月轨道全流程降轨与统一广播级 UI 重构方案（**已实施**） | 100 km 环月降轨 / 椭圆轨进近 / 15 km 动力下降 / 200 m 悬停避障四剖面统一流程、全月球三平面贴图与 Floating Origin、全面复用项目广播级 HUD/事件轴/仪表/抽屉/快捷键/闹钟体系 |
 
 ## 项目定位
 

@@ -1,365 +1,647 @@
-import type { LunarRenderFrame } from '@/core/lunar/types'
-import { bi, onLocaleChange, type BilingualText } from '@/i18n'
-import type { LunarCameraMode } from '@/render/lunar'
-import { LUNAR_OUTCOME_LABELS, LUNAR_PHASE_LABELS, type LunarSimulation } from '@/sim/lunarSimulation'
-import { LUNAR_FULL_DESCENT_RATES, LUNAR_RATES } from '@/sim/lunarWarp'
+import { createKeybindings, type KeybindingStore, type KeyboardAction } from '@/app/keybindings'
+import { LUNAR_FULL_DESCENT } from '@/core/lunar/lunarConstants'
+import type { LunarProfileId, LunarRenderFrame, LunarSimConfig } from '@/core/lunar/types'
+import { RAD } from '@/core/math'
+import { type BilingualText, bi, onLocaleChange } from '@/i18n'
+import type { TimelineAlarm } from '@/sim/alarmClock'
+import type { AutoWarpSnapshot } from '@/sim/autoWarp'
+import { LUNAR_OUTCOME_LABELS, LUNAR_PHASE_LABELS, lunarMotion, type LunarSimulation } from '@/sim/lunarSimulation'
+import { LUNAR_RATES } from '@/sim/lunarWarp'
+import { broadcastButton as button, clockText, reading, numberText } from './broadcastUi'
 import { bindLocale, createLanguageToggle, el, refreshLocalized, setText } from './localizedDom'
+import { createIcon, ArrowLeft, ChevronDown, ChevronUp, Crosshair, FileText, Info, PanelLeft, PanelRight,
+  Pause, Play, SlidersHorizontal, Sparkles, Square, Wrench, X } from './icons'
+import { createHudVisibility } from './hudVisibility'
+import { createInfoModal } from './infoModal'
+import { createAlarmToast, createAutoWarpToggle } from './autoWarpControls'
+import { createLunarSparklines } from './lunarCharts'
+import { createLunarControlHud } from './lunarControlHud'
+import { createLunarDecisionLogModal, createLunarExportButtons } from './lunarDecisionLogModal'
+import { createLunarEngineering } from './lunarEngineering'
+import { createLunarEventArc, lunarTimeline } from './lunarEventArc'
+import { createLunarHazardDock } from './lunarHazardDock'
+import { createLunarInstruments, createLunarReadings } from './lunarInstruments'
+import { LUNAR_STRATEGY_LABELS } from './lunarLabels'
+import { createLunarSpecModal } from './lunarSpecModal'
+import type { LunarHudCallbacks } from './lunarUi'
+import { attachTooltip } from './tooltip'
+import './asteroidHud.css'
 import './lunarHud.css'
 
-const MODES: Record<LunarCameraMode, BilingualText> = {
-  FOLLOW: ['追踪', 'Follow'], LCAM: ['降落相机 LCAM', 'LCAM'], HEATMAP: ['热力俯瞰', 'Hazards'],
-  SURFACE: ['月面仰拍', 'Surface'], ORBIT: ['环绕', 'Orbit'], SPLIT: ['分屏', 'Split'],
-}
-const RADAR = {
-  elevation: { label: ['高程', 'Elevation'], unit: 'm', scale: 1 },
-  slopeRad: { label: ['坡度', 'Slope'], unit: '°', scale: 180 / Math.PI },
-  roughnessM: { label: ['粗糙度', 'Roughness'], unit: 'm', scale: 1 },
-  cost: { label: ['综合代价', 'Cost'], unit: '', scale: 1 },
-} as const
-type RadarLayer = keyof typeof RADAR | 'optical'
-const OPTICAL_LAYER: BilingualText = ['光学粗避障', 'Optical avoidance']
+export type { LunarHudCallbacks } from './lunarUi'
 
-interface LunarHudActions {
-  home(): void
-  togglePause(): void
-  step(): void
-  speed(rate: number): void
-  toggleAutoWarp(): void
-  rewind(t: number): void
-  restart(): void
-  camera(mode: LunarCameraMode): void
-  obstacleEditor(trigger: HTMLElement): void
-  batch(trigger: HTMLElement): void
-  exportTelemetry(): void
+const CAMERAS = [
+  ['FOLLOW', ['追踪', 'Follow']], ['LCAM', ['降落相机 LCAM', 'LCAM']], ['HEATMAP', ['热力俯瞰', 'Hazards']],
+  ['SURFACE', ['月面仰拍', 'Surface']], ['ORBIT', ['环绕', 'Orbit']], ['SPLIT', ['分屏', 'Split']],
+] as const
+const PINNED_SPEEDS = [1, 2, 4, 16, 64, 256]
+const CAM_ACTIONS: readonly KeyboardAction[] = ['cameraChase', 'cameraOnboard', 'cameraPad', 'cameraOrbit', 'cameraSplit', 'cameraTower']
+let nextId = 0
+
+function createGuidanceOverlay(onClose: () => void) {
+  const element = el('aside', 'ui-overlay-left lunar-guidance')
+  const header = el('header', 'ui-overlay-left__header')
+  const close = button(['关闭制导遥测', 'Close guidance telemetry'], onClose, X, true)
+  close.classList.add('ui-overlay-left__close')
+  header.append(el('h2', undefined, ['制导遥测', 'Guidance']), close)
+  const body = el('div', 'ui-readouts-left')
+  const rows = el('div', 'tw2-guidance__metrics')
+  const strategy = reading(rows, ['避障算法', 'Strategy'], '')
+  const position = reading(rows, ['水平目标误差', 'Target error'], 'm')
+  const speed = reading(rows, ['水平速度误差', 'Horizontal speed error'], 'm/s')
+  const slope = reading(rows, ['下方坡度', 'Slope below'], '°')
+  const roughness = reading(rows, ['粗糙度', 'Roughness'], 'm')
+  const radius = reading(rows, ['可达半径', 'Reach'], 'm')
+  const fuel = reading(rows, ['剩余推进剂', 'Propellant'], 'kg')
+  const sparks = createLunarSparklines()
+  body.append(rows, sparks.element)
+  element.append(header, body)
+  return { element, update(flight: LunarSimulation, frame: LunarRenderFrame, horizontalSpeed: number, force: boolean) {
+    const { config, state, selection, telemetry, surfaceBelow } = flight
+    const { x, y } = state.position
+    const target = frame.target ?? frame.coarseTarget ?? (frame.profile ? LUNAR_FULL_DESCENT.coarseAim : { x: 0, y: 0 })
+    setText(strategy.value, bi(...LUNAR_STRATEGY_LABELS[config.strategy]))
+    setText(position.value, numberText(Math.hypot(target.x - x, target.y - y), 2))
+    setText(speed.value, numberText(horizontalSpeed, 2))
+    setText(slope.value, surfaceBelow ? numberText(surfaceBelow.slopeRad * RAD, 1) : '—')
+    setText(roughness.value, surfaceBelow ? numberText(surfaceBelow.roughnessM, 3) : '—')
+    setText(radius.value, selection?.reachableRadiusM === undefined ? '—' : numberText(selection.reachableRadiusM, 1))
+    setText(fuel.value, numberText(state.propellantKg, 1))
+    sparks.update(telemetry, force)
+  } }
 }
 
-export function createLunarHud(actions: LunarHudActions) {
+export function createLunarHud(callbacks: LunarHudCallbacks, bindings: KeybindingStore = createKeybindings(), viewport?: HTMLElement) {
+  const id = 'lunar-hud-' + ++nextId
   const element = el('section', 'lunar-hud')
   bindLocale(element, ['嫦娥四号飞行直播', 'Chang’e-4 flight display'], 'aria-label')
-  element.hidden = true
-  const header = el('header', 'lunar-hud__header')
-  const identity = el('div', 'lunar-hud__identity')
-  identity.append(el('h1', undefined, ['嫦娥四号', 'Chang’e-4']), el('span', undefined, ['月球背面 · 冯·卡门坑', 'Lunar far side · Von Kármán']))
-  const phase = el('strong', 'lunar-hud__phase')
-  const stats = el('div', 'lunar-hud__stats')
-  const footer = el('footer', 'lunar-hud__footer')
-  const playback = el('div', 'lunar-hud__playback')
-  const camera = el('select')
-  for (const [key, label] of Object.entries(MODES)) {
-    const option = el('option', undefined, label)
-    option.value = key
-    camera.append(option)
-  }
-  bindLocale(camera, ['机位', 'Camera'], 'aria-label')
-  camera.addEventListener('change', () => actions.camera(camera.value as LunarCameraMode))
-
-  function button(copy: BilingualText, action: (trigger: HTMLButtonElement) => void) {
-    const node = el('button', 'ui-button', copy)
-    node.type = 'button'
-    node.addEventListener('click', () => action(node))
-    return node
-  }
-  header.append(button(['机库', 'Hangar'], actions.home), identity, phase, stats, createLanguageToggle())
-  const pause = button(['播放', 'Play'], actions.togglePause)
-  const step = button(['单步', 'Step'], actions.step)
-  const speed = el('select')
-  bindLocale(speed, ['播放倍速', 'Playback rate'], 'aria-label')
-  for (const rate of LUNAR_RATES) {
-    const option = el('option', undefined, rate + '×')
-    option.value = String(rate)
-    speed.append(option)
-  }
-  const maxRate = LUNAR_FULL_DESCENT_RATES.at(-1)!
-  const fastest = el('option', undefined, maxRate + '×')
-  fastest.value = String(maxRate)
-  speed.addEventListener('change', () => actions.speed(Number(speed.value)))
-  const autoWarp = button(['自动倍速', 'Auto-Warp'], actions.toggleAutoWarp)
-  autoWarp.classList.add('lunar-hud__auto-warp')
-  autoWarp.hidden = true
-  const reset = button(['重置', 'Reset'], actions.restart)
-  playback.append(pause, step, speed, autoWarp, reset, camera)
-  const timeline = el('input')
-  Object.assign(timeline, { type: 'range', min: '0', max: '0', value: '0', step: '0.005' })
-  bindLocale(timeline, ['回退至仿真时间', 'Rewind to simulation time'], 'aria-label')
-  timeline.addEventListener('change', () => actions.rewind(timeline.valueAsNumber))
-  const axis = el('ol', 'lunar-hud__timeline')
-  bindLocale(axis, ['飞行事件轴', 'Flight event timeline'], 'aria-label')
-  footer.append(axis, timeline, playback)
-
-  const drawer = el('details', 'lunar-hud__drawer')
-  drawer.open = true
-  drawer.append(el('summary', undefined, ['飞行工程', 'Flight engineering']))
-  const content = el('div', 'lunar-hud__drawer-content')
-  const fuel = el('span'), thrust = el('span'), rcs = el('span'), engineering = el('dl', 'lunar-hud__engineering')
-  for (const [copy, value] of [
-    [['推进剂', 'Propellant'], fuel], [['主发 / 7500 N', 'Main / 7500 N'], thrust], [['姿控力矩', 'RCS torque'], rcs],
-  ] satisfies [BilingualText, HTMLElement][]) {
-    const row = el('div')
-    row.append(el('dt', undefined, copy), el('dd'))
-    row.lastElementChild!.append(value)
-    engineering.append(row)
-  }
-  const meter = el('meter')
-  meter.min = 0; meter.max = 7500
-  bindLocale(meter, ['主发动机推力', 'Main engine thrust'], 'aria-label')
-  const radarTabs = el('div', 'lunar-hud__radar-tabs')
-  radarTabs.setAttribute('role', 'group')
-  bindLocale(radarTabs, ['避障图层', 'Hazard layers'], 'aria-label')
-  const radar = el('canvas', 'lunar-hud__radar')
-  radar.width = radar.height = 264
-  bindLocale(radar, ['激光避障热力雷达', 'LiDAR hazard heatmap'], 'aria-label')
-  const radarLegend = el('output', 'lunar-hud__legend')
-  const radarPending = el('p', 'lunar-hud__radar-pending', ['等待激光扫描', 'Awaiting LiDAR scan'])
-  let radarLayer: RadarLayer = 'elevation'
+  const listeners = new AbortController()
+  const { signal } = listeners
   let flight: LunarSimulation | undefined
-  let shownFrame: LunarRenderFrame | undefined
-  let lastSelection: LunarSimulation['selection']
-  let lastEvents = 0
-  let previousTime = -1
-  let updatingTimeline = false
-  let fps = 0
-  let autoWarpEnabled = false
-  timeline.addEventListener('input', () => { updatingTimeline = true })
-
-  const layers: RadarLayer[] = ['optical', 'elevation', 'slopeRad', 'roughnessM', 'cost']
-  const radarButtons = layers.map(key => {
-    const node = button(key === 'optical' ? OPTICAL_LAYER : RADAR[key].label, () => {
-      selectRadarLayer(key)
-      paintRadar()
-    })
-    node.dataset.layer = key
-    node.hidden = key === 'optical'
-    radarTabs.append(node)
-    return node
+  let frame: LunarRenderFrame
+  let latestAlarms: readonly TimelineAlarm[] = []
+  let latestAlarmToast: BilingualText | undefined
+  let latestAutoWarp: AutoWarpSnapshot | undefined
+  let fps = 0, camera = 0, previousTime = -1
+  let lastProfile: LunarProfileId | undefined
+  let availableSpeeds: readonly number[] = []
+  let collapsed = false
+  const visibility = createHudVisibility(false, renderVisibility, bindings)
+  visibility.menu.querySelector('[name="countdown"]')?.parentElement?.remove()
+  visibility.menu.querySelector('[name="backdrop"]')?.parentElement?.remove()
+  const hudOptions = visibility.menu.querySelector('.ui-top__hud-options')!
+  function option(name: string, label: BilingualText) {
+    const check = el('input')
+    check.type = 'checkbox'
+    check.name = name
+    check.checked = true
+    check.onchange = renderVisibility
+    const row = el('label')
+    row.append(check, el('span', undefined, label))
+    hudOptions.append(row)
+    return check
+  }
+  const dockLabel = ['避障监视小窗', 'Hazard monitor'] as const
+  const hdaLabel = ['避障 3D 辅助层', '3D hazard overlay'] as const
+  const dockCheck = option('hazardDock', dockLabel)
+  const hdaCheck = option('hdaOverlay', hdaLabel)
+  const compact = window.matchMedia?.('(max-width: 720px)')
+  const singlePanel = window.matchMedia?.('(max-width: 980px)')
+  const narrow = window.matchMedia?.('(max-width: 720px), (max-height: 540px)')
+  const dock = createLunarHazardDock(id + '-dock', !narrow?.matches, () => {
+    visibility.setVisible('drawer', true)
+    drawer.openAnalysis()
   })
-  const table = el('table', 'lunar-hud__candidates')
-  table.append(el('caption', undefined, ['前三候选落点', 'Top three landing sites']))
-  const headings = el('tr')
-  for (const copy of [
-    ['东 / 北 (m)', 'E / N (m)'], ['坡度', 'Slope'], ['粗糙', 'Rough.'], ['裕度', 'Margin'],
-    ['推进剂', 'Fuel'], ['偏航', 'Yaw'], ['代价', 'Cost'],
-  ] satisfies BilingualText[]) {
-    const cell = el('th', undefined, copy)
-    cell.scope = 'col'; headings.append(cell)
+  const sidePanels = el('div', 'tw2-side-panels lunar-side-panels')
+  sidePanels.append(dock.element)
+  const log = createLunarDecisionLogModal(() => flight)
+  const spec = createLunarSpecModal()
+  const restart = createInfoModal('ui-reset-confirm', ['重跑本次飞行？', 'Restart this flight?'], ['重跑选项', 'Restart options'])
+  let restartConfig: LunarSimConfig | undefined
+  const restartCopy = el('p')
+  restartCopy.id = restart.element.id + '-description'
+  restart.element.setAttribute('aria-describedby', restartCopy.id)
+  const restartActions = el('div', 'ui-reset-confirm__actions')
+  const accept = button(['确认重跑', 'Confirm restart'], () => {
+    restart.close()
+    callbacks.onRestart(restartConfig)
+  })
+  accept.classList.add('ui-reset-confirm__accept')
+  restartActions.append(button(['取消', 'Cancel'], restart.close), accept)
+  restart.body.append(restartCopy, restartActions)
+  function requestRestart(trigger?: HTMLElement, config?: LunarSimConfig, defaults = false) {
+    restartConfig = config
+    bindLocale(restartCopy, defaults ? ['恢复当前剖面的默认参数并重跑。', 'Restore the current profile defaults and restart.']
+      : config ? ['应用修改后的参数并重跑。', 'Apply the edited parameters and restart.']
+      : ['当前飞行进度将丢失。', 'Your current flight progress will be lost.'])
+    restart.open(trigger)
   }
-  table.createTHead().append(headings)
-  const tableBody = table.createTBody()
-  const log = el('ol', 'lunar-hud__log')
-  const tools = el('div', 'lunar-hud__tools')
-  const place = button(['布放月面障碍', 'Place obstacles'], actions.obstacleEditor)
-  const batch = button(['批量打靶', 'Monte Carlo'], actions.batch)
-  for (const trigger of [place, batch]) trigger.setAttribute('aria-haspopup', 'dialog')
-  tools.append(place, batch, button(['导出遥测', 'Export telemetry'], actions.exportTelemetry))
-  content.append(engineering, meter, radarTabs, radar, radarPending, radarLegend, table,
-    el('h2', undefined, ['决策日志', 'Decision log']), log, tools)
-  drawer.append(content)
-  element.append(header, footer, drawer)
+  const dialogs = [log, spec, restart]
 
-  function selectRadarLayer(layer: RadarLayer) {
-    radarLayer = layer
-    for (const tab of radarButtons) tab.setAttribute('aria-pressed', String(tab.dataset.layer === layer))
-    bindLocale(radar, layer === 'optical' ? ['光学粗避障影像和危险轮廓', 'Optical image and hazard contours']
-      : ['激光避障热力雷达', 'LiDAR hazard heatmap'], 'aria-label')
-    bindLocale(radarPending, layer === 'optical' ? ['等待 2 km 光学成像', 'Awaiting 2 km optical imagery']
-      : ['等待激光扫描', 'Awaiting LiDAR scan'])
-    table.hidden = layer === 'optical'
+  const header = el('header', 'ui-top ui-topbar lunar-top tw2-top')
+  const left = el('div', 'ui-top__left tw2-top__mission')
+  const back = button(['返回大厅', 'Lobby'], callbacks.onHome, ArrowLeft)
+  bindLocale(back, ['返回大厅', 'Lobby'], 'aria-label')
+  back.classList.add('ui-top__return')
+  const live = el('span', 'ui-top__live tw2-live', 'LIVE')
+  const missionName = el('strong', 'tw2-title lunar-title', "CHANG'E-4 · VON KÁRMÁN")
+  const phase = el('span', 'tw2-phase lunar-phase')
+  phase.dataset.phase = ''
+  const count = el('span', 'tw2-phase-count')
+  const fpsLabel = el('small', 'tw2-fps')
+  const status = el('div', 'tw2-top__status lunar-status')
+  status.append(phase, count, fpsLabel)
+  left.append(back, live, missionName, status)
+  const topActions = el('div', 'ui-top__actions')
+  const drawerToggle = button(['工程数据面板', 'Engineering panel'], () => toggle('drawer'), PanelRight, true)
+  drawerToggle.classList.add('ui-top__drawer')
+  drawerToggle.setAttribute('aria-controls', id + '-drawer')
+  drawerToggle.setAttribute('aria-keyshortcuts', 'E')
+  attachTooltip(drawerToggle, ['工程数据面板', 'Engineering panel'], { shortcut: 'E' })
+  const tools = el('details', 'ui-top__tools')
+  const toolsTrigger = el('summary', 'ui-button ui-button--icon-only')
+  toolsTrigger.append(createIcon(Wrench, { size: 16 }))
+  bindLocale(toolsTrigger, ['任务工具', 'Mission tools'], 'aria-label')
+  bindLocale(toolsTrigger, ['任务工具', 'Mission tools'], 'title')
+  const toolsOptions = el('div', 'ui-top__tools-options')
+  const place = button(['布放月面障碍', 'Place lunar obstacles'], () => {
+    tools.open = false
+    callbacks.onObstacleEditor(toolsTrigger)
+  })
+  place.setAttribute('aria-haspopup', 'dialog')
+  const batch = button(['蒙特卡洛打靶', 'Monte Carlo'], () => { tools.open = false; callbacks.onMonteCarlo(toolsTrigger) }, Crosshair)
+  batch.setAttribute('aria-haspopup', 'dialog')
+  const logTool = button(['完整决策日志', 'Full decision log'], () => { tools.open = false; log.open(toolsTrigger) }, FileText)
+  logTool.setAttribute('aria-keyshortcuts', 'L')
+  logTool.setAttribute('aria-haspopup', 'dialog')
+  const toolsExports = createLunarExportButtons(() => flight)
+  toolsExports.classList.add('ui-top__export-options')
+  toolsOptions.append(place, batch, logTool, button(['切换画质', 'Toggle quality'], callbacks.onToggleQuality, Sparkles), toolsExports)
+  tools.append(toolsTrigger, toolsOptions)
+  const specTrigger = button(['参数说明书', 'Technical dossier'], () => spec.open(specTrigger), FileText, true)
+  const disclaimerTrigger = button(['免责声明', 'Disclaimer'], () => callbacks.onDisclaimer(disclaimerTrigger), Info, true)
+  specTrigger.setAttribute('aria-haspopup', 'dialog')
+  specTrigger.setAttribute('aria-controls', spec.element.id)
+  disclaimerTrigger.setAttribute('aria-haspopup', 'dialog')
+  topActions.append(drawerToggle, visibility.menu, tools, createLanguageToggle(), specTrigger, disclaimerTrigger)
+  const alarmToast = createAlarmToast(callbacks.autoWarp.onSkipObservation, viewport)
+  header.append(left, topActions)
+
+  const guidance = createGuidanceOverlay(() => visibility.setVisible('leftTelemetry', false))
+
+  const footer = el('footer', 'ui-broadcast-footer lunar-bottom')
+  const rail = el('div', 'ui-overlay-bottom tw2-control-rail lunar-control-rail')
+  const playback = el('div', 'tw2-playback tw2-actions lunar-playback')
+  const play = button(['暂停', 'Pause'], callbacks.onTogglePause, Pause, true)
+  play.setAttribute('aria-keyshortcuts', 'Space')
+  let playState: string | undefined
+  const speedSelect = el('select', 'tw2-speed tw2-select')
+  speedSelect.dataset.speed = ''
+  bindLocale(speedSelect, ['播放倍速', 'Playback speed'], 'aria-label')
+  speedSelect.onchange = () => setSpeed(Number(speedSelect.value))
+  const speedMenu = el('details', 'tw2-rates')
+  const speedSummary = el('summary', 'ui-button')
+  const speedReadout = el('span')
+  bindLocale(speedSummary, ['展开播放倍速', 'Expand playback speeds'], 'aria-label')
+  speedSummary.append(speedReadout, createIcon(ChevronDown, { size: 12 }))
+  const moreRates = el('div', 'tw2-rates__more')
+  speedMenu.append(speedSummary, moreRates)
+  function setSpeed(rate: number) {
+    speedMenu.open = false
+    callbacks.onSpeed(rate)
+  }
+  const speedButtons = new Map<number, HTMLButtonElement>()
+  const quickRates = el('div', 'tw2-rates__quick')
+  playback.append(play, quickRates, speedMenu, speedSelect)
+  const autoWarp = createAutoWarpToggle(callbacks.autoWarp.onToggle)
+  playback.append(autoWarp.element)
+
+  const cameras = el('div', 'tw2-cameras tw2-actions lunar-cameras')
+  const cameraGrid = el('div', 'ui-controlhud__cameras')
+  const cameraButtons = [cameras, cameraGrid].map(group => CAMERAS.map(([mode, name], index) => {
+    const b = el('button', 'ui-button')
+    b.type = 'button'
+    if (group === cameras) b.dataset.camera = mode
+    b.append(el('kbd', undefined, String(index + 1)), el('span', undefined, name))
+    bindLocale(b, [`${name[0]}机位`, `${name[1]} camera`], 'aria-label')
+    bindLocale(b, [`${name[0]}（${index + 1}）`, `${name[1]} (${index + 1})`], 'title')
+    b.setAttribute('aria-keyshortcuts', String(index + 1))
+    b.setAttribute('aria-pressed', String(index === 0))
+    b.onclick = () => selectCamera(index)
+    group.append(b)
+    return b
+  }))
+  function selectCamera(index: number) {
+    if (!CAMERAS[index]) return
+    camera = index
+    for (const group of cameraButtons) group.forEach((b, i) => b.setAttribute('aria-pressed', String(i === index)))
+    callbacks.onCameraChange(CAMERAS[index]![0])
+  }
+  const viewButtons: { trail: HTMLButtonElement; hda: HTMLButtonElement }[] = []
+  function createViewOptions(engineering: boolean) {
+    const view = el('div', 'tw2-actions')
+    const trail = button(['飞行轨道线', 'Flight trajectory'], () => toggle('trajectory'))
+    const hda = button(hdaLabel, () => hdaCheck.click())
+    viewButtons.push({ trail, hda })
+    view.append(trail, hda)
+    if (engineering) view.append(button(['切换画质', 'Toggle quality'], callbacks.onToggleQuality))
+    else {
+      const obstacle = button(['布放月面障碍', 'Place lunar obstacles'], () => callbacks.onObstacleEditor(obstacle))
+      obstacle.setAttribute('aria-haspopup', 'dialog')
+      view.append(obstacle)
+    }
+    return view
+  }
+  const railRight = el('div', 'tw2-rail-right tw2-actions')
+  const dockToggle = button(dockLabel, () => {
+    const open = Boolean(dock.element.hidden) || !dock.element.open
+    dockCheck.checked = dock.element.open = open
+    if (open) {
+      visibility.setVisible('controlHud', false)
+      visibility.setVisible('leftTelemetry', false)
+    }
+    renderVisibility()
+  }, PanelLeft, true)
+  dockToggle.setAttribute('aria-controls', dock.element.id)
+  const controlToggle = button(['飞行控制', 'Flight controls'], () => toggle('controlHud'), SlidersHorizontal)
+  controlToggle.classList.add('tw2-control-toggle')
+  bindLocale(controlToggle, ['飞行控制', 'Flight controls'], 'aria-label')
+  controlToggle.setAttribute('aria-keyshortcuts', 'F')
+  controlToggle.setAttribute('aria-controls', id + '-flight-control')
+  const collapse = button(['折叠底部仪表', 'Collapse instruments'], () => {
+    collapsed = !collapsed
+    renderVisibility()
+  }, ChevronDown, true)
+  collapse.setAttribute('aria-controls', id + '-instruments')
+  railRight.append(cameras, dockToggle, controlToggle, collapse)
+  rail.append(playback, railRight)
+
+  const strip = el('div', 'ui-arcbar lunar-broadcast-strip')
+  const instrumentBlock = el('div', 'lunar-instrument-block')
+  instrumentBlock.id = id + '-instruments'
+  const instruments = createLunarInstruments()
+  const readouts = createLunarReadings()
+  instrumentBlock.append(instruments.element, readouts.element)
+  const arc = createLunarEventArc(callbacks.onRewind)
+  strip.append(arc.element, instrumentBlock)
+  const corner = el('div', 'ui-corner-hud tw2-corner lunar-corner')
+  bindLocale(corner, ['极简角标', 'Minimal corner HUD'], 'aria-label')
+  const cornerTelemetry = el('div', 'ui-corner-hud__telemetry')
+  const cornerMission = el('div', 'ui-corner-hud__mission')
+  const cornerTime = el('time', 'ui-corner-hud__clock')
+  const cornerPhase = el('span', 'ui-corner-hud__phase')
+  const cornerReadouts = createLunarReadings()
+  const mini = createLunarInstruments()
+  cornerMission.append(cornerTime, cornerPhase)
+  cornerTelemetry.append(cornerMission, cornerReadouts.element)
+  corner.append(cornerTelemetry, mini.element)
+  footer.append(rail, strip, corner, alarmToast.element)
+
+  const control = createLunarControlHud(id + '-flight-control', callbacks, requestRestart,
+    () => visibility.setVisible('controlHud', false), cameraGrid, createViewOptions(false))
+  const drawer = createLunarEngineering(id + '-drawer', callbacks, () => flight,
+    () => { visibility.setVisible('drawer', false); drawerToggle.focus() }, log.open, requestRestart, createViewOptions(true))
+
+  const result = el('section', 'lunar-result')
+  result.dataset.result = ''
+  const verdict = el('h2')
+  verdict.setAttribute('role', 'status')
+  const results = el('div', 'lunar-result-values tw2-result-values')
+  const vertical = reading(results, ['触地垂速', 'Touchdown vertical'], 'm/s')
+  const side = reading(results, ['触地横速', 'Touchdown lateral'], 'm/s')
+  const tilt = reading(results, ['静止倾角', 'Final tilt'], '°')
+  const clearance = reading(results, ['最小喷管净空', 'Min clearance'], 'm')
+  const stroke = reading(results, ['最大腿压缩', 'Peak stroke'], 'cm')
+  const fuel = reading(results, ['剩余推进剂', 'Propellant'], 'kg')
+  const divert = reading(results, ['避障平移量', 'Divert'], 'm')
+  const duration = reading(results, ['总历时', 'Duration'], 's')
+  const resultActions = el('div', 'tw2-actions')
+  const resultLog = button(['展开决策日志', 'Open decision log'], () => log.open(resultLog))
+  const retry = button(['重新模拟', 'Run again'], () => requestRestart(retry))
+  const obstacles = button(['布放障碍再测', 'Test with obstacles'], () => callbacks.onObstacleEditor(obstacles))
+  for (const item of [resultLog, retry, obstacles]) item.setAttribute('aria-haspopup', 'dialog')
+  resultActions.append(retry, button(['回退复盘', 'Review approach'], () => {
+    if (!flight?.outcome) return
+    const contact = flight.state.touchdown?.t
+    callbacks.onRewind(Math.max(0, contact === undefined ? frame.scanStartedAt ?? frame.opticalScanStartedAt ?? frame.t - 15 : contact - 15))
+  }), obstacles, button(['返回大厅', 'Lobby'], callbacks.onHome), resultLog)
+  result.append(verdict, results, resultActions)
+
+  const cleanControls = el('div', 'ui-clean-controls')
+  bindLocale(cleanControls, ['纯净画面', 'Clean view'], 'aria-label')
+  cleanControls.setAttribute('role', 'group')
+  const cornerToggle = button(['角标', 'Corner HUD'], () => toggle('cornerOverlay'))
+  const restore = button(['恢复 HUD', 'Restore HUD'], () => {
+    visibility.setClean(false)
+    if (!header.hidden) visibility.trigger.focus({ preventScroll: true })
+  })
+  cleanControls.append(cornerToggle, restore)
+  const menus = [visibility.menu, tools, speedMenu]
+  let hideTimer: number | undefined
+  let pointerInHotspot = false
+  function revealControls(reveal: boolean) {
+    window.clearTimeout(hideTimer)
+    cleanControls.dataset.revealed = String(reveal)
+    cleanControls.toggleAttribute('inert', !reveal)
+  }
+  function scheduleHide() {
+    window.clearTimeout(hideTimer)
+    if (!visibility.clean || cleanControls.dataset.revealed !== 'true' || pointerInHotspot ||
+        cleanControls.contains(document.activeElement) || cleanControls.matches(':hover')) return
+    hideTimer = window.setTimeout(() => revealControls(false), 3000)
+  }
+  window.addEventListener('pointermove', event => {
+    if (!visibility.clean || element.hidden || event.pointerType !== 'mouse') return
+    const inside = event.clientX >= window.innerWidth - 220 && event.clientY <= 88
+    if (inside === pointerInHotspot) return
+    pointerInHotspot = inside
+    if (inside) revealControls(true)
+    else scheduleHide()
+  }, { signal })
+  window.addEventListener('pointerout', event => {
+    if (event.pointerType !== 'mouse' || event.relatedTarget !== null) return
+    pointerInHotspot = false
+    scheduleHide()
+  }, { signal })
+  cleanControls.addEventListener('pointerleave', scheduleHide, { signal })
+  cleanControls.addEventListener('focusout', () => queueMicrotask(scheduleHide), { signal })
+  let tap: PointerEvent | undefined
+  viewport?.addEventListener('pointerdown', event => {
+    tap = visibility.clean && event.pointerType === 'touch' && event.isPrimary ? event : undefined
+  }, { signal })
+  viewport?.addEventListener('pointercancel', () => { tap = undefined }, { signal })
+  viewport?.addEventListener('pointerup', event => {
+    if (tap?.pointerId !== event.pointerId) return
+    if (event.timeStamp - tap.timeStamp <= 350 && Math.hypot(event.clientX - tap.clientX, event.clientY - tap.clientY) < 10) {
+      revealControls(cleanControls.dataset.revealed !== 'true')
+      scheduleHide()
+    }
+    tap = undefined
+  }, { signal })
+  for (const menu of menus) menu.addEventListener('toggle', () => {
+    if (menu.open) for (const other of menus) if (other !== menu) other.open = false
+  }, { signal })
+  document.addEventListener('pointerdown', event => {
+    if (!(event.target instanceof Node)) return
+    for (const menu of menus) if (!menu.contains(event.target)) menu.open = false
+  }, { signal })
+
+  element.append(header, sidePanels, footer, guidance.element, control.element, drawer.element, result, cleanControls,
+    visibility.hint, ...dialogs.map(dialog => dialog.element))
+  let lastFooterHeight = 0
+  function syncFooterHeight(triggerRefresh = false) {
+    if (element.hidden) return
+    const height = Math.ceil(footer.getBoundingClientRect().height)
+    if (height <= 0 || height === lastFooterHeight) return
+    lastFooterHeight = height
+    element.style.setProperty('--footer-h', height + 'px')
+    if (triggerRefresh && !element.hidden) refresh(true)
+  }
+  const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
+    requestAnimationFrame(() => syncFooterHeight(true))
+  })
+  resize?.observe(footer)
+  singlePanel?.addEventListener?.('change', renderVisibility, { signal })
+  compact?.addEventListener?.('change', renderVisibility, { signal })
+  narrow?.addEventListener?.('change', () => { dock.element.open = !narrow.matches }, { signal })
+  dock.element.addEventListener('toggle', () => refresh(true), { signal })
+  let trailVisible = true, hdaVisible = true
+  let wasClean = false
+  let hadOutcome = false
+  function toggle(module: Parameters<typeof visibility.setVisible>[0]) {
+    visibility.setVisible(module, !visibility.isVisible(module))
+  }
+  function syncDock() {
+    sidePanels.hidden = dock.element.hidden = element.hidden || visibility.clean || !dockCheck.checked || !result.hidden ||
+      !guidance.element.hidden || !control.element.hidden || !!compact?.matches && !drawer.element.hidden
+    const expanded = String(!dock.element.hidden && dock.element.open)
+    dockToggle.setAttribute('aria-pressed', expanded)
+    dockToggle.setAttribute('aria-expanded', expanded)
   }
 
-  function paintRadar() {
-    const ctx = typeof CanvasRenderingContext2D === 'undefined' ? null : radar.getContext('2d')
-    if (radarLayer === 'optical') {
-      const image = shownFrame?.opticalScan
-      radar.hidden = radarLegend.hidden = !image
-      radarPending.hidden = !!image
-      if (image) {
-        const target = shownFrame?.coarseTarget
-        if (ctx) paintOpticalRadar(ctx, image, shownFrame?.coarseHazardMap, target)
-        radarLegend.value = bi('危险轮廓 · × 原进近点', 'Hazard contours · × Original aim') +
-          (target ? bi(' · ◎ 粗选落区', ' · ◎ Coarse target') : '')
-      }
+  function renderVisibility() {
+    const clean = visibility.clean
+    if (singlePanel?.matches && visibility.isVisible('leftTelemetry') && visibility.isVisible('controlHud')) {
+      visibility.setVisible(control.element.hidden ? 'leftTelemetry' : 'controlHud', false)
       return
     }
-    const map = shownFrame?.hazardMap
-    radar.hidden = radarLegend.hidden = !map
-    radarPending.hidden = !!map
-    if (!map || !ctx || !flight) return
-    const { width, height, originX, originY, spacingM } = map
-    const selection = flight.selection
-    const data = radarLayer === 'cost' ? selection?.costGrid : map[radarLayer]
-    const { unit, scale } = RADAR[radarLayer]
-    let low = Infinity, high = -Infinity
-    for (const value of data ?? []) if (Number.isFinite(value)) {
-      low = Math.min(low, value)
-      high = Math.max(high, value)
-    }
-    radarLegend.value = Number.isFinite(low)
-      ? `${(low * scale).toFixed(2)} – ${(high * scale).toFixed(2)} ${unit}` : '—'
-    const sx = radar.width / width, sy = radar.height / height
-    const range = Math.max(1e-6, high - low)
-    for (let row = 0; row < height; row++) for (let col = 0; col < width; col++) {
-      const i = row * width + col
-      const value = data?.[i] ?? NaN
-      const p = (value - low) / range
-      ctx.fillStyle = Number.isFinite(value) && map.occlusion[i] <= 0.15
-        ? `hsl(${Math.round((radarLayer === 'elevation' ? 245 : 170) * (1 - p))} 64% ${30 + 21 * p}%)` : '#283441'
-      const x = Math.floor(col * sx), y = Math.floor((height - row - 1) * sy)
-      ctx.fillRect(x, y, Math.ceil(sx), Math.ceil(sy))
-    }
-    function px(x: number) { return ((x - originX) / spacingM + 0.5) * sx }
-    function py(y: number) { return (height - (y - originY) / spacingM - 0.5) * sy }
-    ctx.strokeStyle = '#fff'
-    const reach = radarLayer === 'cost' ? selection?.reachableRadiusM : undefined
-    const center = selection?.reachableCenter
-    if (reach !== undefined && center) {
-      ctx.beginPath()
-      ctx.setLineDash([4, 3])
-      ctx.ellipse(px(center.x), py(center.y), reach * sx / spacingM, reach * sy / spacingM, 0, 0, 2 * Math.PI)
-      ctx.stroke()
-      ctx.setLineDash([])
-      radarLegend.value += bi(` · 可达半径 ${reach.toFixed(1)} m`, ` · Reach ${reach.toFixed(1)} m`)
-    }
-    const target = shownFrame?.target
-    if (target) {
-      ctx.beginPath()
-      ctx.arc(px(target.x), py(target.y), 5, 0, 2 * Math.PI)
-      ctx.stroke()
-    }
-  }
-
-  function paintCandidates(selection: LunarSimulation['selection']) {
-    tableBody.replaceChildren()
-    for (const candidate of selection?.candidates ?? []) {
-      const row = tableBody.insertRow()
-      for (const value of [
-        `${candidate.x.toFixed(1)} / ${candidate.y.toFixed(1)}`, (candidate.slopeRad * 180 / Math.PI).toFixed(1) + '°',
-        candidate.roughnessM.toFixed(2), candidate.marginM.toFixed(1), candidate.fuelKg.toFixed(1),
-        (candidate.yawRad * 180 / Math.PI).toFixed(0) + '°', candidate.cost.toFixed(2),
-      ]) row.insertCell().textContent = value
-    }
-  }
-
-  function update(next: LunarSimulation, frame: LunarRenderFrame, currentFps: number, automatic: boolean) {
-    const previousFrame = shownFrame
-    const resetTimeline = next !== flight || frame.t < previousTime
-    const profileChanged = next.config.profile !== flight?.config.profile
-    if (resetTimeline) {
-      axis.replaceChildren()
-      log.replaceChildren()
-      lastEvents = 0
-      updatingTimeline = false
-    }
-    flight = next
-    shownFrame = frame
-    fps = currentFps
-    autoWarpEnabled = automatic
-    const fullDescent = next.config.profile === 'CE4_FULL_DESCENT'
-    if (fullDescent && !fastest.parentNode) speed.append(fastest)
-    else if (!fullDescent) fastest.remove()
-    autoWarp.hidden = radarButtons[0].hidden = !fullDescent
-    autoWarp.disabled = !!next.outcome
-    autoWarp.setAttribute('aria-pressed', String(automatic))
-    const lidarStarted = frame.scanStartedAt !== undefined
-    const handoff = fullDescent && lidarStarted && previousFrame?.scanStartedAt === undefined
-    if (profileChanged || fullDescent && (resetTimeline || handoff)) selectRadarLayer(fullDescent && !lidarStarted ? 'optical' : 'elevation')
-    const { state, outcome } = next
-    const status = outcome ? LUNAR_OUTCOME_LABELS[outcome] : LUNAR_PHASE_LABELS[state.phase]
-    phase.dataset.outcome = outcome ?? ''
-    setText(phase, bi(...status))
-    const verticalSpeed = fullDescent ? next.telemetry.at(-1)!.verticalSpeed : state.velocity.z
-    setText(stats, `T+ ${state.t.toFixed(1)} s · ${frame.altitudeM.toFixed(1)} m · ${verticalSpeed.toFixed(2)} m/s · ${fps} fps`)
-    setText(fuel, state.propellantKg.toFixed(1) + ' kg')
-    setText(thrust, Math.round(state.thrustN) + ' N · ' + (100 * frame.mainThrottle).toFixed(1) + '%')
-    setText(rcs, [state.rcsTorqueNm.x, state.rcsTorqueNm.y, state.rcsTorqueNm.z].map(value => Math.round(value)).join(' / ') + ' N·m')
-    meter.value = state.thrustN
-    setText(pause, next.paused ? bi('播放', 'Play') : bi('暂停', 'Pause'))
-    pause.disabled = step.disabled = !!outcome
-    speed.value = String(next.timeScale)
-    if (!updatingTimeline && previousTime !== state.t) {
-      timeline.max = timeline.value = String(state.t)
-    }
-    previousTime = state.t
-    const selectionChanged = next.selection !== lastSelection
-    if (resetTimeline || selectionChanged || frame.hazardMap !== previousFrame?.hazardMap) {
-      lastSelection = next.selection
-      paintCandidates(next.selection)
-    }
-    if (resetTimeline || handoff || selectionChanged || frame.hazardMap !== previousFrame?.hazardMap || frame.opticalScan !== previousFrame?.opticalScan ||
-      frame.coarseHazardMap !== previousFrame?.coarseHazardMap || frame.coarseTarget !== previousFrame?.coarseTarget) paintRadar()
-    for (const event of next.events.slice(lastEvents)) {
-      const entry = el('li')
-      const logged = el('li')
-      const time = event.t.toFixed(2)
-      logged.append(el('time', undefined, time + ' s'), el('span', undefined, event.reason))
-      log.prepend(logged)
-      if (event.code !== 'TARGET_CONFIRMED' && event.code !== 'NO_TARGET') {
-        const seek = button([`${time} · ${event.reason[0]}`, `${time} · ${event.reason[1]}`], () => actions.rewind(event.t))
-        entry.append(seek)
-        axis.append(entry)
+    header.hidden = !visibility.isVisible('topBar')
+    guidance.element.hidden = !visibility.isVisible('leftTelemetry')
+    control.setOpen(visibility.isVisible('controlHud'))
+    rail.hidden = !visibility.isVisible('bottomControls')
+    strip.hidden = !visibility.isVisible('eventArc')
+    instrumentBlock.hidden = collapsed
+    drawer.element.hidden = !visibility.isVisible('drawer')
+    element.dataset.drawer = drawer.element.hidden ? 'closed' : 'open'
+    element.dataset.topbar = header.hidden ? 'hidden' : 'visible'
+    element.dataset.clean = String(clean)
+    corner.hidden = !visibility.isVisible('cornerOverlay')
+    alarmToast.element.hidden = !visibility.isVisible('notifications')
+    cleanControls.hidden = !clean
+    if (!clean) {
+      pointerInHotspot = false
+      revealControls(false)
+    } else {
+      for (const menu of menus) menu.open = false
+      if (!wasClean) {
+        revealControls(true)
+        scheduleHide()
       }
     }
-    lastEvents = next.events.length
-  }
-  timeline.addEventListener('change', () => {
-    updatingTimeline = false
-    if (flight) timeline.max = timeline.value = String(flight.state.t)
-  })
-  const unsubscribe = onLocaleChange(() => {
-    refreshLocalized(element)
-    if (flight && shownFrame) update(flight, shownFrame, fps, autoWarpEnabled)
-    paintRadar()
-  })
-  selectRadarLayer('elevation')
-  paintRadar()
-  return { element, update, dispose: unsubscribe }
-}
-
-function paintOpticalRadar(ctx: CanvasRenderingContext2D, image: NonNullable<LunarRenderFrame['opticalScan']>,
-  map: LunarRenderFrame['coarseHazardMap'], target: LunarRenderFrame['coarseTarget']) {
-  const { resolution, originX, originY, spacingM, grayscale, position } = image
-  const sx = ctx.canvas.width / resolution, sy = ctx.canvas.height / resolution
-  for (let row = 0; row < resolution; row++) for (let col = 0; col < resolution; col++) {
-    const gray = Math.round(255 * grayscale[row * resolution + col])
-    ctx.fillStyle = `rgb(${gray}, ${gray}, ${gray})`
-    ctx.fillRect(Math.floor(col * sx), Math.floor((resolution - row - 1) * sy), Math.ceil(sx), Math.ceil(sy))
-  }
-
-  ctx.save()
-  if (map) {
-    const { width, height, safe } = map
-    ctx.strokeStyle = '#ffba62'
-    ctx.lineWidth = 0.8
-    ctx.beginPath()
-    for (let row = 0; row < height; row++) for (let col = 0; col < width; col++) {
-      const i = row * width + col
-      const x = col * sx, y = (height - row - 1) * sy
-      if (col + 1 < width && safe[i] !== safe[i + 1]) {
-        ctx.moveTo(x + sx, y)
-        ctx.lineTo(x + sx, y + sy)
-      }
-      if (row + 1 < height && safe[i] !== safe[i + width]) {
-        ctx.moveTo(x, y)
-        ctx.lineTo(x + sx, y)
-      }
+    wasClean = clean
+    if (strip.hidden) arc.closePopover()
+    if (rail.hidden) speedMenu.open = false
+    if (header.hidden) visibility.menu.open = tools.open = false
+    cornerToggle.setAttribute('aria-pressed', String(!corner.hidden))
+    for (const attr of ['aria-pressed', 'aria-expanded']) {
+      drawerToggle.setAttribute(attr, String(!drawer.element.hidden))
+      controlToggle.setAttribute(attr, String(!control.element.hidden))
     }
-    ctx.stroke()
+    collapse.setAttribute('aria-expanded', String(!collapsed))
+    const collapseCopy: BilingualText = collapsed ? ['展开底部仪表', 'Expand instruments'] : ['折叠底部仪表', 'Collapse instruments']
+    bindLocale(collapse, collapseCopy, 'aria-label')
+    bindLocale(collapse, collapseCopy, 'title')
+    collapse.replaceChildren(createIcon(collapsed ? ChevronUp : ChevronDown, { size: 16 }))
+    const trajectory = visibility.isVisible('trajectory')
+    if (trajectory !== trailVisible) callbacks.onTrajectoryVisible(trajectory)
+    if (hdaCheck.checked !== hdaVisible) callbacks.onHdaOverlayVisible(hdaCheck.checked)
+    trailVisible = trajectory
+    hdaVisible = hdaCheck.checked
+    for (const { trail, hda } of viewButtons) {
+      trail.setAttribute('aria-pressed', String(trajectory))
+      hda.setAttribute('aria-pressed', String(hdaVisible))
+    }
+    refresh(true)
+    requestAnimationFrame(() => syncFooterHeight(false))
   }
 
-  function px(x: number) { return ((x - originX) / spacingM + 0.5) * sx }
-  function py(y: number) { return (resolution - (y - originY) / spacingM - 0.5) * sy }
-  const x = px(position.x), y = py(position.y), radius = 5
-  ctx.strokeStyle = '#ff655a'
-  ctx.lineWidth = 2
-  ctx.beginPath()
-  ctx.moveTo(x - radius, y - radius)
-  ctx.lineTo(x + radius, y + radius)
-  ctx.moveTo(x + radius, y - radius)
-  ctx.lineTo(x - radius, y + radius)
-  ctx.stroke()
-  if (target) {
-    ctx.strokeStyle = '#5df0f4'
-    ctx.beginPath()
-    ctx.arc(px(target.x), py(target.y), 7, 0, 2 * Math.PI)
-    ctx.stroke()
+  function refresh(force = false) {
+    if (!flight) { syncDock(); return }
+    const { state, config, paused, outcome, timeScale } = flight
+    const { t } = state
+    const timeline = lunarTimeline(flight)
+    const phaseCopy = bi(...LUNAR_PHASE_LABELS[state.phase])
+    setText(phase, phaseCopy)
+    phase.dataset.phase = state.phase
+    setText(count, `PHASE ${timeline.findIndex(node => node.phase === state.phase) + 1}/${timeline.length}`)
+    setText(fpsLabel, Math.round(fps) + ' FPS')
+    live.dataset.paused = String(paused || !!outcome)
+    const nextPlay = outcome ? 'stop' : paused ? 'play' : 'pause'
+    if (nextPlay !== playState) {
+      playState = nextPlay
+      play.replaceChildren(createIcon(outcome ? Square : paused ? Play : Pause, { size: 16 }))
+      const copy: BilingualText = outcome ? ['已结束', 'Stopped'] : paused ? ['开始', 'Play'] : ['暂停', 'Pause']
+      bindLocale(play, copy, 'aria-label')
+      bindLocale(play, copy, 'title')
+    }
+    play.disabled = Boolean(outcome)
+    if (config.profile !== lastProfile) {
+      lastProfile = config.profile
+      availableSpeeds = LUNAR_RATES[config.profile]
+      speedSelect.replaceChildren(...availableSpeeds.map(rate => new Option(rate + '×', String(rate))))
+      speedButtons.clear()
+      quickRates.replaceChildren()
+      moreRates.replaceChildren()
+      for (const rate of availableSpeeds) {
+        const b = button([rate + '×', rate + '×'], () => setSpeed(rate))
+        speedButtons.set(rate, b)
+        const group = PINNED_SPEEDS.includes(rate) ? quickRates : moreRates
+        group.append(b)
+      }
+      speedMenu.hidden = !moreRates.childElementCount
+    }
+    if (speedSelect.value !== String(timeScale)) speedSelect.value = String(timeScale)
+    const inMore = !PINNED_SPEEDS.includes(timeScale)
+    setText(speedReadout, inMore ? timeScale + '×' : bi('更多', 'More'))
+    speedSummary.dataset.active = String(inMore)
+    for (const [rate, b] of speedButtons) {
+      const pressed = String(rate === timeScale)
+      if (b.getAttribute('aria-pressed') !== pressed) b.setAttribute('aria-pressed', pressed)
+    }
+    if (!control.element.hidden || force) control.update(flight)
+    const motion = lunarMotion(state, !!frame.profile)
+    if (!guidance.element.hidden) guidance.update(flight, frame, motion.horizontalSpeed, force)
+    if (!strip.hidden) {
+      arc.update(flight, timeline)
+      if (!collapsed) { instruments.update(state, frame, motion); readouts.update(state, frame, motion) }
+    }
+    if (!corner.hidden) {
+      setText(cornerTime, clockText(t))
+      setText(cornerPhase, phaseCopy)
+      mini.update(state, frame, motion)
+      cornerReadouts.update(state, frame, motion)
+    }
+    const arrived = !!outcome && !hadOutcome
+    hadOutcome = !!outcome
+    if (arrived) {
+      visibility.setVisible('controlHud', false)
+      visibility.setVisible('leftTelemetry', false)
+    }
+    result.hidden = !outcome || visibility.clean
+    if (outcome) {
+      result.dataset.verdict = outcome
+      setText(verdict, bi(...LUNAR_OUTCOME_LABELS[outcome]))
+      const td = state.touchdown
+      setText(vertical.value, td ? numberText(td.verticalSpeed, 2) : '—')
+      setText(side.value, td ? numberText(td.horizontalSpeed, 2) : '—')
+      setText(tilt.value, numberText(motion.tiltRad * RAD, 2))
+      setText(clearance.value, numberText(state.minNozzleClearanceM, 2))
+      setText(stroke.value, numberText(Math.max(...state.legs.map(l => l.maxCompressionM)) * 100, 1))
+      setText(fuel.value, numberText(state.propellantKg, 1))
+      setText(divert.value, numberText(Math.hypot(state.position.x, state.position.y), 2))
+      setText(duration.value, numberText(t, 1))
+    } else delete result.dataset.verdict
+    syncDock()
+    if (!dock.element.hidden && dock.element.open) dock.update(flight, frame, force)
+    autoWarp.update(latestAutoWarp)
+    autoWarp.element.disabled = !!outcome
+    alarmToast.update(latestAlarmToast, outcome ? undefined : latestAutoWarp)
+    drawer.update(force || t < previousTime, latestAlarms, latestAutoWarp, frame)
+    log.update(force)
+    previousTime = t
   }
-  ctx.restore()
+
+  function closeTransient() {
+    const opened = dialogs.find(dialog => dialog.element.open)
+    if (opened) { opened.close(); return true }
+    const menu = menus.find(menu => menu.open)
+    if (menu) { menu.open = false; menu.querySelector('summary')?.focus(); return true }
+    if (arc.popoverOpen) { arc.closePopover(true); return true }
+    return false
+  }
+
+  const unbind = onLocaleChange(() => { refreshLocalized(element); visibility.refreshLocale(); drawer.refreshLocale(); refresh(true) })
+  result.hidden = true
+  renderVisibility()
+  return {
+    element, selectCamera, closeTransient,
+    handleShortcut(action: KeyboardAction): boolean {
+      if (action === 'toggleCleanView') { visibility.setClean(!visibility.clean); return true }
+      if (visibility.handleShortcut(action, false)) return true
+      const cameraIndex = CAM_ACTIONS.indexOf(action)
+      if (cameraIndex >= 0) selectCamera(cameraIndex)
+      else switch (action) {
+        case 'togglePause': if (!flight?.outcome) callbacks.onTogglePause(); break
+        case 'step': if (!flight?.outcome) callbacks.onStep(); break
+        case 'resetFlight': requestRestart(); break
+        case 'resetView':
+        case 'resetViewAlt': callbacks.onResetView(); break
+        case 'nextCamera': selectCamera((camera + 1) % CAMERAS.length); break
+        case 'prevCamera': selectCamera((camera + CAMERAS.length - 1) % CAMERAS.length); break
+        case 'toggleDecisionLog': if (log.element.open) log.close(); else log.open(); break
+        case 'speedDown':
+        case 'speedUp': {
+          if (!flight) break
+          const rate = flight.timeScale
+          const available = availableSpeeds
+          const target = action === 'speedUp' ? available.find(n => n > rate) : available.filter(n => n < rate).at(-1)
+          if (target !== undefined || latestAutoWarp?.config.enabled) setSpeed(target ?? rate)
+          break
+        }
+        default: return false
+      }
+      return true
+    },
+    setFlightVisible(visible: boolean) {
+      element.hidden = !visible
+      if (!visible) {
+        flight = undefined
+        lastProfile = undefined
+        if (visibility.clean) visibility.setClean(false)
+      } else requestAnimationFrame(() => syncFooterHeight(false))
+      syncDock()
+    },
+    update(snapshot: LunarSimulation, current: LunarRenderFrame, frameRate: number, warp?: AutoWarpSnapshot,
+      alarms: readonly TimelineAlarm[] = [], toast?: BilingualText) {
+      const force = snapshot !== flight
+      flight = snapshot
+      frame = current
+      fps = frameRate
+      latestAlarms = alarms
+      latestAlarmToast = toast
+      latestAutoWarp = warp
+      refresh(force)
+    },
+    clearTransient() {
+      for (const dialog of dialogs) dialog.close()
+      for (const menu of menus) menu.open = false
+      arc.closePopover()
+      revealControls(false)
+      latestAlarmToast = undefined
+      latestAutoWarp = undefined
+      alarmToast.update()
+      previousTime = -1
+    },
+    dispose() {
+      resize?.disconnect()
+      listeners.abort()
+      window.clearTimeout(hideTimer)
+      unbind()
+      visibility.dispose()
+      arc.dispose()
+      for (const dialog of dialogs) dialog.dispose()
+      flight = undefined
+      element.remove()
+    },
+  }
 }

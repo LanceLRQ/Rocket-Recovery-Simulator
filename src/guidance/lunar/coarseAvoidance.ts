@@ -3,7 +3,7 @@ import { euclideanDistanceTransform } from './hazardMap'
 
 const SHADOW_GRAY = 0.12
 const MAX_SAFE_RISK = 0.36
-const MAX_DIVERT_M = 140
+export const MAX_DIVERT_M = 140
 const MEDIAN_RADIUS = 2
 const MEDIAN_WIDTH = 2 * MEDIAN_RADIUS + 1
 
