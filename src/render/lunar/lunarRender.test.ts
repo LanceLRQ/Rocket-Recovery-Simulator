@@ -25,6 +25,144 @@ const frame: LunarRenderFrame = {
   plannedPath: [],
 }
 
+describe('月球机位输入', () => {
+  function setup() {
+    const element = Object.assign(new EventTarget(), {
+      setPointerCapture: vi.fn(), hasPointerCapture: () => true, releasePointerCapture: vi.fn(),
+      getBoundingClientRect: () => ({ left: 10, top: 20, width: 800, height: 400 }),
+    })
+    const pose = { position: new THREE.Vector3(1, 19, -2), direction: new THREE.Vector3(0, -1, 0), up: new THREE.Vector3(0, 0, -1) }
+    const rig = new LunarCameraRig({ getLandingCameraPose: () => pose }, element as unknown as HTMLElement)
+    rig.resize(800, 400)
+    function pointer(type: string, clientX = 100, clientY = 90, button = 0) {
+      element.dispatchEvent(Object.assign(new Event(type), { pointerId: 1, button, clientX, clientY }))
+    }
+    function wheel(deltaY: number, deltaMode = 0, clientX = 100, clientY = 90) {
+      return !element.dispatchEvent(Object.assign(new Event('wheel', { cancelable: true }), { deltaY, deltaMode, clientX, clientY }))
+    }
+    return { rig, element, pointer, wheel }
+  }
+
+  const plane = createFlatPadTerrain()
+  it.each(['FOLLOW', 'ORBIT', 'SURFACE', 'SPLIT'] as const)('%s 左键旋转、归一化缩放、复位和释放', mode => {
+    const { rig, pointer, wheel, element } = setup()
+    rig.setMode(mode)
+    rig.update(frame, plane)
+    const camera = rig.getActiveCameras()[0].camera
+    const target = new THREE.Vector3(1, 20.42, -2)
+    const initial = camera.position.clone()
+    const distance = () => camera.position.distanceTo(target)
+    const base = distance()
+    pointer('pointerdown', 100, 90, 2)
+    expect(element.setPointerCapture).not.toHaveBeenCalled()
+    pointer('pointerdown')
+    pointer('pointermove', 155, 110)
+    pointer('pointerup')
+    expect(element.releasePointerCapture).toHaveBeenCalledWith(1)
+    rig.update(frame, plane)
+    expect(camera.position.distanceTo(initial)).toBeGreaterThan(1)
+    expect(camera.position.y).toBeGreaterThan(initial.y)
+    expect(distance()).toBeCloseTo(base, 6)
+    const rotated = camera.position.clone()
+    pointer('pointermove', 250)
+    expect(wheel(4, 1)).toBe(true)
+    rig.update(frame, plane)
+    expect(distance()).toBeGreaterThan(base)
+    wheel(-64)
+    rig.update(frame, plane)
+    expect(camera.position.distanceTo(rotated)).toBeLessThan(1e-7)
+    wheel(-1, 2)
+    rig.update(frame, plane)
+    expect(distance()).toBeLessThan(base)
+    rig.reset()
+    rig.update(frame, plane)
+    expect(camera.position.distanceTo(initial)).toBeLessThan(1e-7)
+    rig.dispose()
+    expect(wheel(60)).toBe(false)
+  })
+
+  it('固定机位和横竖分屏的 LCAM 不接管指针，取消捕获后停止旋转', () => {
+    const { rig, element, pointer, wheel } = setup()
+    for (const mode of ['LCAM', 'HEATMAP', 'SPLIT'] as const) {
+      rig.setMode(mode)
+      pointer('pointerdown', 500)
+      expect(wheel(50, 0, 500)).toBe(false)
+    }
+    rig.resize(400, 800)
+    pointer('pointerdown', 100, 300)
+    expect(wheel(50, 0, 100, 300)).toBe(false)
+    expect(element.setPointerCapture).not.toHaveBeenCalled()
+    rig.update(frame, plane)
+    const [main, lcam] = rig.getActiveCameras().map(view => view.camera)
+    const initial = main.position.clone(), fixed = lcam.quaternion.clone()
+    for (const end of ['pointercancel', 'lostpointercapture']) {
+      pointer('pointerdown')
+      pointer(end)
+      pointer('pointermove', 200)
+    }
+    rig.update(frame, plane)
+    expect(main.position.equals(initial)).toBe(true)
+    expect(wheel(50)).toBe(true)
+    rig.update(frame, plane)
+    expect(main.position.equals(initial)).toBe(false)
+    expect(lcam.quaternion.equals(fixed)).toBe(true)
+    rig.dispose()
+  })
+
+  it('下降广角构图下大幅俯仰仍在月面以上，跨过高低空切换边界保持连续', () => {
+    const { rig, pointer, wheel } = setup()
+    const camera = rig.getActiveCameras()[0].camera
+    const update = (height: number) => {
+      rig.update({ ...frame, profile: 'CE4_FULL_DESCENT', position: { x: 0, y: 0, z: height }, altitudeM: height }, plane)
+      return camera.position.clone()
+    }
+    pointer('pointerdown')
+    pointer('pointermove', 135, -40)
+    wheel(160)
+    for (const height of [5500, 2400, 1000, 450, 200, 110]) {
+      const before = update(height + .001)
+      expect(before.y).toBeGreaterThan(0)
+      expect(update(height - .001).distanceTo(before)).toBeLessThan(.1)
+    }
+    rig.dispose()
+  })
+
+  it.each(['FOLLOW', 'ORBIT', 'SURFACE'] as const)('%s 对跖侧可拉远和旋转，变更原点不改变取景，低空不穿地', mode => {
+    const { rig, pointer, wheel } = setup()
+    const radius = MOON_BODY.equatorialRadius
+    const high = { ...frame, profile: 'CE4_ORBITAL_DESCENT' as const, altitudeM: 100000,
+      position: { x: 0, y: 0, z: -2 * radius - 100000 } }
+    const anchor = new THREE.Vector3(0, high.position.z, 0)
+    const focus = new THREE.Vector3(0, mode === 'ORBIT' ? -radius - anchor.y : .42, 0)
+    rig.setMode(mode)
+    rig.update(high, plane, anchor)
+    const camera = rig.getActiveCameras()[0].camera
+    const original = camera.position.clone()
+    pointer('pointerdown')
+    pointer('pointermove', 150, 115)
+    pointer('pointerup')
+    for (let i = 0; i < 9; i++) wheel(160)
+    rig.update(high, plane, anchor)
+    const distance = camera.position.distanceTo(focus)
+    expect(distance).toBeGreaterThan(Math.max(120, original.distanceTo(focus)))
+    expect(camera.far).toBeGreaterThan(distance + radius)
+    expect(camera.position.x).not.toBeCloseTo(original.x)
+    if (mode === 'FOLLOW') expect(camera.position.y).toBeLessThan(original.y)
+    const absolute = camera.position.clone().add(anchor)
+    rig.update(high, plane)
+    expect(camera.position.distanceTo(absolute)).toBeLessThan(1e-6)
+    rig.reset()
+    rig.update(high, plane, anchor)
+    expect(camera.position.distanceTo(original)).toBeLessThan(1e-6)
+    pointer('pointerdown')
+    pointer('pointermove', 100, -100)
+    wheel(160)
+    rig.update(frame, createFlatPadTerrain(3))
+    expect(camera.position.y).toBeGreaterThan(3)
+    rig.dispose()
+  })
+})
+
 describe('月球域基础场景', () => {
   it('从同一个 ENU 地形场取高程，保留朝上的可见表面', () => {
     const terrain: TerrainField = {
@@ -250,9 +388,10 @@ describe('月球域基础场景', () => {
 
   it('对跖侧使用相对坐标，参考轨道和实飞线与机位同步，复位不丢失轨迹', () => {
     const scene = new THREE.Scene(), sun = new THREE.DirectionalLight()
+    const canvas = new EventTarget()
     const controller = new LunarSceneController({
       scene, sun, shadowRig: new ShadowRig(sun, new THREE.Vector3(1, 1, 0)),
-      renderer: { shadowMap: {} } as THREE.WebGLRenderer,
+      renderer: { shadowMap: {}, domElement: canvas } as THREE.WebGLRenderer,
       setNightMode: vi.fn(), setLightingProfile: vi.fn(), setQuality: vi.fn(),
       steelEnvironment: vi.fn(), resize: vi.fn(), dispose: vi.fn(),
     }, { renderViewport: vi.fn(), releaseSlotsFrom: vi.fn(), setQuality: vi.fn(), dispose: vi.fn() })
@@ -295,7 +434,10 @@ describe('月球域基础场景', () => {
     expect(camera.far).toBeGreaterThan(distance + radius)
     expect(lines.every(line => line.visible)).toBe(true)
     const original = camera.position.clone()
-    camera.position.x += 1000
+    canvas.dispatchEvent(Object.assign(new Event('wheel'), { deltaMode: 0, deltaY: 80 }))
+    controller.render(high, samples)
+    expect(camera.position.distanceTo(centre)).toBeGreaterThan(distance)
+    expect(camera.far).toBeGreaterThan(camera.position.distanceTo(centre) + radius)
     controller.resetView()
     controller.setTrajectoryVisible(false)
     controller.setHdaOverlayVisible(false)

@@ -27,7 +27,8 @@ function soilVariation(x: number, y: number, wavelength: number) {
     THREE.MathUtils.lerp(value(i, j + 1), value(i + 1, j + 1), tx), ty)
 }
 
-function horizonHeight(field: LunarWorldTerrain, x: number, y: number, domain: number) {
+export function horizonHeight(field: Pick<LunarWorldTerrain, 'heightAt' | 'halfExtentM'>, x: number, y: number,
+  domain = field.halfExtentM ?? LUNAR_TERRAIN_HALF_EXTENT_M) {
   const edgeX = THREE.MathUtils.clamp(x, -domain, domain)
   const edgeY = THREE.MathUtils.clamp(y, -domain, domain)
   const distance = Math.hypot(x - edgeX, y - edgeY)

@@ -34,7 +34,7 @@ const CAMERAS = [
   ['FOLLOW', ['追踪', 'Follow']], ['LCAM', ['降落相机 LCAM', 'LCAM']], ['HEATMAP', ['热力俯瞰', 'Hazards']],
   ['SURFACE', ['月面仰拍', 'Surface']], ['ORBIT', ['环绕', 'Orbit']], ['SPLIT', ['分屏', 'Split']],
 ] as const
-const PINNED_SPEEDS = [1, 2, 4, 16, 64, 256]
+const PINNED_SPEEDS = [1, 2, 4, 16, 64]
 const CAM_ACTIONS: readonly KeyboardAction[] = ['cameraChase', 'cameraOnboard', 'cameraPad', 'cameraOrbit', 'cameraSplit', 'cameraTower']
 let nextId = 0
 
@@ -325,7 +325,7 @@ export function createLunarHud(callbacks: LunarHudCallbacks, bindings: Keybindin
     const contact = flight.state.touchdown?.t
     callbacks.onRewind(Math.max(0, contact === undefined ? frame.scanStartedAt ?? frame.opticalScanStartedAt ?? frame.t - 15 : contact - 15))
   }), obstacles, button(['返回大厅', 'Lobby'], callbacks.onHome), resultLog)
-  result.append(verdict, results, resultActions)
+  result.append(verdict, resultActions, results)
 
   const cleanControls = el('div', 'ui-clean-controls')
   bindLocale(cleanControls, ['纯净画面', 'Clean view'], 'aria-label')
@@ -388,6 +388,13 @@ export function createLunarHud(callbacks: LunarHudCallbacks, bindings: Keybindin
 
   element.append(header, sidePanels, footer, guidance.element, control.element, drawer.element, result, cleanControls,
     visibility.hint, ...dialogs.map(dialog => dialog.element))
+  // 结算时让主画面和分屏都落在卡片与底栏之间，沿用主程序的视口尺寸监听。
+  function fitResultViewport() {
+    if (!viewport) return
+    const visible = !element.hidden && !result.hidden && result.offsetHeight && !(compact?.matches && !drawer.element.hidden)
+    viewport.style.inset = visible
+      ? `${result.offsetTop + result.offsetHeight}px ${drawer.element.offsetWidth}px ${footer.offsetHeight}px 0px` : ''
+  }
   let lastFooterHeight = 0
   function syncFooterHeight(triggerRefresh = false) {
     if (element.hidden) return
@@ -398,9 +405,12 @@ export function createLunarHud(callbacks: LunarHudCallbacks, bindings: Keybindin
     if (triggerRefresh && !element.hidden) refresh(true)
   }
   const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
+    if (!result.hidden) fitResultViewport()
     requestAnimationFrame(() => syncFooterHeight(true))
   })
   resize?.observe(footer)
+  resize?.observe(result)
+  resize?.observe(drawer.element)
   singlePanel?.addEventListener?.('change', renderVisibility, { signal })
   compact?.addEventListener?.('change', renderVisibility, { signal })
   narrow?.addEventListener?.('change', () => { dock.element.open = !narrow.matches }, { signal })
@@ -531,9 +541,9 @@ export function createLunarHud(callbacks: LunarHudCallbacks, bindings: Keybindin
       mini.update(state, frame, motion)
       cornerReadouts.update(state, frame, motion)
     }
-    const arrived = !!outcome && !hadOutcome
+    const changed = !!outcome !== hadOutcome
     hadOutcome = !!outcome
-    if (arrived) {
+    if (changed && outcome) {
       visibility.setVisible('controlHud', false)
       visibility.setVisible('leftTelemetry', false)
     }
@@ -551,6 +561,7 @@ export function createLunarHud(callbacks: LunarHudCallbacks, bindings: Keybindin
       setText(divert.value, numberText(Math.hypot(state.position.x, state.position.y), 2))
       setText(duration.value, numberText(t, 1))
     } else delete result.dataset.verdict
+    if (changed || outcome && force) fitResultViewport()
     syncDock()
     if (!dock.element.hidden && dock.element.open) dock.update(flight, frame, force)
     autoWarp.update(latestAutoWarp)
@@ -605,6 +616,7 @@ export function createLunarHud(callbacks: LunarHudCallbacks, bindings: Keybindin
     setFlightVisible(visible: boolean) {
       element.hidden = !visible
       if (!visible) {
+        fitResultViewport()
         flight = undefined
         lastProfile = undefined
         if (visibility.clean) visibility.setClean(false)
@@ -634,6 +646,7 @@ export function createLunarHud(callbacks: LunarHudCallbacks, bindings: Keybindin
     },
     dispose() {
       resize?.disconnect()
+      viewport?.style.removeProperty('inset')
       listeners.abort()
       window.clearTimeout(hideTimer)
       unbind()

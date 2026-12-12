@@ -86,7 +86,9 @@ export function lunarMotion(state: LunarState, spherical: boolean) {
 }
 
 export function createLunarSimulation(input: LunarSimConfig) {
-  const config: LunarSimConfig = { ...input, customObstacles: input.customObstacles.map(obstacle => ({ ...obstacle })) }
+  const maxRate = LUNAR_RATES[input.profile].at(-1)!
+  const config: LunarSimConfig = { ...input, timeScale: Math.min(input.timeScale, maxRate),
+    customObstacles: input.customObstacles.map(obstacle => ({ ...obstacle })) }
   const terrain = new LunarTerrainField(config)
   const spherical = isOrbitalLunarProfile(config.profile)
   const orbit = spherical ? createOrbitalPlan(config) : undefined
@@ -102,8 +104,7 @@ export function createLunarSimulation(input: LunarSimConfig) {
     command: { thrustN: initial.thrustN, attitude: initial.attitude, cutoff: false },
   }
   let paused = true
-  const maxRate = LUNAR_RATES[config.profile].at(-1)!
-  let timeScale = Math.min(config.timeScale, maxRate)
+  let timeScale = config.timeScale
   let stepCredit = 0
   const telemetry: LunarTelemetrySample[] = []
   const events: LunarDecision[] = [{ t: 0, code: 'PHASE', reason: LUNAR_PHASE_LABELS[initial.phase], position: initial.position }]

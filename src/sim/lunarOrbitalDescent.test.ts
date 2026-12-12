@@ -6,7 +6,10 @@ import { createFullDescentPlan } from '@/guidance/lunar/fullDescentGuidance'
 import { osculatingOrbit } from '@/guidance/lunar/orbitalGuidance'
 import * as dynamics from '@/physics/lunar/lunarDynamics'
 import { defaultLunarSimConfig } from '@/vehicle/change4'
+import { AlarmClock } from './alarmClock'
+import { AutoWarp } from './autoWarp'
 import { createLunarSimulation, LUNAR_PHYSICS_DT, ORBIT_COAST_DT } from './lunarSimulation'
+import { lunarAlarms, LUNAR_RATES } from './lunarWarp'
 
 const radius = MOON_BODY.equatorialRadius
 const descent = ['MAIN_BRAKING', 'PITCH_UP', 'COARSE_AVOIDANCE', 'APPROACH_DESCENT', 'HOVER_SCAN',
@@ -88,15 +91,51 @@ describe('嫦娥四号环月降轨', () => {
     expect(sim.telemetry.length).toBeLessThan(4500)
   }, 10000)
 
-  it('256× 每帧仅几十步，点火前恢复 200 Hz，跨关机和近月点回退与一次推进完全相同', () => {
+  it.each([['CE4_ORBITAL_DESCENT', 64], ['CE4_ELLIPTICAL_APPROACH', 64], ['CE4_FULL_DESCENT', 32], ['CE4_HOVER_HDA', 16]] as const)(
+    '%s 配置与运行时均封顶 %i×，零秒节点仅触发一次', (profile, limit) => {
+      const flight = createLunarSimulation({ ...defaultLunarSimConfig(profile), timeScale: 1000 })
+      expect(flight.config.timeScale).toBe(limit)
+      expect(flight.timeScale).toBe(limit)
+      flight.setTimeScale(1000)
+      expect(flight.timeScale).toBe(limit)
+      const clock = new AlarmClock()
+      const alarms = clock.presetAlarms(lunarAlarms(flight.estimatedSchedule))
+      expect(alarms.filter(alarm => alarm.timeS === 0)).toHaveLength(1)
+      expect(clock.checkAlarmTrigger(0, 0, 1, 0, true)).toMatchObject({ timeS: 0, holdS: 15 })
+      expect(clock.checkAlarmTrigger(0, 0, 1, 0, true)).toBeNull()
+      expect(alarms[1].holdScale).toBe(.4)
+    })
+
+  it('自动挡开场完整观察 15 秒，允许主动跳过，巡航上限为 64×', () => {
+    const clock = new AlarmClock()
+    const alarms = clock.presetAlarms(lunarAlarms(createLunarSimulation(defaultLunarSimConfig()).estimatedSchedule))
+    const warp = new AutoWarp(LUNAR_RATES.CE4_ORBITAL_DESCENT, { enabled: true })
+    const tick = (timeS: number) => warp.tick({ timeS, wallDt: .1, alarms, liftoffGraceSeconds: 15 })
+    warp.onAlarmTriggered(clock.checkAlarmTrigger(0, 0, 1, 0, true)!, 0)
+    for (let i = 0; i < 150; i++) {
+      expect(tick(i / 10)).toBe(1)
+      expect(warp.snapshot.phase).toBe('OBSERVING')
+    }
+    expect(tick(15)).toBeGreaterThan(1)
+    warp.reset()
+    clock.resetTriggered()
+    warp.onAlarmTriggered(clock.checkAlarmTrigger(0, 0, 1, 0, true)!, 0)
+    tick(0)
+    expect(warp.snapshot.canSkipObservation).toBe(true)
+    warp.skipObservation()
+    expect(tick(.1)).toBeGreaterThan(1)
+    expect(warp.snapshot.availableSpeeds).toEqual([.25, .5, 1, 2, 4, 8, 16, 32, 64])
+  })
+
+  it('64× 滑行每帧仅数步，点火前恢复 200 Hz，跨关机和近月点回退与一次推进完全相同', () => {
     const flight = createLunarSimulation(defaultLunarSimConfig())
     const integrate = vi.spyOn(dynamics, 'integrateLunarDynamics')
-    flight.setTimeScale(256)
+    flight.setTimeScale(64)
     flight.setPaused(false)
     flight.advance(1 / 60)
-    expect(integrate.mock.calls.length).toBeLessThan(24)
+    expect(integrate.mock.calls.length).toBeLessThanOrEqual(6)
     expect(integrate.mock.calls[0][4]).toBe(ORBIT_COAST_DT)
-    flight.stepBy(31)
+    flight.stepBy(35 - flight.state.t)
     integrate.mockClear()
     flight.stepBy(0.1)
     expect(integrate).toHaveBeenCalledTimes(20)

@@ -6,7 +6,7 @@ import type { LunarSceneController } from '@/render/lunar'
 import { advanceToAlarm, AlarmClock } from '@/sim/alarmClock'
 import { AutoWarp } from '@/sim/autoWarp'
 import { createLunarSimulation, LUNAR_PHYSICS_DT } from '@/sim/lunarSimulation'
-import { lunarAlarms, LUNAR_RATES } from '@/sim/lunarWarp'
+import { lunarAlarms, LUNAR_RATES, LUNAR_START_HOLD_S } from '@/sim/lunarWarp'
 import { alarmReachedText, MANUAL_WARP_EXIT_TOAST, type AutoWarpCallbacks } from '@/ui/autoWarpControls'
 import { playbackSpeedShortcut, STEP_SECONDS } from '@/ui/playback'
 import { createLunarHud } from '@/ui/lunarHud'
@@ -23,7 +23,7 @@ export function createLunarMission(
 ) {
   let simulation = createLunarSimulation(initial)
   const clock = new AlarmClock()
-  const warp = new AutoWarp(LUNAR_RATES[initial.profile], { holdSeconds: 5 }, {
+  const warp = new AutoWarp(LUNAR_RATES[initial.profile], {}, {
     leadInSeconds: 1, rampStepWallSeconds: 0.15, brakeStepWallSeconds: 0.15,
     minCruiseGapSeconds: 10, minCruiseWallSeconds: 0.5,
   })
@@ -32,19 +32,47 @@ export function createLunarMission(
     get accumulatedTimeS() { return simulation.accumulatedTimeS },
     advance(seconds: number) { return simulation.advance(seconds) },
   }
+  // 面板的观察倍速用于后续节点，开场保护期间始终以 1× 计时。
+  let pendingWatchRate: number | undefined
+  function finishOpening() {
+    if (pendingWatchRate === undefined) return
+    warp.updateConfig({ watchRate: pendingWatchRate })
+    pendingWatchRate = undefined
+  }
   const autoWarp: AutoWarpCallbacks = {
     onToggle() {
       alert = undefined
       warp.setEnabled(!warp.enabled)
+      if (warp.enabled && simulation.state.t === 0) syncAlarms()
       if (warp.enabled) simulation.setTimeScale(warp.snapshot.config.watchRate)
       draw(true)
     },
-    onConfigChange(patch) { warp.updateConfig(patch); draw(true) },
-    onSkipObservation() { warp.skipObservation(); alert = undefined; draw(true) },
+    onConfigChange(patch) {
+      if (pendingWatchRate !== undefined && patch.watchRate !== undefined) {
+        pendingWatchRate = patch.watchRate
+        warp.updateConfig({ ...patch, watchRate: 1 })
+      } else warp.updateConfig(patch)
+      draw(true)
+    },
+    onSkipObservation() { warp.skipObservation(); finishOpening(); alert = undefined; draw(true) },
   }
-  function restoreAlarms() {
-    clock.presetAlarms(lunarAlarms(simulation.estimatedSchedule))
-    clock.seekTo(simulation.state.t)
+  function tickWarp(wallDt: number) {
+    const timeS = simulation.state.t
+    if (timeS >= LUNAR_START_HOLD_S) finishOpening()
+    return warp.tick({ timeS, wallDt, alarms: clock.alarms, liftoffGraceSeconds: LUNAR_START_HOLD_S })
+  }
+  function syncAlarms() {
+    const { t } = simulation.state
+    if (t < LUNAR_START_HOLD_S) {
+      pendingWatchRate ??= warp.snapshot.config.watchRate
+      warp.updateConfig({ watchRate: 1 })
+    }
+    if (t > 0) return clock.seekTo(t)
+    // seekTo 会跳过目标节点。零秒先触发一次，再以零耗时刷新倒计时和下一节点。
+    clock.resetTriggered()
+    const start = clock.checkAlarmTrigger(0, 0, 1, 0, true)
+    if (start && warp.enabled) warp.onAlarmTriggered(start, 0)
+    tickWarp(0)
   }
   let flying = false
   let fps = 0
@@ -82,13 +110,17 @@ export function createLunarMission(
       add(timeS, label) { clock.addAlarm(timeS, label || 'T+' + timeS); draw(true) },
       remove(id) { clock.removeAlarm(id); draw(true) },
       toggle(id) { clock.toggleAlarm(id); draw(true) },
-      restore() { restoreAlarms(); draw(true) },
+      restore() {
+        clock.presetAlarms(lunarAlarms(simulation.estimatedSchedule))
+        syncAlarms()
+        draw(true)
+      },
     },
     onRewind(t) {
       alert = undefined
       simulation.rewindTo(t)
-      clock.seekTo(simulation.state.t)
       warp.reset()
+      syncAlarms()
       if (warp.enabled) simulation.setTimeScale(warp.snapshot.config.watchRate)
       scene.reset()
       draw(true)
@@ -109,7 +141,10 @@ export function createLunarMission(
     if (flying) {
       scene.render(frame, simulation.telemetry)
       if (force || frame.t - lastHudTime >= 0.095 || simulation.outcome && frame.t !== lastHudTime) {
-        hud.update(simulation, frame, fps, warp.snapshot, clock.alarms, alert?.text)
+        const snapshot = warp.snapshot
+        const display = pendingWatchRate === undefined || pendingWatchRate === snapshot.config.watchRate ? snapshot
+          : { ...snapshot, config: { ...snapshot.config, watchRate: pendingWatchRate } }
+        hud.update(simulation, frame, fps, display, clock.alarms, alert?.text)
         lastHudTime = frame.t
       }
     } else {
@@ -128,11 +163,11 @@ export function createLunarMission(
       config.initialPropellantKg === simulation.config.initialPropellantKg
     simulation = createLunarSimulation(config)
     warp.reset(LUNAR_RATES[config.profile])
-    if (sameRun) clock.resetTriggered()
-    else {
+    if (!sameRun) {
       warp.setEnabled(isOrbitalLunarProfile(config.profile))
-      restoreAlarms()
+      clock.presetAlarms(lunarAlarms(simulation.estimatedSchedule))
     }
+    syncAlarms()
     if (warp.enabled) simulation.setTimeScale(warp.snapshot.config.watchRate)
     scene.setTerrain(simulation.terrain)
     scene.reset()
@@ -204,7 +239,7 @@ export function createLunarMission(
       if (flying && !simulation.paused && !simulation.outcome) {
         const timeS = simulation.state.t
         const elapsed = Math.min(wallDt, TIMING.maxFrameTime)
-        const rate = warp.tick({ timeS, wallDt: elapsed, alarms: clock.alarms })
+        const rate = tickWarp(elapsed)
         if (rate !== null) simulation.setTimeScale(rate)
         const alarm = advanceToAlarm(clock, playback, {
           timeS, wallDt: elapsed, physicsDt: LUNAR_PHYSICS_DT,

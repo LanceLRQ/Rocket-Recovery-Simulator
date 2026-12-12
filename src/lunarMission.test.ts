@@ -68,6 +68,7 @@ it('完整下降默认自动加速，手动选择倍速后立即交还控制权'
   mission.start(config, true)
   expect(auto?.getAttribute('aria-pressed')).toBe('true')
   expect(Array.from(speed.options).map(option => Number(option.value))).toEqual([0.25, 0.5, 1, 2, 4, 8, 16, 32])
+  root.querySelector<HTMLButtonElement>('.ui-alarm-toast__skip')!.click()
   for (let i = 0; i < 30; i++) mission.frame(0.1, 10)
   expect(speed.value).toBe('32')
   speed.value = '0.5'
@@ -128,7 +129,73 @@ it('完整下降在四个关键节点前回到 1×，并在激光首扫时切回
   mission.dispose()
 }, 15_000)
 
-it.each([['CE4_ORBITAL_DESCENT', 256, 6], ['CE4_ELLIPTICAL_APPROACH', 64, 5]] as const)(
+it('开场和回退零秒均以 1× 观察，暂停不消耗倒计时，跳过仅对本次生效', () => {
+  const { root, scene, mission, config } = mountMission(defaultLunarSimConfig())
+  const toast = root.querySelector<HTMLElement>('.ui-alarm-toast')!
+  const speed = root.querySelector<HTMLSelectElement>('select[data-speed]')!
+  const time = () => scene.render.mock.lastCall![0].t
+  mission.start(config, true)
+  expect(toast.dataset.tone).toBe('observe')
+  expect(toast.textContent).toContain('任务开始')
+  expect(toast.textContent).toContain('立即加速(15s)')
+  setLocale('en')
+  expect(toast.textContent).toContain('Mission start')
+  expect(toast.textContent).toContain('Skip wait')
+  setLocale('zh')
+  for (let i = 1; i <= 150; i++) {
+    mission.frame(.1, 10)
+    expect(time()).toBeCloseTo(i / 10, 6)
+    expect(speed.value).toBe('1')
+    expect(toast.dataset.tone).toBe('observe')
+  }
+  mission.frame(.1, 10)
+  expect(Number(speed.value)).toBeGreaterThan(1)
+  key('f')
+  const rewind = root.querySelector<HTMLInputElement>('[data-rewind]')!
+  rewind.value = '0'
+  rewind.dispatchEvent(new Event('change'))
+  key('f')
+  expect(time()).toBe(0)
+  expect(speed.value).toBe('1')
+  mission.frame(.1, 10)
+  expect(toast.textContent).toContain('立即加速(15s)')
+  key(' ')
+  for (let i = 0; i < 12; i++) mission.frame(.1, 10)
+  expect(time()).toBeCloseTo(1.2)
+  expect(toast.textContent).toContain('立即加速(14s)')
+  toast.querySelector<HTMLButtonElement>('.ui-alarm-toast__skip')!.click()
+  mission.frame(.1, 10)
+  expect(Number(speed.value)).toBeGreaterThan(1)
+  expect(time()).toBeGreaterThan(1.3)
+  mission.start(config, true)
+  mission.frame(.1, 10)
+  expect(time()).toBeCloseTo(.1)
+  expect(toast.textContent).toContain('立即加速(15s)')
+  mission.dispose()
+})
+
+it('开场观察固定 1×，工程面板的观察倍速从后续节点生效', () => {
+  const { root, scene, mission, config } = mountMission(defaultLunarSimConfig())
+  mission.start(config, true)
+  key('e')
+  root.querySelectorAll<HTMLButtonElement>('[role="tab"]')[3].click()
+  const watch = root.querySelector<HTMLSelectElement>('[name=watchRate]')!
+  watch.value = '2'
+  watch.dispatchEvent(new Event('change'))
+  const time = () => scene.render.mock.lastCall![0].t
+  for (let i = 0; i < 150; i++) mission.frame(.1, 10)
+  expect(time()).toBeCloseTo(15)
+  for (let i = 0; i < 100 && time() < 45; i++) mission.frame(.1, 10)
+  expect(time()).toBeGreaterThanOrEqual(45)
+  expect(root.querySelector<HTMLSelectElement>('[data-speed]')!.value).toBe('2')
+  mission.start(config, true)
+  mission.frame(.1, 10)
+  expect(time()).toBeCloseTo(.1)
+  expect(root.querySelector('.ui-alarm-toast')!.textContent).toContain('1× 观察中')
+  mission.dispose()
+})
+
+it.each([['CE4_ORBITAL_DESCENT', 64, 7], ['CE4_ELLIPTICAL_APPROACH', 64, 6]] as const)(
   '%s 使用多节点闹钟，巡航达到 %i× 并在点火前降至 1×', (profile, maxRate, count) => {
     const { root, scene, mission, config } = mountMission(defaultLunarSimConfig(profile))
     mission.start(config, true)
@@ -137,6 +204,10 @@ it.each([['CE4_ORBITAL_DESCENT', 256, 6], ['CE4_ELLIPTICAL_APPROACH', 64, 5]] as
     root.querySelectorAll<HTMLButtonElement>('[role="tab"]')[3].click()
     const alarms = () => root.querySelectorAll('.ui-alarm__row')
     expect(alarms()).toHaveLength(count)
+    expect(alarms()[0].querySelector('.ui-alarm__time')?.textContent).toBe('T+00:00')
+    expect(alarms()[0].textContent).toContain('任务开始')
+    expect(alarms()[0].querySelector('.ui-alarm__status')?.textContent).toBe('已触发')
+    expect(alarms()[1].querySelector('.ui-alarm__status')?.textContent).toBe('等待中')
     expect(Number(Array.from(speed.options).at(-1)?.value)).toBe(maxRate)
     const toggle = root.querySelector<HTMLInputElement>('.ui-alarm__toggle')!
     toggle.click()
@@ -146,7 +217,7 @@ it.each([['CE4_ORBITAL_DESCENT', 256, 6], ['CE4_ELLIPTICAL_APPROACH', 64, 5]] as
     form.querySelector('input')!.value = '12'
     form.requestSubmit()
     expect(alarms()).toHaveLength(count + 1)
-    root.querySelector<HTMLButtonElement>('.ui-alarm__remove')!.click()
+    alarms()[1].querySelector<HTMLButtonElement>('.ui-alarm__remove')!.click()
     expect(alarms()).toHaveLength(count)
     let peak = 1
     let previous = scene.render.mock.lastCall![0]
@@ -157,12 +228,13 @@ it.each([['CE4_ORBITAL_DESCENT', 256, 6], ['CE4_ELLIPTICAL_APPROACH', 64, 5]] as
       peak = Math.max(peak, Number(speed.value))
       if (frame.phase !== previous.phase && (frame.phase === 'MAIN_BRAKING' || frame.phase === 'DEORBIT_BURN')) {
         expect(frame.t - previous.t).toBeCloseTo(.1, 5)
+        expect(alarms()[ignitions.length + 1].querySelector('.ui-alarm__status')?.textContent).toBe('已触发')
         ignitions.push(frame.phase)
       }
       previous = frame
     }
     expect(peak).toBe(maxRate)
-    expect(ignitions).toEqual(count === 6 ? ['DEORBIT_BURN', 'MAIN_BRAKING'] : ['MAIN_BRAKING'])
+    expect(ignitions).toEqual(profile === 'CE4_ORBITAL_DESCENT' ? ['DEORBIT_BURN', 'MAIN_BRAKING'] : ['MAIN_BRAKING'])
     mission.dispose()
   })
 
